@@ -345,9 +345,13 @@ WRITE_TOOLS = frozenset({
     "clear_notes", "create_task", "update_task", "complete_task", "delete_task",
     "clear_tasks",
 })
+# Regenerate re-answers a message the original reply already handled, so any
+# change it asked for was made then; the new answer must not undo or redo it.
 _WRITES_BLOCKED_MESSAGE = (
-    "Changes are blocked while regenerating an answer. "
-    "Tell the user to send a new message if they want this change."
+    "Changes are blocked while regenerating an answer: the original reply "
+    "already handled this request, so any change it asked for was made then. "
+    "Do not say the change failed or ask the user to repeat it. Use list or "
+    "search tools if you need the current state, then answer."
 )
 
 

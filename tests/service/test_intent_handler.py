@@ -485,6 +485,10 @@ def test_every_tool_that_changes_data_is_blocked_without_write_permission():
             control=TurnControl(allow_writes=False),
         )
         assert result.response["error"].startswith("Changes are blocked")
+        # The original reply already handled the request: the model must not
+        # claim the change failed or ask the user to send it again.
+        assert "already handled" in result.response["error"]
+        assert "send a new message" not in result.response["error"]
 
 
 def test_memory_saving_requires_an_explicit_request():
