@@ -9,7 +9,9 @@ import secrets
 import sqlite3
 import struct
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from datetime import (
     date,
     datetime,
@@ -153,6 +155,46 @@ def _open_with_key(key: str):
     return conn
 
 
+# --------------------------------------------------------------------------- #
+# Qdrant writes stay outside SQLite write transactions
+# --------------------------------------------------------------------------- #
+# SQLite has one writer at a time and others wait at most busy_timeout (5 s).
+# A slow Qdrant call made while holding the write lock would make unrelated
+# writes, such as saving a chat reply, fail with "database is locked".
+_vector_writes = threading.local()
+
+
+@contextmanager
+def vector_deletes_after_commit():
+    """Send the Qdrant deletes planned inside this block once it succeeds.
+
+    Use it as a decorator on a function that owns a write transaction, so the
+    commit has happened by the time the deletes are sent. A rolled-back write
+    sends none. Nested blocks join the outermost one.
+    """
+    if getattr(_vector_writes, "pending", None) is not None:
+        yield
+        return
+    _vector_writes.pending = []
+    try:
+        yield
+        pending = _vector_writes.pending
+    finally:
+        _vector_writes.pending = None
+    for collection, point_ids in pending:
+        note_vector_index.delete_points(collection, point_ids)
+
+
+def delete_vectors_after_commit(collection: str, point_ids) -> None:
+    """Plan a Qdrant delete for when the current write has committed."""
+    pending = getattr(_vector_writes, "pending", None)
+    if pending is None:
+        raise RuntimeError(
+            "Vector deletes must be planned inside vector_deletes_after_commit()."
+        )
+    pending.append((collection, list(point_ids)))
+
+
 def get_connection():
     key = _database_key()
     if _is_plaintext_database(DB_PATH):
@@ -272,7 +314,7 @@ def _delete_conversation_embedding_index(conn, conversation_id: int) -> None:
         (conversation_id,),
     )
     for collection, chunk_ids in by_collection.items():
-        note_vector_index.delete_points(collection, chunk_ids)
+        delete_vectors_after_commit(collection, chunk_ids)
 
 
 def _reconcile_conversation_embedding_jobs(conn) -> None:
@@ -327,6 +369,7 @@ def _reconcile_note_embedding_jobs(conn) -> None:
             )
 
 
+@vector_deletes_after_commit()
 def init_db():
     conn = get_connection()
     try:
@@ -715,6 +758,7 @@ def get_conversation_messages(user_id: int, conversation_id: int) -> list[dict]:
         conn.close()
 
 
+@vector_deletes_after_commit()
 def edit_conversation_message(
     user_id: int,
     conversation_id: int,
@@ -835,6 +879,7 @@ def get_edit_context(
         conn.close()
 
 
+@vector_deletes_after_commit()
 def replace_edited_turn(
     user_id: int,
     conversation_id: int,
@@ -902,6 +947,7 @@ def replace_edited_turn(
         conn.close()
 
 
+@vector_deletes_after_commit()
 def replace_assistant_response(
     user_id: int,
     conversation_id: int,
@@ -965,6 +1011,7 @@ def replace_assistant_response(
         conn.close()
 
 
+@vector_deletes_after_commit()
 def delete_conversation(user_id: int, conversation_id: int) -> bool:
     conn = get_connection()
     try:
@@ -1137,6 +1184,7 @@ def _forget_stored_text(
         )
 
 
+@vector_deletes_after_commit()
 def run_idempotent_request(
     user_id: int,
     idempotency_key: str,
@@ -1299,6 +1347,7 @@ def save_note_idempotent_in_transaction(conn, user_id, title, content) -> dict:
     }
 
 
+@vector_deletes_after_commit()
 def update_note(user_id: int, note_id: int, title: str, content: str) -> bool:
     """Update an owned note and queue its replacement vector."""
     conn = get_connection()
@@ -1330,7 +1379,7 @@ def update_note(user_id: int, note_id: int, title: str, content: str) -> bool:
             )
             _queue_note_embedding(conn, note_id, user_id, title, content)
             if indexed is not None:
-                note_vector_index.delete_points(indexed["collection"], [note_id])
+                delete_vectors_after_commit(indexed["collection"], [note_id])
             return True
     finally:
         conn.close()
@@ -1377,9 +1426,8 @@ def update_note_idempotent(
             "DELETE FROM note_embedding_index WHERE note_id = ?", (note_id,)
         )
         _queue_note_embedding(conn, note_id, user_id, title, content)
-        # Qdrant cannot be rolled back, so touch it only after the SQL succeeded.
         if indexed is not None:
-            note_vector_index.delete_points(indexed["collection"], [note_id])
+            delete_vectors_after_commit(indexed["collection"], [note_id])
         return {
             "found": True,
             "id": note_id,
@@ -1606,40 +1654,113 @@ def upsert_conversation_embeddings(
     model: str,
     snapshot_hash: str,
 ) -> bool:
-    """Commit a complete chunk snapshot only while the conversation is unchanged."""
+    """Commit a complete chunk snapshot only while the conversation is unchanged.
+
+    Qdrant is written with no SQLite lock held; the snapshot is re-checked in
+    the short transaction that records the index. Only the one embedding worker
+    calls this, and any change to the chat queues a new job.
+    """
     if not model:
         raise ValueError("Embedding model is required.")
+
+    def load(conn) -> dict[str, dict] | None:
+        """The current index rows, or None if the chat is gone or changed."""
+        conversation = conn.execute(
+            "SELECT 1 FROM conversations WHERE conversation_id = ? AND user_id = ?",
+            (conversation_id, user_id),
+        ).fetchone()
+        if conversation is None:
+            return None
+        current_rows = conn.execute(
+            """SELECT message_id AS id, role, content
+                 FROM messages
+                WHERE conversation_id = ? AND user_id = ?
+                ORDER BY message_id""",
+            (conversation_id, user_id),
+        ).fetchall()
+        if conversation_snapshot_hash([dict(row) for row in current_rows]) != snapshot_hash:
+            return None
+        existing_rows = conn.execute(
+            """SELECT * FROM conversation_embedding_index
+                 WHERE conversation_id = ? AND user_id = ?""",
+            (conversation_id, user_id),
+        ).fetchall()
+        return {row["chunk_id"]: dict(row) for row in existing_rows}
+
+    def reusable(previous: dict | None, chunk: dict) -> bool:
+        return (
+            previous is not None
+            and previous["content_hash"] == chunk["content_hash"]
+            and previous["model"] == model
+        )
+
+    conn = get_connection()
+    try:
+        existing = load(conn)
+    finally:
+        conn.close()
+    if existing is None:
+        return False
+
+    # Write changed chunks to Qdrant with no lock held.
+    stored = {}  # chunk_id -> (collection, dimensions) of a newly written vector
+    for chunk in chunks:
+        if reusable(existing.get(chunk["chunk_id"]), chunk):
+            continue
+        vector = embeddings.get(chunk["chunk_id"])
+        if vector is None:
+            raise ValueError("Missing embedding for a changed conversation chunk.")
+        vector = validate_embedding_vector(vector)
+        stored[chunk["chunk_id"]] = (
+            note_vector_index.upsert(
+                record_id=chunk["chunk_id"],
+                user_id=user_id,
+                vector=vector,
+                model=model,
+                content_hash=chunk["content_hash"],
+                entity="conversations",
+            ),
+            len(vector),
+        )
+    return _record_conversation_embeddings(
+        user_id, conversation_id, chunks, stored, model, load, reusable
+    )
+
+
+@vector_deletes_after_commit()
+def _record_conversation_embeddings(
+    user_id, conversation_id, chunks, stored, model, load, reusable
+) -> bool:
     conn = get_connection()
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            conversation = conn.execute(
-                "SELECT 1 FROM conversations WHERE conversation_id = ? AND user_id = ?",
-                (conversation_id, user_id),
-            ).fetchone()
-            if conversation is None:
+            existing = load(conn)
+            if existing is None:
+                # Gone or changed while Qdrant was written. If gone, remove the
+                # new points; if changed, its new job re-embeds the chat.
+                exists = conn.execute(
+                    "SELECT 1 FROM conversations WHERE conversation_id = ? AND user_id = ?",
+                    (conversation_id, user_id),
+                ).fetchone()
+                if exists is None:
+                    by_collection: dict[str, list[str]] = {}
+                    for chunk_id, (collection, _) in stored.items():
+                        by_collection.setdefault(collection, []).append(chunk_id)
+                    for collection, chunk_ids in by_collection.items():
+                        delete_vectors_after_commit(collection, chunk_ids)
                 return False
-            current_rows = conn.execute(
-                """SELECT message_id AS id, role, content
-                     FROM messages
-                    WHERE conversation_id = ? AND user_id = ?
-                    ORDER BY message_id""",
-                (conversation_id, user_id),
-            ).fetchall()
-            current_messages = [dict(row) for row in current_rows]
-            if conversation_snapshot_hash(current_messages) != snapshot_hash:
-                return False
-
-            existing_rows = conn.execute(
-                """SELECT * FROM conversation_embedding_index
-                     WHERE conversation_id = ? AND user_id = ?""",
-                (conversation_id, user_id),
-            ).fetchall()
-            existing = {row["chunk_id"]: dict(row) for row in existing_rows}
+            # A vector planned for reuse may have been deleted meanwhile (e.g. a
+            # regeneration with the same text); its own job indexes it again.
+            for chunk in chunks:
+                if chunk["chunk_id"] not in stored and not reusable(
+                    existing.get(chunk["chunk_id"]), chunk
+                ):
+                    return False
             current_ids = {chunk["chunk_id"] for chunk in chunks}
 
-            # Remove stale SQL entries before upserting: chunk indexes can shift
-            # when a branch is edited or a long turn is split differently.
+            # Remove stale SQL entries: chunk indexes can shift when a branch
+            # is edited or a long turn is split differently.
             stale_rows = [row for key, row in existing.items() if key not in current_ids]
             if stale_rows:
                 conn.executemany(
@@ -1650,30 +1771,13 @@ def upsert_conversation_embeddings(
             replaced = []
             for chunk in chunks:
                 previous = existing.get(chunk["chunk_id"])
-                reusable = (
-                    previous is not None
-                    and previous["content_hash"] == chunk["content_hash"]
-                    and previous["model"] == model
-                )
-                if reusable:
-                    collection = previous["collection"]
-                    dimensions = previous["dimensions"]
-                else:
-                    vector = embeddings.get(chunk["chunk_id"])
-                    if vector is None:
-                        raise ValueError("Missing embedding for a changed conversation chunk.")
-                    vector = validate_embedding_vector(vector)
-                    collection = note_vector_index.upsert(
-                        record_id=chunk["chunk_id"],
-                        user_id=user_id,
-                        vector=vector,
-                        model=model,
-                        content_hash=chunk["content_hash"],
-                        entity="conversations",
-                    )
-                    dimensions = len(vector)
+                if chunk["chunk_id"] in stored:
+                    collection, dimensions = stored[chunk["chunk_id"]]
                     if previous is not None and previous["collection"] != collection:
                         replaced.append((previous["collection"], chunk["chunk_id"]))
+                else:
+                    collection = previous["collection"]
+                    dimensions = previous["dimensions"]
 
                 conn.execute(
                     """INSERT INTO conversation_embedding_index
@@ -1703,9 +1807,9 @@ def upsert_conversation_embeddings(
             for row in stale_rows:
                 stale_by_collection.setdefault(row["collection"], []).append(row["chunk_id"])
             for collection, chunk_ids in stale_by_collection.items():
-                note_vector_index.delete_points(collection, chunk_ids)
+                delete_vectors_after_commit(collection, chunk_ids)
             for collection, chunk_id in replaced:
-                note_vector_index.delete_points(collection, [chunk_id])
+                delete_vectors_after_commit(collection, [chunk_id])
 
             conn.execute(
                 "DELETE FROM conversation_embedding_jobs WHERE conversation_id = ?",
@@ -1899,41 +2003,65 @@ def upsert_note_embedding(
     model: str,
     content_hash: str,
 ) -> bool:
-    """Idempotently replace the searchable vector for an owned note."""
+    """Idempotently replace the searchable vector for an owned note.
+
+    Qdrant is written with no SQLite lock held, then the index row is recorded
+    only if the note still has the embedded text. Only the one embedding worker
+    calls this, so a newer text's vector cannot be overwritten meanwhile: a
+    change deletes the index row and queues a job that embeds the new text.
+    """
     vector = _float_vector(embedding)
     if not model or not content_hash:
         raise ValueError("Embedding model and content hash are required.")
 
+    def current_hash(conn) -> str | None:
+        note = conn.execute(
+            "SELECT title, content FROM notes WHERE id = ? AND user_id = ?",
+            (note_id, user_id),
+        ).fetchone()
+        return None if note is None else note_content_hash(note["title"], note["content"])
+
+    conn = get_connection()
+    try:
+        if current_hash(conn) != content_hash:  # missing, not owned, or stale
+            return False
+    finally:
+        conn.close()
+
+    collection = note_vector_index.upsert(
+        record_id=note_id,
+        user_id=user_id,
+        vector=vector,
+        model=model,
+        content_hash=content_hash,
+    )
+    return _record_note_embedding(
+        user_id, note_id, len(vector), model, content_hash, collection, current_hash
+    )
+
+
+@vector_deletes_after_commit()
+def _record_note_embedding(
+    user_id, note_id, dimensions, model, content_hash, collection, current_hash
+) -> bool:
     conn = get_connection()
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            note = conn.execute(
-                "SELECT title, content FROM notes WHERE id = ? AND user_id = ?",
-                (note_id, user_id),
-            ).fetchone()
-            # Validate both ownership and the note snapshot before touching
-            # Qdrant. A stale worker can therefore never replace a newer vector.
-            if note is None or note_content_hash(
-                note["title"], note["content"]
-            ) != content_hash:
+            current = current_hash(conn)
+            if current is None:
+                # Deleted while Qdrant was written: remove the new point too.
+                delete_vectors_after_commit(collection, [note_id])
                 return False
+            if current != content_hash:
+                return False  # changed meanwhile; its own job re-embeds it
 
-            # Qdrant is updated first, while SQL remains the stale-result and
-            # retry source of truth. The index reference is committed afterward.
-            collection = note_vector_index.upsert(
-                record_id=note_id,
-                user_id=user_id,
-                vector=vector,
-                model=model,
-                content_hash=content_hash,
-            )
             previous = conn.execute(
                 "SELECT collection FROM note_embedding_index WHERE note_id = ?",
                 (note_id,),
             ).fetchone()
             if previous is not None and previous["collection"] != collection:
-                note_vector_index.delete_points(previous["collection"], [note_id])
+                delete_vectors_after_commit(previous["collection"], [note_id])
             conn.execute(
                 """INSERT INTO note_embedding_index
                        (note_id, user_id, model, dimensions, collection,
@@ -1950,7 +2078,7 @@ def upsert_note_embedding(
                     note_id,
                     user_id,
                     model,
-                    len(vector),
+                    dimensions,
                     collection,
                     content_hash,
                     int(time.time()),
@@ -2053,13 +2181,13 @@ def search_notes_hybrid(
         conn.close()
 
 
+@vector_deletes_after_commit()
 def clear_notes(user_id: int) -> int:
     """Delete all notes owned by a user and return the number deleted."""
     conn = get_connection()
     try:
         with conn:
-            # Remove Qdrant points before deleting the SQL note rows so each
-            # collection is cleaned only for the signed-in user's points.
+            # Read the user's own points before deleting the SQL note rows.
             indexed_rows = conn.execute(
                 """SELECT note_id, collection FROM note_embedding_index
                      WHERE user_id = ?""",
@@ -2071,12 +2199,13 @@ def clear_notes(user_id: int) -> int:
             cur = conn.execute("DELETE FROM notes WHERE user_id = ?", (user_id,))
             _forget_stored_text(conn, user_id, NOTE_WRITES)
             for collection, note_ids in by_collection.items():
-                note_vector_index.delete_points(collection, note_ids)
+                delete_vectors_after_commit(collection, note_ids)
             return cur.rowcount
     finally:
         conn.close()
 
 
+@vector_deletes_after_commit()
 def delete_note(user_id: int, note_id: int) -> bool:
     """Delete one owned note and its searchable vector."""
     conn = get_connection()
@@ -2106,7 +2235,7 @@ def delete_note(user_id: int, note_id: int) -> bool:
             )
             _forget_stored_text(conn, user_id, NOTE_WRITES, note_id)
             if indexed is not None:
-                note_vector_index.delete_points(indexed["collection"], [note_id])
+                delete_vectors_after_commit(indexed["collection"], [note_id])
             return deleted.rowcount > 0
     finally:
         conn.close()
@@ -2181,7 +2310,7 @@ def clear_notes_in_transaction(conn, user_id: int) -> dict:
     cur = conn.execute("DELETE FROM notes WHERE user_id = ?", (user_id,))
     _forget_stored_text(conn, user_id, NOTE_WRITES)
     for collection, note_ids in by_collection.items():
-        note_vector_index.delete_points(collection, note_ids)
+        delete_vectors_after_commit(collection, note_ids)
     return {"deleted_count": cur.rowcount}
 
 

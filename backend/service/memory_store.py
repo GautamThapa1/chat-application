@@ -72,7 +72,7 @@ def _migrate_legacy_memory_notes(conn) -> None:
             (row["id"], row["user_id"]),
         ).fetchone()
         if indexed is not None:
-            note_vector_index.delete_points(indexed["collection"], [row["id"]])
+            db.delete_vectors_after_commit(indexed["collection"], [row["id"]])
         if db._table_exists(conn, "note_embeddings_legacy"):
             conn.execute(
                 "DELETE FROM note_embeddings_legacy WHERE note_id = ?",
@@ -307,9 +307,8 @@ def _update_memory_in_transaction(
         (memory_id,),
     )
     _queue_memory_embedding(conn, memory_id, user_id, title, content)
-    # Qdrant cannot be rolled back, so touch it only after the SQL succeeded.
     if indexed is not None:
-        note_vector_index.delete_points(indexed["collection"], [memory_id])
+        db.delete_vectors_after_commit(indexed["collection"], [memory_id])
     return {
         "found": True,
         "id": memory_id,
@@ -319,6 +318,7 @@ def _update_memory_in_transaction(
     }
 
 
+@db.vector_deletes_after_commit()
 def update_memory(user_id: int, memory_id: int, title: str, content: str) -> bool:
     conn = db.get_connection()
     try:
@@ -382,10 +382,11 @@ def _delete_memory_in_transaction(conn, user_id: int, memory_id: int) -> dict:
         conn, user_id, ("save_memory", "update_memory"), memory_id
     )
     if indexed is not None:
-        note_vector_index.delete_points(indexed["collection"], [memory_id])
+        db.delete_vectors_after_commit(indexed["collection"], [memory_id])
     return {"success": deleted.rowcount > 0}
 
 
+@db.vector_deletes_after_commit()
 def delete_memory(user_id: int, memory_id: int) -> bool:
     conn = db.get_connection()
     try:
@@ -494,36 +495,66 @@ def upsert_memory_embedding(
     model: str,
     content_hash: str,
 ) -> bool:
+    """Replace a memory's vector; same steps as db.upsert_note_embedding.
+
+    Qdrant is written with no SQLite lock held, then the index row is recorded
+    only if the memory still has the embedded text.
+    """
     vector = validate_embedding_vector(embedding)
     if not model or not content_hash:
         raise ValueError("Embedding model and content hash are required.")
 
+    def current_hash(conn) -> str | None:
+        memory = conn.execute(
+            "SELECT title, content FROM memories WHERE id = ? AND user_id = ?",
+            (memory_id, user_id),
+        ).fetchone()
+        return None if memory is None else note_content_hash(
+            memory["title"], memory["content"]
+        )
+
+    conn = db.get_connection()
+    try:
+        if current_hash(conn) != content_hash:  # missing, not owned, or stale
+            return False
+    finally:
+        conn.close()
+
+    collection = note_vector_index.upsert(
+        record_id=memory_id,
+        user_id=user_id,
+        vector=vector,
+        model=model,
+        content_hash=content_hash,
+        entity="memories",
+    )
+    return _record_memory_embedding(
+        user_id, memory_id, len(vector), model, content_hash, collection, current_hash
+    )
+
+
+@db.vector_deletes_after_commit()
+def _record_memory_embedding(
+    user_id, memory_id, dimensions, model, content_hash, collection, current_hash
+) -> bool:
     conn = db.get_connection()
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            memory = conn.execute(
-                "SELECT title, content FROM memories WHERE id = ? AND user_id = ?",
-                (memory_id, user_id),
-            ).fetchone()
-            if memory is None or note_content_hash(
-                memory["title"], memory["content"]
-            ) != content_hash:
+            current = current_hash(conn)
+            if current is None:
+                # Deleted while Qdrant was written: remove the new point too.
+                db.delete_vectors_after_commit(collection, [memory_id])
                 return False
-            collection = note_vector_index.upsert(
-                record_id=memory_id,
-                user_id=user_id,
-                vector=vector,
-                model=model,
-                content_hash=content_hash,
-                entity="memories",
-            )
+            if current != content_hash:
+                return False  # changed meanwhile; its own job re-embeds it
+
             previous = conn.execute(
                 "SELECT collection FROM memory_embedding_index WHERE memory_id = ?",
                 (memory_id,),
             ).fetchone()
             if previous is not None and previous["collection"] != collection:
-                note_vector_index.delete_points(previous["collection"], [memory_id])
+                db.delete_vectors_after_commit(previous["collection"], [memory_id])
             conn.execute(
                 """INSERT INTO memory_embedding_index
                        (memory_id, user_id, model, dimensions, collection,
@@ -540,7 +571,7 @@ def upsert_memory_embedding(
                     memory_id,
                     user_id,
                     model,
-                    len(vector),
+                    dimensions,
                     collection,
                     content_hash,
                     int(time.time()),

@@ -164,6 +164,10 @@ Preserve these when changing code:
   and any other `ValueError` becomes "Invalid request.". Raise `InvalidInput` for errors the user
   should read. Chat stream errors always reach the browser as a fixed generic message.
 - **Database writes** use `*_idempotent` / `*_in_transaction` pairs. Job claims use `BEGIN IMMEDIATE`.
+- **Never call Qdrant while holding the SQLite write lock:** other writers give up after 5 s, which
+  can lose a chat reply. Plan deletes with `delete_vectors_after_commit` inside a function decorated
+  with `@vector_deletes_after_commit()` (it raises otherwise). Embedding upserts write Qdrant first,
+  then re-check the content in a short transaction; this relies on there being one embedding worker.
 - **Frontend store** mutates state, then calls `emit()`. `userStateGeneration` drops late responses.
 - **Tests first:** add a failing test, then make it pass.
 - **Commits** use `type(scope): summary`.
@@ -224,7 +228,6 @@ on it, and remove it once fixed.
   `scripts/measure_memory_search.py --live`. Conversation search has no cutoff, and its keyword
   part still matches the whole phrase.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
-- Upserting vectors still calls Qdrant inside database transactions.
 - Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC, and
   the query embedding in [conversations.py](backend/orchestrator/conversations.py). Check callers
   and tests before removing them.
