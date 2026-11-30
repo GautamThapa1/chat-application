@@ -959,6 +959,7 @@ def replace_assistant_response(
     conn = get_connection()
     try:
         with conn:
+            conn.execute("BEGIN IMMEDIATE")  # the duplicate check is part of the write
             if request_id:
                 existing = conn.execute(
                     """SELECT 1 FROM conversation_response_requests
@@ -1065,6 +1066,9 @@ def save_conversation(
     conn = get_connection()
     try:
         with conn:
+            # Lock first, so the duplicate check below and the insert are one
+            # step: on Stop the orchestrator and the service save at once.
+            conn.execute("BEGIN IMMEDIATE")
             conversation = conn.execute(
                 "SELECT title FROM conversations WHERE conversation_id = ? AND user_id = ?",
                 (conversation_id, user_id),
