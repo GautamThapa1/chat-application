@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PROMPT_HINTS, isVisibleMemoryResult } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
+import Markdown from "./Markdown.jsx";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
 
@@ -95,7 +96,9 @@ function Message({ chat, message, busy, isLast, live = false }) {
           <EditBox chat={chat} message={message} busy={busy} />
         ) : (
           <>
-            <div className="bubble">{message.content}</div>
+            <div className="bubble">
+              {isUser ? message.content : <Markdown text={message.content} />}
+            </div>
             <div className="actions">
               {isUser ? (
                 <>
@@ -134,7 +137,7 @@ function StreamingMessage({ gen }) {
       <div className="assistant-avatar">✳</div>
       <div className="message-body">
         <div className="bubble">
-          {gen.text || (
+          {gen.text ? <Markdown text={gen.text} /> : (
             <div className="thinking" role="status">
               <span className="dots"><span /><span /><span /></span>
               <span>Thinking…</span>
@@ -187,7 +190,7 @@ function Draft({ chat, draft }) {
     <div className="draft" aria-label="Stopped draft">
       <div className="draft-title">Stopped draft</div>
       {draft.prompt && <div className="draft-prompt">Edited message: {draft.prompt}</div>}
-      <div className="draft-content">{draft.content}</div>
+      <div className="draft-content"><Markdown text={draft.content} /></div>
       <div className="actions">
         <CopyButton text={draft.content} />
         <button

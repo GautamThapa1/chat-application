@@ -576,6 +576,52 @@ svg.icon {
   white-space: pre-wrap;
 }
 
+/* Rendered Markdown. Spacing comes from the elements, not from source newlines. */
+.markdown { white-space: normal; min-width: 0; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p, .markdown ul, .markdown ol, .markdown blockquote,
+.markdown pre, .markdown .table-scroll { margin: 0 0 0.8em; }
+.markdown p { white-space: pre-wrap; }
+.markdown h1, .markdown h2, .markdown h3,
+.markdown h4, .markdown h5, .markdown h6 { margin: 1.1em 0 0.5em; line-height: 1.35; }
+.markdown h1 { font-size: 1.35em; }
+.markdown h2 { font-size: 1.2em; }
+.markdown h3, .markdown h4, .markdown h5, .markdown h6 { font-size: 1.05em; }
+.markdown ul, .markdown ol { padding-left: 1.5em; }
+.markdown li + li { margin-top: 0.25em; }
+.markdown a { color: var(--accent); }
+.markdown blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--text-soft);
+}
+.markdown code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+.markdown pre {
+  overflow-x: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  line-height: 1.5;
+}
+.markdown pre code { padding: 0; background: none; overflow-wrap: normal; }
+.markdown .table-scroll { overflow-x: auto; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: normal;
+}
+.markdown hr { border: 0; border-top: 1px solid var(--line); }
+
 .message.user .bubble {
   padding: 11px 16px;
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg);
@@ -639,7 +685,6 @@ svg.icon {
 .draft-content {
   max-height: 16rem;
   overflow: auto;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .draft .button { padding: 5px 12px; font-size: 13px; }

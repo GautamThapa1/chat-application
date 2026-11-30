@@ -174,6 +174,8 @@ Preserve these when changing code:
   with `@vector_deletes_after_commit()` (it raises otherwise). Embedding upserts write Qdrant first,
   then re-check the content in a short transaction; this relies on there being one embedding worker.
 - **Frontend store** mutates state, then calls `emit()`. `userStateGeneration` drops late responses.
+- **Replies and drafts render as Markdown** ([Markdown.jsx](frontend/src/components/Markdown.jsx));
+  user messages stay plain. Model text is untrusted: no raw HTML (`rehype-raw`) and no images.
 - **Tests first:** add a failing test, then make it pass.
 - **Commits** use `type(scope): summary`.
 - **Logs** go to stdout with service name and trace ID. Chat replies propagate `x-trace-id`;
