@@ -4,6 +4,22 @@ import Icon from "./Icon.jsx";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
 
+/** The title with every case-insensitive occurrence of `query` in <mark>. */
+function Highlight({ text, query }) {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return text;
+  const haystack = text.toLocaleLowerCase();
+  const parts = [];
+  let start = 0;
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, start)) {
+    if (at > start) parts.push(text.slice(start, at));
+    parts.push(<mark key={at}>{text.slice(at, at + needle.length)}</mark>);
+    start = at + needle.length;
+  }
+  if (start < text.length) parts.push(text.slice(start));
+  return parts;
+}
+
 function ConversationList() {
   const { state, actions } = useStore();
 
@@ -17,11 +33,12 @@ function ConversationList() {
       <button
         key={result.conversation_id}
         type="button"
-        className="conversation-search-result"
-        onClick={() => actions.selectConversation(result.conversation_id)}
+        className={`conversation-search-result${state.searchPending ? " stale" : ""}`}
+        onClick={() => actions.openSearchResult(result.conversation_id)}
       >
-        <strong>{result.title || DEFAULT_TITLE}</strong>
-        <span>{result.excerpt || ""}</span>
+        <strong>
+          <Highlight text={result.title || DEFAULT_TITLE} query={state.searchQuery} />
+        </strong>
       </button>
     ));
   }
@@ -107,7 +124,7 @@ export default function Sidebar() {
         <input
           id="conversation-search"
           type="search"
-          placeholder="Search past chats"
+          placeholder="Search chat titles"
           aria-label="Search past conversations"
           maxLength={2000}
           autoComplete="off"
@@ -116,7 +133,7 @@ export default function Sidebar() {
         />
         <button type="submit" className="button secondary">Search</button>
       </form>
-      {!state.searchActive && state.recentSearches.length > 0 && (
+      {!state.searchActive && !state.searchQuery.trim() && state.recentSearches.length > 0 && (
         <ul className="recent-searches" aria-label="Recent searches">
           {state.recentSearches.map((query) => (
             <li key={query} className="recent-search">
@@ -147,7 +164,7 @@ export default function Sidebar() {
         role="status"
         aria-live="polite"
       >
-        {state.searchStatus}
+        {state.searchPending && <Spinner />}{state.searchStatus}
       </p>
       {state.listError && (
         <div className="sidebar-error">

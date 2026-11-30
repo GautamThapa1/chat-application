@@ -259,6 +259,9 @@ svg.icon {
 .recent-search-remove:hover { color: var(--text); }
 
 #conversation-search-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-height: 16px;
   margin: 6px 8px 0;
   color: var(--muted);
@@ -384,15 +387,11 @@ svg.icon {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.conversation-search-result span {
-  display: -webkit-box;
-  margin-top: 4px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+.conversation-search-result.stale { opacity: 0.55; }
+.conversation-search-result mark {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: inherit;
 }
 
 #load-more-conversations { margin: 6px 4px 0; font-size: 13px; }

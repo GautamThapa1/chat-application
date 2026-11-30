@@ -191,12 +191,14 @@ def test_conversation_search_requires_a_session_and_nonempty_query():
     )
     client.cookies.set("session", "user-session")
     empty = client.post("/api/conversations/search", json={"query": "  "})
+    too_short = client.post("/api/conversations/search", json={"query": " abc "})
     too_long = client.post(
         "/api/conversations/search", json={"query": "x" * 2001}
     )
 
     assert unauthorized.status_code == 401
     assert empty.status_code == 422
+    assert too_short.status_code == 422
     assert too_long.status_code == 422
     stub.SearchConversations.assert_not_awaited()
 

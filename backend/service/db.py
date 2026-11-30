@@ -1984,6 +1984,47 @@ def _record_conversation_embeddings(
         conn.close()
 
 
+MIN_TITLE_SEARCH_LENGTH = 4
+
+
+def search_conversation_titles(
+    user_id: int,
+    query: str,
+    limit: int = 20,
+) -> list[dict]:
+    """Chats whose title contains the query (ignoring case), newest first."""
+    query = query.strip()
+    if len(query) < MIN_TITLE_SEARCH_LENGTH:
+        raise InvalidInput(
+            f"Search needs at least {MIN_TITLE_SEARCH_LENGTH} characters."
+        )
+    if not 1 <= limit <= 100:
+        raise InvalidInput("Search limit must be between 1 and 100.")
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """SELECT conversation_id, title, updated_at
+                 FROM conversations
+                WHERE user_id = ? AND title LIKE ? ESCAPE '\\'
+                ORDER BY updated_at DESC, conversation_id DESC
+                LIMIT ?""",
+            (user_id, f"%{escaped}%", limit),
+        ).fetchall()
+        return [
+            {
+                "conversation_id": row["conversation_id"],
+                "title": row["title"],
+                "excerpt": "",
+                "updated_at": row["updated_at"],
+                "score": 0.0,
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
+
+
 def search_conversations_keyword(
     user_id: int,
     keyword: str,

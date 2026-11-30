@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import grpc
 
-from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.service import db, memory_store
 from backend.service.gemini import runner as gemini_chat
@@ -451,42 +450,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
     def SearchConversations(self, request, context):
         user_id = current_user_id()
         try:
-            limit = request.limit or 20
-            embedding = list(request.embedding)
-            model = request.embedding_model
-            # The web app has no Gemini key, so the query is embedded here.
-            if (
-                not embedding
-                and self._gemini_client is not None
-                and request.keyword.strip()
-            ):
-                model = embedding_model()
-                try:
-                    embedding = embed_text(
-                        self._gemini_client,
-                        request.keyword,
-                        task_type=QUERY_TASK_TYPE,
-                        model=model,
-                    )
-                except Exception:
-                    logger.warning(
-                        "Conversation query embedding failed; using keyword search.",
-                        exc_info=True,
-                    )
-            if embedding and model:
-                rows = db.search_conversations_hybrid(
-                    user_id,
-                    request.keyword,
-                    embedding,
-                    model,
-                    limit=limit,
-                )
-            else:
-                rows = db.search_conversations_keyword(
-                    user_id,
-                    request.keyword,
-                    limit=limit,
-                )
+            # Titles only: message content and vectors are not searched.
+            rows = db.search_conversation_titles(
+                user_id, request.keyword, limit=request.limit or 20
+            )
         except ValueError as exc:
             _abort_invalid(context, exc)
         return chat_pb2.SearchConversationsResponse(

@@ -1,22 +1,21 @@
 """HTTP endpoints for the signed-in user's conversations."""
 
-import logging
-
 import grpc
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from backend.embeddings import QUERY_TASK_TYPE, embed_text_async, embedding_model
 from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
 
 class CreateConversationBody(BaseModel):
     title: str = Field(default="New chat", max_length=120)
+
+
+MIN_SEARCH_LENGTH = 4  # matches db.MIN_TITLE_SEARCH_LENGTH
 
 
 class SearchConversationsBody(BaseModel):
@@ -96,37 +95,16 @@ async def create_conversation(body: CreateConversationBody, request: Request):
 @router.post("/search")
 async def search_conversations(body: SearchConversationsBody, request: Request):
     query = body.query.strip()
-    if not query:
-        raise HTTPException(status_code=422, detail="Search query must not be empty.")
-
-    query_embedding = []
-    model = ""
-    gemini_client = getattr(request.app.state, "gemini_client", None)
-    if gemini_client is not None:
-        model = embedding_model()
-        try:
-            query_embedding = await embed_text_async(
-                gemini_client,
-                query,
-                task_type=QUERY_TASK_TYPE,
-                model=model,
-            )
-        except Exception:
-            logger.warning(
-                "Conversation search embedding failed; using keyword search.",
-                exc_info=True,
-            )
-            model = ""
+    if len(query) < MIN_SEARCH_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Search needs at least {MIN_SEARCH_LENGTH} characters.",
+        )
 
     result = await _call(
         request,
         "SearchConversations",
-        chat_pb2.SearchConversationsRequest(
-            keyword=query,
-            embedding=query_embedding,
-            embedding_model=model,
-            limit=body.limit,
-        ),
+        chat_pb2.SearchConversationsRequest(keyword=query, limit=body.limit),
     )
     return {
         "results": [

@@ -581,24 +581,19 @@ test("after a reconnect the page re-syncs a reply that kept running", async () =
 });
 
 
-test("semantic search shows conversation chunk previews and opens the selected chat", async () => {
+test("title search highlights the match and opens the selected chat", async () => {
   const page = await boot();
   page.db.searchResults = [
-    {
-      conversation_id: 2,
-      title: "Chat B",
-      excerpt: "[USER] question B\n[ASSISTANT] answer B",
-      updated_at: new Date().toISOString(),
-      score: 0.93,
-    },
+    { conversation_id: 2, title: "Chat B", excerpt: "", updated_at: new Date().toISOString(), score: 0 },
   ];
 
-  fireEvent.change(page.$("#conversation-search"), { target: { value: "how did we solve this?" } });
+  fireEvent.change(page.$("#conversation-search"), { target: { value: "hat b" } });
   fireEvent.submit(page.$("#conversation-search-form"));
   await tick(20);
 
   assert.equal(page.$$(".conversation-search-result").length, 1);
-  assert.match(page.$("#conversations").textContent, /answer B/);
+  assert.deepEqual(page.$$(".conversation-search-result mark").map((m) => m.textContent), ["hat B"]);
+  assert.equal(page.$(".conversation-search-result").textContent, "Chat B");
   assert.equal(page.$("#conversation-search-status").textContent, "1 matching chat");
 
   page.click(page.$(".conversation-search-result"));
@@ -617,18 +612,18 @@ test("recent searches keep the newest 5, rerun on click, and can be removed", as
   const recent = () => page.$$(".recent-search-run").map((b) => b.textContent);
 
   assert.equal(page.$("#conversation-search").getAttribute("autocomplete"), "off");
-  for (const q of ["one", "two", "three", "four", "five", "six", "three"]) await search(q);
+  for (const q of ["alpha", "bravo", "three", "delta", "five!", "sixth", "three"]) await search(q);
   fireEvent.change(page.$("#conversation-search"), { target: { value: "" } });
   await tick();
-  assert.deepEqual(recent(), ["three", "six", "five", "four", "two"]);
+  assert.deepEqual(recent(), ["three", "sixth", "five!", "delta", "bravo"]);
 
-  page.click(page.$('[aria-label="Remove recent search six"]'));
+  page.click(page.$('[aria-label="Remove recent search sixth"]'));
   await tick();
-  assert.deepEqual(recent(), ["three", "five", "four", "two"]);
+  assert.deepEqual(recent(), ["three", "five!", "delta", "bravo"]);
 
   page.click(page.$$(".recent-search-run")[1]);
   await tick(20);
-  assert.equal(page.$("#conversation-search").value, "five");
+  assert.equal(page.$("#conversation-search").value, "five!");
   assert.equal(page.$("#conversation-search-status").textContent, "0 matching chats");
   assert.equal(page.$$(".recent-search-run").length, 0); // hidden while results show
 
@@ -636,11 +631,48 @@ test("recent searches keep the newest 5, rerun on click, and can be removed", as
   stores.splice(0).forEach((s) => s.dispose());
   cleanup();
   const again = await boot();
-  assert.deepEqual(again.$$(".recent-search-run").map((b) => b.textContent), ["five", "three", "four", "two"]);
+  assert.deepEqual(again.$$(".recent-search-run").map((b) => b.textContent), ["five!", "three", "delta", "bravo"]);
   stores.splice(0).forEach((s) => s.dispose());
   cleanup();
   const other = await boot({ username: "Someone" });
   assert.equal(other.$$(".recent-search-run").length, 0);
+});
+
+test("search runs while typing once 4 characters are entered", async () => {
+  const page = await boot();
+  const searches = () => page.db.calls.filter((c) => c === "POST /api/conversations/search").length;
+  const type = (value) => fireEvent.change(page.$("#conversation-search"), { target: { value } });
+  page.db.searchResults = [{ conversation_id: 1, title: "Garden plans", excerpt: "", updated_at: "" }];
+
+  type("gar");
+  await tick(400);
+  assert.equal(searches(), 0);
+  assert.equal(page.$("#conversation-search-status").textContent, "Type at least 4 characters");
+
+  type("gard");
+  type("garde");
+  type("garden");
+  assert.equal(page.$("#conversation-search-status").textContent, "Searching…");
+  await tick(400);
+  assert.equal(searches(), 1);
+  assert.equal(page.$("#conversation-search-status").textContent, "1 matching chat");
+  assert.equal(page.$(".conversation-search-result mark").textContent, "Garden");
+
+  // Typed-only searches are not remembered.
+  type("");
+  await tick();
+  assert.equal(page.$$(".recent-search-run").length, 0);
+  assert.equal(page.$("#conversation-search-status").textContent, "");
+});
+
+test("clicking a result remembers the typed search", async () => {
+  const page = await boot();
+  page.db.searchResults = [{ conversation_id: 2, title: "Chat B", excerpt: "", updated_at: "" }];
+  fireEvent.change(page.$("#conversation-search"), { target: { value: "chat" } });
+  await tick(400);
+  page.click(page.$(".conversation-search-result"));
+  await tick(20);
+  assert.deepEqual(page.$$(".recent-search-run").map((b) => b.textContent), ["chat"]);
 });
 
 test("with VITE_WS_URL the socket connects to that host with a fresh single-use ticket", async () => {
@@ -1138,7 +1170,7 @@ test("search does not claim there are no matches while searching or after an err
   const search = deferred();
   const page = await boot({ holds: { "/api/conversations/search": search.promise } });
   page.db.failSearch = true;
-  fireEvent.change(page.$("#conversation-search"), { target: { value: "x" } });
+  fireEvent.change(page.$("#conversation-search"), { target: { value: "xxxx" } });
   fireEvent.submit(page.$("#conversation-search-form"));
   await tick();
   assert.doesNotMatch(page.$("#conversations").textContent, /No matching chats/);

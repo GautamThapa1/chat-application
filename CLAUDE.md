@@ -123,6 +123,9 @@ Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/servi
   many match.
 - The system prompt includes the user's current date and timezone.
 - List and search tools return at most 50 items, with content cut to 2,000 characters.
+- Sidebar conversation search matches **titles only** (`search_conversation_titles`, case-insensitive
+  substring, at least 4 characters). The browser searches as the user types, after a 300 ms pause,
+  and keeps the 5 most recent searches per user in `localStorage`.
 
 ### Persistence and background work
 
@@ -232,11 +235,11 @@ on it, and remove it once fixed.
   error notice: `loadMessages` has no unsaved-result check for regenerate.
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in
   [search_text.py](backend/service/search_text.py) is unset until measured with
-  `scripts/measure_memory_search.py --live`. Conversation search has no cutoff, and its keyword
-  part still matches the whole phrase.
+  `scripts/measure_memory_search.py --live`.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
-- Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC, and
-  the query embedding in [conversations.py](backend/orchestrator/conversations.py). Check callers
-  and tests before removing them.
+- Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC,
+  `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
+  `search_conversations_hybrid` / `search_conversations_keyword` in `db.py` (conversation chunks are
+  still indexed). Check callers and tests before removing them.
 - One flaky test seen once on 2026-11-30: `test_websocket_maps_stream_events_and_completed_suffix`
   failed in a full run and passed on rerun.

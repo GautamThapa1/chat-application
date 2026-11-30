@@ -49,6 +49,8 @@ function shortTitle(text) {
 
 // SQLite stores "YYYY-MM-DD HH:MM:SS" in UTC without a zone marker.
 export const MAX_RECENT_SEARCHES = 5;
+export const MIN_SEARCH_LENGTH = 4; // the server rejects shorter title searches
+const SEARCH_DELAY_MS = 300;
 
 function recentSearchesKey(username) {
   return `luma.recentSearches.${username}`;
@@ -248,6 +250,7 @@ export function createChatStore() {
   let pushSubscription = null;
   let userStateGeneration = 0; // bumped on login/logout so late responses are dropped
   let conversationSearchSequence = 0;
+  let searchTimer = null;
   let creatingConversation = false;
   let navigation = 0; // bumped whenever the user moves to another chat
   const scroll = { stickToBottom: true }; // auto-scroll only while at the bottom
@@ -456,13 +459,8 @@ export function createChatStore() {
     state.conversationOffset = 0;
     state.conversationTotalCount = 0;
     state.conversationsLoading = false;
-    conversationSearchSequence += 1;
-    state.searchActive = false;
-    state.searchResults = [];
+    clearSearchResults("");
     state.searchQuery = "";
-    state.searchStatus = "";
-    state.searchPending = false;
-    state.searchFailed = false;
     state.listError = "";
     state.sidebarError = "";
     state.blankDraft = "";
@@ -1148,12 +1146,8 @@ export function createChatStore() {
   }
 
   function resetSearch() {
-    state.searchActive = false;
-    state.searchResults = [];
+    clearSearchResults("");
     state.searchQuery = "";
-    state.searchStatus = "";
-    state.searchPending = false;
-    state.searchFailed = false;
   }
 
   function saveDraft() {
@@ -1575,15 +1569,31 @@ export function createChatStore() {
   }
 
   // ---------- Search ----------
+  function clearSearchResults(status) {
+    clearTimeout(searchTimer);
+    conversationSearchSequence += 1;
+    state.searchActive = false;
+    state.searchResults = [];
+    state.searchStatus = status;
+    state.searchPending = false;
+    state.searchFailed = false;
+  }
+
+  // Searches titles while the user types: once there are enough characters,
+  // and only after a short pause so each keystroke does not send a request.
   function setSearchQuery(value) {
     state.searchQuery = value;
-    if (!value.trim()) {
-      conversationSearchSequence += 1;
-      state.searchActive = false;
-      state.searchResults = [];
-      state.searchStatus = "";
-      state.searchPending = false;
+    const length = value.trim().length;
+    if (!length) {
+      clearSearchResults("");
+    } else if (length < MIN_SEARCH_LENGTH) {
+      clearSearchResults(`Type at least ${MIN_SEARCH_LENGTH} characters`);
+    } else {
+      clearTimeout(searchTimer);
+      state.searchStatus = "Searching…";
+      state.searchPending = true;
       state.searchFailed = false;
+      searchTimer = setTimeout(() => void searchPastConversations({ remember: false }), SEARCH_DELAY_MS);
     }
     emit();
   }
@@ -1609,6 +1619,12 @@ export function createChatStore() {
     emit();
   }
 
+  function openSearchResult(conversationId) {
+    const query = state.searchQuery.trim();
+    if (query) rememberSearch(query);
+    selectConversation(conversationId);
+  }
+
   function runRecentSearch(query) {
     state.searchQuery = query;
     return searchPastConversations();
@@ -1618,21 +1634,25 @@ export function createChatStore() {
     return `${count} matching ${count === 1 ? "chat" : "chats"}`;
   }
 
-  async function searchPastConversations() {
+  // `remember` adds the query to recent searches: true for Enter, false
+  // for a search started by typing (a click on a result remembers it then).
+  async function searchPastConversations({ remember = true } = {}) {
+    clearTimeout(searchTimer);
     const normalized = state.searchQuery.trim();
-    if (!normalized) {
-      setSearchQuery("");
+    if (normalized.length < MIN_SEARCH_LENGTH) {
+      setSearchQuery(state.searchQuery);
       return;
     }
 
     const generation = userStateGeneration;
     const sequence = ++conversationSearchSequence;
+    // Earlier results stay on screen (dimmed) until the new ones arrive.
+    if (!state.searchActive || state.searchFailed) state.searchResults = [];
     state.searchActive = true;
-    state.searchResults = [];
     state.searchStatus = "Searching…";
     state.searchPending = true;
     state.searchFailed = false;
-    rememberSearch(normalized);
+    if (remember) rememberSearch(normalized);
     emit();
     try {
       const result = await api("/api/conversations/search", "POST", {
@@ -1690,6 +1710,7 @@ export function createChatStore() {
       setSearchQuery,
       searchPastConversations,
       runRecentSearch,
+      openSearchResult,
       removeRecentSearch,
       openSidebar,
       closeSidebar: closeSidebarAndEmit,
@@ -1711,6 +1732,7 @@ export function createChatStore() {
     dispose() {
       sessionCheck += 1;
       clearTimeout(sessionTimer);
+      clearTimeout(searchTimer);
       for (const [target, name] of resumeEvents) target.removeEventListener(name, resume);
       closeSocket();
     },

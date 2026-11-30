@@ -244,20 +244,42 @@ def test_named_input_errors_are_shown_to_users(error):
     assert issubclass(error, db.InvalidInput)
 
 
-def test_conversation_search_embeds_the_query_in_the_service(user, monkeypatch):
-    seen = []
-    monkeypatch.setattr(db, "search_conversations_hybrid",
-                        lambda uid, keyword, vector, model, limit: seen.append(vector) or [])
-    client = SimpleNamespace(models=SimpleNamespace(embed_content=lambda **_: SimpleNamespace(
-        embeddings=[SimpleNamespace(values=[0.5, 0.25])])))
+def search_titles(user, keyword):
     token = auth_interceptor._current_user.set(user)
     try:
-        ChatServicer(gemini_client=client).SearchConversations(
-            chat_pb2.SearchConversationsRequest(keyword="garden"), Context())
+        response = ChatServicer().SearchConversations(
+            chat_pb2.SearchConversationsRequest(keyword=keyword), Context())
     finally:
         auth_interceptor._current_user.reset(token)
+    return [row.title for row in response.results]
 
-    assert seen == [[0.5, 0.25]]
+
+def test_conversation_search_matches_titles_only(user, monkeypatch):
+    monkeypatch.setattr(db, "search_conversations_hybrid",
+                        lambda *a, **k: pytest.fail("title search must not use vectors"))
+    garden = db.create_conversation(user, "Garden PLANS")
+    db.save_conversation(user, garden["id"], "hello", "hi")
+    other = db.create_conversation(user, "Cooking")
+    db.save_conversation(user, other["id"], "my garden is big", "nice")
+    db.create_conversation(user, "100% sure")
+    db.create_conversation(user, "1000 sure")
+    stranger = db.register_user("stranger", "correct-horse")
+    db.create_conversation(stranger, "Garden secrets")
+
+    assert search_titles(user, "garden") == ["Garden PLANS"]
+    assert search_titles(user, " plans ") == ["Garden PLANS"]
+    assert search_titles(user, "100%") == ["100% sure"]
+    assert search_titles(user, "nothing here") == []
+
+
+def test_conversation_search_needs_four_characters(user):
+    token = auth_interceptor._current_user.set(user)
+    try:
+        with pytest.raises(ValueError, match="INVALID_ARGUMENT: .*at least 4 characters"):
+            ChatServicer().SearchConversations(
+                chat_pb2.SearchConversationsRequest(keyword=" abc "), Context())
+    finally:
+        auth_interceptor._current_user.reset(token)
 
 
 # ---- agent replies ----------------------------------------------------- #

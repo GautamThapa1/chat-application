@@ -8,7 +8,7 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 
 - **AI Conversations** — Stream real-time responses using Google Gemini.
 - **User Authentication** — Secure registration, login, and session management.
-- **Chat History** — Create, manage, delete, and semantically search conversations.
+- **Chat History** — Create, manage, delete, and search conversations by title as you type.
 - **Notes Management** — Save, search, and retrieve personal notes.
 - **Long-Term Memory** — Save user context when you ask Luma to remember it (separately from notes), retrieve it when relevant, and undo a newly saved memory.
 - **Task Management** — Create, list, reschedule, complete, and delete tasks; clearing all tasks requires explicit confirmation.
@@ -100,9 +100,8 @@ distinct Qdrant collection by the shared background worker. Conversation history
 is indexed in its own Qdrant collection: each user prompt and its assistant
 reply form a chunk, and long turns are split at natural text boundaries. The
 worker backfills existing conversations, incrementally embeds new turns, and
-reindexes edited branches. `/api/conversations/search` embeds each query with
-the same Gemini model and returns owner-scoped, semantically ranked chunk
-previews, with keyword-only fallback when query embedding is unavailable. The
+reindexes edited branches. `/api/conversations/search` matches conversation
+titles only (case-insensitive, at least 4 characters), newest first. The
 `/api/memories` list, search, create, update, and delete endpoints provide a
 separate management API for a future Settings page. Legacy notes titled
 `Memory: ...` are moved into memory storage at startup. Search combines
