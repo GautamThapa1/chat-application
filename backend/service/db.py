@@ -498,6 +498,53 @@ def init_db():
                         ON DELETE CASCADE
                 )
             """)
+            # LangGraph checkpoints (AGENT_CHECKPOINTS=1): the agent's state for
+            # each conversation's latest turn. Not a source of truth; messages
+            # are. Deleting the conversation or user deletes them.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS agent_checkpoints (
+                    thread_id            TEXT NOT NULL,
+                    checkpoint_ns        TEXT NOT NULL DEFAULT '',
+                    checkpoint_id        TEXT NOT NULL,
+                    parent_checkpoint_id TEXT,
+                    user_id              INTEGER NOT NULL
+                        REFERENCES users(id) ON DELETE CASCADE,
+                    conversation_id      INTEGER NOT NULL
+                        REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+                    checkpoint_type      TEXT NOT NULL,
+                    checkpoint           BLOB NOT NULL,
+                    metadata_type        TEXT NOT NULL,
+                    metadata             BLOB NOT NULL,
+                    PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS agent_checkpoint_writes (
+                    thread_id     TEXT NOT NULL,
+                    checkpoint_ns TEXT NOT NULL DEFAULT '',
+                    checkpoint_id TEXT NOT NULL,
+                    task_id       TEXT NOT NULL,
+                    idx           INTEGER NOT NULL,
+                    channel       TEXT NOT NULL,
+                    value_type    TEXT NOT NULL,
+                    value         BLOB NOT NULL,
+                    task_path     TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+                )
+            """)
+            # LangGraph may save a step's writes before its checkpoint row, so
+            # writes have no foreign key; this trigger (which also fires on
+            # cascading deletes) removes them with their checkpoint.
+            conn.execute("""
+                CREATE TRIGGER IF NOT EXISTS agent_checkpoint_writes_cleanup
+                AFTER DELETE ON agent_checkpoints
+                BEGIN
+                    DELETE FROM agent_checkpoint_writes
+                     WHERE thread_id = OLD.thread_id
+                       AND checkpoint_ns = OLD.checkpoint_ns
+                       AND checkpoint_id = OLD.checkpoint_id;
+                END
+            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS conversation_embedding_index (
                     chunk_id          TEXT PRIMARY KEY,
@@ -1327,6 +1374,9 @@ def _forget_stored_text(
     conn, user_id: int, operations: tuple[str, ...], entity_id: int | None = None
 ) -> None:
     """Blank the text that stored retry responses copied from deleted items."""
+    # Saved agent state may quote the deleted item in tool results. It is
+    # rebuilt from messages on the next turn, so dropping it loses nothing.
+    conn.execute("DELETE FROM agent_checkpoints WHERE user_id = ?", (user_id,))
     placeholders = ",".join("?" for _ in operations)
     rows = conn.execute(
         f"""SELECT idempotency_key, response_json FROM api_idempotency

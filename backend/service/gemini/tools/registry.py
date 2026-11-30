@@ -11,8 +11,11 @@ from backend.service.gemini.tools.wrappers import make_dispatch_tool
 ALL_TOOL_NAMES = NOTE_TOOL_NAMES + MEMORY_TOOL_NAMES + TASK_TOOL_NAMES
 
 
-def build_tools():
-    """Build the LangGraph tool list from the canonical Gemini declarations."""
+def build_tools(names=None):
+    """Build the LangGraph tool list from the canonical Gemini declarations.
+
+    `names` limits it to one agent's tool set; by default every tool.
+    """
     if len(ALL_TOOL_NAMES) != len(set(ALL_TOOL_NAMES)):
         raise RuntimeError("Duplicate tool name in the Gemini tool registry.")
 
@@ -25,7 +28,16 @@ def build_tools():
             f"Gemini tool registry mismatch; missing={missing}, unknown={unknown}."
         )
 
-    return [make_dispatch_tool(name) for name in ALL_TOOL_NAMES]
+    selected = ALL_TOOL_NAMES if names is None else tuple(names)
+    unknown = sorted(set(selected) - registered)
+    if unknown:
+        raise RuntimeError(f"Unknown tool names: {unknown}.")
+    return [make_dispatch_tool(name) for name in selected]
 
 
-__all__ = ["ALL_TOOL_NAMES", "build_tools"]
+def declarations_for(names):
+    """The Gemini FunctionDeclarations for one agent's tool set, in order."""
+    return [DECLARATIONS_BY_NAME[name] for name in names]
+
+
+__all__ = ["ALL_TOOL_NAMES", "build_tools", "declarations_for"]

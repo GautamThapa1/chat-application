@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import dataclass
 from typing import Any
 
 from google.genai import types
@@ -22,6 +23,17 @@ from backend.service.gemini.config import (
     MAX_TOOL_ROUNDS,
     TOOL_CONFIG,
 )
+from backend.service.gemini.tools.registry import ALL_TOOL_NAMES
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    """One agent: its name, its prompt and tools, and its no-tools config."""
+
+    name: str
+    tool_names: tuple[str, ...]
+    tool_config: types.GenerateContentConfig  # system prompt + its tools
+    final_config: types.GenerateContentConfig  # system prompt, no tools
 
 
 def _pending_tool_messages(messages: list[Any]) -> list[ToolMessage]:
@@ -75,17 +87,38 @@ def _finish_reason(response: Any) -> Any:
     return getattr(candidates[0], "finish_reason", None) if candidates else None
 
 
-def _with_time(config: types.GenerateContentConfig, time_context: str):
-    if not time_context:
+def _with_time(
+    config: types.GenerateContentConfig, time_context: str, handoff_note: str = ""
+):
+    extra = []
+    if handoff_note:
+        extra.append(
+            "\n# Your assignment\nThe coordinator handed this request to you. "
+            "Do only this part; other assistants handle the rest:\n" + handoff_note
+        )
+    if time_context:
+        extra.append(time_context)
+    if not extra:
         return config
-    instruction = f"{config.system_instruction}\n{time_context}"
+    instruction = "\n".join([config.system_instruction, *extra])
     return config.model_copy(update={"system_instruction": instruction})
 
 
+def app_context_from(config: RunnableConfig) -> dict[str, Any]:
+    app_context = config.get("configurable", {}).get("app_context")
+    if not isinstance(app_context, dict):
+        raise RuntimeError("Missing application context for the Gemini graph.")
+    return app_context
+
+
 def _content_from_stream(
-    stream: Any, writer
+    stream: Any, writer, separator: str = ""
 ) -> tuple[types.Content, list[Any], str, Any]:
-    """Returns everything Gemini sends in streamed response's content part"""
+    """Returns everything Gemini sends in streamed response's content part.
+
+    `separator` goes before the first text chunk, so a second agent's reply
+    starts a new paragraph after the first one's.
+    """
     parts: list[Any] = []
     function_calls: list[Any] = []
     text_chunks: list[str] = []
@@ -102,28 +135,35 @@ def _content_from_stream(
                 if part.function_call is not None:
                     function_calls.append(part.function_call)
                 elif part.text:
-                    text_chunks.append(part.text)
-                    writer({"kind": "chunk", "text": part.text})
+                    chunk_text = part.text
+                    if not text_chunks and separator:
+                        chunk_text = separator + chunk_text
+                    text_chunks.append(chunk_text)
+                    writer({"kind": "chunk", "text": chunk_text})
 
     content = types.Content(role="model", parts=parts)
     return content, function_calls, "".join(text_chunks), finish_reason
 
 
-def gemini_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-    """
-    
-    The `gemini_node()` extracts Gemini's response and checks whether it contains any tool calls.
+def make_agent_node(spec: AgentSpec):
+    """A Gemini node for one agent: stream its first call, then loop with tools."""
 
-    - If tools are requested, it converts the function calls into LangChain messages and sends them to LangGraph for tool execution.
-    - If no tools are requested, it extracts Gemini's text response and returns it as the final answer.
-    
+    def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        return _agent_step(spec, state, config)
+
+    agent_node.__name__ = f"{spec.name}_node"
+    return agent_node
+
+
+def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Make the active agent's next Gemini call.
+
+    - If tools are requested, convert the function calls into LangChain
+      messages for ToolNode.
+    - If not, the text is this agent's final answer.
     """
-    # the above is to get just gemini context and gemini client id etc.
     writer = get_stream_writer()
-    configurable = config.get("configurable", {})
-    app_context = configurable.get("app_context")
-    if not isinstance(app_context, dict):
-        raise RuntimeError("Missing application context for the Gemini graph.")
+    app_context = app_context_from(config)
     control = app_context["control"]
     control.checkpoint()  # no new model call after Stop
 
@@ -131,37 +171,41 @@ def gemini_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     model = app_context["model"]
     request_id = app_context["request_id"]
     messages = list(state.get("messages", []))
-    contents = list(state.get("contents", []))
+    contents = list(state.get("agent_contents", []))
     round_index = state.get("round_index", 0)
+    agent_calls = state.get("agent_calls", 0)
     emitted_text = state.get("emitted_text", False)
+    handoff_note = state.get("handoff_note", "")
 
+    def configured(base):
+        return _with_time(base, control.time_context, handoff_note)
 
     pending_tools = _pending_tool_messages(messages)
-    if not messages: # check to see if it is first Gemini call
-        
-        # First model response streams text directly to ChatService, preserving
-        # the existing TextChunk behavior from gemini_chat.run_turn().
+    if agent_calls == 0:  # this agent's first call of the turn streams
         stream = gemini_client.models.generate_content_stream(
             model=model,
             contents=contents,
-            config=_with_time(TOOL_CONFIG, control.time_context),
+            config=configured(spec.tool_config),
         )
         content, calls, streamed_text, finish_reason = _content_from_stream(
-            stream, writer
+            stream, writer, "\n\n" if emitted_text else ""
         )
-        emitted_text = bool(streamed_text)
-        if not calls: # if it doesn't request a tool
+        emitted_text = emitted_text or bool(streamed_text)
+        if not calls:  # no tool requested: this is the answer
             note = _incomplete_note(finish_reason)
             if note:
                 note = f"\n\n{note}" if streamed_text else note
                 writer({"kind": "chunk", "text": note})
                 streamed_text += note
+                emitted_text = True
             return {
                 "messages": [AIMessage(content=streamed_text)],
-                "contents": contents,
+                "agent_contents": contents,
+                "agent_calls": agent_calls + 1,
                 "round_index": round_index,
+                "emitted_text": emitted_text,
             }
-    else: # if not first Gemini tools
+    else:  # a later call, after this agent's tools ran
         if not pending_tools:
             raise ValueError("Gemini graph expected tool results before the next model call.")
 
@@ -173,12 +217,12 @@ def gemini_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         # A confirmation request is returned without tools enabled, matching
         # the existing clear_notes/clear_tasks confirmation flow.
         generation_config = (
-            FINAL_RESPONSE_CONFIG if confirmation_prompt else TOOL_CONFIG
+            spec.final_config if confirmation_prompt else spec.tool_config
         )
         response = gemini_client.models.generate_content(
             model=model,
             contents=contents,
-            config=_with_time(generation_config, control.time_context),
+            config=configured(generation_config),
         )
         content, calls = existing_tools._response_content_and_calls(response)
 
@@ -192,8 +236,10 @@ def gemini_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
             writer({"kind": "final", "text": final_text})
             return {
                 "messages": [AIMessage(content=final_text)],
-                "contents": contents,
+                "agent_contents": contents,
+                "agent_calls": agent_calls + 1,
                 "round_index": round_index,
+                "emitted_text": True,
             }
 
         if confirmation_prompt:
@@ -223,10 +269,20 @@ def gemini_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     )
     return {
         "messages": [ai_message],
-        "contents": contents,
+        "agent_contents": contents,
+        "agent_calls": agent_calls + 1,
         "round_index": round_index + 1,
         "emitted_text": emitted_text,
     }
 
 
-__all__ = ["gemini_node"] # from nodes import *, will only import this
+# The single agent used when AGENT_MODE is not "supervisor": every tool.
+ASSISTANT = AgentSpec(
+    name="assistant",
+    tool_names=tuple(ALL_TOOL_NAMES),
+    tool_config=TOOL_CONFIG,
+    final_config=FINAL_RESPONSE_CONFIG,
+)
+
+
+__all__ = ["ASSISTANT", "AgentSpec", "app_context_from", "make_agent_node"]

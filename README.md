@@ -70,6 +70,10 @@ GEMINI_API_KEY=your_gemini_api_key
 GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001
 GEMINI_MAX_INPUT_TOKENS=24000
+# Optional: single (default) or supervisor (router + notes/tasks/search agents)
+AGENT_MODE=single
+# Optional: 1 saves the agent graph state per conversation (default 0)
+AGENT_CHECKPOINTS=0
 DATABASE_KEY=your_long_random_database_key
 VAPID_PRIVATE_KEY="your VAPID private key in PEM format"
 VAPID_PUBLIC_KEY=your VAPID application server public key

@@ -1,0 +1,211 @@
+"""Supervisor mode (AGENT_MODE=supervisor): a router hands off to specialists.
+
+The router makes one streamed Gemini call. It either answers directly, or
+calls one or more ``transfer_to_*`` functions, which become an ordered route
+of at most MAX_HANDOFFS specialists. Each specialist then runs the usual
+Gemini -> tools loop with only its own tools, starting from the conversation
+(never another agent's tool calls), and the turn ends after the last one.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from google.genai import types
+from langchain_core.messages import AIMessage, RemoveMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_stream_writer
+from langgraph.graph import END
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
+from langgraph.prebuilt import tools_condition
+
+from backend.service.gemini.agent.nodes import (
+    AgentSpec,
+    _content_from_stream,
+    _incomplete_note,
+    _with_time,
+    app_context_from,
+)
+from backend.service.gemini.agent.state import AgentState
+from backend.service.gemini.config import SYSTEM_INSTRUCTION
+from backend.service.gemini.tools.registry import declarations_for
+
+MAX_HANDOFFS = 3
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts" / "agents"
+
+COMMON = ("Role", "Formatting", "Dates and time")
+CARE = ("Health, legal, and money questions", "Wellbeing", "Safety")
+
+# Which sections of prompts/system_prompt.txt each agent gets, and its tools.
+AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "router": (COMMON + CARE, ()),
+    "notes": (
+        COMMON + ("Using tools", "Notes") + CARE,
+        ("save_note", "update_note", "list_notes", "clear_notes"),
+    ),
+    "tasks": (
+        COMMON + ("Using tools", "Tasks") + CARE,
+        ("create_task", "update_task", "complete_task", "delete_task",
+         "list_tasks", "clear_tasks"),
+    ),
+    "search": (
+        COMMON + ("Using tools", "Notes", "Memories") + CARE,
+        ("search_notes", "search_memories", "list_memories", "save_memory",
+         "update_memory", "delete_memory"),
+    ),
+}
+SPECIALISTS = ("notes", "tasks", "search")
+
+
+def prompt_sections(prompt: str) -> dict[str, str]:
+    """Split a prompt into its '# Heading' sections, keyed by heading."""
+    sections: dict[str, list[str]] = {}
+    current = None
+    for line in prompt.splitlines():
+        if line.startswith("# "):
+            current = line[2:].strip()
+            sections[current] = []
+        if current is not None:
+            sections[current].append(line)
+    return {name: "\n".join(lines).strip() for name, lines in sections.items()}
+
+
+def agent_prompt(name: str) -> str:
+    """The shared prompt sections this agent needs, then its own file."""
+    sections = prompt_sections(SYSTEM_INSTRUCTION)
+    wanted, _ = AGENTS[name]
+    missing = [heading for heading in wanted if heading not in sections]
+    if missing:
+        raise RuntimeError(f"System prompt is missing sections: {missing}.")
+    own = (PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8").strip()
+    if not own:
+        raise RuntimeError(f"Agent prompt is empty: {name}.")
+    return "\n\n".join([*(sections[heading] for heading in wanted), own])
+
+
+def _transfer(agent: str, purpose: str) -> types.FunctionDeclaration:
+    return types.FunctionDeclaration(
+        name=f"transfer_to_{agent}",
+        description=f"Hand the request to the {agent} specialist, which can {purpose}.",
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={"instruction": types.Schema(
+                type="STRING",
+                description="What the specialist should do, with every detail it needs.",
+            )},
+            required=["instruction"],
+        ),
+    )
+
+
+TRANSFERS = [
+    _transfer("notes", "create, edit, list, or clear notes"),
+    _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
+    _transfer("search", "search notes and memories and manage memories"),
+]
+
+
+def _specialist_spec(name: str) -> AgentSpec:
+    prompt = agent_prompt(name)
+    _, tool_names = AGENTS[name]
+    return AgentSpec(
+        name=name,
+        tool_names=tool_names,
+        tool_config=types.GenerateContentConfig(
+            system_instruction=prompt,
+            tools=[types.Tool(function_declarations=declarations_for(tool_names))],
+            tool_config=types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(mode="AUTO")
+            ),
+        ),
+        final_config=types.GenerateContentConfig(system_instruction=prompt),
+    )
+
+
+SPECIALIST_SPECS = {name: _specialist_spec(name) for name in SPECIALISTS}
+ROUTER_CONFIG = types.GenerateContentConfig(
+    system_instruction=agent_prompt("router"),
+    tools=[types.Tool(function_declarations=TRANSFERS)],
+    tool_config=types.ToolConfig(
+        function_calling_config=types.FunctionCallingConfig(mode="AUTO")
+    ),
+)
+
+
+def router_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Answer directly (streamed), or plan the hand-offs for this turn."""
+    writer = get_stream_writer()
+    app_context = app_context_from(config)
+    control = app_context["control"]
+    control.checkpoint()  # no new model call after Stop
+
+    stream = app_context["gemini_client"].models.generate_content_stream(
+        model=app_context["model"],
+        contents=list(state.get("contents", [])),
+        config=_with_time(ROUTER_CONFIG, control.time_context),
+    )
+    _, calls, streamed_text, finish_reason = _content_from_stream(stream, writer)
+
+    route = []
+    for call in calls:
+        agent = (call.name or "").removeprefix("transfer_to_")
+        if agent in SPECIALISTS and len(route) < MAX_HANDOFFS:
+            instruction = str((call.args or {}).get("instruction", "")).strip()
+            route.append({"agent": agent, "instruction": instruction})
+    if calls and not route:
+        raise ValueError("The router asked for an unknown specialist.")
+
+    if not route:  # a direct answer
+        note = _incomplete_note(finish_reason)
+        if note:
+            note = f"\n\n{note}" if streamed_text else note
+            writer({"kind": "chunk", "text": note})
+            streamed_text += note
+        return {
+            "messages": [AIMessage(content=streamed_text)],
+            "route": [],
+            "emitted_text": bool(streamed_text),
+        }
+    return {"route": route, "emitted_text": bool(streamed_text)}
+
+
+def handoff_node(state: AgentState) -> dict[str, Any]:
+    """Start the next specialist on a clean copy of the conversation."""
+    route = list(state.get("route", []))
+    step = route.pop(0)
+    return {
+        "route": route,
+        "active_agent": step["agent"],
+        "handoff_note": step["instruction"],
+        "agent_contents": list(state.get("contents", [])),
+        "agent_calls": 0,
+        "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)],
+    }
+
+
+def after_router(state: AgentState) -> str:
+    return "handoff" if state.get("route") else END
+
+
+def after_handoff(state: AgentState) -> str:
+    return state["active_agent"]
+
+
+def after_specialist(state: AgentState) -> str:
+    if tools_condition(state) == "tools":
+        return f"{state['active_agent']}_tools"
+    return "handoff" if state.get("route") else END
+
+
+__all__ = [
+    "AGENTS",
+    "MAX_HANDOFFS",
+    "SPECIALIST_SPECS",
+    "after_handoff",
+    "after_router",
+    "after_specialist",
+    "agent_prompt",
+    "handoff_node",
+    "router_node",
+]

@@ -1,0 +1,233 @@
+"""Supervisor mode: a router hands off to notes, tasks and search specialists."""
+
+from types import SimpleNamespace
+
+import pytest
+from google.genai import types
+
+from backend.service import db
+from backend.service.checkpoint_store import thread_id_for
+from backend.service.gemini import runner
+from backend.service.gemini.agent import supervisor
+from backend.service.gemini.agent.graph import get_agent_graph
+from backend.service.gemini.tools import ALL_TOOL_NAMES
+from backend.service.turn_control import TurnControl, TurnStopped
+
+
+@pytest.fixture
+def user(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "sup.db"))
+    monkeypatch.setenv("DATABASE_KEY", "supervisor-test-key")
+    monkeypatch.setenv("QDRANT_URL", ":memory:")
+    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"sup_{tmp_path.name.replace('-', '_')}")
+    monkeypatch.setenv("AGENT_MODE", "supervisor")
+    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
+    db.init_db()
+    return db.register_user("sup_user", "correct-horse")
+
+
+def text(value):
+    return types.Part(text=value)
+
+
+def call(name, **args):
+    return types.Part(function_call=types.FunctionCall(name=name, args=args))
+
+
+def response(*parts):
+    return SimpleNamespace(
+        candidates=[SimpleNamespace(
+            content=types.Content(role="model", parts=list(parts)), finish_reason=None)],
+        text="".join(part.text or "" for part in parts),
+    )
+
+
+class Models:
+    """Fake Gemini. `streams` answer streamed calls and `replies` the others,
+    in order; every call's config is recorded."""
+
+    def __init__(self, streams=(), replies=(), on_stream=None):
+        self.streams, self.replies = list(streams), list(replies)
+        self.stream_configs, self.reply_configs = [], []
+        self.on_stream = on_stream
+
+    def count_tokens(self, **_):
+        return SimpleNamespace(total_tokens=1)
+
+    def generate_content_stream(self, *, model, contents, config):
+        self.stream_configs.append(config)
+        if self.on_stream:
+            self.on_stream(len(self.stream_configs))
+        yield from self.streams.pop(0)
+
+    def generate_content(self, *, model, contents, config):
+        self.reply_configs.append(config)
+        return self.replies.pop(0)
+
+
+def turn(user_id, models, message="go", **control):
+    control.setdefault("conversation_id", None)
+    events = list(runner.run_turn(
+        message, SimpleNamespace(models=models), "m", [], user_id, "req",
+        control=TurnControl(**control),
+    ))
+    reply = "".join(e[1] for e in events if e[0] in ("chunk", "final"))
+    return reply, events
+
+
+def tool_names(config):
+    return sorted(d.name for tool in config.tools or [] for d in tool.function_declarations)
+
+
+def test_small_talk_is_answered_by_the_router_alone(user):
+    models = Models(streams=[[response(text("Hi "), text("there!"))]])
+
+    reply, events = turn(user, models, "hello")
+
+    assert reply == "Hi there!"
+    assert [e[0] for e in events] == ["chunk", "chunk"]
+    assert len(models.stream_configs) == 1 and not models.reply_configs
+    assert tool_names(models.stream_configs[0]) == [
+        "transfer_to_notes", "transfer_to_search", "transfer_to_tasks"]
+
+
+def test_router_hands_a_task_request_to_the_tasks_agent(user):
+    models = Models(
+        streams=[
+            [response(call("transfer_to_tasks", instruction="Add 'buy milk' due tomorrow"))],
+            [response(call("create_task", title="buy milk", due_at_local="tomorrow"))],
+        ],
+        replies=[response(text("Added buy milk."))],
+    )
+
+    reply, events = turn(user, models, "remind me to buy milk tomorrow")
+
+    assert reply == "Added buy milk."
+    assert [e[1] for e in events if e[0] == "tool_result"] == ["create_task"]
+    tasks_config = models.stream_configs[1]
+    assert tool_names(tasks_config) == sorted(supervisor.AGENTS["tasks"][1])
+    assert "Add 'buy milk' due tomorrow" in tasks_config.system_instruction
+    assert [t["title"] for t in db.get_tasks(user)] == ["buy milk"]
+
+
+def test_two_specialists_run_in_order_and_replies_are_joined(user):
+    models = Models(streams=[
+        [response(call("transfer_to_notes", instruction="save note"),
+                  call("transfer_to_tasks", instruction="add task"))],
+        [response(text("Saved the note."))],
+        [response(text("Added the task."))],
+    ])
+
+    reply, _ = turn(user, models, "note this and add a task")
+
+    assert reply == "Saved the note.\n\nAdded the task."
+    assert "notes specialist" in models.stream_configs[1].system_instruction
+    assert "tasks specialist" in models.stream_configs[2].system_instruction
+
+
+def test_at_most_three_handoffs_run(user):
+    transfers = [call(f"transfer_to_{name}", instruction="x")
+                 for name in ("notes", "tasks", "search", "notes")]
+    models = Models(streams=[[response(*transfers)]] + [[response(text("ok"))]] * 3)
+
+    reply, _ = turn(user, models)
+
+    assert len(models.stream_configs) == 4  # router + 3 specialists
+    assert reply == "ok\n\nok\n\nok"
+
+
+def test_unknown_handoff_fails_the_turn(user):
+    models = Models(streams=[[response(call("transfer_to_billing", instruction="x"))]])
+    with pytest.raises(ValueError, match="unknown specialist"):
+        turn(user, models)
+
+
+def test_a_specialist_cannot_use_another_agents_tool(user):
+    models = Models(
+        streams=[
+            [response(call("transfer_to_tasks", instruction="x"))],
+            [response(call("save_note", title="t", content="c"))],
+        ],
+        replies=[response(text("I can't do that."))],
+    )
+
+    reply, events = turn(user, models)
+
+    assert reply == "I can't do that."
+    assert not [e for e in events if e[0] == "tool_result"]
+    assert db.search_notes(user, "t") == []
+
+
+def test_stop_during_a_specialist_starts_no_more_work(user):
+    cancelled = __import__("threading").Event()
+    models = Models(
+        streams=[
+            [response(call("transfer_to_tasks", instruction="x"))],
+            [response(call("list_tasks"))],
+        ],
+        on_stream=lambda n: n == 2 and cancelled.set(),
+    )
+    with pytest.raises(TurnStopped):
+        turn(user, models, cancelled=cancelled)
+    assert not models.reply_configs
+
+
+def test_regenerate_still_changes_no_data(user):
+    models = Models(
+        streams=[
+            [response(call("transfer_to_tasks", instruction="x"))],
+            [response(call("create_task", title="nope"))],
+        ],
+        replies=[response(text("Blocked."))],
+    )
+
+    turn(user, models, allow_writes=False)
+    assert db.get_tasks(user) == []
+
+
+def test_tool_rounds_are_limited_across_the_whole_turn(user):
+    rounds = [response(call("list_tasks"))] * 6
+    models = Models(
+        streams=[[response(call("transfer_to_tasks", instruction="x"))], [rounds[0]]],
+        replies=rounds[1:],
+    )
+    with pytest.raises(ValueError, match="maximum tool-call rounds"):
+        turn(user, models)
+
+
+def test_saved_state_shows_the_route(user, monkeypatch):
+    monkeypatch.setenv("AGENT_CHECKPOINTS", "1")
+    chat = db.create_conversation(user, "A")["id"]
+    models = Models(streams=[
+        [response(call("transfer_to_tasks", instruction="list them"))],
+        [response(text("No tasks."))],
+    ])
+
+    turn(user, models, conversation_id=chat)
+
+    state = get_agent_graph().get_state(
+        {"configurable": {"thread_id": thread_id_for(user, chat)}}).values
+    assert state["active_agent"] == "tasks"
+    assert state["handoff_note"] == "list them"
+    assert state["route"] == []
+
+
+def test_every_tool_belongs_to_exactly_one_specialist():
+    owned = [name for agent in supervisor.SPECIALISTS for name in supervisor.AGENTS[agent][1]]
+    assert sorted(owned) == sorted(ALL_TOOL_NAMES)
+
+
+@pytest.mark.parametrize("agent", ["router", "notes", "tasks", "search"])
+def test_every_agent_prompt_keeps_the_safety_rules(agent):
+    prompt = supervisor.agent_prompt(agent)
+    for heading in ("# Role", "# Safety", "# Wellbeing", "# Health, legal, and money questions"):
+        assert heading in prompt
+    assert ("# Using tools" in prompt) == (agent != "router")
+
+
+@pytest.mark.parametrize("agent", supervisor.SPECIALISTS)
+def test_specialists_do_not_talk_about_other_assistants(agent):
+    # The user sees one combined reply; mentioning hand-offs confuses them.
+    prompt = " ".join(supervisor.agent_prompt(agent).split()).lower()
+    assert "never mention other assistants" in prompt
+    assert "another assistant handles" not in prompt

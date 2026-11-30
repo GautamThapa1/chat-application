@@ -98,7 +98,28 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 ### Agent
 
 Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/service/gemini/agent/graph.py)
-(`gemini → tools → gemini`) → [nodes.py](backend/service/gemini/agent/nodes.py). There is no checkpointer.
+→ [nodes.py](backend/service/gemini/agent/nodes.py). `get_agent_graph()` builds one of two shapes,
+chosen by `AGENT_MODE`:
+
+- `single` (default): `assistant → tools → assistant` with every tool.
+- `supervisor` ([supervisor.py](backend/service/gemini/agent/supervisor.py)): a **router** makes one
+  streamed call and either answers directly or calls `transfer_to_notes` / `_tasks` / `_search`
+  (at most 3, run in order; it never gets control back). Each specialist runs the same agent loop
+  with only its tools (`AGENTS` map), starting from the conversation, never another agent's tool
+  calls; the router's instruction is added to its prompt. Replies are joined with a blank line.
+  Agent prompts are sections of `system_prompt.txt` plus `prompts/agents/<name>.txt`, so shared
+  rules live once. Every tool must belong to exactly one specialist (tested).
+- **Checkpointer** (`AGENT_CHECKPOINTS=1`): the graph state is saved per conversation, thread
+  `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/service/checkpoint_store.py))
+  in the encrypted database. It is a record of the latest turn, **not** a source of truth:
+  `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
+  edit, regenerate, Stop and drafts are unaffected. Only the latest checkpoint is kept. Deleting a
+  conversation or user cascades; deleting a note, task or memory drops that user's checkpoints
+  (`_forget_stored_text`). Turns with no conversation are not saved. Inspect with
+  `scripts/show_conversation_state.py <user_id> <conversation_id>`.
+- `app_context` (Gemini client, `TurnControl`) stays in `configurable`: LangGraph copies only plain
+  values from it into checkpoints (tested). Per-turn fields: "first call of an agent" is
+  `agent_calls == 0`, not "no messages".
 
 - Google GenAI is called directly. LangChain messages exist only for `ToolNode` ([adapter.py](backend/service/gemini/adapter.py)).
 - Limits: 5 tool rounds, 8 calls per round, run one after another. Gemini requests have a 60 s
@@ -190,7 +211,8 @@ Preserve these when changing code:
 ### Adding or changing a tool
 
 Update `FUNCTION_DECLARATIONS`, `_TOOL_FIELDS`, `_validate_arguments` and `dispatch_tool_call` in
-`gemini_chat.py`, plus the name list in `gemini/tools/`. The registry checks names only. A tool that
+`gemini_chat.py`, plus the name list in `gemini/tools/` and one specialist's tool set in `AGENTS`
+([supervisor.py](backend/service/gemini/agent/supervisor.py)). The registry checks names only. A tool that
 changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.js`.
 
 ### Cross-layer changes
@@ -208,6 +230,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 ## Configuration
 
 - **Service (required):** `DATABASE_KEY`, `GEMINI_API_KEY`.
+- **Agent:** `AGENT_MODE` (`single` default, or `supervisor`), `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
 - **Qdrant:** `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION_PREFIX`,
