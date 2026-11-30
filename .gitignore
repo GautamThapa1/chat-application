@@ -19,3 +19,6 @@ wheels/
 app.db
 # Local Claude Code notes (not for a public repo)
 CLAUDE.local.md
+
+# Local scratch file
+text.txt
