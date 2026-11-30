@@ -210,6 +210,40 @@ def test_service_rejects_blank_text(user, method, request_message):
         auth_interceptor._current_user.reset(token)
 
 
+def list_conversations_error(user, request):
+    token = auth_interceptor._current_user.set(user)
+    try:
+        with pytest.raises(ValueError) as caught:
+            ChatServicer().ListConversations(request, Context())
+    finally:
+        auth_interceptor._current_user.reset(token)
+    return str(caught.value)
+
+
+def test_service_passes_on_input_errors_written_for_users(user):
+    error = list_conversations_error(user, chat_pb2.ListConversationsRequest(limit=500))
+
+    assert error == "INVALID_ARGUMENT: Limit must be between 1 and 100."
+
+
+def test_service_hides_other_value_errors(user, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise ValueError("Legacy embedding for note 7 is malformed.")
+
+    monkeypatch.setattr(db, "list_conversations", broken)
+    error = list_conversations_error(user, chat_pb2.ListConversationsRequest())
+
+    assert error == "INVALID_ARGUMENT: Invalid request."
+    assert "Legacy embedding for note 7" in caplog.text
+
+
+@pytest.mark.parametrize("error", [
+    db.IdempotencyConflict, db.ConfirmationInvalid, db.UsernameTaken,
+])
+def test_named_input_errors_are_shown_to_users(error):
+    assert issubclass(error, db.InvalidInput)
+
+
 def test_conversation_search_embeds_the_query_in_the_service(user, monkeypatch):
     seen = []
     monkeypatch.setattr(db, "search_conversations_hybrid",

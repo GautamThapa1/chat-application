@@ -27,6 +27,7 @@ class _ConversationMessageNotFound(LookupError):
 
 
 _CHAT_STREAM_ERROR_MESSAGE = "Something went wrong. Please try again."
+_INVALID_REQUEST_MESSAGE = "Invalid request."
 # Checked before each model and tool call, so a turn can overrun by one call.
 TURN_TIMEOUT_SECONDS = 180
 
@@ -39,6 +40,14 @@ def _time_context(user_id: int) -> str:
         f"The current date and time for this user is {now:%A, %Y-%m-%d %H:%M} "
         f"({zone}). Work out relative dates from it, and ask if a date is ambiguous."
     )
+
+
+def _abort_invalid(context, exc: ValueError) -> None:
+    """Reject bad input, showing only messages written for the user."""
+    if isinstance(exc, db.InvalidInput):
+        context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+    logger.warning("Rejected a request: %s", exc)
+    context.abort(grpc.StatusCode.INVALID_ARGUMENT, _INVALID_REQUEST_MESSAGE)
 
 
 def _require_text(context, *values: str) -> None:
@@ -58,7 +67,7 @@ def _load_history_for_mode(
         # Nothing is written until the new reply is complete.
         message = request.message.strip()
         if not message:
-            raise ValueError("Message content must not be empty.")
+            raise db.InvalidInput("Message content must not be empty.")
         success, history = db.get_edit_context(
             user_id,
             request.conversation_id,
@@ -160,7 +169,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except _ConversationMessageNotFound as exc:
             context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         except Exception:
             logging.exception("StreamMessage failed before generation")
             yield chat_pb2.ChatEvent(
@@ -303,7 +312,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.UsernameTaken as exc:  # must come first: it is a ValueError too
             context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.RegisterResponse(user_id=user_id)
 
     def Login(self, request, context):
@@ -362,7 +371,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 offset=offset,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
 
         return chat_pb2.ListConversationsResponse(
             conversations=[
@@ -443,7 +452,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     limit=limit,
                 )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SearchConversationsResponse(
             results=[
                 chat_pb2.ConversationSearchResult(
@@ -468,7 +477,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.content,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         if not success:
             context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
         return chat_pb2.EditConversationMessageResponse(
@@ -527,7 +536,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SaveNoteResponse(
             note=chat_pb2.Note(
                 id=result["id"],
@@ -553,7 +562,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         if not result["found"]:
             context.abort(grpc.StatusCode.NOT_FOUND, "Note not found.")
         return chat_pb2.UpdateNoteResponse(
@@ -594,7 +603,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 limit=request.limit or 20,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SearchNotesResponse(
             notes=[
                 chat_pb2.Note(
@@ -617,7 +626,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.content_hash,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.UpsertNoteEmbeddingResponse(indexed=indexed)
 
     def ClearNotes(self, request, context):
@@ -631,7 +640,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.ClearNotesResponse(
             deleted_count=result["deleted_count"]
         )
@@ -653,7 +662,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SaveMemoryResponse(
             memory=chat_pb2.Memory(
                 id=result["id"],
@@ -678,7 +687,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         if not result["found"]:
             context.abort(grpc.StatusCode.NOT_FOUND, "Memory not found.")
         return chat_pb2.UpdateMemoryResponse(
@@ -705,7 +714,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 offset=request.offset,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         # this passes memory to memory_store.py    
         return chat_pb2.ListMemoriesResponse(
             memories=[
@@ -726,7 +735,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 current_user_id(), request.keyword
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SearchMemoriesResponse(
             memories=[
                 chat_pb2.Memory(
@@ -749,7 +758,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 limit=request.limit or 20,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SearchMemoriesResponse(
             memories=[
                 chat_pb2.Memory(
@@ -772,7 +781,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.content_hash,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.UpsertMemoryEmbeddingResponse(indexed=indexed)
 
     # ---------------------------------------------------------------- #
@@ -792,7 +801,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.CreateTaskResponse(
             task=chat_pb2.Task(
                 id=result["id"],
@@ -818,7 +827,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         if not result.get("found"):
             context.abort(grpc.StatusCode.NOT_FOUND, "Task not found.")
         return chat_pb2.UpdateTaskResponse(
@@ -862,7 +871,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.CompleteTaskResponse(success=result["success"])
 
     def DeleteTask(self, request, context):
@@ -877,7 +886,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.DeleteTaskResponse(success=result["success"])
 
     def ClearTasks(self, request, context):
@@ -891,7 +900,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.IdempotencyInProgress as exc:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.ClearTasksResponse(deleted_count=result["deleted_count"])
 
     def SetUserTimezone(self, request, context):
@@ -899,7 +908,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             if not db.set_user_timezone(current_user_id(), request.timezone):
                 context.abort(grpc.StatusCode.NOT_FOUND, "User not found.")
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SetUserTimezoneResponse()
 
     def SavePushSubscription(self, request, context):
@@ -916,7 +925,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.auth,
             )
         except ValueError as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            _abort_invalid(context, exc)
         return chat_pb2.SavePushSubscriptionResponse()
 
     def DeletePushSubscription(self, request, context):

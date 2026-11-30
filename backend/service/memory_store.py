@@ -238,9 +238,9 @@ def list_memories(
     offset: int = 0,
 ) -> tuple[list[dict], int]:
     if not 1 <= limit <= 100:
-        raise ValueError("Limit must be between 1 and 100.")
+        raise db.InvalidInput("Limit must be between 1 and 100.")
     if offset < 0:
-        raise ValueError("Offset cannot be negative.")
+        raise db.InvalidInput("Offset cannot be negative.")
     conn = db.get_connection()
     try:
         rows = conn.execute(
@@ -263,7 +263,7 @@ def list_memories(
 def search_memories(user_id: int, keyword: str) -> list[dict]:
     keyword = keyword.strip()
     if not keyword:
-        raise ValueError("Keyword cannot be blank.")
+        raise db.InvalidInput("Keyword cannot be blank.")
     conn = db.get_connection()
     try:
         rows = conn.execute(
@@ -566,7 +566,7 @@ def search_memories_hybrid(
     if not model:
         raise ValueError("Embedding model is required.")
     if not 1 <= limit <= 100:
-        raise ValueError("Search limit must be between 1 and 100.")
+        raise db.InvalidInput("Search limit must be between 1 and 100.")
 
     conn = db.get_connection()
     try:

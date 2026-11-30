@@ -613,6 +613,14 @@ def init_db():
         conn.close()
 
 
+class InvalidInput(ValueError):
+    """Bad input, with a message written for the user.
+
+    The service shows this message to the browser. Any other ValueError may
+    carry internal detail, so it is logged and replaced with a generic message.
+    """
+
+
 # --------------------------------------------------------------------------- #
 # Conversations and messages
 # --------------------------------------------------------------------------- #
@@ -645,10 +653,10 @@ def list_conversations(
 ) -> tuple[list[dict], int]:
 
     if not 1 <= limit <= 100:
-        raise ValueError("Limit must be between 1 and 100.")
+        raise InvalidInput("Limit must be between 1 and 100.")
 
     if offset < 0:
-        raise ValueError("Offset cannot be negative.")
+        raise InvalidInput("Offset cannot be negative.")
 
     conn = get_connection()
     try:
@@ -716,7 +724,7 @@ def edit_conversation_message(
     """Edit a user message and remove every later message atomically."""
     content = content.strip()
     if not content:
-        raise ValueError("Message content must not be empty.")
+        raise InvalidInput("Message content must not be empty.")
 
     conn = get_connection()
     try:
@@ -1075,7 +1083,7 @@ def save_conversation(
 # --------------------------------------------------------------------------- #
 # Notes
 # --------------------------------------------------------------------------- #
-class IdempotencyConflict(ValueError):
+class IdempotencyConflict(InvalidInput):
     """Raised when an idempotency key is reused for a different request."""
 
 
@@ -1147,7 +1155,7 @@ def run_idempotent_request(
 
     key = idempotency_key.strip()
     if not key or len(key) > 128:
-        raise ValueError("Idempotency key must contain 1 to 128 characters.")
+        raise InvalidInput("Idempotency key must contain 1 to 128 characters.")
 
     payload_hash = _payload_hash(payload)
     now = int(time.time())
@@ -1715,7 +1723,7 @@ def search_conversations_keyword(
 ) -> list[dict]:
     """Fallback search over the authoritative SQL conversation history."""
     if not 1 <= limit <= 100:
-        raise ValueError("Search limit must be between 1 and 100.")
+        raise InvalidInput("Search limit must be between 1 and 100.")
     conn = get_connection()
     try:
         pattern = f"%{keyword.strip()}%"
@@ -1768,7 +1776,7 @@ def search_conversations_hybrid(
     if not model:
         raise ValueError("Embedding model is required.")
     if not 1 <= limit <= 100:
-        raise ValueError("Search limit must be between 1 and 100.")
+        raise InvalidInput("Search limit must be between 1 and 100.")
 
     conn = get_connection()
     try:
@@ -1974,7 +1982,7 @@ def search_notes_hybrid(
     if not model:
         raise ValueError("Embedding model is required.")
     if not 1 <= limit <= 100:
-        raise ValueError("Search limit must be between 1 and 100.")
+        raise InvalidInput("Search limit must be between 1 and 100.")
 
     conn = get_connection()
     try:
@@ -2110,7 +2118,7 @@ def delete_note(user_id: int, note_id: int) -> bool:
 CONFIRMATION_TTL_SECONDS = 10 * 60
 
 
-class ConfirmationInvalid(ValueError):
+class ConfirmationInvalid(InvalidInput):
     """The confirmation is unknown, already used, expired, or someone else's."""
 
 
@@ -2205,12 +2213,12 @@ def _timezone_info(timezone_name: str) -> ZoneInfo:
     try:
         return ZoneInfo(timezone_name)
     except (ZoneInfoNotFoundError, TypeError) as exc:
-        raise ValueError("Timezone must be a valid IANA timezone.") from exc
+        raise InvalidInput("Timezone must be a valid IANA timezone.") from exc
 
 
 def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
     if not isinstance(due_at_local, str) or not due_at_local.strip():
-        raise ValueError(
+        raise InvalidInput(
             "Deadline must be an ISO 8601 date or datetime."
         )
 
@@ -2272,7 +2280,7 @@ def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
             local = datetime.fromisoformat(value)
 
     except ValueError as exc:
-        raise ValueError(
+        raise InvalidInput(
             "Deadline must use ISO 8601, such as 2026-12-01 or "
             "2026-12-01T09:00."
         ) from exc
@@ -2287,7 +2295,7 @@ def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
         )
 
         if round_trip != local:
-            raise ValueError(
+            raise InvalidInput(
                 "Deadline falls in a nonexistent local time."
             )
 
@@ -2728,7 +2736,7 @@ def save_push_subscription(
         or parsed.password is not None
         or not parsed.path
     ):
-        raise ValueError("Push endpoint must be a supported HTTPS push service.")
+        raise InvalidInput("Push endpoint must be a supported HTTPS push service.")
     conn = get_connection()
     try:
         with conn:
@@ -2970,7 +2978,7 @@ def verify_password(password: str, stored: str) -> bool:
 # --------------------------------------------------------------------------- #
 # Users
 # --------------------------------------------------------------------------- #
-class UsernameTaken(ValueError):
+class UsernameTaken(InvalidInput):
     pass
 
 
@@ -2985,9 +2993,9 @@ _DUMMY_HASH = hash_password("dummy-password-for-timing")
 def register_user(username: str, password: str) -> int:
     """Create a user and return its id. Raises ValueError / UsernameTaken."""
     if not _USERNAME_RE.match(username):
-        raise ValueError("Username must be 3-32 chars: letters, digits, underscore.")
+        raise InvalidInput("Username must be 3-32 chars: letters, digits, underscore.")
     if not _MIN_PASSWORD <= len(password) <= _MAX_PASSWORD:
-        raise ValueError(
+        raise InvalidInput(
             f"Password must be {_MIN_PASSWORD}-{_MAX_PASSWORD} characters."
         )
     conn = get_connection()
