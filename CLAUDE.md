@@ -106,8 +106,10 @@ Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/servi
 - **Streaming limitation:** only the first model call streams. Text from calls after tools arrives
   in one piece, separated from earlier text by a blank line.
 - A reply the model did not finish gets a visible "cut off" or "stopped early" note.
-- [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for the system prompt, tool
-  declarations, argument validation and `dispatch_tool_call`. Its `run_turn` is not used by the app.
+- The system prompt is [prompts/system_prompt.txt](backend/service/prompts/system_prompt.txt), read
+  once at startup into `SYSTEM_INSTRUCTION`; the service will not start if it is missing or empty.
+- [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for tool declarations,
+  argument validation and `dispatch_tool_call`. Its `run_turn` is not used by the app.
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
   → `dispatch_tool_call` → `db.py` / `memory_store.py`. Argument errors and unreadable deadlines go
   back to the model; any other exception fails the turn (`handle_tool_errors=False`).
