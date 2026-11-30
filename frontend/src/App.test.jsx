@@ -497,6 +497,26 @@ test("Edit and Regenerate send the right request", async () => {
   assert.equal(regenerate.conversation_id, 1);
 });
 
+test("a failed regeneration says the previous answer was kept", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.click(page.buttons("Regenerate")[0]);
+  await tick();
+  const { request_id } = page.socket.sentOfType("message").pop();
+  page.socket.serverSend({ type: "chunk", conversation_id: 1, request_id, content: "Half", offset: 0 });
+  page.socket.serverSend({
+    type: "error", conversation_id: 1, request_id, error: "Something went wrong. Please try again.",
+  });
+  await tick(20);
+
+  assert.equal(
+    page.$(".notice.error").textContent,
+    "Something went wrong. Please try again. The previous answer was kept.",
+  );
+  assert.match(page.threadText(), /answer A/);
+  assert.doesNotMatch(page.threadText(), /Half/);
+});
+
 test("inline edit sends the edited text for the right message", async () => {
   const page = await boot();
   await page.open("Chat A");

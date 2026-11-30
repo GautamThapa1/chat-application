@@ -868,7 +868,9 @@ export function createChatStore() {
     chat.generation = null;
     const changes = gen ? describeChanges(chat.toolResults) : [];
     const done = changes.length ? ` Done before the error: ${changes.join("; ")}.` : "";
-    setNotice(chat, `${error || "Something went wrong."}${done}`, true);
+    // A failed regeneration changes nothing: say so, since the old answer reappears.
+    const kept = gen?.mode === "regenerate" ? " The previous answer was kept." : "";
+    setNotice(chat, `${error || "Something went wrong."}${done}${kept}`, true);
     // A normal message is only saved when the reply succeeds. Give the text
     // back so the user can resend it with one click.
     if (gen?.mode === "message") returnPrompt(conversationId, gen.prompt);
