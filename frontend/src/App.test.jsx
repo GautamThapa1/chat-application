@@ -19,6 +19,7 @@ afterEach(() => {
   stores.length = 0;
   delete navigator.serviceWorker;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -41,7 +42,10 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
   const sockets = [];
 
   class FakeWebSocket {
+    static CONNECTING = 0;
     static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
     constructor(url) {
       this.url = url;
       this.readyState = 0;
@@ -889,6 +893,122 @@ test("the not-connected notice goes away after reconnecting", async () => {
 
   await reconnect(page);
   assert.doesNotMatch(page.threadText(), /Not connected/);
+});
+
+// ---- Coming back to a frozen page (phone app switch, sleep, back/forward) ----
+
+/** The server finished and saved the reply to "hello" in Chat A. */
+function saveReplyInChatA(page) {
+  page.db.messages[1].push(
+    { message_id: 13, conversation_id: 1, role: "user", content: "hello" },
+    { message_id: 14, conversation_id: 1, role: "assistant", content: "Saved while away" },
+  );
+}
+
+async function waitForNewSocket(page, before) {
+  for (let i = 0; i < 80 && page.sockets.length === before; i++) await tick(50);
+  await tick(20);
+}
+
+for (const [target, name] of [["document", "visibilitychange"], ["window", "pageshow"], ["window", "online"]]) {
+  test(`after ${name}, a socket that died without a close event is replaced and the reply shown`, async () => {
+    const page = await boot();
+    await sendInChatA(page);
+    page.socket.readyState = 3; // closed while frozen; no close event will come
+    saveReplyInChatA(page);
+
+    const before = page.sockets.length;
+    act(() => { (target === "document" ? document : window).dispatchEvent(new Event(name)); });
+    await waitForNewSocket(page, before);
+
+    assert.equal(page.sockets.length, before + 1, "reconnected");
+    assert.equal(page.socket.sentOfType("sync").length, 1);
+    page.socket.serverSend({ type: "active", generations: [] }); // the reply is over
+    await tick(20);
+    assert.match(page.threadText(), /Saved while away/);
+    assert.ok(!page.$("#send").classList.contains("stop"));
+  });
+}
+
+test("the heartbeat replaces a socket that died without a close event", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const page = await boot();
+  await sendInChatA(page);
+  page.socket.readyState = 3;
+
+  const before = page.sockets.length;
+  act(() => { vi.advanceTimersByTime(25000); });
+  await waitForNewSocket(page, before);
+
+  assert.equal(page.sockets.length, before + 1, "reconnected");
+  assert.equal(page.socket.sentOfType("sync").length, 1);
+});
+
+test("coming back with a live socket checks it, re-syncs and reloads the open chat", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page);
+  const socket = page.socket;
+  saveReplyInChatA(page);
+
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await tick(20);
+
+  assert.equal(page.sockets.length, 1, "kept the working socket");
+  assert.equal(socket.sentOfType("ping").length, 1, "checked it is alive");
+  assert.equal(socket.sentOfType("sync").length, 2, "asked what is still running");
+  // Not reloaded under the running reply, which would show it twice.
+  assert.doesNotMatch(page.threadText(), /Saved while away/);
+  // The reply finished while the page was frozen and its "complete" was lost.
+  socket.serverSend({ type: "active", generations: [] });
+  await tick(20);
+  assert.equal(page.threadText().match(/Saved while away/g)?.length, 1);
+  assert.equal(page.threadText().match(/hello/g)?.length, 1);
+  assert.equal(socket.sentOfType("message").at(-1).request_id, request_id);
+});
+
+test("coming back reloads an open chat with no running reply", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  saveReplyInChatA(page); // e.g. answered in another tab
+
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await tick(20);
+
+  assert.match(page.threadText(), /Saved while away/);
+});
+
+test("reconnecting on return does not leave a stale 'Reconnecting' status", async () => {
+  const me = deferred();
+  const page = await boot();
+  await page.open("Chat A");
+  // The close handler is still asking the server about the session...
+  const fakeFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", (path, options) => (path === "/api/me"
+    ? me.promise.then(() => fakeFetch(path, options))
+    : fakeFetch(path, options)));
+  const before = page.sockets.length;
+  page.socket.close();
+  // ...when the page is shown again and connects at once.
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await waitForNewSocket(page, before);
+  me.release();
+  await tick(20);
+
+  assert.equal(page.store.state.connection.state, "connected");
+});
+
+test("coming back does nothing while the page is still hidden", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  const socket = page.socket;
+  const calls = page.db.calls.length;
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await tick(20);
+
+  assert.equal(socket.sentOfType("ping").length, 0);
+  assert.equal(page.db.calls.length, calls);
 });
 
 /** Start sending from a blank chat while the server is still creating it. */

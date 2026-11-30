@@ -210,6 +210,7 @@ export function createChatStore() {
 
   // Not rendered directly.
   let ws = null; // the one socket (null while disconnected)
+  let checkSocket = null; // checks `ws` now: pings it, or handles it as closed
   let reconnectAttempt = 0; // consecutive failed reconnects; 0 when connected
   let reconnectTimer = null;
   let sessionTimer = null;
@@ -608,6 +609,7 @@ export function createChatStore() {
     stopHeartbeat();
     const socket = ws;
     ws = null; // set first: the onclose handler ignores sockets that are not current
+    checkSocket = null;
     reconnectAttempt = 0;
     socket?.close();
   }
@@ -670,7 +672,7 @@ export function createChatStore() {
         if (chat.generation) chat.generation.awaitingSync = true;
       }
       setConnection("Connected", "connected");
-      startHeartbeat(socket);
+      startHeartbeat();
       // Ask which replies are still running on the server. After a reconnect
       // this is how we learn about replies that kept going while we were away.
       wsSend({ type: "sync" });
@@ -695,9 +697,28 @@ export function createChatStore() {
       } catch {
         // Server unreachable: keep retrying.
       }
-      if (generation !== userStateGeneration) return;
+      // Coming back to the page may have connected again meanwhile.
+      if (generation !== userStateGeneration || ws) return;
       scheduleReconnect();
     }
+
+    // Check this socket now. A frozen page (phone app switch, sleep, back/forward
+    // cache) can come back with its socket closed and no close event, or with a
+    // connection that looks open but is dead: a ping without a pong finds that.
+    function check() {
+      if (socket !== ws || socket.readyState === WebSocket.CONNECTING) return;
+      if (socket.readyState !== WebSocket.OPEN) {
+        handleClose();
+        return;
+      }
+      socket.send(JSON.stringify({ type: "ping" }));
+      clearTimeout(pongTimer);
+      pongTimer = setTimeout(() => {
+        socket.close();
+        handleClose(); // a dead socket may never fire onclose
+      }, PONG_TIMEOUT_MS);
+    }
+    checkSocket = check;
 
     socket.onclose = handleClose;
     socket.onerror = stopHeartbeat; // "close" always follows "error"
@@ -712,17 +733,42 @@ export function createChatStore() {
       handleServerEvent(msg);
     };
 
-    function startHeartbeat(current) {
+    function startHeartbeat() {
       stopHeartbeat();
-      pingTimer = setInterval(() => {
-        if (current.readyState !== WebSocket.OPEN) return;
-        current.send(JSON.stringify({ type: "ping" }));
-        pongTimer = setTimeout(() => {
-          current.close();
-          handleClose(); // a dead socket may never fire onclose
-        }, PONG_TIMEOUT_MS);
-      }, HEARTBEAT_INTERVAL_MS);
+      pingTimer = setInterval(check, HEARTBEAT_INTERVAL_MS);
     }
+  }
+
+  // The page is shown again after being hidden or frozen, or the network is
+  // back. Events sent meanwhile may be lost, so check the socket at once and
+  // catch up instead of waiting for the next heartbeat.
+  function resume() {
+    if (!signedIn || document.visibilityState === "hidden") return;
+    if (ws === null) {
+      // Waiting to reconnect: go now rather than after the backoff delay.
+      clearTimeout(reconnectTimer);
+      reconnectAttempt = 0;
+      void connectWebSocket();
+    } else if (ws.readyState === WebSocket.OPEN) {
+      checkSocket?.();
+      // As on (re)connect: only replies tracked now may be ended by this answer.
+      for (const chat of state.chats.values()) {
+        if (chat.generation) chat.generation.awaitingSync = true;
+      }
+      wsSend({ type: "sync" });
+    } else {
+      checkSocket?.(); // closed without a close event: reconnect
+    }
+    // Show what was saved meanwhile (e.g. from another tab). A reply this page
+    // is tracking is left to the sync answer: reloading now would draw it twice.
+    const active = state.activeConversationId;
+    if (active !== null && !chatState(active).generation) void loadMessages(active);
+  }
+
+  const resumeEvents = [];
+  if (typeof window !== "undefined") {
+    resumeEvents.push([document, "visibilitychange"], [window, "pageshow"], [window, "online"]);
+    for (const [target, name] of resumeEvents) target.addEventListener(name, resume);
   }
 
   function forgetNotConnected() {
@@ -1568,6 +1614,7 @@ export function createChatStore() {
     dispose() {
       sessionCheck += 1;
       clearTimeout(sessionTimer);
+      for (const [target, name] of resumeEvents) target.removeEventListener(name, resume);
       closeSocket();
     },
   };
