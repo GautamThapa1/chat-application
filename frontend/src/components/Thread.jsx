@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PROMPT_HINTS, isVisibleMemoryResult } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
@@ -180,6 +180,29 @@ function ToolResults({ chat }) {
   );
 }
 
+// The partial reply of a stopped edit or regeneration. Not part of the chat.
+function Draft({ chat, draft }) {
+  const { actions } = useStore();
+  return (
+    <div className="draft" aria-label="Stopped draft">
+      <div className="draft-title">Stopped draft</div>
+      {draft.prompt && <div className="draft-prompt">Edited message: {draft.prompt}</div>}
+      <div className="draft-content">{draft.content}</div>
+      <div className="actions">
+        <CopyButton text={draft.content} />
+        <button
+          type="button"
+          className="button secondary discard"
+          disabled={Boolean(draft.discarding)}
+          onClick={() => void actions.discardDraft(chat, draft)}
+        >
+          {draft.discarding ? "Discarding…" : "Discard"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function LoadError({ chat }) {
   const { state, actions } = useStore();
   return (
@@ -233,13 +256,19 @@ function ThreadContent() {
     <>
       {!visible.length && !gen && <EmptyState />}
       {visible.map((message, index) => (
-        <Message
-          key={message.message_id ?? `pending-${index}`}
-          chat={chat}
-          message={message}
-          busy={busy}
-          isLast={index === visible.length - 1}
-        />
+        <Fragment key={message.message_id ?? `pending-${index}`}>
+          <Message
+            chat={chat}
+            message={message}
+            busy={busy}
+            isLast={index === visible.length - 1}
+          />
+          {/* Hidden while that same message is being rewritten. */}
+          {chat.drafts
+            .filter((draft) => draft.target_message_id === message.message_id
+              && message.message_id !== (gen?.editMessageId ?? gen?.assistantMessageId))
+            .map((draft) => <Draft key={draft.draft_id} chat={chat} draft={draft} />)}
+        </Fragment>
       ))}
       {/* Normal messages are saved only when the reply ends, so the question is
           drawn from the generation itself (it also survives a page refresh). */}

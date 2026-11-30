@@ -165,6 +165,17 @@ async def get_conversation(conversation_id: int, request: Request):
             }
             for message in result.messages
         ],
+        "drafts": [
+            {
+                "draft_id": draft.draft_id,
+                "mode": draft.mode,
+                "target_message_id": draft.target_message_id,
+                "prompt": draft.prompt,
+                "content": draft.content,
+                "created_at": draft.created_at,
+            }
+            for draft in result.drafts
+        ],
     }
 
 
@@ -176,5 +187,19 @@ async def delete_conversation(conversation_id: int, request: Request):
         request,
         "DeleteConversation",
         chat_pb2.DeleteConversationRequest(conversation_id=conversation_id),
+    )
+    return {"ok": True}
+
+
+@router.delete("/{conversation_id}/drafts/{draft_id}")
+async def delete_draft(conversation_id: int, draft_id: int, request: Request):
+    if conversation_id < 1 or draft_id < 1:
+        raise HTTPException(status_code=404, detail="Draft not found.")
+    await _call(
+        request,
+        "DeleteStoppedDraft",
+        chat_pb2.DeleteStoppedDraftRequest(
+            conversation_id=conversation_id, draft_id=draft_id
+        ),
     )
     return {"ok": True}

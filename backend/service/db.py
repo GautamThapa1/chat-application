@@ -469,6 +469,35 @@ def init_db():
                         ON DELETE CASCADE
                 )
             """)
+            # 'draft' marks a request that Stop claimed before its reply finished.
+            request_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(conversation_response_requests)"
+                ).fetchall()
+            }
+            if "kind" not in request_columns:
+                conn.execute(
+                    """ALTER TABLE conversation_response_requests
+                       ADD COLUMN kind TEXT NOT NULL DEFAULT 'reply'"""
+                )
+            # Partial replies of stopped edits and regenerations. Kept out of
+            # `messages`, so history, search, indexing and the model never see them.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS stopped_drafts (
+                    draft_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id   INTEGER NOT NULL,
+                    user_id           INTEGER NOT NULL,
+                    mode              TEXT NOT NULL CHECK (mode IN ('edit', 'regenerate')),
+                    target_message_id INTEGER NOT NULL UNIQUE
+                        REFERENCES messages(message_id) ON DELETE CASCADE,
+                    prompt            TEXT NOT NULL,
+                    content           TEXT NOT NULL,
+                    created_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (conversation_id, user_id)
+                        REFERENCES conversations(conversation_id, user_id)
+                        ON DELETE CASCADE
+                )
+            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS conversation_embedding_index (
                     chunk_id          TEXT PRIMARY KEY,
@@ -796,6 +825,7 @@ def edit_conversation_message(
                   WHERE message_id = ? AND conversation_id = ? AND user_id = ?""",
                 (content, message_id, conversation_id, user_id),
             )
+            _drop_drafts_for(conn, message_id)
             conn.execute(
                 """UPDATE conversations SET updated_at = CURRENT_TIMESTAMP
                   WHERE conversation_id = ? AND user_id = ?""",
@@ -851,6 +881,138 @@ def get_regeneration_context(
         conn.close()
 
 
+# --------------------------------------------------------------------------- #
+# Stopped drafts
+# --------------------------------------------------------------------------- #
+class ReplyStopped(Exception):
+    """Stop saved this request as a draft first, so the reply must not replace anything."""
+
+
+def _request_kind(conn, user_id, conversation_id, request_id) -> str | None:
+    """None if the request saved nothing yet, else 'reply' or 'draft'."""
+    row = conn.execute(
+        """SELECT kind FROM conversation_response_requests
+            WHERE conversation_id = ? AND user_id = ? AND request_id = ?""",
+        (conversation_id, user_id, request_id),
+    ).fetchone()
+    return None if row is None else row["kind"]
+
+
+def _claim_draft_request(conn, user_id, conversation_id, request_id) -> None:
+    conn.execute(
+        """INSERT INTO conversation_response_requests
+           (conversation_id, user_id, request_id, kind)
+           VALUES (?, ?, ?, 'draft')""",
+        (conversation_id, user_id, request_id),
+    )
+
+
+def _drop_drafts_for(conn, message_id: int) -> None:
+    conn.execute("DELETE FROM stopped_drafts WHERE target_message_id = ?", (message_id,))
+
+
+def _revision(conn, user_id: int, conversation_id: int) -> str:
+    rows = conn.execute(
+        """SELECT message_id, role, content, created_at FROM messages
+            WHERE conversation_id = ? AND user_id = ? ORDER BY message_id""",
+        (conversation_id, user_id),
+    ).fetchall()
+    canonical = json.dumps(
+        [[row["message_id"], row["role"], row["content"], str(row["created_at"])]
+         for row in rows]
+    )
+    return hashlib.sha256(canonical.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def conversation_revision(user_id: int, conversation_id: int) -> str:
+    """A fingerprint of the saved messages; it changes whenever they do."""
+    conn = get_connection()
+    try:
+        return _revision(conn, user_id, conversation_id)
+    finally:
+        conn.close()
+
+
+def save_stopped_draft(
+    user_id: int,
+    conversation_id: int,
+    mode: str,
+    target_message_id: int,
+    content: str,
+    prompt: str,
+    request_id: str,
+    revision: str,
+) -> str:
+    """Keep a stopped edit or regeneration without touching any message.
+
+    Returns "saved", "already_completed" (the full reply was committed first) or
+    "stale" (the history changed since the reply started). The first save of a
+    request wins; repeating it changes nothing, even after the draft is gone.
+    """
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            owned = conn.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id = ? AND user_id = ?",
+                (conversation_id, user_id),
+            ).fetchone()
+            if owned is None:
+                raise ConversationNotFound
+            kind = _request_kind(conn, user_id, conversation_id, request_id)
+            if kind is not None:
+                return "saved" if kind == "draft" else "already_completed"
+            target = conn.execute(
+                """SELECT 1 FROM messages
+                    WHERE message_id = ? AND conversation_id = ?
+                      AND user_id = ? AND role = ?""",
+                (target_message_id, conversation_id, user_id,
+                 "user" if mode == "edit" else "assistant"),
+            ).fetchone()
+            if target is None or _revision(conn, user_id, conversation_id) != revision:
+                return "stale"
+            _drop_drafts_for(conn, target_message_id)  # one per message: newest wins
+            conn.execute(
+                """INSERT INTO stopped_drafts
+                   (conversation_id, user_id, mode, target_message_id, prompt, content)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (conversation_id, user_id, mode, target_message_id, prompt, content),
+            )
+            _claim_draft_request(conn, user_id, conversation_id, request_id)
+            return "saved"
+    finally:
+        conn.close()
+
+
+def list_stopped_drafts(user_id: int, conversation_id: int) -> list[dict]:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """SELECT draft_id, mode, target_message_id, prompt, content, created_at
+                 FROM stopped_drafts
+                WHERE conversation_id = ? AND user_id = ?
+                ORDER BY draft_id""",
+            (conversation_id, user_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def delete_stopped_draft(user_id: int, conversation_id: int, draft_id: int) -> bool:
+    conn = get_connection()
+    try:
+        with conn:
+            deleted = conn.execute(
+                """DELETE FROM stopped_drafts
+                    WHERE draft_id = ? AND conversation_id = ? AND user_id = ?""",
+                (draft_id, conversation_id, user_id),
+            )
+            return deleted.rowcount > 0
+    finally:
+        conn.close()
+
+
 def get_edit_context(
     user_id: int,
     conversation_id: int,
@@ -894,12 +1056,10 @@ def replace_edited_turn(
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             if request_id:
-                existing = conn.execute(
-                    """SELECT 1 FROM conversation_response_requests
-                        WHERE conversation_id = ? AND user_id = ? AND request_id = ?""",
-                    (conversation_id, user_id, request_id),
-                ).fetchone()
-                if existing is not None:
+                kind = _request_kind(conn, user_id, conversation_id, request_id)
+                if kind == "draft":
+                    raise ReplyStopped
+                if kind is not None:
                     return True
 
             target = conn.execute(
@@ -922,6 +1082,7 @@ def replace_edited_turn(
                   WHERE message_id = ? AND conversation_id = ? AND user_id = ?""",
                 (content, message_id, conversation_id, user_id),
             )
+            _drop_drafts_for(conn, message_id)
             conn.execute(
                 """INSERT INTO messages
                    (conversation_id, user_id, role, content)
@@ -961,12 +1122,10 @@ def replace_assistant_response(
         with conn:
             conn.execute("BEGIN IMMEDIATE")  # the duplicate check is part of the write
             if request_id:
-                existing = conn.execute(
-                    """SELECT 1 FROM conversation_response_requests
-                        WHERE conversation_id = ? AND user_id = ? AND request_id = ?""",
-                    (conversation_id, user_id, request_id),
-                ).fetchone()
-                if existing is not None:
+                kind = _request_kind(conn, user_id, conversation_id, request_id)
+                if kind == "draft":
+                    raise ReplyStopped
+                if kind is not None:
                     return True
 
             assistant = conn.execute(
@@ -993,6 +1152,7 @@ def replace_assistant_response(
                   WHERE message_id = ? AND conversation_id = ? AND user_id = ?""",
                 (response, assistant_message_id, conversation_id, user_id),
             )
+            _drop_drafts_for(conn, assistant_message_id)
             if request_id:
                 conn.execute(
                     """INSERT INTO conversation_response_requests

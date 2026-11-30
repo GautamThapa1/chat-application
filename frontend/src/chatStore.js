@@ -110,6 +110,13 @@ export function describeChanges(toolResults) {
 }
 
 /** The line shown after Stop. `returned`: the message went back into the box. */
+// What happened to the partial answer of a stopped edit or regeneration.
+const DRAFT_NOTICES = {
+  saved: "The partial answer was saved as a draft.",
+  failed: "The partial answer could not be saved.",
+  completed: "The reply had already finished and was saved.",
+};
+
 export function stopNotice(changes, returned) {
   const parts = [STOPPED];
   if (returned) parts.push("Your message is back in the box.");
@@ -240,6 +247,7 @@ export function createChatStore() {
     if (!chat) {
       chat = {
         messages: [],
+        drafts: [], // stopped edits/regenerations, kept apart from messages
         generation: null,
         toolResults: [],
         loaded: false,
@@ -842,7 +850,12 @@ export function createChatStore() {
             gen.stopped = true;
             gen.changes = changes;
           }
-          setNotice(chat, stopNotice(changes, false));
+          if (gen) gen.draft = msg.draft;
+          // A reply that had already finished was not stopped after all.
+          const notice = msg.draft === "completed"
+            ? DRAFT_NOTICES.completed
+            : [stopNotice(changes, false), DRAFT_NOTICES[msg.draft]].filter(Boolean).join(" ");
+          setNotice(chat, notice, msg.draft === "failed");
         }
         finishGeneration(conversationId);
         break;
@@ -966,6 +979,7 @@ export function createChatStore() {
 
     if (result?.ok) {
       chat.messages = result.data.messages;
+      chat.drafts = result.data.drafts || [];
       chat.loaded = true;
       chat.loadError = "";
       chat.conversation = result.data.conversation;
@@ -986,7 +1000,10 @@ export function createChatStore() {
       chat.loadError = result
         ? errorMessage(result.data)
         : "Could not reach the server to load this chat.";
-      if (finished) keepUnsaved(conversationId, chat, finished);
+      // A stopped edit or regeneration replaced nothing: keep what is shown.
+      const replacedNothing = finished?.stopped && finished.mode !== "message"
+        && finished.draft !== "completed";
+      if (finished && !replacedNothing) keepUnsaved(conversationId, chat, finished);
     }
     emit();
   }
@@ -1507,6 +1524,36 @@ export function createChatStore() {
     }
   }
 
+  // ---------- Stopped drafts ----------
+  async function discardDraft(chat, draft) {
+    if (draft.discarding) return;
+    const generation = userStateGeneration;
+    const conversationId = state.activeConversationId;
+    draft.discarding = true;
+    emit();
+    try {
+      const response = await api(
+        `/api/conversations/${conversationId}/drafts/${draft.draft_id}`, "DELETE",
+      );
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      // 404: it is already gone, which is what was asked for.
+      if (!response.ok && response.status !== 404) {
+        throw new Error(errorMessage(response.data));
+      }
+      chat.drafts = chat.drafts.filter((item) => item.draft_id !== draft.draft_id);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "The request failed.";
+      setNotice(chat, `Could not discard the draft: ${detail}`, true);
+    } finally {
+      draft.discarding = false;
+      emit();
+    }
+  }
+
   // ---------- Search ----------
   function setSearchQuery(value) {
     state.searchQuery = value;
@@ -1607,6 +1654,7 @@ export function createChatStore() {
       saveEdit,
       regenerate,
       undoMemory,
+      discardDraft,
       answerConfirm,
       reloadConversation,
     },

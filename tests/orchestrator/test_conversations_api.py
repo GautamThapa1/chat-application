@@ -36,8 +36,13 @@ def conversation_stub():
             return_value=SimpleNamespace(
                 conversation=conversation,
                 messages=[message],
+                drafts=[SimpleNamespace(
+                    draft_id=3, mode="regenerate", target_message_id=6,
+                    prompt="", content="Partial", created_at="created",
+                )],
             )
         ),
+        DeleteStoppedDraft=AsyncMock(return_value=SimpleNamespace(success=True)),
         DeleteConversation=AsyncMock(return_value=SimpleNamespace(success=True)),
         SearchConversations=AsyncMock(
             return_value=SimpleNamespace(
@@ -194,3 +199,21 @@ def test_conversation_search_requires_a_session_and_nonempty_query():
     assert empty.status_code == 422
     assert too_long.status_code == 422
     stub.SearchConversations.assert_not_awaited()
+
+
+def test_drafts_are_listed_apart_from_messages_and_can_be_discarded():
+    client, stub = conversation_stub()
+    client.cookies.set("session", "user-session")
+
+    history = client.get("/api/conversations/11").json()
+    deleted = client.delete("/api/conversations/11/drafts/3")
+
+    assert [m["content"] for m in history["messages"]] == ["Hello"]
+    assert history["drafts"] == [{
+        "draft_id": 3, "mode": "regenerate", "target_message_id": 6,
+        "prompt": "", "content": "Partial", "created_at": "created",
+    }]
+    assert deleted.json() == {"ok": True}
+    request = stub.DeleteStoppedDraft.await_args.args[0]
+    assert (request.conversation_id, request.draft_id) == (11, 3)
+    assert client.delete("/api/conversations/11/drafts/0").status_code == 404

@@ -112,6 +112,16 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.SaveConversationRequest.SerializeToString,
                 response_deserializer=chat__pb2.SaveConversationResponse.FromString,
                 _registered_method=True)
+        self.SaveStoppedDraft = channel.unary_unary(
+                '/chat.ChatService/SaveStoppedDraft',
+                request_serializer=chat__pb2.SaveStoppedDraftRequest.SerializeToString,
+                response_deserializer=chat__pb2.SaveStoppedDraftResponse.FromString,
+                _registered_method=True)
+        self.DeleteStoppedDraft = channel.unary_unary(
+                '/chat.ChatService/DeleteStoppedDraft',
+                request_serializer=chat__pb2.DeleteStoppedDraftRequest.SerializeToString,
+                response_deserializer=chat__pb2.DeleteStoppedDraftResponse.FromString,
+                _registered_method=True)
         self.SaveNote = channel.unary_unary(
                 '/chat.ChatService/SaveNote',
                 request_serializer=chat__pb2.SaveNoteRequest.SerializeToString,
@@ -320,6 +330,18 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def SaveConversation(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SaveStoppedDraft(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteStoppedDraft(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -540,6 +562,16 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.SaveConversation,
                     request_deserializer=chat__pb2.SaveConversationRequest.FromString,
                     response_serializer=chat__pb2.SaveConversationResponse.SerializeToString,
+            ),
+            'SaveStoppedDraft': grpc.unary_unary_rpc_method_handler(
+                    servicer.SaveStoppedDraft,
+                    request_deserializer=chat__pb2.SaveStoppedDraftRequest.FromString,
+                    response_serializer=chat__pb2.SaveStoppedDraftResponse.SerializeToString,
+            ),
+            'DeleteStoppedDraft': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteStoppedDraft,
+                    request_deserializer=chat__pb2.DeleteStoppedDraftRequest.FromString,
+                    response_serializer=chat__pb2.DeleteStoppedDraftResponse.SerializeToString,
             ),
             'SaveNote': grpc.unary_unary_rpc_method_handler(
                     servicer.SaveNote,
@@ -1065,6 +1097,60 @@ class ChatService:
             '/chat.ChatService/SaveConversation',
             chat__pb2.SaveConversationRequest.SerializeToString,
             chat__pb2.SaveConversationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SaveStoppedDraft(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/SaveStoppedDraft',
+            chat__pb2.SaveStoppedDraftRequest.SerializeToString,
+            chat__pb2.SaveStoppedDraftResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteStoppedDraft(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/DeleteStoppedDraft',
+            chat__pb2.DeleteStoppedDraftRequest.SerializeToString,
+            chat__pb2.DeleteStoppedDraftResponse.FromString,
             options,
             channel_credentials,
             insecure,

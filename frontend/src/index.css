@@ -619,6 +619,31 @@ svg.icon {
 }
 .tool-result .button { padding: 5px 12px; font-size: 13px; }
 
+.draft {
+  display: grid;
+  gap: 6px;
+  margin-left: 44px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.draft-title {
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.draft-prompt { color: var(--text-soft); font-size: 13px; overflow-wrap: anywhere; }
+.draft-content {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.draft .button { padding: 5px 12px; font-size: 13px; }
+
 /* Action buttons are always in the DOM and visible: no hover, no timers. */
 .actions {
   display: flex;

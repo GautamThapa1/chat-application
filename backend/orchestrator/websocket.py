@@ -77,6 +77,8 @@ class Generation:
     mode: str  # "message" | "edit" | "regenerate"
     prompt: str  # what the user asked (normal messages are saved only at the end)
     assistant_message_id: int | None = None  # set when regenerating
+    message_id: int | None = None  # set when editing
+    revision: str = ""  # history an edit/regeneration is based on, from the service
     chunks: list[str] = field(default_factory=list)
     tool_results: list[dict] = field(default_factory=list)
     task: asyncio.Task | None = None
@@ -177,33 +179,51 @@ class GenerationHub:
 hub = GenerationHub()
 
 
-async def _save_stopped_reply(gen: Generation, stub) -> None:
+async def _save_stopped_reply(gen: Generation, stub) -> str | None:
     """Save what a stopped reply had produced, before the browser reloads.
 
     This is the only save of a stopped reply: the service does not save when its
-    stream is cancelled. A retry is safe because the request_id makes a repeated
-    save a no-op. A stopped edit or regeneration saves nothing, so the earlier
-    messages stay.
+    stream is cancelled. A normal message is added to the conversation. An edit
+    or regeneration becomes a draft, so the earlier messages stay; for those the
+    result is returned: "saved", "completed" or "failed". A retry is safe because
+    the request_id makes a repeated save a no-op.
     """
-    if not gen.text or gen.mode != "message":
-        return
-    request = chat_pb2.SaveConversationRequest(
+    if gen.mode == "message":
+        if gen.text:
+            await _save_with_retry(stub.SaveConversation, chat_pb2.SaveConversationRequest(
+                conversation_id=gen.conversation_id,
+                user_content=gen.prompt,
+                assistant_content=gen.text,
+                request_id=gen.request_id,
+            ))
+        return None
+    if not gen.text.strip():
+        return None
+    is_edit = gen.mode == "edit"
+    response = await _save_with_retry(stub.SaveStoppedDraft, chat_pb2.SaveStoppedDraftRequest(
         conversation_id=gen.conversation_id,
-        user_content=gen.prompt,
-        assistant_content=gen.text,
+        mode=gen.mode,
+        target_message_id=gen.message_id if is_edit else gen.assistant_message_id,
+        prompt=gen.prompt.strip() if is_edit else "",
+        content=gen.text,
         request_id=gen.request_id,
-    )
+        revision=gen.revision,
+    ))
+    outcome = response.outcome if response is not None else ""
+    return {"saved": "saved", "already_completed": "completed"}.get(outcome, "failed")
+
+
+async def _save_with_retry(rpc, request):
+    """The RPC's response, or None if every attempt failed."""
     for attempt in range(1, _SAVE_PARTIAL_ATTEMPTS + 1):
         try:
-            await stub.SaveConversation(
-                request, timeout=_SAVE_PARTIAL_TIMEOUT_SECONDS
-            )
-            return
+            return await rpc(request, timeout=_SAVE_PARTIAL_TIMEOUT_SECONDS)
         except Exception:
             log.warning(
                 "Could not save the stopped reply (attempt %d of %d)",
                 attempt, _SAVE_PARTIAL_ATTEMPTS, exc_info=True,
             )
+    return None
 
 
 async def _run_generation(
@@ -273,7 +293,7 @@ async def _run_generation_with_trace(
                     raise ValueError("Chat stream returned events after termination.")
                 payload = event.WhichOneof("payload")
                 if payload == "started":
-                    continue
+                    gen.revision = event.started.revision
                 elif payload == "chunk":
                     await emit_text(event.chunk.content)
                 elif payload == "tool_result":
@@ -317,8 +337,8 @@ async def _run_generation_with_trace(
 
     except asyncio.CancelledError:
         cancelled = True
-        terminal = ("cancelled", {})
-        await _save_stopped_reply(gen, stub)
+        draft = await _save_stopped_reply(gen, stub)
+        terminal = ("cancelled", {"draft": draft} if draft else {})
 
     except Exception:
         log.exception("Failed to process chat message")
@@ -455,6 +475,7 @@ async def websocket_endpoint(
                 assistant_message_id=(
                     assistant_message_id if mode == "regenerate" else None
                 ),
+                message_id=message_id if mode == "edit" else None,
             )
             hub.start(
                 gen,

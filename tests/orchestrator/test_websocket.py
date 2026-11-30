@@ -99,6 +99,17 @@ class FakeStub:
         self.save_error = None
         self.save_failures = None  # None: every attempt fails while save_error is set
         self.save_attempts = 0
+        self.drafts = []
+        self.draft_attempts = 0
+        self.draft_failures = 0
+        self.draft_outcome = "saved"
+
+    async def SaveStoppedDraft(self, request, timeout=None):
+        self.draft_attempts += 1
+        if self.draft_attempts <= self.draft_failures:
+            raise RuntimeError("database is busy")
+        self.drafts.append(request)
+        return chat_pb2.SaveStoppedDraftResponse(outcome=self.draft_outcome)
 
     async def SaveConversation(self, request, timeout=None):
         self.save_attempts += 1
@@ -671,3 +682,85 @@ async def test_blank_message_is_rejected():
 
     assert websocket.sent_messages[0]["error"] == "Invalid message payload."
     stub.StreamMessage.assert_not_called()
+
+
+# ---- stopped edits and regenerations become drafts ------------------------ #
+DRAFT_MODES = {
+    "edit": {"mode": "edit", "message_id": 11},
+    "regenerate": {"mode": "regenerate", "assistant_message_id": 12},
+}
+
+
+def revised():
+    return chat_pb2.ChatEvent(started=chat_pb2.Started(revision="rev-1"))
+
+
+async def stop_draft(stub, mode, *, wait_for_chunk=True):
+    websocket = LiveWebSocket()
+    task = start_endpoint(websocket, stub)
+    content = "  Edited  " if mode == "edit" else ""
+    websocket.push(json.loads(create_message(content, **DRAFT_MODES[mode])))
+    await websocket.next_event("chunk" if wait_for_chunk else "start")
+    websocket.push({"type": "cancel", "request_id": "request-1"})
+    event = await websocket.next_event("cancelled")
+    saved = list(stub.drafts)  # what was saved before the browser was told
+    websocket.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+    return event, saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, target, prompt", [("edit", 11, "Edited"), ("regenerate", 12, "")])
+async def test_a_stopped_reply_is_saved_as_a_draft_before_announcing_it(mode, target, prompt):
+    stub = endless_stream(revised(), chunk("partial", 0))
+
+    event, saved = await stop_draft(stub, mode)
+
+    [draft] = saved
+    assert (draft.conversation_id, draft.mode, draft.target_message_id, draft.prompt,
+            draft.content, draft.request_id, draft.revision) == (
+        3, mode, target, prompt, "partial", "request-1", "rev-1")
+    assert event["draft"] == "saved"
+    assert stub.save_attempts == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", DRAFT_MODES)
+@pytest.mark.parametrize("text", [None, "   "])
+async def test_a_stop_without_text_saves_no_draft(mode, text):
+    events_ = [revised()] + ([chunk(text, 0)] if text else [])
+    stub = endless_stream(*events_)
+
+    event, saved = await stop_draft(stub, mode, wait_for_chunk=bool(text))
+
+    assert saved == []
+    assert "draft" not in event
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", DRAFT_MODES)
+@pytest.mark.parametrize("failures, expected", [(1, "saved"), (2, "failed")])
+async def test_draft_save_is_retried_and_failure_is_reported(mode, failures, expected):
+    stub = endless_stream(revised(), chunk("partial", 0))
+    stub.draft_failures = failures
+
+    event, saved = await stop_draft(stub, mode)
+
+    assert stub.draft_attempts == 2
+    assert event["draft"] == expected
+    assert len(saved) == (1 if expected == "saved" else 0)
+    assert hub.get(1, 3) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome, expected", [
+    ("already_completed", "completed"), ("stale", "failed"),
+])
+async def test_the_announcement_reflects_the_draft_outcome(outcome, expected):
+    stub = endless_stream(revised(), chunk("partial", 0))
+    stub.draft_outcome = outcome
+
+    event, _ = await stop_draft(stub, "regenerate")
+
+    assert event["draft"] == expected
+    assert stub.draft_attempts == 1

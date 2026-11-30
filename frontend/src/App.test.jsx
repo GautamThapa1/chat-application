@@ -137,6 +137,7 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       if (db.missing?.includes(id)) return json({ detail: "Conversation not found." }, 404);
       if (db.failLoad) return json({ detail: "Service temporarily unavailable." }, 503);
       return json({
+        drafts: structuredClone(db.drafts?.[id] || []),
         conversation: db.conversations.find((c) => c.conversation_id === id),
         // A real response is a fresh copy, never the "database" array itself.
         messages: structuredClone(db.messages[id] || []),
@@ -148,6 +149,13 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.conversations.unshift(created);
       db.messages[id] = [];
       return json({ conversation: created }, 201);
+    }
+    const draftMatch = path.match(/^\/api\/conversations\/(\d+)\/drafts\/(\d+)$/);
+    if (draftMatch && method === "DELETE") {
+      if (db.failDiscard) return json({ detail: "Could not discard." }, 503);
+      const id = Number(draftMatch[1]);
+      db.drafts[id] = db.drafts[id].filter((d) => d.draft_id !== Number(draftMatch[2]));
+      return json({ ok: true });
     }
     const memoryMatch = path.match(/^\/api\/memories\/(\d+)$/);
     if (memoryMatch && method === "DELETE") {
@@ -1496,4 +1504,99 @@ test("an edit lost with the connection reopens the edit box with the new text", 
 
   assert.equal(page.$(".edit-box textarea").value, "reworded");
   assert.match(page.$(".notice").textContent, /Your edit was not saved/);
+});
+
+// ---- Stopped drafts ----
+const draft = (fields = {}) => ({
+  draft_id: 3, mode: "regenerate", target_message_id: 12, prompt: "",
+  content: "half an answer", created_at: new Date().toISOString(), ...fields,
+});
+
+async function openWithDraft(fields) {
+  const page = await boot();
+  page.db.drafts = { 1: [draft(fields)] };
+  await page.open("Chat A");
+  return page;
+}
+
+async function stopRegeneration(page, outcome) {
+  page.click(page.buttons("Regenerate")[0]);
+  await tick();
+  const { request_id } = page.socket.sentOfType("message").pop();
+  page.socket.serverSend({
+    type: "chunk", conversation_id: 1, request_id, content: "half an answer", offset: 0,
+  });
+  page.socket.serverSend({ type: "cancelled", conversation_id: 1, request_id, draft: outcome });
+  await tick(20);
+}
+
+test("a draft is shown apart from the conversation with Copy and Discard", async () => {
+  const written = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async (text) => written.push(text) },
+  });
+  const page = await openWithDraft();
+
+  const card = page.$(".draft");
+  assert.match(card.textContent, /Stopped draft/);
+  assert.match(card.textContent, /half an answer/);
+  assert.match(page.threadText(), /answer A/);
+  assert.equal(page.$$("#thread .message.assistant").length, 1);
+
+  page.click([...card.querySelectorAll("button")].find((b) => b.textContent.includes("Copy")));
+  await tick();
+  assert.deepEqual(written, ["half an answer"]);
+});
+
+test("an edit draft also shows the edited message", async () => {
+  const page = await openWithDraft({ mode: "edit", target_message_id: 11, prompt: "reworded" });
+  assert.match(page.$(".draft").textContent, /reworded/);
+  assert.match(page.threadText(), /question A/);
+});
+
+test("Discard removes only the draft", async () => {
+  const page = await openWithDraft();
+  page.click(page.$(".draft .discard"));
+  await tick(20);
+
+  assert.ok(!page.$(".draft"));
+  assert.ok(page.db.calls.includes("DELETE /api/conversations/1/drafts/3"));
+  assert.match(page.threadText(), /answer A/);
+});
+
+test("a failed Discard keeps the draft and says why", async () => {
+  const page = await openWithDraft();
+  page.db.failDiscard = true;
+  page.click(page.$(".draft .discard"));
+  await tick(20);
+
+  assert.ok(page.$(".draft"));
+  assert.equal(page.$(".draft .discard").disabled, false);
+  assert.match(page.$(".notice.error").textContent, /Could not discard the draft/);
+});
+
+for (const [outcome, notice] of [
+  ["saved", /Stopped\. The partial answer was saved as a draft\./],
+  ["failed", /Stopped\. The partial answer could not be saved\./],
+  ["completed", /The reply had already finished and was saved\./],
+]) {
+  test(`a stopped regeneration says when the draft outcome is ${outcome}`, async () => {
+    const page = await boot();
+    await page.open("Chat A");
+    if (outcome === "saved") page.db.drafts = { 1: [draft()] };
+    await stopRegeneration(page, outcome);
+
+    assert.match(page.$(".notice").textContent, notice);
+    assert.equal(Boolean(page.$(".draft")), outcome === "saved");
+  });
+}
+
+test("the old answer stays on screen if reloading fails after Stop", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.db.failLoad = true;
+  await stopRegeneration(page, "saved");
+
+  assert.match(page.threadText(), /answer A/);
+  assert.doesNotMatch(page.threadText(), /half an answer/);
 });

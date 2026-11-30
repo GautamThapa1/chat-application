@@ -26,7 +26,11 @@ message ChatTurnRequest {
   int64  assistant_message_id = 6;
 }
 
-message Started {}
+message Started {
+  // For edit and regenerate: the history this reply is based on. A stopped
+  // draft is saved only while the history still matches it.
+  string revision = 1;
+}
 
 message TextChunk {
   string content = 1;
@@ -115,6 +119,40 @@ message GetConversationRequest {
 message GetConversationResponse {
   Conversation conversation = 1;
   repeated ConversationMessage messages = 2;
+  repeated StoppedDraft drafts = 3;
+}
+
+// The partial reply of a stopped edit or regeneration, kept apart from messages.
+message StoppedDraft {
+  int64  draft_id          = 1;
+  string mode              = 2;
+  int64  target_message_id = 3;
+  string prompt            = 4;  // the edited text; blank for a regeneration
+  string content           = 5;
+  string created_at        = 6;
+}
+
+message SaveStoppedDraftRequest {
+  int64  conversation_id   = 1;
+  string mode              = 2;
+  int64  target_message_id = 3;
+  string prompt            = 4;
+  string content           = 5;
+  string request_id        = 6;
+  string revision          = 7;
+}
+
+message SaveStoppedDraftResponse {
+  string outcome = 1;  // "saved", "already_completed" or "stale"
+}
+
+message DeleteStoppedDraftRequest {
+  int64 conversation_id = 1;
+  int64 draft_id        = 2;
+}
+
+message DeleteStoppedDraftResponse {
+  bool success = 1;
 }
 
 message DeleteConversationRequest {
@@ -478,6 +516,8 @@ service ChatService {
   rpc Logout(LogoutRequest)                     returns (LogoutResponse);
   rpc ValidateSession(ValidateSessionRequest)   returns (ValidateSessionResponse);
   rpc SaveConversation(SaveConversationRequest) returns (SaveConversationResponse);
+  rpc SaveStoppedDraft(SaveStoppedDraftRequest) returns (SaveStoppedDraftResponse);
+  rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
 
   rpc SaveNote(SaveNoteRequest)         returns (SaveNoteResponse);
   rpc UpdateNote(UpdateNoteRequest)     returns (UpdateNoteResponse);

@@ -161,6 +161,12 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         logger.info("StreamMessage started")
 
         try:
+            # Taken before the history is read, so a change in between makes a
+            # stopped draft stale rather than wrongly current.
+            revision = (
+                "" if mode == "message"
+                else db.conversation_revision(user_id, request.conversation_id)
+            )
             message, history, replace_assistant_id = _load_history_for_mode(
                 request, user_id, mode
             )
@@ -184,7 +190,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         try:
             yield chat_pb2.ChatEvent(
                 request_id=request.request_id,
-                started=chat_pb2.Started(),
+                started=chat_pb2.Started(revision=revision),
             )
             if cancelled.is_set():
                 raise GeneratorExit
@@ -279,9 +285,11 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request_id=request.request_id,
                 completed=chat_pb2.Completed(full_text=full_text),
             )
+        except db.ReplyStopped:
+            return  # Stop saved this reply as a draft; the caller is gone
         except (GeneratorExit, TurnStopped) as stop:
             # Nothing is saved here. The orchestrator saves a stopped reply
-            # through SaveConversation, before it tells the browser.
+            # (SaveConversation or SaveStoppedDraft) before it tells the browser.
             if isinstance(stop, TurnStopped):
                 raise GeneratorExit from None
             raise
@@ -339,6 +347,39 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         return chat_pb2.SaveConversationResponse(success=True)
 
+    def SaveStoppedDraft(self, request, context):
+        if request.mode not in {"edit", "regenerate"}:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
+        if request.target_message_id < 1:
+            context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                "target_message_id must be a positive integer.",
+            )
+        _require_text(context, request.content, request.request_id, request.revision)
+        if request.mode == "edit":
+            _require_text(context, request.prompt)
+        try:
+            outcome = db.save_stopped_draft(
+                current_user_id(),
+                request.conversation_id,
+                request.mode,
+                request.target_message_id,
+                request.content,
+                request.prompt if request.mode == "edit" else "",
+                request.request_id,
+                request.revision,
+            )
+        except db.ConversationNotFound:
+            context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+        return chat_pb2.SaveStoppedDraftResponse(outcome=outcome)
+
+    def DeleteStoppedDraft(self, request, context):
+        if not db.delete_stopped_draft(
+            current_user_id(), request.conversation_id, request.draft_id
+        ):
+            context.abort(grpc.StatusCode.NOT_FOUND, "Draft not found.")
+        return chat_pb2.DeleteStoppedDraftResponse(success=True)
+
     def CreateConversation(self, request, context):
         conversation = db.create_conversation(current_user_id(), request.title)
         return chat_pb2.CreateConversationResponse(
@@ -390,6 +431,12 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 for row in db.get_conversation_messages(
                     user_id, request.conversation_id
                 )
+            ],
+            drafts=[
+                chat_pb2.StoppedDraft(
+                    **{**row, "created_at": str(row["created_at"] or "")}
+                )
+                for row in db.list_stopped_drafts(user_id, request.conversation_id)
             ],
         )
 
