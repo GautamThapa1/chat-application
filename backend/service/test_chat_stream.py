@@ -361,6 +361,34 @@ def test_stream_message_regenerate_replaces_the_target_response(chat_setup):
     ]
 
 
+def test_failed_regeneration_hides_the_error_and_keeps_the_old_answer(
+    chat_setup, caplog
+):
+    user_id, token, conversation_id, handler_for = chat_setup
+    db.save_conversation(user_id, conversation_id, "Question", "Old answer", "seed")
+    assistant_id = db.get_conversation_messages(user_id, conversation_id)[-1]["id"]
+    client = _GeminiClient(
+        [_chunk("Half a new")],
+        failure=RuntimeError("private model detail"),
+    )
+
+    events = list(handler_for(client).unary_stream(
+        _request(conversation_id, request_id="regen", mode="regenerate",
+                 assistant_message_id=assistant_id),
+        _Context(token),
+    ))
+
+    assert [event.WhichOneof("payload") for event in events] == [
+        "started", "chunk", "error",
+    ]
+    assert events[-1].error.message == "Something went wrong. Please try again."
+    assert "private model detail" in caplog.text
+    assert [
+        (row["role"], row["content"])
+        for row in db.get_conversation_messages(user_id, conversation_id)
+    ] == [("user", "Question"), ("assistant", "Old answer")]
+
+
 def test_stop_before_saving_keeps_the_old_answer(chat_setup):
     user_id, token, conversation_id, handler_for = chat_setup
     db.save_conversation(user_id, conversation_id, "Question", "Old answer", "seed")

@@ -230,6 +230,37 @@ async def test_in_band_stream_error_is_redacted_after_partial_text(caplog):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["in_band", "rpc"])
+async def test_failed_regeneration_shows_only_the_generic_error(failure):
+    secret = "sqlite3.OperationalError: /data/chat.db is locked"
+
+    async def stream(request):
+        yield started()
+        yield chunk("partial", 0)
+        if failure == "in_band":
+            yield chat_error(secret)
+        else:
+            raise grpc.aio.AioRpcError(
+                grpc.StatusCode.INTERNAL, grpc.aio.Metadata(),
+                grpc.aio.Metadata(), details=secret,
+            )
+
+    stub = FakeStub(lambda request: stream(request))
+    websocket = FakeWebSocket([create_message(
+        "", mode="regenerate", assistant_message_id=12,
+    )])
+
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+    await wait_until(lambda: hub.get(1, 3) is None)
+
+    assert stub.requests[0].mode == "regenerate"
+    error = websocket.sent_messages[-1]
+    assert error["type"] == "error"
+    assert error["error"] == "Something went wrong. Please try again."
+    assert secret not in json.dumps(websocket.sent_messages)
+
+
+@pytest.mark.asyncio
 async def test_grpc_stream_error_redacts_rpc_details(caplog):
     failure = grpc.aio.AioRpcError(
         grpc.StatusCode.NOT_FOUND,
