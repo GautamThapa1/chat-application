@@ -258,3 +258,40 @@ def test_worker_retries_failed_conversation_embedding(tmp_path, monkeypatch):
         assert job["last_error"] == "temporary conversation embedding failure"
     finally:
         conn.close()
+
+
+def test_conversation_title_match_ranks_above_unrelated_semantic_hits(
+    tmp_path, monkeypatch,
+):
+    # Vector search has no relevance cutoff, so every indexed chat looks
+    # similar. A chat whose title contains the query must still come first,
+    # even before it is indexed.
+    user_id = _setup_database(tmp_path, monkeypatch)
+    for index in range(3):
+        noise = db.create_conversation(user_id, f"Unrelated {index}")
+        db.save_conversation(user_id, noise["id"], f"question {index}", "answer")
+    worker = embedding_worker.EmbeddingWorker()
+    original_upsert = db.upsert_conversation_embeddings
+    indexed_count = []
+
+    def upsert_until_all_indexed(*args, **kwargs):
+        indexed = original_upsert(*args, **kwargs)
+        indexed_count.append(1)
+        if len(indexed_count) == 3:
+            worker._stop_event.set()
+        return indexed
+
+    monkeypatch.setattr(embedding_worker, "embed_text", lambda *a, **k: [1.0, 0.0])
+    monkeypatch.setattr(
+        db, "upsert_conversation_embeddings", upsert_until_all_indexed
+    )
+    worker._process_jobs(object())
+
+    titled = db.create_conversation(user_id, "Garden plans")
+    db.save_conversation(user_id, titled["id"], "what to plant?", "tomatoes")
+
+    results = db.search_conversations_hybrid(
+        user_id, "garden", [1.0, 0.0], "gemini-embedding-001", limit=3
+    )
+
+    assert results[0]["conversation_id"] == titled["id"]

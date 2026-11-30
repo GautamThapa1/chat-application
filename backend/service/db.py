@@ -2123,8 +2123,17 @@ def search_conversations_hybrid(
             key=lambda item: item["updated_at"] or "",
             reverse=True,
         )
-        # Prefer score first, retaining recency as a stable tie-breaker.
-        ranked.sort(key=lambda item: item["score"], reverse=True)
+        # Vector search has no relevance cutoff, so unrelated chats get high
+        # similarity. A title containing the query is the strongest signal:
+        # rank those first, then by score, keeping recency as a tie-breaker.
+        needle = keyword.strip().casefold()
+        ranked.sort(
+            key=lambda item: (
+                bool(needle) and needle in (item["title"] or "").casefold(),
+                item["score"],
+            ),
+            reverse=True,
+        )
         return ranked[:limit]
     finally:
         conn.close()
