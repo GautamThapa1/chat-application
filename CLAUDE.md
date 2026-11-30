@@ -1,0 +1,232 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project overview
+
+Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, and tasks
+with Web Push reminders. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
+service that runs a LangGraph agent on Gemini and owns the SQLCipher database.
+
+[README.md](README.md) covers features and deployment but is stale in places. When this file
+and the source disagree, trust the source and fix this file.
+
+**Never read, print, or commit `.env` or `*.pem` files.** Refer to settings by name only.
+
+## Commands
+
+Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the command starts with `cd`.
+
+| Task | Command |
+|---|---|
+| Install | `uv sync` and `cd frontend && npm ci` |
+| Full stack on :8000 | `docker compose up --build` |
+| Local backend | `docker compose up -d qdrant`, then `make service` and `make back` in separate terminals |
+| Frontend dev server on :5173 | `cd frontend && npm run dev` (proxies to `BACKEND_URL`, default :8000) |
+| Backend tests | `DATABASE_KEY=test-key make test` |
+| One backend test | `DATABASE_KEY=test-key uv run pytest tests/orchestrator/test_websocket.py -k cancel` |
+| Frontend tests | `cd frontend && npm test` |
+| One frontend test | `cd frontend && npx vitest run -t "memory card"` |
+| Frontend build | `cd frontend && npm run build` |
+| Regenerate gRPC code | `make proto` |
+| Logs | `docker compose logs -f app service`; set verbosity with `LOG_LEVEL` |
+
+- No linter or formatter is configured.
+- Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
+- The Docker stack and `make back` both use port 8000, so run one at a time.
+- Backend tests live in **both** `tests/` and `backend/service/test_*.py`. They use fake Gemini
+  clients, temporary databases and `QDRANT_URL=:memory:`, so no real secrets are needed.
+- CI ([ci.yml](.github/workflows/ci.yml)) runs backend tests, fails if `make proto` changes
+  `backend/generated/`, then runs frontend tests and the build. Before finishing a change, run
+  backend tests, frontend tests and the build.
+
+## Architecture
+
+```text
+React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator" (backend/orchestrator/)
+                                                  │ gRPC :50051, session token in metadata
+                                                  ▼
+                                          gRPC "service" (backend/service/)
+                                          ├─ LangGraph agent ─► Gemini
+                                          ├─ SQLite + SQLCipher (source of truth)
+                                          ├─ Qdrant (vectors)
+                                          └─ threads: embeddings, reminders, optional S3 backup
+```
+
+Despite its name, the orchestrator does **not** run the agent. It handles HTTP, sockets, cookies,
+rate limits and in-flight replies. The agent and all data access live in the service.
+
+| Path | Contents |
+|---|---|
+| [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers, [websocket.py](backend/orchestrator/websocket.py) |
+| [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [memory_store.py](backend/service/memory_store.py), workers |
+| [backend/service/gemini/](backend/service/gemini/) | Agent graph, Gemini adapter, tool wrappers |
+| [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
+| [backend/embeddings.py](backend/embeddings.py), [conversation_chunks.py](backend/conversation_chunks.py) | Embedding and chunking helpers |
+| [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
+| [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it |
+| [deploy/start.sh](deploy/start.sh), [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [render.yaml](render.yaml) | Deployment |
+
+### Chat pipeline
+
+1. **Socket auth:** a session cookie, or a 30 s single-use ticket from `POST /api/ws-ticket`.
+   The Origin header is checked ([auth.py](backend/orchestrator/auth.py)).
+2. **Frames:** [websocket.py](backend/orchestrator/websocket.py) revalidates the session on every
+   frame and handles `ping`, `sync`, `cancel` and `message`. Limits: one reply per conversation,
+   10 messages per minute per user.
+3. **Generation:** `GenerationHub` runs each reply as an asyncio task that survives socket
+   disconnects. `sync` returns `active` (running replies); `ping` returns `pong`.
+4. **Service:** `StreamMessage` loads history for mode `message`, `edit` or `regenerate` and runs
+   the agent.
+5. **Events:** `start`, `chunk` (with an offset), `tool_result`, then exactly one of `complete`,
+   `cancelled` or `error`.
+6. **Saving:** the service writes to the database after generation and *before* sending
+   `completed`, so `complete` means the reply is saved.
+   - A normal message and its reply are saved only on success, or on Stop with partial text.
+   - A failed generation saves neither.
+   - Edit and regenerate replace history only on success; a stopped edit or regeneration saves nothing.
+   - On Stop, both the orchestrator and the service may save; the shared `request_id` deduplicates.
+     The service notices cancellation only after its blocking Gemini read returns.
+   - Tool writes (notes, tasks, memories) happen during the turn and stay even if the reply fails.
+7. **Browser:** routes events by conversation and request ID, then reloads the saved messages.
+
+### Agent
+
+Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/service/gemini/agent/graph.py)
+(`gemini → tools → gemini`) → [nodes.py](backend/service/gemini/agent/nodes.py). There is no checkpointer.
+
+- Google GenAI is called directly. LangChain messages exist only for `ToolNode` ([adapter.py](backend/service/gemini/adapter.py)).
+- Limits: 5 tool rounds, 8 calls per round, run one after another. Gemini requests have a 60 s
+  timeout and 2 attempts.
+- **Streaming limitation:** only the first model call streams. Text from calls after tools arrives
+  in one piece, separated from earlier text by a blank line.
+- A reply the model did not finish gets a visible "cut off" or "stopped early" note.
+- [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for the system prompt, tool
+  declarations, argument validation and `dispatch_tool_call`. Its `run_turn` is not used by the app.
+- Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
+  → `dispatch_tool_call` → `db.py` / `memory_store.py`. Argument errors and unreadable deadlines go
+  back to the model; any other exception fails the turn (`handle_tool_errors=False`).
+
+**Context and memory:**
+- History is saved message text only. Earlier tool calls and results are not replayed.
+- The oldest turns are dropped to fit `GEMINI_MAX_INPUT_TOKENS` (default 24000), using repeated
+  `count_tokens` calls (`bounded_contents_sync`). There is no summarization.
+- Memory is **not** injected automatically. The system prompt tells the model to call memory
+  tools, and to save memories only when asked (enforced by the prompt, not the code).
+- `search_memories` combines vector and keyword search and falls back to keywords if embedding or
+  Qdrant fails. Keyword search for memories and notes matches individual words and ranks by how
+  many match.
+- The system prompt includes the user's current date and timezone.
+- List and search tools return at most 50 items, with content cut to 2,000 characters.
+
+### Persistence and background work
+
+- Schema and migrations live in `init_db()` and `init_memory_storage()`. There is no version table.
+- Each database function opens its own connection. The SQLCipher key is derived once per process
+  and file, then reused as a raw key (`get_connection`).
+- Expired sessions and confirmations, and idempotency records older than 7 days, are purged at
+  startup and login. Deleting notes, tasks or memories blanks their text in those records.
+- [embedding_worker.py](backend/service/embedding_worker.py) and
+  [task_reminder_worker.py](backend/service/task_reminder_worker.py) use SQLite job tables with
+  leases and retries.
+- [db_backup.py](backend/service/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s).
+- Sessions last 7 days.
+- Browser timezone names may be old aliases (e.g. `Asia/Katmandu`); the `tzdata` dependency supplies them.
+
+## Invariants
+
+Preserve these when changing code:
+
+- Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
+  are held in memory.
+- Only the service touches the database. The orchestrator imports nothing from `backend.service`.
+- Scope every user-data query and vector search by `user_id`. Tool calls take it from server
+  context, never from model arguments.
+- RPC auth is default-deny ([auth_interceptor.py](backend/service/auth_interceptor.py)). Only
+  Register, Login, Logout and ValidateSession are public. Client- and bidirectional-streaming RPCs
+  are refused.
+- Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
+- Clearing all notes or tasks requires the exact confirmation phrase with its token, typed as the
+  next message. The token is single-use and expires after 10 minutes (`pending_confirmations`).
+- Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
+  regenerate changes no data, and no model or tool call starts after Stop or after the 180 s turn limit.
+- `/api` routes must be registered before the static mount at `/`.
+- SQLite is authoritative. Background indexing checks content hashes to reject stale vectors.
+- Losing `DATABASE_KEY` makes the database unreadable. Changing it does not re-encrypt data.
+
+## Conventions
+
+- **Validation:** Pydantic at the HTTP edge, `_validate_arguments` for tool calls, and
+  `_require_text` to reject blank text in service write RPCs. Validate input in every new handler.
+- **Errors shown to users:** routers map gRPC status codes to HTTP, and internal failures get
+  generic messages. Routers pass `INVALID_ARGUMENT` and `NOT_FOUND` details to the browser, so
+  service handlers reject input with `_abort_invalid`: only `db.InvalidInput` messages are sent,
+  and any other `ValueError` becomes "Invalid request.". Raise `InvalidInput` for errors the user
+  should read. Chat stream errors always reach the browser as a fixed generic message.
+- **Database writes** use `*_idempotent` / `*_in_transaction` pairs. Job claims use `BEGIN IMMEDIATE`.
+- **Frontend store** mutates state, then calls `emit()`. `userStateGeneration` drops late responses.
+- **Tests first:** add a failing test, then make it pass.
+- **Commits** use `type(scope): summary`.
+- **Logs** go to stdout with service name and trace ID. Chat replies propagate `x-trace-id`;
+  ordinary HTTP requests show `-`. There are no metrics or error reporting, and `/api/health`
+  does not check the service.
+
+### Adding or changing a tool
+
+Update `FUNCTION_DECLARATIONS`, `_TOOL_FIELDS`, `_validate_arguments` and `dispatch_tool_call` in
+`gemini_chat.py`, plus the name list in `gemini/tools/`. The registry checks names only. A tool that
+changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.js`.
+
+### Cross-layer changes
+
+| Change | Check all of |
+|---|---|
+| RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
+| WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
+| Tool result shown in UI | Only saved memories render; `isVisibleMemoryResult` matches the exact status `🧠 Memory saved` |
+| Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
+| Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
+| New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
+| Session metadata or lifetime | Keep `grpc_session.py` / `auth_interceptor.py` keys and `SESSION_MAX_AGE` / `SESSION_TTL_SECONDS` in step |
+
+## Configuration
+
+- **Service (required):** `DATABASE_KEY`, `GEMINI_API_KEY`.
+- **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
+  `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
+- **Qdrant:** `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION_PREFIX`,
+  `QDRANT_MEMORY_COLLECTION_PREFIX`, `QDRANT_CONVERSATION_COLLECTION_PREFIX`.
+- **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script).
+- **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
+  `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
+- **Other:** `LOG_LEVEL`, `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
+
+## Deployment
+
+- Pushes to `main` run CI and publish an image to GHCR; `render.yaml` enables Render auto-deploy.
+  **Ask before pushing.**
+- [vercel.json](frontend/vercel.json) hardcodes the Render API host. Vercel cannot proxy the WebSocket.
+- Rate-limit and abuse notes for the live host are kept in the untracked `CLAUDE.local.md`.
+- Not verified from this repo: live host settings, Vercel auto-deploy, and whether unused code is
+  kept on purpose.
+
+## Known defects and debt
+
+These are **not** intended behavior. Don't copy these patterns. Re-check an entry before relying
+on it, and remove it once fixed.
+
+- Resending or editing a request can repeat earlier tool writes, because idempotency keys come from `request_id`.
+- A Stop that arrives between the last cancel check and the database commit still saves the reply.
+- If a regeneration fails while the browser is disconnected, the old answer reappears with no
+  error notice: `loadMessages` has no unsaved-result check for regenerate.
+- Vector search has no relevance cutoff: `MIN_SIMILARITY` in
+  [search_text.py](backend/service/search_text.py) is unset until measured with
+  `scripts/measure_memory_search.py --live`. Conversation search has no cutoff, and its keyword
+  part still matches the whole phrase.
+- The token budget excludes the system prompt, tool declarations and tool results added during the turn.
+- Upserting vectors still calls Qdrant inside database transactions.
+- Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC, and
+  the query embedding in [conversations.py](backend/orchestrator/conversations.py). Check callers
+  and tests before removing them.
+- One flaky test seen once on 2026-11-30: `test_websocket_maps_stream_events_and_completed_suffix`
+  failed in a full run and passed on rerun.
