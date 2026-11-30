@@ -48,6 +48,24 @@ function shortTitle(text) {
 }
 
 // SQLite stores "YYYY-MM-DD HH:MM:SS" in UTC without a zone marker.
+export const MAX_RECENT_SEARCHES = 5;
+
+function recentSearchesKey(username) {
+  return `luma.recentSearches.${username}`;
+}
+
+function readRecentSearches(username) {
+  if (!username) return [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(recentSearchesKey(username)) || "[]");
+    return Array.isArray(saved)
+      ? saved.filter((q) => typeof q === "string" && q).slice(0, MAX_RECENT_SEARCHES)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function parseTime(value) {
   if (!value) return 0;
   const iso = value.includes("T") ? value : value.replace(" ", "T");
@@ -202,6 +220,7 @@ export function createChatStore() {
     searchStatus: "",
     searchPending: false,
     searchFailed: false,
+    recentSearches: [],
     listError: "", // the chat list could not be loaded
     sidebarError: "", // a sidebar action failed (not a connection problem)
     blankDraft: "", // unsent text of the blank "new chat" screen
@@ -425,6 +444,7 @@ export function createChatStore() {
 
   function setCurrentUser(name) {
     state.username = name || "";
+    state.recentSearches = readRecentSearches(state.username);
   }
 
   function clearUserState() {
@@ -1568,6 +1588,32 @@ export function createChatStore() {
     emit();
   }
 
+  // Recent searches live only in this browser, per user. Storage may be
+  // unavailable (private mode, blocked site data), so failures are ignored.
+  function writeRecentSearches() {
+    if (!state.username) return;
+    try {
+      localStorage.setItem(recentSearchesKey(state.username), JSON.stringify(state.recentSearches));
+    } catch { /* storage unavailable */ }
+  }
+
+  function rememberSearch(query) {
+    state.recentSearches = [query, ...state.recentSearches.filter((q) => q !== query)]
+      .slice(0, MAX_RECENT_SEARCHES);
+    writeRecentSearches();
+  }
+
+  function removeRecentSearch(query) {
+    state.recentSearches = state.recentSearches.filter((q) => q !== query);
+    writeRecentSearches();
+    emit();
+  }
+
+  function runRecentSearch(query) {
+    state.searchQuery = query;
+    return searchPastConversations();
+  }
+
   function matchCount(count) {
     return `${count} matching ${count === 1 ? "chat" : "chats"}`;
   }
@@ -1586,6 +1632,7 @@ export function createChatStore() {
     state.searchStatus = "Searching…";
     state.searchPending = true;
     state.searchFailed = false;
+    rememberSearch(normalized);
     emit();
     try {
       const result = await api("/api/conversations/search", "POST", {
@@ -1642,6 +1689,8 @@ export function createChatStore() {
       loadConversations,
       setSearchQuery,
       searchPastConversations,
+      runRecentSearch,
+      removeRecentSearch,
       openSidebar,
       closeSidebar: closeSidebarAndEmit,
       setInput,

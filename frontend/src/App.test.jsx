@@ -17,6 +17,7 @@ afterEach(() => {
   cleanup();
   for (const store of stores) store.dispose();
   stores.length = 0;
+  try { localStorage.clear(); } catch { /* storage unavailable */ }
   delete navigator.serviceWorker;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -604,6 +605,42 @@ test("semantic search shows conversation chunk previews and opens the selected c
   await tick(20);
   assert.match(page.threadText(), /question B/);
   assert.equal(page.$$(".conversation-search-result").length, 0);
+});
+
+test("recent searches keep the newest 5, rerun on click, and can be removed", async () => {
+  const page = await boot();
+  const search = async (query) => {
+    fireEvent.change(page.$("#conversation-search"), { target: { value: query } });
+    fireEvent.submit(page.$("#conversation-search-form"));
+    await tick(20);
+  };
+  const recent = () => page.$$(".recent-search-run").map((b) => b.textContent);
+
+  assert.equal(page.$("#conversation-search").getAttribute("autocomplete"), "off");
+  for (const q of ["one", "two", "three", "four", "five", "six", "three"]) await search(q);
+  fireEvent.change(page.$("#conversation-search"), { target: { value: "" } });
+  await tick();
+  assert.deepEqual(recent(), ["three", "six", "five", "four", "two"]);
+
+  page.click(page.$('[aria-label="Remove recent search six"]'));
+  await tick();
+  assert.deepEqual(recent(), ["three", "five", "four", "two"]);
+
+  page.click(page.$$(".recent-search-run")[1]);
+  await tick(20);
+  assert.equal(page.$("#conversation-search").value, "five");
+  assert.equal(page.$("#conversation-search-status").textContent, "0 matching chats");
+  assert.equal(page.$$(".recent-search-run").length, 0); // hidden while results show
+
+  // Kept per user across reloads.
+  stores.splice(0).forEach((s) => s.dispose());
+  cleanup();
+  const again = await boot();
+  assert.deepEqual(again.$$(".recent-search-run").map((b) => b.textContent), ["five", "three", "four", "two"]);
+  stores.splice(0).forEach((s) => s.dispose());
+  cleanup();
+  const other = await boot({ username: "Someone" });
+  assert.equal(other.$$(".recent-search-run").length, 0);
 });
 
 test("with VITE_WS_URL the socket connects to that host with a fresh single-use ticket", async () => {

@@ -110,11 +110,37 @@ export default function Sidebar() {
           placeholder="Search past chats"
           aria-label="Search past conversations"
           maxLength={2000}
+          autoComplete="off"
           value={state.searchQuery}
           onChange={(e) => actions.setSearchQuery(e.target.value)}
         />
         <button type="submit" className="button secondary">Search</button>
       </form>
+      {!state.searchActive && state.recentSearches.length > 0 && (
+        <ul className="recent-searches" aria-label="Recent searches">
+          {state.recentSearches.map((query) => (
+            <li key={query} className="recent-search">
+              <button
+                type="button"
+                className="recent-search-run"
+                title={query}
+                onClick={() => void actions.runRecentSearch(query)}
+              >
+                {query}
+              </button>
+              <button
+                type="button"
+                className="recent-search-remove"
+                aria-label={`Remove recent search ${query}`}
+                title="Remove"
+                onClick={() => actions.removeRecentSearch(query)}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <p
         id="conversation-search-status"
         className={state.searchFailed ? "notice error" : undefined}
