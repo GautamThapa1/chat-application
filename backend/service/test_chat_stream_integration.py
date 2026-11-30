@@ -337,7 +337,7 @@ def test_real_grpc_regenerate_replaces_target_and_removes_later_turns(grpc_runti
     ]
 
 
-def test_real_grpc_cancel_saves_partial_after_blocking_gemini_read_returns(
+def test_real_grpc_cancel_saves_nothing_after_blocking_gemini_read_returns(
     grpc_runtime,
 ):
     user_id, _, conversation_id, metadata, start_server = grpc_runtime
@@ -370,15 +370,9 @@ def test_real_grpc_cancel_saves_partial_after_blocking_gemini_read_returns(
     assert not stream_closed.wait(timeout=0.1)
     release_read.set()
     assert stream_closed.wait(timeout=5)
-    _wait_for(lambda: len(db.get_conversation_messages(user_id, conversation_id)) == 2)
+    time.sleep(0.2)  # the stream is closed; nothing may be written afterwards
 
-    assert [
-        (row["role"], row["content"])
-        for row in db.get_conversation_messages(user_id, conversation_id)
-    ] == [
-        ("user", "Hello"),
-        ("assistant", "Partial response"),
-    ]
+    assert db.get_conversation_messages(user_id, conversation_id) == []
 
 
 def test_stream_limit_fails_fast_with_resource_exhausted(grpc_runtime):

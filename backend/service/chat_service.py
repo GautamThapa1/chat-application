@@ -280,19 +280,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 completed=chat_pb2.Completed(full_text=full_text),
             )
         except (GeneratorExit, TurnStopped) as stop:
-            partial = "".join(chunks)
-            # A stopped edit or regeneration leaves the history as it was.
-            if partial and mode == "message":
-                try:
-                    db.save_conversation(
-                        user_id,
-                        request.conversation_id,
-                        message,
-                        partial,
-                        request.request_id,
-                    )
-                except Exception:
-                    logging.exception("Could not save the partial response")
+            # Nothing is saved here. The orchestrator saves a stopped reply
+            # through SaveConversation, before it tells the browser.
             if isinstance(stop, TurnStopped):
                 raise GeneratorExit from None
             raise

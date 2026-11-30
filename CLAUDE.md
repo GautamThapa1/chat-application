@@ -85,7 +85,8 @@ rate limits and in-flight replies. The agent and all data access live in the ser
    - A normal message and its reply are saved only on success, or on Stop with partial text.
    - A failed generation saves neither.
    - Edit and regenerate replace history only on success; a stopped edit or regeneration saves nothing.
-   - On Stop, both the orchestrator and the service may save; the shared `request_id` deduplicates.
+   - On Stop only the orchestrator saves, by calling `SaveConversation` (2 attempts); the service
+     writes nothing for a cancelled stream, so an orchestrator crash mid-reply loses the partial text.
      The service notices cancellation only after its blocking Gemini read returns.
    - Tool writes (notes, tasks, memories) happen during the turn and stay even if the reply fails.
 7. **Browser:** routes events by conversation and request ID, then reloads the saved messages.

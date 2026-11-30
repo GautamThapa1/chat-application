@@ -31,6 +31,7 @@ from shared_common.common.log import trace_context
 log = logging.getLogger("orchestrator")
 _GENERIC_CHAT_ERROR = "Something went wrong. Please try again."
 _SAVE_PARTIAL_TIMEOUT_SECONDS = 5
+_SAVE_PARTIAL_ATTEMPTS = 2
 
 
 def _friendly_grpc_error(code: grpc.StatusCode) -> str:
@@ -79,6 +80,7 @@ class Generation:
     chunks: list[str] = field(default_factory=list)
     tool_results: list[dict] = field(default_factory=list)
     task: asyncio.Task | None = None
+    stopping: bool = False  # Stop was accepted; later ones are ignored
 
     @property
     def text(self) -> str:
@@ -157,7 +159,9 @@ class GenerationHub:
                 continue
             if conversation_id is not None and conversation_id != conv_id:
                 continue
-            if gen.task is not None and not gen.task.done():
+            # Cancelling twice would interrupt the save of the stopped reply.
+            if gen.task is not None and not gen.task.done() and not gen.stopping:
+                gen.stopping = True
                 gen.task.cancel()
                 return True
         return False
@@ -176,25 +180,30 @@ hub = GenerationHub()
 async def _save_stopped_reply(gen: Generation, stub) -> None:
     """Save what a stopped reply had produced, before the browser reloads.
 
-    The service saves it too, but only once its blocking model read returns,
-    which can be after the browser has already reloaded. The shared request_id
-    makes the second save a no-op. A stopped edit or regeneration saves nothing,
-    so the earlier messages stay.
+    This is the only save of a stopped reply: the service does not save when its
+    stream is cancelled. A retry is safe because the request_id makes a repeated
+    save a no-op. A stopped edit or regeneration saves nothing, so the earlier
+    messages stay.
     """
     if not gen.text or gen.mode != "message":
         return
-    try:
-        await stub.SaveConversation(
-            chat_pb2.SaveConversationRequest(
-                conversation_id=gen.conversation_id,
-                user_content=gen.prompt,
-                assistant_content=gen.text,
-                request_id=gen.request_id,
-            ),
-            timeout=_SAVE_PARTIAL_TIMEOUT_SECONDS,
-        )
-    except Exception:
-        log.warning("Could not save the stopped reply", exc_info=True)
+    request = chat_pb2.SaveConversationRequest(
+        conversation_id=gen.conversation_id,
+        user_content=gen.prompt,
+        assistant_content=gen.text,
+        request_id=gen.request_id,
+    )
+    for attempt in range(1, _SAVE_PARTIAL_ATTEMPTS + 1):
+        try:
+            await stub.SaveConversation(
+                request, timeout=_SAVE_PARTIAL_TIMEOUT_SECONDS
+            )
+            return
+        except Exception:
+            log.warning(
+                "Could not save the stopped reply (attempt %d of %d)",
+                attempt, _SAVE_PARTIAL_ATTEMPTS, exc_info=True,
+            )
 
 
 async def _run_generation(

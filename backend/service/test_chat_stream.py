@@ -267,7 +267,7 @@ def test_stream_message_serializes_tool_results_with_sequential_indexes(
     assert events[-1].completed.full_text == "Done."
 
 
-def test_stream_message_saves_partial_text_when_cancelled(chat_setup):
+def test_stream_message_leaves_saving_a_stopped_reply_to_the_caller(chat_setup):
     user_id, token, conversation_id, handler_for = chat_setup
     handler = handler_for(_GeminiClient([_chunk("Partial text"), _chunk("ignored")]))
     context = _Context(token)
@@ -282,13 +282,8 @@ def test_stream_message_saves_partial_text_when_cancelled(chat_setup):
     with pytest.raises(GeneratorExit):
         next(events)
 
-    assert [
-        (row["role"], row["content"])
-        for row in db.get_conversation_messages(user_id, conversation_id)
-    ] == [
-        ("user", "Hello"),
-        ("assistant", "Partial text"),
-    ]
+    # The orchestrator saves it through SaveConversation: one save, one owner.
+    assert db.get_conversation_messages(user_id, conversation_id) == []
 
 
 def test_stream_message_edit_reuses_the_existing_user_row(chat_setup):

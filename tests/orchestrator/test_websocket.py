@@ -97,9 +97,14 @@ class FakeStub:
         self.StreamMessage = Mock(side_effect=stream_message)
         self.saved = []
         self.save_error = None
+        self.save_failures = None  # None: every attempt fails while save_error is set
+        self.save_attempts = 0
 
     async def SaveConversation(self, request, timeout=None):
-        if self.save_error is not None:
+        self.save_attempts += 1
+        if self.save_error is not None and (
+            self.save_failures is None or self.save_attempts <= self.save_failures
+        ):
             raise self.save_error
         self.saved.append(request)
 
@@ -435,7 +440,51 @@ async def test_cancel_is_announced_even_if_saving_fails():
     stub.save_error = RuntimeError("database is down")
 
     assert await stop_reply(stub, LiveWebSocket()) == []
+    assert stub.save_attempts == 2
     assert hub.get(1, 3) is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stop_save_is_retried():
+    # This is the only save of a stopped reply, so one failure must not lose it.
+    stub = endless_stream(started(), chunk("partial", 0))
+    stub.save_error = RuntimeError("database is busy")
+    stub.save_failures = 1
+
+    saved = await stop_reply(stub, LiveWebSocket())
+
+    assert [r.assistant_content for r in saved] == ["partial"]
+    assert stub.save_attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_a_second_stop_does_not_interrupt_the_save():
+    stub = endless_stream(started(), chunk("partial", 0))
+    saving, release = asyncio.Event(), asyncio.Event()
+    save = stub.SaveConversation
+
+    async def slow_save(request, timeout=None):
+        saving.set()
+        await release.wait()
+        await save(request, timeout=timeout)
+
+    stub.SaveConversation = slow_save
+    websocket = LiveWebSocket()
+    task = start_endpoint(websocket, stub)
+    websocket.push(json.loads(create_message("Hello")))
+    await websocket.next_event("chunk")
+    stop = {"type": "cancel", "request_id": "request-1"}
+    websocket.push(stop)
+    await asyncio.wait_for(saving.wait(), timeout=1)
+    websocket.push(stop)
+    websocket.push({"type": "ping"})
+    await websocket.next_event("pong")  # the second stop has been handled
+    release.set()
+    await websocket.next_event("cancelled")
+
+    assert [r.assistant_content for r in stub.saved] == ["partial"]
+    websocket.disconnect()
+    await asyncio.wait_for(task, timeout=1)
 
 
 @pytest.mark.asyncio
