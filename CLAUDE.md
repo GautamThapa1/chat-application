@@ -200,6 +200,8 @@ Preserve these when changing code:
   turn limit. The limit is a fixed
   deadline applied to each await of the turn (`asyncio.timeout_at`); the shielded final save is
   outside it.
+- The gRPC channel is plaintext and carries session tokens: keep the service port on loopback or a
+  private network. Add TLS before it crosses an untrusted one.
 - `/api` routes must be registered before the static mount at `/`.
 - Per-client rate limits get the address only from `client_address`
   ([rate_limit.py](backend/orchestrator/rate_limit.py)). Never use `request.client.host` or enable

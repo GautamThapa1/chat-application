@@ -35,7 +35,11 @@ DEFAULT_GRPC_TARGET = "127.0.0.1:50051"
 async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channel
     setup_logging("orchestrator")
     grpc_target = os.getenv("GRPC_TARGET", DEFAULT_GRPC_TARGET)
-    channel = grpc.aio.insecure_channel(grpc_target) # TODO: make it secure later for production
+    # Plaintext on purpose: the service is on loopback (Render, local) or on the
+    # private Compose network, with its port unpublished. Session tokens cross this
+    # channel, so use TLS (grpc.aio.secure_channel, and a secure port on the
+    # service) before GRPC_TARGET ever points across an untrusted network.
+    channel = grpc.aio.insecure_channel(grpc_target)
     app.state.grpc_stub = chat_pb2_grpc.ChatServiceStub(channel) # stub object of orchestrator
     try:
         yield # pasue point to give handle to FastAPI
