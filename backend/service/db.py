@@ -316,10 +316,18 @@ def _migrate_to_items(conn) -> None:
                  FROM notes ORDER BY id"""
         )
     if has_memories:
+        # New memory ids start above every old note and memory id, so a stale
+        # memory id (an open browser tab, a retry) can never hit another item.
+        first_free = conn.execute(
+            """SELECT MAX(COALESCE((SELECT MAX(id) FROM items), 0),
+                          COALESCE((SELECT MAX(id) FROM memories), 0))"""
+        ).fetchone()[0]
         conn.execute(
-            """INSERT INTO items (user_id, kind, title, content, created_at)
-               SELECT user_id, 'memory', title, content, created_at
-                 FROM memories ORDER BY id"""
+            """INSERT INTO items (id, user_id, kind, title, content, created_at)
+               SELECT ? + ROW_NUMBER() OVER (ORDER BY id),
+                      user_id, 'memory', title, content, created_at
+                 FROM memories""",
+            (first_free,),
         )
         conn.execute(
             """DELETE FROM api_idempotency

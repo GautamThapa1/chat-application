@@ -211,3 +211,14 @@ def test_fresh_database_has_no_legacy_tables(tmp_path, monkeypatch):
     tables = _tables()
     assert "items" in tables
     assert not {"notes", "memories"} & tables
+
+
+def test_new_memory_ids_never_reuse_an_old_memory_id(old_db):
+    # A browser tab open across the deploy may still send an old memory id.
+    # It must not land on a different memory.
+    _run("INSERT INTO notes (id, user_id, title, content) VALUES (1, ?, 'n', 'x')", (old_db,))
+    _run("INSERT INTO memories (id, user_id, title, content) VALUES (2, ?, 'first', 'a')", (old_db,))
+    _run("INSERT INTO memories (id, user_id, title, content) VALUES (3, ?, 'second', 'b')", (old_db,))
+    db.init_db()
+    new_ids = {row["id"] for row in _run("SELECT id FROM items WHERE kind = 'memory'")}
+    assert new_ids and min(new_ids) > 3
