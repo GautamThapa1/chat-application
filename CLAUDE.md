@@ -35,7 +35,8 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
 - The Docker stack and `make back` both use port 8000, so run one at a time.
 - Backend tests live in **both** `tests/` and `backend/service/test_*.py`. They use fake Gemini
-  clients (`backend/service/gemini/fake_async.py`, `backend/service/grpc_test_support.py` for gRPC), temporary databases and `QDRANT_URL=:memory:`, so no real secrets are needed.
+  clients (`backend/service/gemini/fake_async.py`, `backend/service/grpc_test_support.py` for
+  gRPC), temporary databases and `QDRANT_URL=:memory:`, so no real secrets are needed.
 - CI ([ci.yml](.github/workflows/ci.yml)) runs backend tests, fails if `make proto` changes
   `backend/generated/`, then runs frontend tests and the build. Before finishing a change, run
   backend tests, frontend tests and the build.
@@ -46,7 +47,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator" (backend/orchestrator/)
                                                   │ gRPC :50051, session token in metadata
                                                   ▼
-                                          gRPC "service" (backend/service/, grpc.aio; DB work in a 32-thread pool)
+                                          gRPC "service" (backend/service/, grpc.aio; DB work in a 64-thread pool)
                                           ├─ LangGraph agent ─► Gemini
                                           ├─ SQLite + SQLCipher (source of truth)
                                           ├─ Qdrant (vectors)
@@ -134,15 +135,17 @@ chosen by `AGENT_MODE`:
 - The system prompt is [prompts/system_prompt.txt](backend/service/prompts/system_prompt.txt), read
   once at startup into `SYSTEM_INSTRUCTION`; the service will not start if it is missing or empty.
 - [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for tool declarations,
-  argument validation and `dispatch_tool_call`. Its sync `run_turn` is not used by the app (the app uses `run_turn_async`).
+  argument validation and `dispatch_tool_call`. Its sync `run_turn` is not used by the
+  app (the app uses `run_turn_async`).
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
-  → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and unreadable deadlines go
-  back to the model; any other exception fails the turn (`handle_tool_errors=False`).
+  → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and
+  unreadable deadlines go back to the model; any other exception fails the turn (`handle_tool_errors=False`).
 
 **Context and memory:**
 - History is saved message text only. Earlier tool calls and results are not replayed.
 - The oldest turns are dropped to fit `GEMINI_MAX_INPUT_TOKENS` (default 24000), using repeated
-  `count_tokens` calls (`bounded_contents_sync`). There is no summarization.
+  `count_tokens` calls (`bounded_contents_async` on the chat path; `bounded_contents_sync` remains for the legacy
+  `run_turn`; both share one search helper). There is no summarization.
 - Memory is **not** injected automatically. The system prompt tells the model to call memory
   tools, and to save memories only when asked (enforced by the prompt, not the code).
 - `search_memories` combines vector and keyword search and falls back to keywords if embedding or
@@ -189,8 +192,10 @@ Preserve these when changing code:
 - Clearing all notes or tasks requires the exact confirmation phrase with its token, typed as the
   next message. The token is single-use and expires after 10 minutes (`pending_confirmations`).
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
-  regenerate changes no data, and no model or tool call starts after Stop or after the 180 s turn limit. The limit is a fixed deadline applied to each await of the turn
-  (`asyncio.timeout_at`); the shielded final save is outside it.
+  regenerate changes no data, and no model or tool call starts after Stop or after the 180 s
+  turn limit. The limit is a fixed
+  deadline applied to each await of the turn (`asyncio.timeout_at`); the shielded final save is
+  outside it.
 - `/api` routes must be registered before the static mount at `/`.
 - SQLite is authoritative. Background indexing checks content hashes to reject stale vectors.
 - Losing `DATABASE_KEY` makes the database unreadable. Changing it does not re-encrypt data.

@@ -45,7 +45,8 @@ def apply_env_settings() -> None:
     db.DB_PATH = os.getenv("DB_PATH", db.DB_PATH)
 
 
-DEFAULT_EXECUTOR_THREADS = 32  # bounds concurrent database (thread) work, not streams
+# Must exceed the 40 stream slots so stuck tool threads cannot starve logins and session checks.
+DB_EXECUTOR_THREADS = 64
 
 
 async def main() -> None:
@@ -55,7 +56,7 @@ async def main() -> None:
     setup_logging("chat-service")
     loop = asyncio.get_running_loop()
     loop.set_default_executor(
-        ThreadPoolExecutor(max_workers=DEFAULT_EXECUTOR_THREADS)
+        ThreadPoolExecutor(max_workers=DB_EXECUTOR_THREADS)
     )
     # Optional: restore/keep the DB in object storage (hosts without a disk).
     backup = db_backup.from_env()
