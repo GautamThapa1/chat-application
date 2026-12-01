@@ -11,7 +11,6 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.config import get_stream_writer
 from langchain_core.runnables import RunnableConfig
 
-from backend.service import gemini_chat as existing_tools
 from backend.service.gemini.adapter import (
     gemini_content_to_ai_message,
     tool_messages_to_gemini_content,
