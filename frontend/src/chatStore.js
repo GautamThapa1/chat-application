@@ -253,6 +253,7 @@ export function createChatStore() {
   let conversationSearchSequence = 0;
   let searchTimer = null;
   let creatingConversation = false;
+  let refreshingConversations = false;
   let navigation = 0; // bumped whenever the user moves to another chat
   const scroll = { stickToBottom: true }; // auto-scroll only while at the bottom
 
@@ -771,6 +772,7 @@ export function createChatStore() {
   // catch up instead of waiting for the next heartbeat.
   function resume() {
     if (!signedIn || document.visibilityState === "hidden") return;
+    void refreshConversations();
     if (ws === null) {
       // Waiting to reconnect: go now rather than after the backoff delay.
       clearTimeout(reconnectTimer);
@@ -796,6 +798,7 @@ export function createChatStore() {
   if (typeof window !== "undefined") {
     resumeEvents.push([document, "visibilitychange"], [window, "pageshow"], [window, "online"]);
     for (const [target, name] of resumeEvents) target.addEventListener(name, resume);
+    window.addEventListener("focus", refreshOnFocus);
   }
 
   function forgetNotConnected() {
@@ -1114,6 +1117,39 @@ export function createChatStore() {
         emit();
       }
     }
+  }
+
+  // Catch up the sidebar with chats created or renamed in another window or on
+  // another device. Quiet: on failure the list on screen simply stays.
+  async function refreshConversations() {
+    if (refreshingConversations || state.conversationsLoading) return;
+    refreshingConversations = true;
+    const generation = userStateGeneration;
+    try {
+      const result = await api(`/api/conversations?limit=${CONVERSATION_PAGE_SIZE}&offset=0`);
+      if (generation !== userStateGeneration || !result.ok) return;
+      const fresh = new Map(result.data.conversations.map((c) => [c.conversation_id, c]));
+      const known = new Set(state.conversations.map((c) => c.conversation_id));
+      const added = result.data.conversations.filter((c) => !known.has(c.conversation_id));
+      // A chat with a running reply keeps the title shown until it is saved.
+      state.conversations = state.conversations.map((c) => (
+        state.chats.get(c.conversation_id)?.generation ? c : fresh.get(c.conversation_id) ?? c
+      ));
+      appendConversations(added);
+      state.conversationOffset += added.length; // they are the newest on the server
+      state.conversationTotalCount = result.data.pagination.total_count;
+      state.listError = "";
+      emit();
+    } catch {
+      // Unreachable server: the next return to the page tries again.
+    } finally {
+      refreshingConversations = false;
+    }
+  }
+
+  // Another window can take over without this one ever being hidden.
+  function refreshOnFocus() {
+    if (signedIn) void refreshConversations();
   }
 
   async function loadMoreConversations() {
@@ -1747,6 +1783,7 @@ export function createChatStore() {
       clearTimeout(sessionTimer);
       clearTimeout(searchTimer);
       for (const [target, name] of resumeEvents) target.removeEventListener(name, resume);
+      if (typeof window !== "undefined") window.removeEventListener("focus", refreshOnFocus);
       closeSocket();
     },
   };

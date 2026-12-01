@@ -1125,6 +1125,43 @@ test("coming back with a live socket checks it, re-syncs and reloads the open ch
   assert.equal(socket.sentOfType("message").at(-1).request_id, request_id);
 });
 
+/** A chat created in another window or device. */
+function createChatElsewhere(page, id = 99, title = "Made elsewhere") {
+  page.db.conversations.unshift({
+    ...page.db.conversations[0], conversation_id: id, title,
+    updated_at: new Date().toISOString(),
+  });
+}
+
+for (const [target, name] of [["document", "visibilitychange"], ["window", "pageshow"], ["window", "online"], ["window", "focus"]]) {
+  test(`after ${name}, a chat created elsewhere appears without a refresh`, async () => {
+    const page = await boot();
+    createChatElsewhere(page);
+    assert.ok(!page.sidebarItem("Made elsewhere"));
+
+    act(() => { (target === "document" ? document : window).dispatchEvent(new Event(name)); });
+    await tick(20);
+
+    assert.ok(page.sidebarItem("Made elsewhere"));
+    assert.ok(page.sidebarItem("Chat A"), "the chats already listed stay");
+  });
+}
+
+test("coming back shows a title changed elsewhere, without listing a chat twice", async () => {
+  const page = await boot();
+  page.db.conversations[0] = {
+    ...page.db.conversations[0], title: "Renamed elsewhere",
+    updated_at: new Date().toISOString(),
+  };
+  const before = page.$$(".sidebar [title]").length;
+
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  await tick(20);
+
+  assert.ok(page.sidebarItem("Renamed elsewhere"));
+  assert.equal(page.$$(".sidebar [title]").length, before);
+});
+
 test("coming back reloads an open chat with no running reply", async () => {
   const page = await boot();
   await page.open("Chat A");
