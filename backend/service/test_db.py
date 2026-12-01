@@ -1301,7 +1301,9 @@ def test_failed_note_update_keeps_note_and_vector(owners_db, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("injected")
 
-    monkeypatch.setattr(db, "_queue_note_embedding", fail)
+    from backend.service import text_items
+
+    monkeypatch.setattr(text_items, "queue_embedding", fail)
     with pytest.raises(RuntimeError):
         db.update_note_idempotent(user_a, note_id, "New", "second", "update-key")
 

@@ -247,42 +247,6 @@ def _preserve_unowned_table(conn, table: str, ownership_columns: set[str]) -> No
     conn.execute(f'ALTER TABLE "{table}" RENAME TO "{legacy_table}"')
 
 
-def _queue_note_embedding(
-    conn,
-    note_id: int,
-    user_id: int,
-    title: str,
-    content: str,
-    *,
-    reset_attempts: bool = True,
-) -> None:
-    model = embedding_model()
-    content_hash = note_content_hash(title, content)
-    # A persistent dedupe key makes worker restarts and duplicate queue calls
-    # converge on the same note/model/content combination.
-    conn.execute(
-        """INSERT OR IGNORE INTO note_embedding_dedupe
-               (note_id, content_hash, model)
-           VALUES (?, ?, ?)""",
-        (note_id, content_hash, model),
-    )
-    if reset_attempts:
-        conn.execute(
-            """INSERT INTO note_embedding_jobs (note_id, user_id)
-               VALUES (?, ?)
-               ON CONFLICT(note_id) DO UPDATE SET
-                   user_id = excluded.user_id,
-                   attempts = 0,
-                   next_attempt_at = 0,
-                   last_error = NULL""",
-            (note_id, user_id),
-        )
-    else:
-        conn.execute(
-            """INSERT OR IGNORE INTO note_embedding_jobs (note_id, user_id)
-               VALUES (?, ?)""",
-            (note_id, user_id),
-        )
 
 
 def _queue_conversation_embedding(conn, user_id: int, conversation_id: int) -> None:
@@ -328,45 +292,8 @@ def _reconcile_conversation_embedding_jobs(conn) -> None:
 
 
 def _reconcile_note_embedding_jobs(conn) -> None:
-    # Startup reconciliation queues notes whose model or content changed.
-    # This also covers notes that existed before the embedding job table.
-    rows = conn.execute(
-        """SELECT n.id, n.user_id, n.title, n.content,
-                  e.model, e.content_hash
-             FROM notes AS n
-             LEFT JOIN note_embedding_index AS e ON e.note_id = n.id"""
-    ).fetchall()
-    current_model = embedding_model()
-    for row in rows:
-        expected_hash = note_content_hash(row["title"], row["content"])
-        if (
-            row["model"] == current_model
-            and row["content_hash"] == expected_hash
-        ):
-            continue
-        _queue_note_embedding(
-            conn,
-            row["id"],
-            row["user_id"],
-            row["title"],
-            row["content"],
-            reset_attempts=False,
-        )
-    if _table_exists(conn, "note_embeddings_legacy"):
-        legacy_rows = conn.execute(
-            """SELECT e.note_id, e.user_id, n.title, n.content
-                 FROM note_embeddings_legacy AS e
-                 JOIN notes AS n ON n.id = e.note_id AND n.user_id = e.user_id"""
-        ).fetchall()
-        for row in legacy_rows:
-            _queue_note_embedding(
-                conn,
-                row["note_id"],
-                row["user_id"],
-                row["title"],
-                row["content"],
-                reset_attempts=False,
-            )
+    from backend.service import text_items
+    text_items.reconcile_jobs(conn, text_items.NOTE)
 
 
 @vector_deletes_after_commit()
@@ -1505,246 +1432,49 @@ def run_idempotent_request(
 
 def save_note(user_id: int, title: str, content: str) -> int:
     """Insert a note and return its id."""
-    conn = get_connection()
-    try:
-        with conn:
-            cur = conn.execute(
-                "INSERT INTO notes (user_id, title, content) VALUES (?, ?, ?)",
-                (user_id, title, content),
-            )
-            note_id = cur.lastrowid
-            _queue_note_embedding(conn, note_id, user_id, title, content)
-            return note_id
-    finally:
-        conn.close()
+    from backend.service import text_items
+    return text_items.save(text_items.NOTE, user_id, title, content)
 
 
-def save_note_idempotent(
-    user_id: int,
-    title: str,
-    content: str,
-    idempotency_key: str,
-) -> dict:
-    # The payload hash is part of the key claim, preventing accidental reuse
-    # for a different note while preserving the exact first response.
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "save_note",
-        {"title": title, "content": content},
-        lambda conn: save_note_idempotent_in_transaction(
-            conn, user_id, title, content
-        ),
-    )
+def save_note_idempotent(user_id: int, title: str, content: str, idempotency_key: str) -> dict:
+    from backend.service import text_items
+    return text_items.save_idempotent(text_items.NOTE, user_id, title, content, idempotency_key)
 
 
 def save_note_idempotent_in_transaction(conn, user_id, title, content) -> dict:
-    if conn is None:
-        note_id = save_note(user_id, title, content)
-        return {
-            "id": note_id,
-            "title": title,
-            "content": content,
-            "created_at": "",
-        }
-    cur = conn.execute(
-        "INSERT INTO notes (user_id, title, content) VALUES (?, ?, ?)",
-        (user_id, title, content),
-    )
-    note_id = cur.lastrowid
-    _queue_note_embedding(conn, note_id, user_id, title, content)
-    return {
-        "id": note_id,
-        "title": title,
-        "content": content,
-        "created_at": "",
-    }
+    from backend.service import text_items
+    return text_items.save_in_transaction(conn, text_items.NOTE, user_id, title, content)
 
 
-@vector_deletes_after_commit()
 def update_note(user_id: int, note_id: int, title: str, content: str) -> bool:
     """Update an owned note and queue its replacement vector."""
-    conn = get_connection()
-    try:
-        with conn:
-            # A content update invalidates the old point immediately and leaves
-            # re-indexing to the existing retry queue.
-            indexed = conn.execute(
-                """SELECT i.collection
-                     FROM note_embedding_index AS i
-                     JOIN notes AS n ON n.id = i.note_id
-                    WHERE i.note_id = ? AND n.user_id = ?""",
-                (note_id, user_id),
-            ).fetchone()
-            note = conn.execute(
-                "SELECT 1 FROM notes WHERE id = ? AND user_id = ?",
-                (note_id, user_id),
-            ).fetchone()
-            if note is None:
-                return False
-            updated = conn.execute(
-                "UPDATE notes SET title = ?, content = ? WHERE id = ? AND user_id = ?",
-                (title, content, note_id, user_id),
-            )
-            if not updated.rowcount:
-                return False
-            conn.execute(
-                "DELETE FROM note_embedding_index WHERE note_id = ?", (note_id,)
-            )
-            _queue_note_embedding(conn, note_id, user_id, title, content)
-            if indexed is not None:
-                delete_vectors_after_commit(indexed["collection"], [note_id])
-            return True
-    finally:
-        conn.close()
+    from backend.service import text_items
+    return text_items.update(text_items.NOTE, user_id, note_id, title, content)
 
 
 def update_note_idempotent(
-    user_id: int,
-    note_id: int,
-    title: str,
-    content: str,
-    idempotency_key: str,
+    user_id: int, note_id: int, title: str, content: str, idempotency_key: str
 ) -> dict:
-    def execute(conn) -> dict:
-        if conn is None:
-            if not update_note(user_id, note_id, title, content):
-                return {"found": False}
-            return {
-                "found": True,
-                "id": note_id,
-                "title": title,
-                "content": content,
-                "created_at": "",
-            }
-        indexed = conn.execute(
-            """SELECT i.collection
-                 FROM note_embedding_index AS i
-                 JOIN notes AS n ON n.id = i.note_id
-                WHERE i.note_id = ? AND n.user_id = ?""",
-            (note_id, user_id),
-        ).fetchone()
-        note = conn.execute(
-            "SELECT 1 FROM notes WHERE id = ? AND user_id = ?",
-            (note_id, user_id),
-        ).fetchone()
-        if note is None:
-            return {"found": False}
-        updated = conn.execute(
-            "UPDATE notes SET title = ?, content = ? WHERE id = ? AND user_id = ?",
-            (title, content, note_id, user_id),
-        )
-        if not updated.rowcount:
-            return {"found": False}
-        conn.execute(
-            "DELETE FROM note_embedding_index WHERE note_id = ?", (note_id,)
-        )
-        _queue_note_embedding(conn, note_id, user_id, title, content)
-        if indexed is not None:
-            delete_vectors_after_commit(indexed["collection"], [note_id])
-        return {
-            "found": True,
-            "id": note_id,
-            "title": title,
-            "content": content,
-            "created_at": "",
-        }
-
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "update_note",
-        {"note_id": note_id, "title": title, "content": content},
-        execute,
+    from backend.service import text_items
+    return text_items.update_idempotent(
+        text_items.NOTE, user_id, note_id, title, content, idempotency_key
     )
 
 
 def search_notes(user_id: int, keyword: str) -> list[dict]:
     """Notes matching words of `keyword`, best first; all notes if it is blank."""
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            """SELECT id, title, content, created_at
-                 FROM notes
-                WHERE user_id = ?
-                ORDER BY id""",
-            (user_id,),
-        ).fetchall()
-        if not keyword.strip():
-            return [dict(row) for row in rows]
-        return search_text.rank_by_keywords(rows, keyword)
-    finally:
-        conn.close()
+    from backend.service import text_items
+    return text_items.search(text_items.NOTE, user_id, keyword)
 
 
 def get_pending_note_embeddings(limit: int = 20, lease_owner: str | None = None) -> list[dict]:
-    if not 1 <= limit <= 100:
-        raise ValueError("Embedding batch size must be between 1 and 100.")
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            now = int(time.time())
-            if lease_owner:
-                conn.execute(
-                    """UPDATE note_embedding_jobs
-                          SET lease_owner = NULL, lease_until = 0
-                        WHERE lease_until > 0 AND lease_until <= ?""",
-                    (now,),
-                )
-            rows = conn.execute(
-                """SELECT n.id, n.user_id, n.title, n.content
-                     FROM note_embedding_jobs AS j
-                     JOIN notes AS n ON n.id = j.note_id AND n.user_id = j.user_id
-                    WHERE j.next_attempt_at <= ?
-                      AND (
-                           j.lease_owner IS NULL
-                           OR j.lease_until <= ?
-                           OR j.lease_owner = ?
-                          )
-                    ORDER BY j.next_attempt_at, j.note_id
-                    LIMIT ?""",
-                (now, now, lease_owner or "", limit),
-            ).fetchall()
-            if lease_owner:
-                lease_until = now + 300
-                conn.executemany(
-                    """UPDATE note_embedding_jobs
-                          SET lease_owner = ?, lease_until = ?
-                        WHERE note_id = ?""",
-                    [(lease_owner, lease_until, row["id"]) for row in rows],
-                )
-            return [dict(row) for row in rows]
-    finally:
-        conn.close()
+    from backend.service import text_items
+    return text_items.get_pending(text_items.NOTE, limit, lease_owner)
 
 
 def record_note_embedding_failure(note_id: int, error: str) -> None:
-    conn = get_connection()
-    try:
-        with conn:
-            row = conn.execute(
-                "SELECT attempts FROM note_embedding_jobs WHERE note_id = ?",
-                (note_id,),
-            ).fetchone()
-            if row is None:
-                return
-            attempts = row["attempts"] + 1
-            retry_delay = min(3600, 2 ** min(attempts, 12))
-            conn.execute(
-                """UPDATE note_embedding_jobs
-                      SET attempts = ?, next_attempt_at = ?, last_error = ?,
-                          lease_owner = NULL, lease_until = 0
-                    WHERE note_id = ?""",
-                (
-                    attempts,
-                    int(time.time()) + retry_delay,
-                    error[:500],
-                    note_id,
-                ),
-            )
-    finally:
-        conn.close()
+    from backend.service import text_items
+    text_items.record_failure(text_items.NOTE, note_id, error)
 
 
 def get_pending_conversation_embeddings(
@@ -2261,188 +1991,25 @@ def _float_vector(values: list[float]) -> list[float]:
 
 
 def upsert_note_embedding(
-    user_id: int,
-    note_id: int,
-    embedding: list[float],
-    model: str,
-    content_hash: str,
+    user_id: int, note_id: int, embedding: list[float], model: str, content_hash: str
 ) -> bool:
-    """Idempotently replace the searchable vector for an owned note.
-
-    Qdrant is written with no SQLite lock held, then the index row is recorded
-    only if the note still has the embedded text. Only the one embedding worker
-    calls this, so a newer text's vector cannot be overwritten meanwhile: a
-    change deletes the index row and queues a job that embeds the new text.
-    """
-    vector = _float_vector(embedding)
-    if not model or not content_hash:
-        raise ValueError("Embedding model and content hash are required.")
-
-    def current_hash(conn) -> str | None:
-        note = conn.execute(
-            "SELECT title, content FROM notes WHERE id = ? AND user_id = ?",
-            (note_id, user_id),
-        ).fetchone()
-        return None if note is None else note_content_hash(note["title"], note["content"])
-
-    conn = get_connection()
-    try:
-        if current_hash(conn) != content_hash:  # missing, not owned, or stale
-            return False
-    finally:
-        conn.close()
-
-    collection = note_vector_index.upsert(
-        record_id=note_id,
-        user_id=user_id,
-        vector=vector,
-        model=model,
-        content_hash=content_hash,
-    )
-    return _record_note_embedding(
-        user_id, note_id, len(vector), model, content_hash, collection, current_hash
+    """Idempotently replace the searchable vector for an owned note."""
+    from backend.service import text_items
+    return text_items.upsert_embedding(
+        text_items.NOTE, user_id, note_id, embedding, model, content_hash
     )
 
 
-@vector_deletes_after_commit()
-def _record_note_embedding(
-    user_id, note_id, dimensions, model, content_hash, collection, current_hash
-) -> bool:
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            current = current_hash(conn)
-            if current is None:
-                # Deleted while Qdrant was written: remove the new point too.
-                delete_vectors_after_commit(collection, [note_id])
-                return False
-            if current != content_hash:
-                return False  # changed meanwhile; its own job re-embeds it
-
-            previous = conn.execute(
-                "SELECT collection FROM note_embedding_index WHERE note_id = ?",
-                (note_id,),
-            ).fetchone()
-            if previous is not None and previous["collection"] != collection:
-                delete_vectors_after_commit(previous["collection"], [note_id])
-            conn.execute(
-                """INSERT INTO note_embedding_index
-                       (note_id, user_id, model, dimensions, collection,
-                        content_hash, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(note_id) DO UPDATE SET
-                       user_id = excluded.user_id,
-                       model = excluded.model,
-                       dimensions = excluded.dimensions,
-                       collection = excluded.collection,
-                       content_hash = excluded.content_hash,
-                       updated_at = excluded.updated_at""",
-                (
-                    note_id,
-                    user_id,
-                    model,
-                    dimensions,
-                    collection,
-                    content_hash,
-                    int(time.time()),
-                ),
-            )
-            if _table_exists(conn, "note_embeddings_legacy"):
-                conn.execute(
-                    "DELETE FROM note_embeddings_legacy WHERE note_id = ?",
-                    (note_id,),
-                )
-            conn.execute(
-                "DELETE FROM note_embedding_jobs WHERE note_id = ?",
-                (note_id,),
-            )
-            return True
-    finally:
-        conn.close()
 
 
 def search_notes_hybrid(
-    user_id: int,
-    keyword: str,
-    query_embedding: list[float],
-    model: str,
-    limit: int = 20,
+    user_id: int, keyword: str, query_embedding: list[float], model: str, limit: int = 20
 ) -> list[dict]:
     """Combine Qdrant similarity with word matching."""
-    query_vector = _float_vector(query_embedding)
-    if not model:
-        raise ValueError("Embedding model is required.")
-    if not 1 <= limit <= 100:
-        raise InvalidInput("Search limit must be between 1 and 100.")
-
-    conn = get_connection()
-    try:
-        # Qdrant provides semantic candidates; SQLite adds exact keyword
-        # matches and then validates ownership, model, dimensions, and hash.
-        vector_matches = dict(
-            note_vector_index.search(
-                user_id=user_id,
-                vector=query_vector,
-                model=model,
-                limit=limit,
-            )
-        )
-        keyword_scores = search_text.keyword_scores(
-            conn.execute(
-                "SELECT id, title, content FROM notes WHERE user_id = ?",
-                (user_id,),
-            ).fetchall(),
-            keyword,
-        )
-        candidate_ids = set(vector_matches) | set(keyword_scores)
-        if not candidate_ids:
-            return []
-        placeholders = ",".join("?" for _ in candidate_ids)
-        rows = conn.execute(
-            f"""SELECT id, title, content, created_at
-                  FROM notes
-                 WHERE user_id = ? AND id IN ({placeholders})""",
-            [user_id, *candidate_ids],
-        ).fetchall()
-        indexed_rows = conn.execute(
-            f"""SELECT note_id, model, dimensions, content_hash
-                  FROM note_embedding_index
-                 WHERE user_id = ? AND note_id IN ({placeholders})""",
-            [user_id, *candidate_ids],
-        ).fetchall()
-        indexed_by_id = {row["note_id"]: row for row in indexed_rows}
-        ranked = []
-        for row in rows:
-            index_entry = indexed_by_id.get(row["id"])
-            similarity = vector_matches.get(row["id"])
-            if (
-                index_entry is None
-                or index_entry["model"] != model
-                or index_entry["dimensions"] != len(query_vector)
-                or index_entry["content_hash"]
-                != note_content_hash(row["title"], row["content"])
-            ):
-                similarity = None
-            word_score = keyword_scores.get(row["id"], 0)
-            if not search_text.is_relevant(similarity, word_score):
-                continue
-            semantic_score = (similarity + 1) / 2 if similarity is not None else 0
-            score = 0.7 * semantic_score + 0.3 * word_score
-            ranked.append((score, row))
-
-        ranked.sort(key=lambda result: (-result[0], result[1]["id"]))
-        return [
-            {
-                "id": row["id"],
-                "title": row["title"],
-                "content": row["content"],
-                "created_at": row["created_at"],
-            }
-            for _, row in ranked[:limit]
-        ]
-    finally:
-        conn.close()
+    from backend.service import text_items
+    return text_items.search_hybrid(
+        text_items.NOTE, user_id, keyword, query_embedding, model, limit
+    )
 
 
 @vector_deletes_after_commit()
@@ -2469,40 +2036,10 @@ def clear_notes(user_id: int) -> int:
         conn.close()
 
 
-@vector_deletes_after_commit()
 def delete_note(user_id: int, note_id: int) -> bool:
     """Delete one owned note and its searchable vector."""
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            note = conn.execute(
-                "SELECT id FROM notes WHERE id = ? AND user_id = ?",
-                (note_id, user_id),
-            ).fetchone()
-            if note is None:
-                return False
-
-            indexed = conn.execute(
-                """SELECT collection FROM note_embedding_index
-                     WHERE note_id = ? AND user_id = ?""",
-                (note_id, user_id),
-            ).fetchone()
-            if _table_exists(conn, "note_embeddings_legacy"):
-                conn.execute(
-                    "DELETE FROM note_embeddings_legacy WHERE note_id = ?",
-                    (note_id,),
-                )
-            deleted = conn.execute(
-                "DELETE FROM notes WHERE id = ? AND user_id = ?",
-                (note_id, user_id),
-            )
-            _forget_stored_text(conn, user_id, NOTE_WRITES, note_id)
-            if indexed is not None:
-                delete_vectors_after_commit(indexed["collection"], [note_id])
-            return deleted.rowcount > 0
-    finally:
-        conn.close()
+    from backend.service import text_items
+    return text_items.delete(text_items.NOTE, user_id, note_id)
 
 
 # --------------------------------------------------------------------------- #

@@ -386,7 +386,12 @@ def test_failed_note_write_never_removes_its_vector(user, monkeypatch, action):
     def fail(*args, **kwargs):
         raise RuntimeError("injected")
 
-    monkeypatch.setattr(db, "_forget_stored_text" if action == "delete" else "_queue_note_embedding", fail)
+    from backend.service import text_items
+
+    if action == "delete":
+        monkeypatch.setattr(db, "_forget_stored_text", fail)
+    else:
+        monkeypatch.setattr(text_items, "queue_embedding", fail)
     with pytest.raises(RuntimeError):
         if action == "delete":
             db.delete_note(user, note)
