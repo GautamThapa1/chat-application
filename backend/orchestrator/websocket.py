@@ -185,17 +185,20 @@ async def _save_stopped_reply(gen: Generation, stub) -> str | None:
     This is the only save of a stopped reply: the service does not save when its
     stream is cancelled. A normal message is added to the conversation. An edit
     or regeneration becomes a draft, so the earlier messages stay; for those the
-    result is returned: "saved", "completed" or "failed". A retry is safe because
-    the request_id makes a repeated save a no-op.
+    result is returned: "saved", "completed" or "failed". "completed" means the
+    full reply was saved first, which is also reported for a normal message. A
+    retry is safe because the request_id makes a repeated save a no-op.
     """
     if gen.mode == "message":
         if gen.text:
-            await _save_with_retry(stub.SaveConversation, chat_pb2.SaveConversationRequest(
+            saved = await _save_with_retry(stub.SaveConversation, chat_pb2.SaveConversationRequest(
                 conversation_id=gen.conversation_id,
                 user_content=gen.prompt,
                 assistant_content=gen.text,
                 request_id=gen.request_id,
             ))
+            if saved is not None and saved.outcome == "already_completed":
+                return "completed"
         return None
     if not gen.text.strip():
         return None

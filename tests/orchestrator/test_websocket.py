@@ -99,6 +99,7 @@ class FakeStub:
         self.save_error = None
         self.save_failures = None  # None: every attempt fails while save_error is set
         self.save_attempts = 0
+        self.save_outcome = "saved"
         self.drafts = []
         self.draft_attempts = 0
         self.draft_failures = 0
@@ -118,6 +119,9 @@ class FakeStub:
         ):
             raise self.save_error
         self.saved.append(request)
+        return chat_pb2.SaveConversationResponse(
+            success=True, outcome=self.save_outcome
+        )
 
 
 def started():
@@ -425,6 +429,29 @@ async def test_cancel_saves_the_partial_reply_before_announcing_it():
         (r.conversation_id, r.user_content, r.assistant_content, r.request_id)
         for r in saved
     ] == [(3, "Hello", "partial", "request-1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("outcome", "draft"), [
+    ("saved", None), ("already_completed", "completed"),
+])
+async def test_stop_says_when_the_reply_had_already_finished(outcome, draft):
+    stub = endless_stream(started(), chunk("partial", 0))
+    stub.save_outcome = outcome
+    socket = LiveWebSocket()
+    sent = []
+    send_json = socket.send_json
+
+    async def record(data):
+        sent.append(data)
+        await send_json(data)
+
+    socket.send_json = record
+
+    await stop_reply(stub, socket)
+
+    cancelled = [m for m in sent if m["type"] == "cancelled"]
+    assert [m.get("draft") for m in cancelled] == [draft]
 
 
 @pytest.mark.asyncio

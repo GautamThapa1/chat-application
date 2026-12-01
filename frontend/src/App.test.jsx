@@ -921,6 +921,21 @@ test("a regeneration saved while disconnected shows no error", async () => {
   assert.doesNotMatch(page.$(".notice")?.textContent ?? "", KEPT);
 });
 
+test("a Stop that came too late says the reply had finished", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page, "too late");
+  page.db.messages[1].push(
+    { message_id: 13, conversation_id: 1, role: "user", content: "too late" },
+    { message_id: 14, conversation_id: 1, role: "assistant", content: "The whole answer" },
+  );
+  page.socket.serverSend({ type: "cancelled", conversation_id: 1, request_id, draft: "completed" });
+  await tick(20);
+
+  assert.equal(page.$(".notice").textContent, "The reply had already finished and was saved.");
+  assert.match(page.threadText(), /The whole answer/);
+  assert.equal(page.$("#input").value, "");
+});
+
 test("an older sync answer does not end a reply that was just sent", async () => {
   const page = await boot();
   await sendInChatA(page, "just sent");

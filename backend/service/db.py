@@ -1045,7 +1045,12 @@ def save_conversation(
     user_content: str,
     assistant_content: str,
     request_id: str = "",
-) -> None:
+) -> str:
+    """Save one question and reply, once per request_id.
+
+    Returns "saved", or "already_completed" if this request already saved a
+    reply other than `assistant_content`.
+    """
     conn = get_connection()
     try:
         with conn:
@@ -1068,7 +1073,14 @@ def save_conversation(
                     (conversation_id, user_id, request_id),
                 ).fetchone()
                 if existing is not None:
-                    return
+                    # The same text again is a retry of this very save.
+                    same = conn.execute(
+                        """SELECT 1 FROM messages
+                            WHERE conversation_id = ? AND user_id = ?
+                              AND role = 'assistant' AND content = ?""",
+                        (conversation_id, user_id, assistant_content),
+                    ).fetchone()
+                    return "saved" if same else "already_completed"
                 conn.execute(
                     """INSERT INTO conversation_response_requests
                        (conversation_id, user_id, request_id)
@@ -1109,6 +1121,7 @@ def save_conversation(
                     WHERE conversation_id = ? AND user_id = ?""",
                 (title, conversation_id, user_id),
             )
+            return "saved"
     finally:
         conn.close()
 

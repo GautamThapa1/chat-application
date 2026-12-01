@@ -410,7 +410,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
     async def SaveConversation(self, request, context):
         await _require_text(context, request.user_content, request.assistant_content)
         try:
-            await asyncio.to_thread(db.save_conversation,
+            outcome = await asyncio.to_thread(db.save_conversation,
                 current_user_id(),
                 request.conversation_id,
                 request.user_content,
@@ -419,7 +419,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
-        return chat_pb2.SaveConversationResponse(success=True)
+        return chat_pb2.SaveConversationResponse(success=True, outcome=outcome)
 
     async def SaveStoppedDraft(self, request, context):
         if request.mode not in {"edit", "regenerate"}:

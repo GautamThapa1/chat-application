@@ -283,7 +283,9 @@ on it, and remove it once fixed.
   differently, or if a stopped reply was saved first. Creates (`CREATE_TOOLS`) are keyed on the
   conversation, the last message before the prompt, the tool and its arguments; other writes still
   use `request_id`.
-- A Stop that arrives between the last cancel check and the database commit still saves the reply.
+- A Stop that arrives between the last cancel check and the database commit still saves the full
+  reply. `SaveConversation` / `SaveStoppedDraft` then answer `already_completed` and the browser
+  says the reply had finished.
 - If a regeneration fails while the page is closed or reloaded, the old answer reappears with no
   error notice (a dropped connection on an open page does show one).
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in

@@ -75,6 +75,9 @@ message SaveConversationRequest {
 
 message SaveConversationResponse {
   bool success = 1;
+  // "saved", or "already_completed" when a different reply to this request
+  // was committed first (a Stop that arrived too late).
+  string outcome = 2;
 }
 
 message Conversation {
