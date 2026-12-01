@@ -18,6 +18,9 @@ class TurnControl:
     allow_writes: bool = True
     can_confirm: bool = False
     conversation_id: int | None = None
+    # Last saved message before this turn's prompt (0 if none). Resending or
+    # editing the prompt gives the same value, so creates are not repeated.
+    turn_anchor: int | None = None
     cancelled: threading.Event = field(default_factory=threading.Event)
     deadline: float | None = None  # time.monotonic() value
     time_context: str = ""  # "today is ..." line added to the system prompt

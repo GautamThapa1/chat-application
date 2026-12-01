@@ -193,6 +193,7 @@ Preserve these when changing code:
   Register, Login, Logout and ValidateSession are public. Client- and bidirectional-streaming RPCs
   are refused.
 - Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
+  A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
 - Clearing all notes or tasks requires the exact confirmation phrase with its token, typed as the
   next message. The token is single-use and expires after 10 minutes (`pending_confirmations`).
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
@@ -278,7 +279,10 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 These are **not** intended behavior. Don't copy these patterns. Re-check an entry before relying
 on it, and remove it once fixed.
 
-- Resending or editing a request can repeat earlier tool writes, because idempotency keys come from `request_id`.
+- Resending or editing a request can still create a second item if the model words the arguments
+  differently, or if a stopped reply was saved first. Creates (`CREATE_TOOLS`) are keyed on the
+  conversation, the last message before the prompt, the tool and its arguments; other writes still
+  use `request_id`.
 - A Stop that arrives between the last cancel check and the database commit still saves the reply.
 - If a regeneration fails while the page is closed or reloaded, the old answer reappears with no
   error notice (a dropped connection on an open page does show one).

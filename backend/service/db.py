@@ -652,6 +652,23 @@ def edit_conversation_message(
         conn.close()
 
 
+def turn_anchor(
+    user_id: int, conversation_id: int, before_message_id: int | None = None
+) -> int:
+    """The id of the last message a turn builds on, or 0 for the first turn."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """SELECT MAX(message_id) AS anchor FROM messages
+                WHERE conversation_id = ? AND user_id = ?
+                  AND (? IS NULL OR message_id < ?)""",
+            (conversation_id, user_id, before_message_id, before_message_id),
+        ).fetchone()
+        return row["anchor"] or 0
+    finally:
+        conn.close()
+
+
 def get_regeneration_context(
     user_id: int,
     conversation_id: int,
@@ -1113,6 +1130,8 @@ def _payload_hash(payload: dict) -> str:
 
 
 IDEMPOTENCY_TTL_SECONDS = 7 * 24 * 3600
+# Keys made from a chat turn and a tool call's arguments (see gemini_chat).
+TURN_KEY_PREFIX = "turn:"
 NOTE_WRITES = ("save_note", "update_note")
 TASK_WRITES = ("create_task", "update_task")
 
@@ -1145,6 +1164,14 @@ def _forget_stored_text(
     for row in rows:
         stored = json.loads(row["response_json"])
         if entity_id is not None and stored.get("id") != entity_id:
+            continue
+        if row["idempotency_key"].startswith(TURN_KEY_PREFIX):
+            # Asking again must create the item again, not report the deleted one.
+            conn.execute(
+                """DELETE FROM api_idempotency
+                    WHERE user_id = ? AND idempotency_key = ?""",
+                (user_id, row["idempotency_key"]),
+            )
             continue
         for field in ("title", "content"):
             if field in stored:

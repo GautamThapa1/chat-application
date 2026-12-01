@@ -57,7 +57,7 @@ async def _require_text(context, *values: str) -> None:
 def _prepare_turn(request, user_id: int, mode: str):
     """Everything a turn reads before generation, in one thread hop.
 
-    Returns (revision, message, history, replace_assistant_id).
+    Returns (revision, message, history, replace_assistant_id, anchor).
     """
     # Taken before the history is read, so a change in between makes a
     # stopped draft stale rather than wrongly current.
@@ -68,7 +68,12 @@ def _prepare_turn(request, user_id: int, mode: str):
     message, history, replace_assistant_id = _load_history_for_mode(
         request, user_id, mode
     )
-    return revision, message, history, replace_assistant_id
+    anchor = db.turn_anchor(
+        user_id,
+        request.conversation_id,
+        request.message_id if mode == "edit" else None,
+    )
+    return revision, message, history, replace_assistant_id, anchor
 
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
@@ -231,8 +236,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         logger.info("StreamMessage started")
 
         try:
-            revision, message, history, replace_assistant_id = await asyncio.to_thread(
-                _prepare_turn, request, user_id, mode
+            revision, message, history, replace_assistant_id, anchor = (
+                await asyncio.to_thread(_prepare_turn, request, user_id, mode)
             )
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
@@ -271,6 +276,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     allow_writes=mode != "regenerate",
                     can_confirm=mode == "message",
                     conversation_id=request.conversation_id,
+                    turn_anchor=anchor,
                     cancelled=cancelled,
                     deadline=time.monotonic() + TURN_TIMEOUT_SECONDS,
                     time_context=time_context,

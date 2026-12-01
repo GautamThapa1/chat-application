@@ -1,6 +1,7 @@
 """Synchronous Gemini chat generation and direct service-side tool dispatch."""
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -340,6 +341,8 @@ _TOOL_FIELDS = {
 
 
 # Every tool that creates, changes, or deletes stored data.
+# Repeating one of these makes a second item; the others are safe to repeat.
+CREATE_TOOLS = frozenset({"save_note", "save_memory", "create_task"})
 WRITE_TOOLS = frozenset({
     "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
     "clear_notes", "create_task", "update_task", "complete_task", "delete_task",
@@ -576,6 +579,16 @@ def _with_idempotency_key(key: str | None) -> str:
     return key or secrets.token_urlsafe(24)
 
 
+def _create_key(name: str, args: dict, control: TurnControl) -> str:
+    """The same for the same create call whenever the same turn is run again."""
+    turn = json.dumps(
+        [control.conversation_id, control.turn_anchor, name, args],
+        sort_keys=True, ensure_ascii=False,
+    )
+    digest = hashlib.sha256(turn.encode("utf-8", "surrogatepass")).hexdigest()
+    return f"{db.TURN_KEY_PREFIX}{digest}"
+
+
 def _confirmed_clear(
     clear,
     user_id: int,
@@ -665,6 +678,9 @@ def dispatch_tool_call(
 
     if control is not None and not control.allow_writes and name in WRITE_TOOLS:
         return ToolExecutionResult({"error": _WRITES_BLOCKED_MESSAGE})
+
+    if name in CREATE_TOOLS and control is not None and control.turn_anchor is not None:
+        idempotency_key = _create_key(name, args, control)
 
     if name == "save_note":
         note = db.save_note_idempotent(
