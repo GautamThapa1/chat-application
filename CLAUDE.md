@@ -35,7 +35,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
 - The Docker stack and `make back` both use port 8000, so run one at a time.
 - Backend tests live in **both** `tests/` and `backend/service/test_*.py`. They use fake Gemini
-  clients, temporary databases and `QDRANT_URL=:memory:`, so no real secrets are needed.
+  clients (`backend/service/gemini/fake_async.py`, `backend/service/grpc_test_support.py` for gRPC), temporary databases and `QDRANT_URL=:memory:`, so no real secrets are needed.
 - CI ([ci.yml](.github/workflows/ci.yml)) runs backend tests, fails if `make proto` changes
   `backend/generated/`, then runs frontend tests and the build. Before finishing a change, run
   backend tests, frontend tests and the build.
@@ -46,7 +46,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator" (backend/orchestrator/)
                                                   │ gRPC :50051, session token in metadata
                                                   ▼
-                                          gRPC "service" (backend/service/)
+                                          gRPC "service" (backend/service/, grpc.aio; DB work in a 32-thread pool)
                                           ├─ LangGraph agent ─► Gemini
                                           ├─ SQLite + SQLCipher (source of truth)
                                           ├─ Qdrant (vectors)
@@ -91,7 +91,10 @@ rate limits and in-flight replies. The agent and all data access live in the ser
    - On Stop only the orchestrator saves, by calling `SaveConversation` or
      `SaveStoppedDraft` (2 attempts); the service
      writes nothing for a cancelled stream, so an orchestrator crash mid-reply loses the partial text.
-     The service notices cancellation only after its blocking Gemini read returns.
+     Stop cancels the handler (grpc.aio) and abandons the in-flight Gemini request. A tool already
+     running in its thread finishes and its write stays; `TurnControl` starts no new model or tool
+     call. The final save is shielded, so a cancel landing mid-save still commits. A client cancel
+     re-raises `CancelledError` and saves nothing. At most 40 streams run at once.
    - Tool writes (notes, tasks, memories) happen during the turn and stay even if the reply fails.
 7. **Browser:** routes events by conversation and request ID, then reloads the saved messages.
 
@@ -124,13 +127,14 @@ chosen by `AGENT_MODE`:
 - Google GenAI is called directly. LangChain messages exist only for `ToolNode` ([adapter.py](backend/service/gemini/adapter.py)).
 - Limits: 5 tool rounds, 8 calls per round, run one after another. Gemini requests have a 60 s
   timeout and 2 attempts.
-- **Streaming limitation:** only the first model call streams. Text from calls after tools arrives
-  in one piece, separated from earlier text by a blank line.
+- Every model call streams, on the async client (`app_context["gemini_aio"]`) via `run_turn_async`
+  in [runner.py](backend/service/gemini/runner.py). Text after tool rounds is separated from earlier
+  text by a blank line.
 - A reply the model did not finish gets a visible "cut off" or "stopped early" note.
 - The system prompt is [prompts/system_prompt.txt](backend/service/prompts/system_prompt.txt), read
   once at startup into `SYSTEM_INSTRUCTION`; the service will not start if it is missing or empty.
 - [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for tool declarations,
-  argument validation and `dispatch_tool_call`. Its `run_turn` is not used by the app.
+  argument validation and `dispatch_tool_call`. Its sync `run_turn` is not used by the app (the app uses `run_turn_async`).
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
   → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and unreadable deadlines go
   back to the model; any other exception fails the turn (`handle_tool_errors=False`).
@@ -185,7 +189,8 @@ Preserve these when changing code:
 - Clearing all notes or tasks requires the exact confirmation phrase with its token, typed as the
   next message. The token is single-use and expires after 10 minutes (`pending_confirmations`).
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
-  regenerate changes no data, and no model or tool call starts after Stop or after the 180 s turn limit.
+  regenerate changes no data, and no model or tool call starts after Stop or after the 180 s turn limit. The limit is a fixed deadline applied to each await of the turn
+  (`asyncio.timeout_at`); the shielded final save is outside it.
 - `/api` routes must be registered before the static mount at `/`.
 - SQLite is authoritative. Background indexing checks content hashes to reject stale vectors.
 - Losing `DATABASE_KEY` makes the database unreadable. Changing it does not re-encrypt data.
@@ -199,6 +204,7 @@ Preserve these when changing code:
   service handlers reject input with `_abort_invalid`: only `db.InvalidInput` messages are sent,
   and any other `ValueError` becomes "Invalid request.". Raise `InvalidInput` for errors the user
   should read. Chat stream errors always reach the browser as a fixed generic message.
+- **Never block the event loop:** wrap sync work (database, Qdrant, tools) in `asyncio.to_thread`.
 - **Database writes** use `*_idempotent` / `*_in_transaction` pairs. Job claims use `BEGIN IMMEDIATE`.
 - **Never call Qdrant while holding the SQLite write lock:** other writers give up after 5 s, which
   can lose a chat reply. Plan deletes with `delete_vectors_after_commit` inside a function decorated
