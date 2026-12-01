@@ -1,6 +1,7 @@
 """gRPC servicer for ChatService — each RPC delegates to db.py."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -193,8 +194,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         await self._stream_slots.acquire()
         try:
-            async for event in self._stream_message_events(request, context, user_id):
-                yield event
+            # aclosing: when gRPC closes this generator, the inner one's
+            # finally (closing the turn) runs now, not at garbage collection.
+            async with contextlib.aclosing(
+                self._stream_message_events(request, context, user_id)
+            ) as events:
+                async for event in events:
+                    yield event
         finally:
             self._stream_slots.release()
 
@@ -251,7 +257,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 started=chat_pb2.Started(revision=revision),
             )
             if cancelled.is_set():
-                raise GeneratorExit
+                return  # Stop: end quietly, nothing saved
             time_context = await asyncio.to_thread(_time_context, user_id)
             turn = gemini_chat.run_turn_async(
                 message,
@@ -270,10 +276,18 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     time_context=time_context,
                 ),
             )
+            # The limit covers each await on the turn, never a yield: the
+            # consumer of this generator may resume it from another task.
+            deadline = asyncio.get_running_loop().time() + TURN_TIMEOUT_SECONDS
             try:
-                async for kind, *payload in turn:
+                while True:
+                    async with asyncio.timeout_at(deadline):
+                        try:
+                            kind, *payload = await anext(turn)
+                        except StopAsyncIteration:
+                            break
                     if cancelled.is_set():
-                        raise GeneratorExit
+                        return  # Stop: end quietly, nothing saved
                     if kind == "chunk":
                         text = payload[0]
                         chunks.append(text)
@@ -305,16 +319,23 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
             # Stop may arrive while the last read is still in flight.
             if cancelled.is_set():
-                raise GeneratorExit
+                return
 
             full_text = "".join(chunks)
             if not full_text:
                 raise ValueError("Gemini returned an empty response.")
 
-            await asyncio.to_thread(
+            # Shielded: a cancel during the save must not leave half a turn,
+            # so a started save always runs to its commit (or failure).
+            save = asyncio.ensure_future(asyncio.to_thread(
                 _save_turn, request, user_id, mode, message, full_text,
                 replace_assistant_id,
-            )
+            ))
+            try:
+                await asyncio.shield(save)
+            except asyncio.CancelledError:
+                await asyncio.wait({save})
+                raise
 
             yield chat_pb2.ChatEvent(
                 request_id=request.request_id,
@@ -323,19 +344,19 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.ReplyStopped:
             return  # Stop saved this reply as a draft; the caller is gone
         except asyncio.CancelledError:
-            # The client cancelled: gRPC cancelled this task. Nothing is saved
-            # here; the orchestrator saves a stopped reply itself. Tool code
-            # in threads sees the flag. (Full Stop semantics: Task 4.)
+            # The client cancelled (Stop): gRPC cancelled this task, which
+            # aborts the in-flight Gemini read. Nothing is saved here; the
+            # orchestrator saves a stopped reply itself. Tool code in threads
+            # sees the flag, so no new model or tool call starts.
             cancelled.set()
             logger.info("StreamMessage cancelled")
             raise
-        except (GeneratorExit, TurnStopped) as stop:
-            # Nothing is saved here. The orchestrator saves a stopped reply
-            # (SaveConversation or SaveStoppedDraft) before it tells the browser.
+        except TurnStopped:
+            # Stop seen by the agent: end quietly with nothing saved. The
+            # orchestrator saves a stopped reply (SaveConversation or
+            # SaveStoppedDraft) before it tells the browser.
             cancelled.set()
-            if isinstance(stop, TurnStopped):
-                raise GeneratorExit from None
-            raise
+            return
         except Exception:
             logging.exception("StreamMessage failed")
             yield chat_pb2.ChatEvent(

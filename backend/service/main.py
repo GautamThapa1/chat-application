@@ -74,9 +74,9 @@ async def main() -> None:
             gemini_client=gemini_client,
             model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         )
-        await server.start()
         # Hosting platforms stop containers with SIGTERM: shut down cleanly so
-        # the workers stop and the final database backup runs.
+        # the workers stop and the final database backup runs. Installed
+        # before start() so an early SIGTERM is not lost.
         stopping = []
 
         def _on_sigterm():
@@ -84,6 +84,7 @@ async def main() -> None:
             stopping.append(asyncio.create_task(server.stop(grace=5)))
 
         loop.add_signal_handler(signal.SIGTERM, _on_sigterm)
+        await server.start()
         embedding_worker = EmbeddingWorker()
         task_reminder_worker = TaskReminderWorker()
         embedding_worker.start()
@@ -96,6 +97,7 @@ async def main() -> None:
             await server.wait_for_termination()
         except (KeyboardInterrupt, asyncio.CancelledError):
             logging.info("Shutting down...")
+            raise  # after the cleanup below
         finally:
             for task in stopping:
                 await task

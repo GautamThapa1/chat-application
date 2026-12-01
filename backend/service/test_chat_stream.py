@@ -1,14 +1,17 @@
 import asyncio
 import json
+import socket
+import time
 from types import SimpleNamespace
 
 import grpc
 import httpx
 import pytest
+import pytest_asyncio
 from google.genai import types
 
-from backend.generated import chat_pb2
-from backend.service import db
+from backend.generated import chat_pb2, chat_pb2_grpc
+from backend.service import chat_service, db, gemini_chat
 from backend.service.auth_interceptor import AuthInterceptor, SESSION_METADATA_KEY
 from backend.service.chat_service import ChatServicer
 from backend.service.gemini.fake_async import as_async_client
@@ -297,8 +300,8 @@ def test_stream_message_leaves_saving_a_stopped_reply_to_the_caller(chat_setup):
     assert next(events).WhichOneof("payload") == "started"
     assert next(events).chunk.content == "Partial text"
     context.cancel()
-    with pytest.raises(GeneratorExit):
-        next(events)
+    # Stop ends the stream quietly: no completed event, nothing saved.
+    assert list(events) == []
 
     # The orchestrator saves it through SaveConversation: one save, one owner.
     assert db.get_conversation_messages(user_id, conversation_id) == []
@@ -416,8 +419,7 @@ def test_stop_before_saving_keeps_the_old_answer(chat_setup):
     assert next(events).WhichOneof("payload") == "started"
     assert next(events).chunk.content == "New answer"
     context.cancel()
-    with pytest.raises(GeneratorExit):
-        next(events)
+    assert list(events) == []
     assert db.get_conversation_messages(user_id, conversation_id)[-1]["content"] == "Old answer"
 
 
@@ -456,8 +458,7 @@ def test_unsuccessful_edit_keeps_the_original_messages(chat_setup, outcome):
         next(events)
         next(events)
         context.cancel()
-        with pytest.raises(GeneratorExit):
-            next(events)
+        assert list(events) == []
 
     assert db.get_conversation_messages(user_id, conversation_id) == before
 
@@ -576,3 +577,165 @@ def test_servicer_needs_an_async_client_when_given_a_gemini_client():
     with pytest.raises(ValueError, match="async Gemini client"):
         ChatServicer(gemini_client=_GeminiClient([]))
     ChatServicer()  # auth and database RPCs need no Gemini client
+
+
+# --- Stop, cancellation and the turn time limit, over a real grpc.aio server.
+
+
+class _AioModels:
+    """A native async fake: each call plays a script, optionally then hangs."""
+
+    def __init__(self, scripts):
+        self.scripts = list(scripts)
+        self.calls = 0
+        self.saw_cancel = False
+        self.finished = asyncio.Event()
+
+    async def count_tokens(self, *, model, contents):
+        return SimpleNamespace(total_tokens=1)
+
+    async def generate_content_stream(self, *, model, contents, config):
+        self.calls += 1
+        responses, hang = self.scripts.pop(0)
+
+        async def stream():
+            try:
+                for response in responses:
+                    yield response
+                if hang:
+                    await asyncio.Event().wait()  # never fires
+            except asyncio.CancelledError:
+                self.saw_cancel = True
+                raise
+            finally:
+                self.finished.set()
+
+        return stream()
+
+
+@pytest_asyncio.fixture
+async def aio_chat(chat_setup):
+    user_id, token, conversation_id, _ = chat_setup
+    models = _AioModels([])
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = chat_service.create_server(
+        port=port, host="127.0.0.1", gemini_client=SimpleNamespace(models=None),
+        model="test-model", gemini_aio=SimpleNamespace(models=models),
+    )
+    await server.start()
+    channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+    try:
+        yield SimpleNamespace(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            models=models,
+            stub=chat_pb2_grpc.ChatServiceStub(channel),
+            metadata=((SESSION_METADATA_KEY, token),),
+        )
+    finally:
+        await channel.close()
+        await server.stop(grace=None)
+
+
+def _payload(event):
+    return event.WhichOneof("payload")
+
+
+@pytest.mark.asyncio
+async def test_stop_aborts_in_flight_gemini_call(aio_chat):
+    aio_chat.models.scripts = [([_chunk("Partial")], True)]
+    call = aio_chat.stub.StreamMessage(
+        _request(aio_chat.conversation_id), metadata=aio_chat.metadata
+    )
+    assert _payload(await call.read()) == "started"
+    assert _payload(await call.read()) == "chunk"
+
+    call.cancel()
+    await asyncio.wait_for(aio_chat.models.finished.wait(), 1.0)
+
+    assert aio_chat.models.saw_cancel
+    await asyncio.sleep(0.1)
+    assert db.get_conversation_messages(
+        aio_chat.user_id, aio_chat.conversation_id) == []
+
+
+@pytest.mark.asyncio
+async def test_stop_during_tool_keeps_write_and_starts_nothing(aio_chat, monkeypatch):
+    aio_chat.models.scripts = [
+        ([_tool_call_chunk("save_note", title="Kept", content="Body")], False),
+        ([_chunk("Saved it.")], False),
+    ]
+    real_dispatch = gemini_chat.dispatch_tool_call
+    tool_started = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def slow_dispatch(*args, **kwargs):
+        loop.call_soon_threadsafe(tool_started.set)
+        time.sleep(0.3)
+        return real_dispatch(*args, **kwargs)
+
+    monkeypatch.setattr(gemini_chat, "dispatch_tool_call", slow_dispatch)
+    call = aio_chat.stub.StreamMessage(
+        _request(aio_chat.conversation_id), metadata=aio_chat.metadata
+    )
+    assert _payload(await call.read()) == "started"
+    await asyncio.wait_for(tool_started.wait(), 2.0)
+
+    call.cancel()
+    await asyncio.sleep(0.6)  # the tool thread finishes its write
+
+    assert [note["title"] for note in db.search_notes(aio_chat.user_id, "Kept")] == ["Kept"]
+    assert aio_chat.models.calls == 1
+    assert db.get_conversation_messages(
+        aio_chat.user_id, aio_chat.conversation_id) == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_save_never_half_writes(aio_chat, monkeypatch):
+    aio_chat.models.scripts = [([_chunk("Whole answer")], False)]
+    real_save = db.save_conversation
+    save_started = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def slow_save(*args, **kwargs):
+        loop.call_soon_threadsafe(save_started.set)
+        time.sleep(0.3)
+        return real_save(*args, **kwargs)
+
+    monkeypatch.setattr(db, "save_conversation", slow_save)
+    call = aio_chat.stub.StreamMessage(
+        _request(aio_chat.conversation_id), metadata=aio_chat.metadata
+    )
+    await asyncio.wait_for(save_started.wait(), 2.0)
+
+    call.cancel()
+    await asyncio.sleep(0.6)
+
+    # The shield lets a started save finish: both messages, never one.
+    assert [
+        row["role"] for row in db.get_conversation_messages(
+            aio_chat.user_id, aio_chat.conversation_id)
+    ] == ["user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_turn_timeout_sends_error(aio_chat, monkeypatch):
+    monkeypatch.setattr(chat_service, "TURN_TIMEOUT_SECONDS", 0.2)
+    aio_chat.models.scripts = [([_chunk("Slow")], True)]
+
+    started = time.monotonic()
+    events = [
+        event async for event in aio_chat.stub.StreamMessage(
+            _request(aio_chat.conversation_id), metadata=aio_chat.metadata,
+            timeout=3,  # so a missing turn limit fails rather than hangs
+        )
+    ]
+
+    assert time.monotonic() - started < 2.0
+    assert [_payload(event) for event in events].count("error") == 1
+    assert _payload(events[-1]) == "error"
+    assert events[-1].error.message == "Something went wrong. Please try again."
+    assert db.get_conversation_messages(
+        aio_chat.user_id, aio_chat.conversation_id) == []

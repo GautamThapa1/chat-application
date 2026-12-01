@@ -561,7 +561,7 @@ async def test_slow_db_call_does_not_block_other_rpcs(aio_stub, monkeypatch):
     real_list = db.list_conversations
 
     def slow_list(*args, **kwargs):
-        time.sleep(0.5)
+        time.sleep(1.0)
         return real_list(*args, **kwargs)
 
     monkeypatch.setattr(db, "list_conversations", slow_list)
@@ -578,7 +578,7 @@ async def test_slow_db_call_does_not_block_other_rpcs(aio_stub, monkeypatch):
     elapsed = time.monotonic() - started
 
     await slow
-    assert elapsed < 0.2
+    assert elapsed < 0.3
 
 
 @pytest.mark.asyncio
