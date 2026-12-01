@@ -42,7 +42,7 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "router": (COMMON + CARE, ()),
     "notes": (
         COMMON + ("Using tools", "Notes") + CARE,
-        ("save_note", "update_note", "list_notes", "clear_notes"),
+        ("save_note", "update_note", "delete_note", "list_notes", "clear_notes"),
     ),
     "tasks": (
         COMMON + ("Using tools", "Tasks") + CARE,
@@ -100,7 +100,7 @@ def _transfer(agent: str, purpose: str) -> types.FunctionDeclaration:
 
 
 TRANSFERS = [
-    _transfer("notes", "create, edit, list, or clear notes"),
+    _transfer("notes", "create, edit, delete, list, or clear notes"),
     _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
     _transfer("search", "search notes and memories and manage memories"),
 ]

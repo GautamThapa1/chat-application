@@ -30,6 +30,9 @@ label verbatim.
 # Notes
 Use note functions only for notes the user requests. Search notes by meaning as
 well as exact keywords. Use update_note when the user asks to edit a note.
+Use delete_note only when the user asks to delete a particular note. Search or
+list notes first when you need its ID, and if several notes could be meant, ask
+which one before deleting.
 For clear_notes, call the function when requested; the application enforces a
 separate explicit confirmation before deleting anything.
 

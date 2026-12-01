@@ -119,6 +119,49 @@ def test_delete_memory_is_idempotent_and_leaves_no_copy(user):
     assert "Miso" not in json.dumps(stored)
 
 
+def test_delete_note_removes_only_that_note_and_leaves_no_copy(user):
+    gone = dispatch(user, "save_note", {"title": "Pet", "content": "Dog Miso"},
+                    idempotency_key="save-1")["note_id"]
+    kept = dispatch(user, "save_note", {"title": "Food", "content": "Rice"},
+                    idempotency_key="save-2")["note_id"]
+
+    first = dispatch(user, "delete_note", {"note_id": gone}, idempotency_key="delete")
+    again = dispatch(user, "delete_note", {"note_id": gone}, idempotency_key="delete")
+
+    assert first == again == {
+        "note_id": gone, "success": True, "status": "🗑️ Note deleted"}
+    assert [row["id"] for row in db.search_notes(user, "")] == [kept]
+    conn = db.get_connection()
+    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
+    conn.close()
+    assert "Miso" not in json.dumps(stored)
+
+
+def test_delete_note_cannot_touch_another_user_or_a_memory(user):
+    other = db.register_user("someone_else", "correct-horse")
+    theirs = db.save_note(other, "Theirs", "private")
+    memory = dispatch(user, "save_memory", {"title": "Mine", "content": "kept"},
+                      idempotency_key="m")["memory_id"]
+
+    for number, note_id in enumerate((theirs, memory)):
+        result = dispatch(user, "delete_note", {"note_id": note_id},
+                          idempotency_key=f"d{number}")
+        assert result["success"] is False
+        assert "not found" in result["status"]
+    assert [row["id"] for row in db.search_notes(other, "")] == [theirs]
+    assert dispatch(user, "list_memories", {})["memories"]
+
+
+def test_regenerate_cannot_delete_a_note(user):
+    note = db.save_note(user, "Keep", "me")
+
+    result = dispatch(user, "delete_note", {"note_id": note},
+                      control=TurnControl(allow_writes=False))
+
+    assert "error" in result
+    assert [row["id"] for row in db.search_notes(user, "")] == [note]
+
+
 @pytest.mark.parametrize("kind", ["note", "task"])
 def test_cleared_items_leave_no_copy(user, kind):
     arguments = {"title": "SECRET", "content": "SECRET"} if kind == "note" else {"title": "SECRET"}

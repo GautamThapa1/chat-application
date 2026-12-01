@@ -176,6 +176,21 @@ FUNCTION_DECLARATIONS = [
         ),
     ),
     types.FunctionDeclaration(
+        name="delete_note",
+        description=(
+            "Delete one note belonging to the signed-in user. Search or list "
+            "notes first if its numeric ID is not known."
+        ),
+        parameters=_object_schema(
+            {
+                "note_id": _schema(
+                    "INTEGER", description="The note's numeric ID.", minimum=1
+                ),
+            },
+            required=["note_id"],
+        ),
+    ),
+    types.FunctionDeclaration(
         name="search_notes",
         description="Search the signed-in user's notes by meaning and keywords.",
         parameters=_object_schema(
@@ -322,6 +337,7 @@ _TOOL_FIELDS = {
         {"memory_id", "title", "content"},
     ),
     "delete_memory": ({"memory_id"}, {"memory_id"}),
+    "delete_note": ({"note_id"}, {"note_id"}),
     "update_note": (
         {"note_id", "title", "content"},
         {"note_id", "title", "content"},
@@ -345,6 +361,7 @@ _TOOL_FIELDS = {
 CREATE_TOOLS = frozenset({"save_note", "save_memory", "create_task"})
 WRITE_TOOLS = frozenset({
     "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
+    "delete_note",
     "clear_notes", "create_task", "update_task", "complete_task", "delete_task",
     "clear_tasks",
 })
@@ -542,8 +559,10 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
                 or not 1 <= task_id <= 2**63 - 1
             ):
                 raise ValueError("The task_id must be a positive 64-bit integer.")
-    elif name in {"complete_task", "delete_task", "delete_memory"}:
-        id_field = "memory_id" if name == "delete_memory" else "task_id"
+    elif name in {"complete_task", "delete_task", "delete_memory", "delete_note"}:
+        id_field = {"delete_memory": "memory_id", "delete_note": "note_id"}.get(
+            name, "task_id"
+        )
         entity_id = arguments.get(id_field)
         if (
             isinstance(entity_id, bool)
@@ -739,6 +758,20 @@ def dispatch_tool_call(
             "memory_id": result["id"],
             "title": result["title"],
             "status": "🧠 Memory updated",
+        })
+
+    if name == "delete_note":
+        success = db.delete_note_idempotent(
+            user_id, args["note_id"], _with_idempotency_key(idempotency_key)
+        )["success"]
+        return ToolExecutionResult({
+            "note_id": args["note_id"],
+            "success": success,
+            "status": (
+                "🗑️ Note deleted"
+                if success
+                else "⚠️ Note not found, nothing deleted"
+            ),
         })
 
     if name == "delete_memory":

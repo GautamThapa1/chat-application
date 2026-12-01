@@ -1427,6 +1427,11 @@ def clear_notes(user_id: int) -> int:
         conn.close()
 
 
+def delete_note_idempotent(user_id: int, note_id: int, idempotency_key: str) -> dict:
+    from backend.service import text_items
+    return text_items.delete_idempotent(text_items.NOTE, user_id, note_id, idempotency_key)
+
+
 def delete_note(user_id: int, note_id: int) -> bool:
     """Delete one owned note and its searchable vector."""
     from backend.service import text_items

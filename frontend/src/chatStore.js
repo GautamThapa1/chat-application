@@ -115,6 +115,7 @@ export function isVisibleMemoryResult(item) {
 // Tools that change stored data (WRITE_TOOLS in backend/service/gemini_chat.py).
 const WRITE_TOOLS = new Set([
   "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
+  "delete_note",
   "clear_notes", "create_task", "update_task", "complete_task", "delete_task",
   "clear_tasks",
 ]);

@@ -936,6 +936,19 @@ test("a Stop that came too late says the reply had finished", async () => {
   assert.equal(page.$("#input").value, "");
 });
 
+test("stopping after a note was deleted says so", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page, "delete my note");
+  page.socket.serverSend({
+    type: "tool_result", conversation_id: 1, request_id, index: 0, tool: "delete_note",
+    result: { note_id: 3, success: true, status: "🗑️ Note deleted" },
+  });
+  page.socket.serverSend({ type: "cancelled", conversation_id: 1, request_id });
+  await tick(20);
+
+  assert.match(page.$(".notice").textContent, /Done before stopping: 🗑️ Note deleted/);
+});
+
 test("an older sync answer does not end a reply that was just sent", async () => {
   const page = await boot();
   await sendInChatA(page, "just sent");
