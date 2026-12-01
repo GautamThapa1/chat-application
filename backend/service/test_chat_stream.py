@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -10,6 +11,8 @@ from backend.generated import chat_pb2
 from backend.service import db
 from backend.service.auth_interceptor import AuthInterceptor, SESSION_METADATA_KEY
 from backend.service.chat_service import ChatServicer
+from backend.service.gemini.fake_async import as_async_client
+from backend.service.turn_control import TurnControl
 
 
 class _Abort(Exception):
@@ -95,7 +98,9 @@ def chat_setup(tmp_path, monkeypatch):
     conversation = db.create_conversation(user_id, "New chat")
 
     def handler_for(client):
-        servicer = ChatServicer(gemini_client=client, model="test-model")
+        servicer = ChatServicer(
+            gemini_client=client, model="test-model", gemini_aio=as_async_client(client)
+        )
         details = type("Details", (), {"method": "/chat.ChatService/StreamMessage"})()
         return AuthInterceptor().intercept_service(
             lambda _: grpc.unary_stream_rpc_method_handler(
@@ -228,9 +233,12 @@ def test_stream_message_serializes_tool_results_with_sequential_indexes(
 ):
     user_id, token, conversation_id, handler_for = chat_setup
 
-    def run_turn(message, client, model, history, actual_user_id, request_id, **kwargs):
+    async def run_turn_async(
+        message, client, aio, model, history, actual_user_id, request_id, **kwargs
+    ):
         assert message == "Use tools"
         assert isinstance(client, _GeminiClient)
+        assert aio is not None
         assert model == "test-model"
         assert history == []
         assert actual_user_id == user_id
@@ -239,7 +247,9 @@ def test_stream_message_serializes_tool_results_with_sequential_indexes(
         yield "tool_result", "list_notes", {"notes": []}
         yield "final", "Done."
 
-    monkeypatch.setattr("backend.service.chat_service.gemini_chat.run_turn", run_turn)
+    monkeypatch.setattr(
+        "backend.service.chat_service.gemini_chat.run_turn_async", run_turn_async
+    )
     handler = handler_for(_GeminiClient([]))
 
     events = list(
@@ -508,3 +518,60 @@ def test_after_tools_stream_keeps_incomplete_note(chat_setup):
     assert events[-1].completed.full_text.endswith(
         "[This reply was cut off at the length limit.]"
     )
+
+
+def _turn_calls():
+    return [
+        [_tool_call_chunk("list_notes")],
+        [_chunk("A"), _chunk("B")],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_run_turn_async_yields_same_events_as_sync(chat_setup):
+    from backend.service.gemini import runner
+
+    user_id, _, conversation_id, _ = chat_setup
+
+    def control():
+        return TurnControl(conversation_id=conversation_id)
+
+    sync_client = _GeminiClient([], calls=_turn_calls())
+    # The sync runner drives its own loop, so it runs off this test's loop.
+    expected = await asyncio.to_thread(lambda: [
+        tuple(event)
+        for event in runner.run_turn(
+            "hi", sync_client, "m", [], user_id, "req-sync", control=control()
+        )
+    ])
+
+    fake = _GeminiClient([], calls=_turn_calls())
+    actual = [
+        tuple(event)
+        async for event in runner.run_turn_async(
+            "hi", fake, as_async_client(fake), "m", [], user_id, "req-async",
+            control=control(),
+        )
+    ]
+
+    assert actual == expected
+    assert [kind for kind, *_ in actual] == ["tool_result", "chunk", "chunk"]
+
+
+def test_thought_parts_are_not_streamed(chat_setup):
+    thought = SimpleNamespace(
+        candidates=[
+            SimpleNamespace(
+                content=types.Content(
+                    role="model", parts=[types.Part(text="thinking...", thought=True)]
+                )
+            )
+        ]
+    )
+    events, chunks = _run_after_tools(
+        chat_setup,
+        [[_tool_call_chunk("list_notes")], [thought, _chunk("Answer")]],
+    )
+
+    assert chunks == ["Answer"]
+    assert events[-1].completed.full_text == "Answer"

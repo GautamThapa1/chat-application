@@ -439,6 +439,50 @@ def bounded_contents_sync(
     return _contents_for_history(history[starts[fits]:], message)
 
 
+async def _count_tokens_async(aio_client, model: str, contents: list[types.Content]) -> int:
+    result = await aio_client.models.count_tokens(model=model, contents=contents)
+    if result.total_tokens is None:
+        raise ValueError("Gemini did not return an input token count.")
+    return result.total_tokens
+
+
+async def bounded_contents_async(
+    message: str,
+    aio_client,
+    model: str,
+    history: list[dict[str, str]],
+) -> list[types.Content]:
+    """`bounded_contents_sync`, counting tokens with the async client."""
+    token_limit = _max_input_tokens()
+    contents = _contents_for_history(history, message)
+    if await _count_tokens_async(aio_client, model, contents) <= token_limit:
+        return contents
+
+    current_message = _contents_for_history([], message)
+    if await _count_tokens_async(aio_client, model, current_message) > token_limit:
+        raise ValueError("The current message exceeds the Gemini input token limit.")
+
+    starts = [0]
+    starts.extend(
+        index
+        for index, item in enumerate(history)
+        if index > 0 and item["role"] == "user"
+    )
+    starts.append(len(history))
+
+    too_many_history = 0
+    fits = len(starts) - 1
+    while too_many_history + 1 < fits:
+        midpoint = (too_many_history + fits) // 2
+        candidate = _contents_for_history(history[starts[midpoint]:], message)
+        if await _count_tokens_async(aio_client, model, candidate) <= token_limit:
+            fits = midpoint
+        else:
+            too_many_history = midpoint
+
+    return _contents_for_history(history[starts[fits]:], message)
+
+
 def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
     if arguments is None:
         arguments = {}

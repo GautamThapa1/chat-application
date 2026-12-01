@@ -133,19 +133,19 @@ ROUTER_CONFIG = types.GenerateContentConfig(
 )
 
 
-def router_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Answer directly (streamed), or plan the hand-offs for this turn."""
     writer = get_stream_writer()
     app_context = app_context_from(config)
     control = app_context["control"]
     control.checkpoint()  # no new model call after Stop
 
-    stream = app_context["gemini_client"].models.generate_content_stream(
+    stream = await app_context["gemini_aio"].models.generate_content_stream(
         model=app_context["model"],
         contents=list(state.get("contents", [])),
         config=_with_time(ROUTER_CONFIG, control.time_context),
     )
-    _, calls, streamed_text, finish_reason = _content_from_stream(stream, writer)
+    _, calls, streamed_text, finish_reason = await _content_from_stream(stream, writer)
 
     route = []
     for call in calls:

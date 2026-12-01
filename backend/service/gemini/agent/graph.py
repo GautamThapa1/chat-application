@@ -1,4 +1,4 @@
-"""Build the synchronous LangGraph agent used by ChatServicer.
+"""Build the async LangGraph agent used by ChatServicer.
 
 Two shapes, chosen by AGENT_MODE:
 
@@ -27,7 +27,7 @@ from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.tools import build_tools
 
 
-def _run_tools_sequentially(
+async def _run_tools_sequentially(
     state: AgentState,
     config: RunnableConfig,
     tool_node: ToolNode,
@@ -44,14 +44,18 @@ def _run_tools_sequentially(
             content=tool_request.content,
             tool_calls=[call],
         )
-        result = tool_node.invoke({"messages": [single_call]}, config)
+        result = await tool_node.ainvoke({"messages": [single_call]}, config)
         results.extend(result["messages"])
     return {"messages": results}
 
 
 def _tools_node(spec: AgentSpec):
     tool_node = ToolNode(build_tools(spec.tool_names), handle_tool_errors=False)
-    return lambda state, config: _run_tools_sequentially(state, config, tool_node)
+
+    async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        return await _run_tools_sequentially(state, config, tool_node)
+
+    return tools_node
 
 
 def build_graph(mode: str = "single", checkpointer=None):

@@ -221,3 +221,26 @@ def test_saver_loads_only_allowlisted_types_and_still_round_trips(user, caplog):
     assert all(isinstance(c, types.Content) for c in values["contents"])
     assert all(isinstance(c, types.Content) for c in values["agent_contents"])
     assert "unregistered type" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_checkpointer_async_methods_round_trip(user):
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    chat = db.create_conversation(user, "Async")["id"]
+    saver = SqlCipherSaver()
+    thread = thread_id_for(user, chat)
+    checkpoint = empty_checkpoint()
+    config = {"configurable": {"thread_id": thread, "checkpoint_ns": ""}}
+
+    saved = await saver.aput(config, checkpoint, {"source": "input", "step": 0}, {})
+    await saver.aput_writes(saved, [("messages", "hi")], "task-1")
+    found = await saver.aget_tuple(saved)
+    listed = [item async for item in saver.alist(config)]
+
+    assert found.checkpoint["id"] == checkpoint["id"]
+    assert found.pending_writes == [("task-1", "messages", "hi")]
+    assert [item.checkpoint["id"] for item in listed] == [checkpoint["id"]]
+
+    await saver.adelete_thread(thread)
+    assert await saver.aget_tuple(config) is None

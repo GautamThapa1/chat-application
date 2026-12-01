@@ -1,12 +1,12 @@
 """gRPC servicer for ChatService — each RPC delegates to db.py."""
 
+import asyncio
 import json
 import logging
 import os
 import threading
 import time
 from concurrent import futures
-from contextlib import closing
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -99,10 +99,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         gemini_client=None,
         model: str | None = None,
         max_concurrent_streams: int = 40,
+        gemini_aio=None,
     ):
         if max_concurrent_streams < 1:
             raise ValueError("max_concurrent_streams must be positive.")
         self._gemini_client = gemini_client
+        # The async client makes model calls; the sync one stays for tools.
+        self._gemini_aio = (
+            gemini_aio if gemini_aio is not None else getattr(gemini_client, "aio", None)
+        )
         self._model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self._stream_slots = threading.BoundedSemaphore(max_concurrent_streams)
 
@@ -194,9 +199,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             if cancelled.is_set():
                 raise GeneratorExit
             # this is runner.py as gemini_chat, where all tool calls happens
-            turn = gemini_chat.run_turn(
+            turn = gemini_chat.run_turn_async(
                 message,
                 self._gemini_client,
+                self._gemini_aio,
                 self._model,
                 history,
                 user_id,
@@ -210,10 +216,17 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     time_context=_time_context(user_id),
                 ),
             )
-            with closing(turn):
-                for kind, *payload in turn:
-                    # The synchronous Gemini iterator can block inside next();
-                    # cancellation is observed after that network read returns.
+            # Temporary bridge until the server runs on grpc.aio: drive the
+            # async turn from a private loop, one event at a time.
+            loop = asyncio.new_event_loop()
+            try:
+                while True:
+                    try:
+                        kind, *payload = loop.run_until_complete(turn.__anext__())
+                    except StopAsyncIteration:
+                        break
+                    # Each step can block on a Gemini read; cancellation is
+                    # observed after it returns.
                     if cancelled.is_set():
                         raise GeneratorExit
                     if kind == "chunk":
@@ -242,6 +255,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                         chunks.append(payload[0])
                     else:
                         raise ValueError(f"Unknown Gemini turn event: {kind!r}.")
+            finally:
+                loop.run_until_complete(turn.aclose())
+                loop.close()
 
             # Stop may arrive while the last read is still blocked.
             if cancelled.is_set():
@@ -955,6 +971,7 @@ def create_server(
     model: str | None = None,
     max_workers: int = 50,
     max_concurrent_streams: int = 40,
+    gemini_aio=None,
 ) -> grpc.Server:
     # Loopback by default (safe for local runs). In Docker the orchestrator is a
     # different container, so compose sets GRPC_BIND=0.0.0.0 and the port stays
@@ -969,6 +986,7 @@ def create_server(
             gemini_client=gemini_client,
             model=model,
             max_concurrent_streams=max_concurrent_streams,
+            gemini_aio=gemini_aio,
         ),
         server,
     )

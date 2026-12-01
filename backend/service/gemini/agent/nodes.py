@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass
 from typing import Any
 
@@ -110,21 +109,22 @@ def app_context_from(config: RunnableConfig) -> dict[str, Any]:
     return app_context
 
 
-def _content_from_stream(
+async def _content_from_stream(
     stream: Any, writer, separator: str = ""
 ) -> tuple[types.Content, list[Any], str, Any]:
     """Returns everything Gemini sends in streamed response's content part.
 
     `separator` goes before the first text chunk, so a second agent's reply
-    starts a new paragraph after the first one's.
+    starts a new paragraph after the first one's. Thought parts are kept in
+    the content but never streamed as reply text.
     """
     parts: list[Any] = []
     function_calls: list[Any] = []
     text_chunks: list[str] = []
     finish_reason = None
 
-    with closing(stream):
-        for chunk in stream:
+    try:
+        async for chunk in stream:
             finish_reason = _finish_reason(chunk) or finish_reason
             candidates = chunk.candidates or []
             if not candidates or candidates[0].content is None:
@@ -133,12 +133,16 @@ def _content_from_stream(
                 parts.append(part)
                 if part.function_call is not None:
                     function_calls.append(part.function_call)
-                elif part.text:
+                elif part.text and not part.thought:
                     chunk_text = part.text
                     if not text_chunks and separator:
                         chunk_text = separator + chunk_text
                     text_chunks.append(chunk_text)
                     writer({"kind": "chunk", "text": chunk_text})
+    finally:
+        aclose = getattr(stream, "aclose", None)
+        if callable(aclose):
+            await aclose()
 
     content = types.Content(role="model", parts=parts)
     return content, function_calls, "".join(text_chunks), finish_reason
@@ -147,14 +151,14 @@ def _content_from_stream(
 def make_agent_node(spec: AgentSpec):
     """A Gemini node for one agent: stream its first call, then loop with tools."""
 
-    def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-        return _agent_step(spec, state, config)
+    async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        return await _agent_step(spec, state, config)
 
     agent_node.__name__ = f"{spec.name}_node"
     return agent_node
 
 
-def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Make the active agent's next Gemini call.
 
     - If tools are requested, convert the function calls into LangChain
@@ -166,7 +170,7 @@ def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> d
     control = app_context["control"]
     control.checkpoint()  # no new model call after Stop
 
-    gemini_client = app_context["gemini_client"]
+    gemini_aio = app_context["gemini_aio"]
     model = app_context["model"]
     request_id = app_context["request_id"]
     messages = list(state.get("messages", []))
@@ -181,12 +185,12 @@ def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> d
 
     pending_tools = _pending_tool_messages(messages)
     if agent_calls == 0:  # this agent's first call of the turn streams
-        stream = gemini_client.models.generate_content_stream(
+        stream = await gemini_aio.models.generate_content_stream(
             model=model,
             contents=contents,
             config=configured(spec.tool_config),
         )
-        content, calls, streamed_text, finish_reason = _content_from_stream(
+        content, calls, streamed_text, finish_reason = await _content_from_stream(
             stream, writer, "\n\n" if emitted_text else ""
         )
         emitted_text = emitted_text or bool(streamed_text)
@@ -218,12 +222,12 @@ def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> d
         generation_config = (
             spec.final_config if confirmation_prompt else spec.tool_config
         )
-        stream = gemini_client.models.generate_content_stream(
+        stream = await gemini_aio.models.generate_content_stream(
             model=model,
             contents=contents,
             config=configured(generation_config),
         )
-        content, calls, streamed_text, finish_reason = _content_from_stream(
+        content, calls, streamed_text, finish_reason = await _content_from_stream(
             stream, writer, "\n\n" if emitted_text else ""
         )
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -31,7 +32,8 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
     if declaration is None:
         raise KeyError(f"No existing Gemini tool named {tool_name!r}.")
 
-    def execute(*, runtime: ToolRuntime, **arguments: Any) -> str:
+    def execute_body(runtime: ToolRuntime, arguments: dict[str, Any]):
+        """Blocking part of a tool call: database, Qdrant and embeddings."""
         configurable = runtime.config.get("configurable", {})
         app_context = configurable.get("app_context")
         if not isinstance(app_context, dict):
@@ -53,7 +55,7 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
             )
 
         app_context["control"].checkpoint()  # no new tool after Stop
-        result = existing_tools.dispatch_tool_call(
+        return existing_tools.dispatch_tool_call(
             tool_name,
             arguments,
             app_context["user_id"],
@@ -65,7 +67,9 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
             control=app_context["control"],
         )
 
+    def finish(result) -> str:
         # Stream the same ToolResult event the current gRPC service expects.
+        # Written on the caller's side, never from the worker thread.
         get_stream_writer()(
             {
                 "kind": "tool_result",
@@ -75,11 +79,21 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
         )
         return json.dumps(result.response, ensure_ascii=False, default=str)
 
+    def execute(*, runtime: ToolRuntime, **arguments: Any) -> str:
+        return finish(execute_body(runtime, arguments))
+
+    async def aexecute(*, runtime: ToolRuntime, **arguments: Any) -> str:
+        return finish(await asyncio.to_thread(execute_body, runtime, arguments))
+
     execute.__name__ = f"langgraph_{tool_name}"
     execute.__doc__ = declaration.description or f"Execute {tool_name}."
 
+    aexecute.__name__ = execute.__name__
+    aexecute.__doc__ = execute.__doc__
+
     return StructuredTool.from_function(
         func=execute,
+        coroutine=aexecute,
         name=tool_name,
         description=declaration.description or f"Execute {tool_name}.",
         args_schema=tool_args_schema(tool_name),

@@ -11,6 +11,7 @@ from google.genai import types
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.service import db
 from backend.service.auth_interceptor import SESSION_METADATA_KEY
+from backend.service.gemini.fake_async import as_async_client
 from backend.service.chat_service import create_server
 
 
@@ -129,6 +130,7 @@ def grpc_runtime(tmp_path, monkeypatch):
             port=port,
             host="127.0.0.1",
             gemini_client=client,
+            gemini_aio=as_async_client(client),
             model="integration-model",
             max_workers=max_workers,
             max_concurrent_streams=max_concurrent_streams,

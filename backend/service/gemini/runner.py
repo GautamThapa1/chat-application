@@ -1,10 +1,11 @@
-"""Compatibility-shaped synchronous runner around the LangGraph agent."""
+"""Runs the LangGraph agent for one turn (async, with a sync bridge)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from langchain_core.messages import RemoveMessage
@@ -12,7 +13,7 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from backend.service.gemini.agent.graph import checkpoints_enabled, get_agent_graph
 from backend.service.gemini.agent.supervisor import MAX_HANDOFFS
-from backend.service.gemini.client import build_initial_contents
+from backend.service.gemini.client import build_initial_contents_async
 from backend.service.gemini.config import MAX_TOOL_ROUNDS
 from backend.service.turn_control import TurnControl
 
@@ -24,21 +25,26 @@ TurnEvent = (
 )
 
 
-def run_turn(
+async def run_turn_async(
     message: str,
     gemini_client,
+    gemini_aio,
     model: str,
     history: list[dict[str, str]],
     user_id: int,
     request_id: str,
     *,
     control: TurnControl | None = None,
-) -> Iterator[TurnEvent]:
-    """Run one turn and yield the same events ChatService already consumes."""
+) -> AsyncIterator[TurnEvent]:
+    """Run one turn and yield the same events ChatService already consumes.
+
+    `gemini_aio` (``client.aio``) makes the model calls; `gemini_client` is
+    the sync client that tools use inside their worker threads.
+    """
     # Prepares user's message and conversation history.
-    initial_contents = build_initial_contents(
+    initial_contents = await build_initial_contents_async(
         message,
-        gemini_client,
+        gemini_aio,
         model,
         history,
     )
@@ -49,6 +55,7 @@ def run_turn(
         "history": history,
         "confirmation_token": secrets.token_urlsafe(8),
         "gemini_client": gemini_client,
+        "gemini_aio": gemini_aio,
         "model": model,
         "request_id": request_id,
         "control": control or TurnControl(),
@@ -74,14 +81,13 @@ def run_turn(
         "recursion_limit": (MAX_TOOL_ROUNDS * 2) + 3 + (MAX_HANDOFFS * 2) + 1,
     }
 
-    stream = graph.stream(
+    stream = graph.astream(
         turn_input(initial_contents, request_id),
         config=graph_config,
         stream_mode="custom",
     )
     try:
-        # these event are streamed, keeps on comming in stream mode
-        for event in stream:
+        async for event in stream:
             if not isinstance(event, dict):
                 continue
             kind = event.get("kind")
@@ -92,11 +98,48 @@ def run_turn(
             elif kind == "final":
                 yield ("final", event["text"])
     finally:
-        close = getattr(stream, "close", None)
-        if callable(close):
-            close()
+        await stream.aclose()
         if saver_thread is not None:
-            _keep_latest_checkpoint(graph, saver_thread)
+            await asyncio.to_thread(_keep_latest_checkpoint, graph, saver_thread)
+
+
+def run_turn(
+    message: str,
+    gemini_client,
+    model: str,
+    history: list[dict[str, str]],
+    user_id: int,
+    request_id: str,
+    *,
+    control: TurnControl | None = None,
+    gemini_aio=None,
+) -> Iterator[TurnEvent]:
+    """`run_turn_async` driven from a private event loop, for sync callers.
+
+    Without `gemini_aio`, uses ``gemini_client.aio``, or wraps a test fake
+    that has no ``aio`` in an async face.
+    """
+    if gemini_aio is None:
+        gemini_aio = getattr(gemini_client, "aio", None)
+    if gemini_aio is None:
+        from backend.service.gemini.fake_async import as_async_client
+
+        gemini_aio = as_async_client(gemini_client)
+    turn = run_turn_async(
+        message, gemini_client, gemini_aio, model, history, user_id, request_id,
+        control=control,
+    )
+    loop = asyncio.new_event_loop()
+    try:
+        while True:
+            try:
+                event = loop.run_until_complete(turn.__anext__())
+            except StopAsyncIteration:
+                return
+            yield event
+    finally:
+        loop.run_until_complete(turn.aclose())
+        loop.close()
 
 
 def turn_input(contents, request_id: str) -> dict[str, Any]:
@@ -128,4 +171,4 @@ def _keep_latest_checkpoint(graph, thread_id: str) -> None:
         logger.warning("Could not prune saved agent state.", exc_info=True)
 
 
-__all__ = ["run_turn", "turn_input", "TurnEvent"]
+__all__ = ["run_turn", "run_turn_async", "turn_input", "TurnEvent"]
