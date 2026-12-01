@@ -20,7 +20,6 @@ from backend.service import db, note_vector_index, search_text
 class ItemKind:
     name: str  # the `kind` column value
     id_field: str  # id name in retry payloads, kept so stored hashes still match
-    vector_entity: str
     write_ops: tuple[str, ...]
     # Notes list everything for a blank search; memories reject it.
     blank_search_lists_all: bool
@@ -29,7 +28,6 @@ class ItemKind:
 NOTE = ItemKind(
     name="note",
     id_field="note_id",
-    vector_entity="notes",
     write_ops=("save_note", "update_note"),
     blank_search_lists_all=True,
 )
@@ -37,7 +35,6 @@ NOTE = ItemKind(
 MEMORY = ItemKind(
     name="memory",
     id_field="memory_id",
-    vector_entity="memories",
     write_ops=("save_memory", "update_memory"),
     blank_search_lists_all=False,
 )
@@ -373,7 +370,8 @@ def search_hybrid(
                 vector=query_vector,
                 model=model,
                 limit=limit,
-                entity=kind.vector_entity,
+                entity="items",
+                kind=kind.name,
             )
         )
         rows_by_id = {row["id"]: row for row in _rows_for_search(conn, kind, user_id)}
@@ -534,7 +532,8 @@ def upsert_embedding(
         vector=vector,
         model=model,
         content_hash=content_hash,
-        entity=kind.vector_entity,
+        entity="items",
+        kind=kind.name,
     )
     return _record_embedding(
         item_id, user_id, len(vector), model, content_hash, collection, current_hash

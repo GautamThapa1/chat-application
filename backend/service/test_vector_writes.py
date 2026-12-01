@@ -37,7 +37,7 @@ class FakeQdrant:
     def __init__(self):
         self.calls = []
 
-    def upsert(self, *, record_id, user_id, vector, model, content_hash, entity="notes"):
+    def upsert(self, *, record_id, user_id, vector, model, content_hash, entity="items", kind=None):
         self.calls.append(("upsert", entity, record_id, write_lock_held()))
         return f"collection-{entity}"
 
@@ -259,7 +259,7 @@ def test_note_deleted_during_the_upsert_has_its_new_vector_removed(qdrant, user,
         user, note_id, [1.0, 0.0], MODEL, note_content_hash("Project", "Text")
     )
 
-    assert ("collection-notes", [note_id]) in qdrant.deletes()
+    assert ("collection-items", [note_id]) in qdrant.deletes()
 
 
 def test_memory_deleted_during_the_upsert_has_its_new_vector_removed(qdrant, user, monkeypatch):
@@ -275,7 +275,7 @@ def test_memory_deleted_during_the_upsert_has_its_new_vector_removed(qdrant, use
         user, memory_id, [1.0, 0.0], MODEL, note_content_hash("Style", "Short")
     )
 
-    assert ("collection-memories", [memory_id]) in qdrant.deletes()
+    assert ("collection-items", [memory_id]) in qdrant.deletes()
 
 
 def test_conversation_changed_during_the_upsert_is_not_recorded(qdrant, user, monkeypatch):
@@ -324,3 +324,43 @@ def test_reused_chunk_vector_removed_meanwhile_keeps_the_job(qdrant, user, monke
         ).fetchone() is not None
     finally:
         conn.close()
+
+
+def test_vector_search_filters_by_kind(tmp_path, monkeypatch):
+    monkeypatch.setenv("QDRANT_URL", ":memory:")
+    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"kind_{tmp_path.name.replace('-', '_')}")
+    index = db.note_vector_index
+    for record_id, kind in [(1, "note"), (2, "memory")]:
+        index.upsert(
+            record_id=record_id, user_id=9, vector=[1.0, 0.0], model=MODEL,
+            content_hash="h", entity="items", kind=kind,
+        )
+    found = index.search(user_id=9, vector=[1.0, 0.0], model=MODEL, limit=5,
+                         entity="items", kind="memory")
+    assert [point_id for point_id, _ in found] == [2]
+
+
+def test_notes_and_memories_share_one_collection(monkeypatch):
+    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", "app")
+    monkeypatch.delenv("QDRANT_ITEM_COLLECTION_PREFIX", raising=False)
+    name = db.note_vector_index.collection_name(MODEL, 2, "items")
+    assert name.startswith("app_items_")
+
+
+def test_conversation_collection_name_unchanged(monkeypatch):
+    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", "app")
+    monkeypatch.delenv("QDRANT_CONVERSATION_COLLECTION_PREFIX", raising=False)
+    monkeypatch.delenv("QDRANT_MEMORY_COLLECTION_PREFIX", raising=False)
+    import hashlib
+
+    suffix = hashlib.sha256(f"{MODEL}:2".encode()).hexdigest()[:12]
+    assert db.note_vector_index.collection_name(MODEL, 2, "conversations") == (
+        f"app_conversations_{suffix}"
+    )
+
+
+def test_item_and_conversation_prefixes_must_differ(monkeypatch):
+    monkeypatch.setenv("QDRANT_ITEM_COLLECTION_PREFIX", "same")
+    monkeypatch.setenv("QDRANT_CONVERSATION_COLLECTION_PREFIX", "same")
+    with pytest.raises(ValueError):
+        db.note_vector_index.collection_name(MODEL, 2, "conversations")

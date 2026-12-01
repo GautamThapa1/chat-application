@@ -59,7 +59,7 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 | Path | Contents |
 |---|---|
 | [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers, [websocket.py](backend/orchestrator/websocket.py) |
-| [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [memory_store.py](backend/service/memory_store.py), workers |
+| [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [text_items.py](backend/service/text_items.py) (notes and memories), workers |
 | [backend/service/gemini/](backend/service/gemini/) | Agent graph, Gemini adapter, tool wrappers |
 | [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
 | [backend/embeddings.py](backend/embeddings.py), [conversation_chunks.py](backend/conversation_chunks.py) | Embedding and chunking helpers |
@@ -132,7 +132,7 @@ chosen by `AGENT_MODE`:
 - [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for tool declarations,
   argument validation and `dispatch_tool_call`. Its `run_turn` is not used by the app.
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
-  → `dispatch_tool_call` → `db.py` / `memory_store.py`. Argument errors and unreadable deadlines go
+  → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and unreadable deadlines go
   back to the model; any other exception fails the turn (`handle_tool_errors=False`).
 
 **Context and memory:**
@@ -152,7 +152,12 @@ chosen by `AGENT_MODE`:
 
 ### Persistence and background work
 
-- Schema and migrations live in `init_db()` and `init_memory_storage()`. There is no version table.
+- Schema and migrations live in `init_db()`. There is no version table.
+- Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
+  Qdrant collection (`kind` is in the point payload). All their SQL lives in
+  [text_items.py](backend/service/text_items.py); `db.py` note functions and `memory_store.py` are
+  thin wrappers. Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
+  HTTP API still treat them as separate.
 - Each database function opens its own connection. The SQLCipher key is derived once per process
   and file, then reused as a raw key (`get_connection`).
 - Expired sessions and confirmations, and idempotency records older than 7 days, are purged at
@@ -234,7 +239,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
 - **Qdrant:** `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION_PREFIX`,
-  `QDRANT_MEMORY_COLLECTION_PREFIX`, `QDRANT_CONVERSATION_COLLECTION_PREFIX`.
+  `QDRANT_ITEM_COLLECTION_PREFIX`, `QDRANT_CONVERSATION_COLLECTION_PREFIX`.
+  `QDRANT_MEMORY_COLLECTION_PREFIX` is read only by `scripts/drop_legacy_item_collections.py`.
 - **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
@@ -244,6 +250,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 
 - Pushes to `main` run CI and publish an image to GHCR; `render.yaml` enables Render auto-deploy.
   **Ask before pushing.**
+- The first deploy with the `items` table migrates notes and memories on startup (memories get new
+  ids) and re-embeds every item; search uses keywords until that finishes. Back up first. After
+  `item_embedding_jobs` drains, run `scripts/drop_legacy_item_collections.py` (then `--yes`).
 - [vercel.json](frontend/vercel.json) hardcodes the Render API host. Vercel cannot proxy the WebSocket.
 - Rate-limit and abuse notes for the live host are kept in the untracked `CLAUDE.local.md`.
 - Not verified from this repo: live host settings, Vercel auto-deploy, and whether unused code is

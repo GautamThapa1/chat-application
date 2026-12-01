@@ -215,9 +215,6 @@ def test_memory_embeddings_are_separate_and_deleted_with_the_memory(
     )
     assert memory_store.search_memories(user_a, "stable project") == []
 
-    assert db.note_vector_index.collection_name(
-        "test-model", 2, "notes"
-    ) != db.note_vector_index.collection_name("test-model", 2, "memories")
 
 
 def test_legacy_memory_notes_move_to_memory_storage(owners_db, monkeypatch):
@@ -1026,7 +1023,7 @@ def test_conversation_semantic_search_is_owner_scoped_and_uses_its_own_collectio
     assert db.search_conversations_keyword(user_b, "another account")[0]["conversation_id"] == conversation_b["id"]
     assert db.note_vector_index.collection_name(
         "gemini-embedding-001", 2, "conversations"
-    ) != db.note_vector_index.collection_name("gemini-embedding-001", 2, "notes")
+    ) != db.note_vector_index.collection_name("gemini-embedding-001", 2, "items")
     assert len(chunks_a) == 1
 
 

@@ -177,6 +177,7 @@ Open [http://localhost:8000](http://localhost:8000).
 | `GRPC_BIND` | service | Interface the gRPC server listens on (default `127.0.0.1`) |
 | `DB_PATH` | service | Database file path (default `app.db`) |
 | `QDRANT_URL` | service | Qdrant address (default `http://localhost:6333`) |
+| `QDRANT_ITEM_COLLECTION_PREFIX` | service | Optional note-and-memory vector collection prefix (default `note_embeddings_items`, derived from `QDRANT_COLLECTION_PREFIX`) |
 | `QDRANT_CONVERSATION_COLLECTION_PREFIX` | service | Optional conversation-vector collection prefix (default `note_embeddings_conversations`, derived from `QDRANT_COLLECTION_PREFIX`) |
 
 ## ☁️ Free Deploy (Vercel + Render + Qdrant Cloud + Backblaze B2)

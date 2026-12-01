@@ -1,4 +1,4 @@
-"""Shared Qdrant storage and retrieval for note, memory, and conversation vectors."""
+"""Shared Qdrant storage and retrieval for item (note and memory) and conversation vectors."""
 
 import hashlib
 import logging
@@ -36,28 +36,32 @@ def _client_for_config() -> QdrantClient:
         return _client
 
 
-def collection_name(model: str, dimensions: int, entity: str = "notes") -> str:
+def _notes_prefix() -> str:
+    return os.getenv("QDRANT_COLLECTION_PREFIX", "note_embeddings")
+
+
+def legacy_item_prefixes() -> tuple[str, str]:
+    """Prefixes of the old separate note and memory collections."""
+    notes_prefix = _notes_prefix()
+    memory_prefix = os.getenv(
+        "QDRANT_MEMORY_COLLECTION_PREFIX", f"{notes_prefix}_memories"
+    )
+    return notes_prefix, memory_prefix
+
+
+def collection_name(model: str, dimensions: int, entity: str = "items") -> str:
     # Embedding dimensions and models define incompatible vector spaces, so
-    # keep each combination and entity in a separate collection.
-    notes_prefix = os.getenv("QDRANT_COLLECTION_PREFIX", "note_embeddings")
-    if entity == "notes":
-        prefix = notes_prefix
-    elif entity == "memories":
-        prefix = os.getenv(
-            "QDRANT_MEMORY_COLLECTION_PREFIX",
-            f"{notes_prefix}_memories",
-        )
-        if prefix == notes_prefix:
-            raise ValueError("Notes and memories require separate Qdrant collections.")
+    # keep each combination and entity in a separate collection. Notes and
+    # memories share the "items" collection and are told apart by `kind`.
+    notes_prefix = _notes_prefix()
+    item_prefix = os.getenv("QDRANT_ITEM_COLLECTION_PREFIX") or f"{notes_prefix}_items"
+    if entity == "items":
+        prefix = item_prefix
     elif entity == "conversations":
         prefix = os.getenv("QDRANT_CONVERSATION_COLLECTION_PREFIX") or (
             f"{notes_prefix}_conversations"
         )
-        memory_prefix = os.getenv(
-            "QDRANT_MEMORY_COLLECTION_PREFIX",
-            f"{notes_prefix}_memories",
-        )
-        if prefix in {notes_prefix, memory_prefix}:
+        if prefix == item_prefix:
             raise ValueError("Conversations require a separate Qdrant collection.")
     else:
         raise ValueError(f"Unknown embedding entity: {entity!r}.")
@@ -86,7 +90,8 @@ def upsert(
     vector: list[float],
     model: str,
     content_hash: str,
-    entity: str = "notes",
+    entity: str = "items",
+    kind: str | None = None,
 ) -> str:
     # Qdrant owns the vector and cosine index. SQLite stores only a reference
     # to the collection and the content hash used for stale-result checks.
@@ -102,6 +107,7 @@ def upsert(
                     "user_id": user_id,
                     "model": model,
                     "content_hash": content_hash,
+                    **({"kind": kind} if kind else {}),
                 },
             )
         ],
@@ -116,7 +122,8 @@ def search(
     vector: list[float],
     model: str,
     limit: int,
-    entity: str = "notes",
+    entity: str = "items",
+    kind: str | None = None,
 ) -> list[tuple[int | str, float]]:
     # Apply the owner filter inside Qdrant so a user never retrieves another
     # user's vector results.
@@ -138,6 +145,13 @@ def search(
                     models.FieldCondition(
                         key="model",
                         match=models.MatchValue(value=model),
+                    ),
+                    *(
+                        [models.FieldCondition(
+                            key="kind", match=models.MatchValue(value=kind)
+                        )]
+                        if kind
+                        else []
                     ),
                 ]
             ),
