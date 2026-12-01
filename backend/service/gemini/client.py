@@ -10,17 +10,7 @@ from typing import Any
 
 from google.genai import types
 
-from backend.service.gemini_chat import bounded_contents_async, bounded_contents_sync
-
-
-def build_initial_contents(
-    message: str,
-    gemini_client: Any,
-    model: str,
-    history: list[dict[str, str]],
-) -> list[types.Content]:
-    """Reuse the existing token-bounded history selection for a graph run."""
-    return bounded_contents_sync(message, gemini_client, model, history)
+from backend.service.gemini_chat import bounded_contents_async
 
 
 async def build_initial_contents_async(
@@ -29,8 +19,8 @@ async def build_initial_contents_async(
     model: str,
     history: list[dict[str, str]],
 ) -> list[types.Content]:
-    """`build_initial_contents` with the async client."""
+    """Token-bounded history selection for a graph run (async client)."""
     return await bounded_contents_async(message, gemini_aio, model, history)
 
 
-__all__ = ["build_initial_contents", "build_initial_contents_async"]
+__all__ = ["build_initial_contents_async"]

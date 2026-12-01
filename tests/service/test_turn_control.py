@@ -8,7 +8,7 @@ import pytest
 from google.genai import types
 
 from backend.service import db
-from backend.service.gemini import runner
+from backend.service.gemini.fake_async import collect_turn
 from backend.service.main import build_http_options
 from backend.service.turn_control import TurnControl, TurnStopped, TurnTimedOut
 
@@ -58,7 +58,7 @@ def test_stop_prevents_the_next_tool(monkeypatch):
     ))
 
     with pytest.raises(TurnStopped):
-        list(runner.run_turn("save", client, "m", [], 1, "r", control=control))
+        collect_turn("save", client, "m", [], 1, "r", control=control)
     assert saved == ["A"]
 
 
@@ -73,5 +73,5 @@ def test_expired_turn_makes_no_model_call():
     client = _client(_response(text="unused"))
     control = TurnControl(deadline=time.monotonic() - 1)
     with pytest.raises(TurnTimedOut):
-        list(runner.run_turn("hi", client, "m", [], 1, "r", control=control))
+        collect_turn("hi", client, "m", [], 1, "r", control=control)
     client.models.generate_content_stream.assert_not_called()

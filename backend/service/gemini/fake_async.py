@@ -20,6 +20,7 @@ class _AsyncStream:
     def __init__(self, iterable: Any) -> None:
         self._source = iterable
         self._iterator = iter(iterable)
+        self._read: asyncio.Future | None = None
 
     def __aiter__(self) -> "_AsyncStream":
         return self
@@ -27,15 +28,26 @@ class _AsyncStream:
     async def __anext__(self) -> Any:
         # A fake read may block (tests hold it open), so it runs in a thread
         # and the event loop stays free, like a real network read.
-        item = await asyncio.to_thread(next, self._iterator, _DONE)
+        self._read = asyncio.ensure_future(
+            asyncio.to_thread(next, self._iterator, _DONE)
+        )
+        item = await asyncio.shield(self._read)
         if item is _DONE:
             raise StopAsyncIteration
         return item
 
-    async def aclose(self) -> None:
+    def _close_source(self, *_: Any) -> None:
         close = getattr(self._source, "close", None)
         if callable(close):
             close()
+
+    async def aclose(self) -> None:
+        # A cancelled read keeps running in its thread; the source closes when
+        # it returns, as an aborted network read would end the response.
+        if self._read is not None and not self._read.done():
+            self._read.add_done_callback(self._close_source)
+        else:
+            self._close_source()
 
 
 class AsyncModelsAdapter:
@@ -53,4 +65,23 @@ def as_async_client(sync_client: Any) -> SimpleNamespace:
     return SimpleNamespace(models=AsyncModelsAdapter(sync_client.models))
 
 
-__all__ = ["AsyncModelsAdapter", "as_async_client"]
+def collect_turn(message, sync_client, model, history, user_id, request_id, **kwargs):
+    """Run ``run_turn_async`` with a sync fake to completion; return its events.
+
+    For sync tests only: it starts its own event loop.
+    """
+    from backend.service.gemini.runner import run_turn_async
+
+    async def collect():
+        return [
+            event
+            async for event in run_turn_async(
+                message, sync_client, as_async_client(sync_client), model,
+                history, user_id, request_id, **kwargs,
+            )
+        ]
+
+    return asyncio.run(collect())
+
+
+__all__ = ["AsyncModelsAdapter", "as_async_client", "collect_turn"]

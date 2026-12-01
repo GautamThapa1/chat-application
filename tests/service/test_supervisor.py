@@ -7,7 +7,7 @@ from google.genai import types
 
 from backend.service import db
 from backend.service.checkpoint_store import thread_id_for
-from backend.service.gemini import runner
+from backend.service.gemini.fake_async import collect_turn
 from backend.service.gemini.agent import supervisor
 from backend.service.gemini.agent.graph import get_agent_graph
 from backend.service.gemini.tools import ALL_TOOL_NAMES
@@ -75,10 +75,10 @@ class Models:
 
 def turn(user_id, models, message="go", **control):
     control.setdefault("conversation_id", None)
-    events = list(runner.run_turn(
+    events = collect_turn(
         message, SimpleNamespace(models=models), "m", [], user_id, "req",
         control=TurnControl(**control),
-    ))
+    )
     reply = "".join(e[1] for e in events if e[0] in ("chunk", "final"))
     return reply, events
 

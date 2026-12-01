@@ -6,7 +6,6 @@ import logging
 import os
 import threading
 import time
-from concurrent import futures
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -41,17 +40,67 @@ def _time_context(user_id: int) -> str:
     )
 
 
-def _abort_invalid(context, exc: ValueError) -> None:
+async def _abort_invalid(context, exc: ValueError) -> None:
     """Reject bad input, showing only messages written for the user."""
     if isinstance(exc, db.InvalidInput):
-        context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
     logger.warning("Rejected a request: %s", exc)
-    context.abort(grpc.StatusCode.INVALID_ARGUMENT, _INVALID_REQUEST_MESSAGE)
+    await context.abort(grpc.StatusCode.INVALID_ARGUMENT, _INVALID_REQUEST_MESSAGE)
 
 
-def _require_text(context, *values: str) -> None:
+async def _require_text(context, *values: str) -> None:
     if not all(value.strip() for value in values):
-        context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Text cannot be blank.")
+        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Text cannot be blank.")
+
+
+def _prepare_turn(request, user_id: int, mode: str):
+    """Everything a turn reads before generation, in one thread hop.
+
+    Returns (revision, message, history, replace_assistant_id).
+    """
+    # Taken before the history is read, so a change in between makes a
+    # stopped draft stale rather than wrongly current.
+    revision = (
+        "" if mode == "message"
+        else db.conversation_revision(user_id, request.conversation_id)
+    )
+    message, history, replace_assistant_id = _load_history_for_mode(
+        request, user_id, mode
+    )
+    return revision, message, history, replace_assistant_id
+
+
+def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
+               replace_assistant_id: int | None) -> None:
+    """Commit a finished reply (one complete sync unit, run in a thread)."""
+    if mode == "edit":
+        if not db.replace_edited_turn(
+            user_id,
+            request.conversation_id,
+            request.message_id,
+            message,
+            full_text,
+            request.request_id,
+        ):
+            raise ValueError("Could not save the edited message.")
+    elif replace_assistant_id is not None:
+        replaced = db.replace_assistant_response(
+            user_id,
+            request.conversation_id,
+            replace_assistant_id,
+            full_text,
+            request.request_id,
+        )
+        if not replaced:
+            raise ValueError("Could not replace the assistant response.")
+    else:
+        db.save_conversation(
+            user_id,
+            request.conversation_id,
+            message,
+            full_text,
+            request.request_id,
+        )
 
 
 def _load_history_for_mode(
@@ -108,56 +157,67 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         self._gemini_aio = (
             gemini_aio if gemini_aio is not None else getattr(gemini_client, "aio", None)
         )
+        if gemini_client is not None and self._gemini_aio is None:
+            raise ValueError(
+                "ChatServicer needs an async Gemini client: pass gemini_aio, "
+                "or a gemini_client that has .aio."
+            )
         self._model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-        self._stream_slots = threading.BoundedSemaphore(max_concurrent_streams)
+        self._stream_slots = asyncio.Semaphore(max_concurrent_streams)
 
-    def SendMessage(self, request, context):
+    async def SendMessage(self, request, context):
         user_id = current_user_id()
         if request.role not in {"", "user"}:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Only user messages are accepted.")
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, "Only user messages are accepted."
+            )
         reply = f"Echo: {request.content}"
         try:
-            db.save_conversation(
+            await asyncio.to_thread(
+                db.save_conversation,
                 user_id,
                 request.conversation_id,
                 request.content,
                 reply,
             )
         except db.ConversationNotFound:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         return chat_pb2.ChatResponse(role="assistant", content=reply)
 
-    def StreamMessage(self, request, context):
+    async def StreamMessage(self, request, context):
         user_id = current_user_id()
-        if not self._stream_slots.acquire(blocking=False):
-            context.abort(
+        if self._stream_slots.locked():
+            await context.abort(
                 grpc.StatusCode.RESOURCE_EXHAUSTED,
                 "Too many active chat streams.",
             )
+        await self._stream_slots.acquire()
         try:
-            yield from self._stream_message_events(request, context, user_id)
+            async for event in self._stream_message_events(request, context, user_id):
+                yield event
         finally:
             self._stream_slots.release()
 
-    def _stream_message_events(self, request, context, user_id: int):
+    async def _stream_message_events(self, request, context, user_id: int):
+        # Read by tool code in worker threads, so it stays a threading.Event.
         cancelled = threading.Event()
-        context.add_callback(cancelled.set)
+        context.add_done_callback(lambda _context: cancelled.set())
         mode = request.mode or "message"
 
         if request.conversation_id < 1:
-            context.abort(
+            await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
                 "conversation_id must be a positive integer.",
             )
         if mode not in {"message", "edit", "regenerate"}:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
         if mode == "edit" and request.message_id < 1:
-            context.abort(
+            await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
                 "message_id must be a positive integer.",
             )
         if mode == "regenerate" and request.assistant_message_id < 1:
-            context.abort(
+            await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
                 "assistant_message_id must be a positive integer.",
             )
@@ -165,21 +225,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         logger.info("StreamMessage started")
 
         try:
-            # Taken before the history is read, so a change in between makes a
-            # stopped draft stale rather than wrongly current.
-            revision = (
-                "" if mode == "message"
-                else db.conversation_revision(user_id, request.conversation_id)
-            )
-            message, history, replace_assistant_id = _load_history_for_mode(
-                request, user_id, mode
+            revision, message, history, replace_assistant_id = await asyncio.to_thread(
+                _prepare_turn, request, user_id, mode
             )
         except db.ConversationNotFound:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         except _ConversationMessageNotFound as exc:
-            context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+            await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         except Exception:
             logging.exception("StreamMessage failed before generation")
             yield chat_pb2.ChatEvent(
@@ -198,7 +252,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
             if cancelled.is_set():
                 raise GeneratorExit
-            # this is runner.py as gemini_chat, where all tool calls happens
+            time_context = await asyncio.to_thread(_time_context, user_id)
             turn = gemini_chat.run_turn_async(
                 message,
                 self._gemini_client,
@@ -213,20 +267,11 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     conversation_id=request.conversation_id,
                     cancelled=cancelled,
                     deadline=time.monotonic() + TURN_TIMEOUT_SECONDS,
-                    time_context=_time_context(user_id),
+                    time_context=time_context,
                 ),
             )
-            # Temporary bridge until the server runs on grpc.aio: drive the
-            # async turn from a private loop, one event at a time.
-            loop = asyncio.new_event_loop()
             try:
-                while True:
-                    try:
-                        kind, *payload = loop.run_until_complete(turn.__anext__())
-                    except StopAsyncIteration:
-                        break
-                    # Each step can block on a Gemini read; cancellation is
-                    # observed after it returns.
+                async for kind, *payload in turn:
                     if cancelled.is_set():
                         raise GeneratorExit
                     if kind == "chunk":
@@ -256,10 +301,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     else:
                         raise ValueError(f"Unknown Gemini turn event: {kind!r}.")
             finally:
-                loop.run_until_complete(turn.aclose())
-                loop.close()
+                await turn.aclose()
 
-            # Stop may arrive while the last read is still blocked.
+            # Stop may arrive while the last read is still in flight.
             if cancelled.is_set():
                 raise GeneratorExit
 
@@ -267,34 +311,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             if not full_text:
                 raise ValueError("Gemini returned an empty response.")
 
-            if mode == "edit":
-                if not db.replace_edited_turn(
-                    user_id,
-                    request.conversation_id,
-                    request.message_id,
-                    message,
-                    full_text,
-                    request.request_id,
-                ):
-                    raise ValueError("Could not save the edited message.")
-            elif replace_assistant_id is not None:
-                replaced = db.replace_assistant_response(
-                    user_id,
-                    request.conversation_id,
-                    replace_assistant_id,
-                    full_text,
-                    request.request_id,
-                )
-                if not replaced:
-                    raise ValueError("Could not replace the assistant response.")
-            else:
-                db.save_conversation(
-                    user_id,
-                    request.conversation_id,
-                    message,
-                    full_text,
-                    request.request_id,
-                )
+            await asyncio.to_thread(
+                _save_turn, request, user_id, mode, message, full_text,
+                replace_assistant_id,
+            )
 
             yield chat_pb2.ChatEvent(
                 request_id=request.request_id,
@@ -302,9 +322,17 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         except db.ReplyStopped:
             return  # Stop saved this reply as a draft; the caller is gone
+        except asyncio.CancelledError:
+            # The client cancelled: gRPC cancelled this task. Nothing is saved
+            # here; the orchestrator saves a stopped reply itself. Tool code
+            # in threads sees the flag. (Full Stop semantics: Task 4.)
+            cancelled.set()
+            logger.info("StreamMessage cancelled")
+            raise
         except (GeneratorExit, TurnStopped) as stop:
             # Nothing is saved here. The orchestrator saves a stopped reply
             # (SaveConversation or SaveStoppedDraft) before it tells the browser.
+            cancelled.set()
             if isinstance(stop, TurnStopped):
                 raise GeneratorExit from None
             raise
@@ -318,40 +346,43 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
     # ---------------------------------------------------------------- #
     # Auth
     # ---------------------------------------------------------------- #
-    def Register(self, request, context):
+    async def Register(self, request, context):
         try:
-            user_id = db.register_user(request.username, request.password)
+            user_id = await asyncio.to_thread(db.register_user, request.username, request.password)
         except db.UsernameTaken as exc:  # must come first: it is a ValueError too
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.RegisterResponse(user_id=user_id)
 
-    def Login(self, request, context):
-        user_id = db.authenticate(request.username, request.password)
+    async def Login(self, request, context):
+        user_id, token = await asyncio.to_thread(
+            _login, request.username, request.password
+        )
         if user_id is None:
-            context.abort(
+            await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Invalid username or password."
             )
-        token = db.create_session(user_id)
         return chat_pb2.LoginResponse(session_token=token, user_id=user_id)
 
-    def Logout(self, request, context):
-        db.delete_session(request.session_token)
+    async def Logout(self, request, context):
+        await asyncio.to_thread(db.delete_session, request.session_token)
         return chat_pb2.LogoutResponse()
 
-    def ValidateSession(self, request, context):
-        user_id = db.get_session_user(request.session_token)
+    async def ValidateSession(self, request, context):
+        user_id, username = await asyncio.to_thread(
+            _session_user_and_name, request.session_token
+        )
         return chat_pb2.ValidateSessionResponse(
             valid=user_id is not None,
             user_id=user_id or 0,
-            username=db.get_session_username(request.session_token) or "",
+            username=username or "",
         )
 
-    def SaveConversation(self, request, context):
-        _require_text(context, request.user_content, request.assistant_content)
+    async def SaveConversation(self, request, context):
+        await _require_text(context, request.user_content, request.assistant_content)
         try:
-            db.save_conversation(
+            await asyncio.to_thread(db.save_conversation,
                 current_user_id(),
                 request.conversation_id,
                 request.user_content,
@@ -359,22 +390,22 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.request_id,
             )
         except db.ConversationNotFound:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         return chat_pb2.SaveConversationResponse(success=True)
 
-    def SaveStoppedDraft(self, request, context):
+    async def SaveStoppedDraft(self, request, context):
         if request.mode not in {"edit", "regenerate"}:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
         if request.target_message_id < 1:
-            context.abort(
+            await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
                 "target_message_id must be a positive integer.",
             )
-        _require_text(context, request.content, request.request_id, request.revision)
+        await _require_text(context, request.content, request.request_id, request.revision)
         if request.mode == "edit":
-            _require_text(context, request.prompt)
+            await _require_text(context, request.prompt)
         try:
-            outcome = db.save_stopped_draft(
+            outcome = await asyncio.to_thread(db.save_stopped_draft,
                 current_user_id(),
                 request.conversation_id,
                 request.mode,
@@ -385,24 +416,24 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.revision,
             )
         except db.ConversationNotFound:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         return chat_pb2.SaveStoppedDraftResponse(outcome=outcome)
 
-    def DeleteStoppedDraft(self, request, context):
-        if not db.delete_stopped_draft(
+    async def DeleteStoppedDraft(self, request, context):
+        if not await asyncio.to_thread(db.delete_stopped_draft,
             current_user_id(), request.conversation_id, request.draft_id
         ):
-            context.abort(grpc.StatusCode.NOT_FOUND, "Draft not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Draft not found.")
         return chat_pb2.DeleteStoppedDraftResponse(success=True)
 
-    def CreateConversation(self, request, context):
-        conversation = db.create_conversation(current_user_id(), request.title)
+    async def CreateConversation(self, request, context):
+        conversation = await asyncio.to_thread(db.create_conversation, current_user_id(), request.title)
         return chat_pb2.CreateConversationResponse(
             conversation=_conversation_message(conversation)
         )
 
 
-    def ListConversations(self, request, context):
+    async def ListConversations(self, request, context):
         user_id = current_user_id()
 
         # Use defaults when the caller omits pagination values.
@@ -410,13 +441,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         offset = request.offset
 
         try:
-            conversations, total_count = db.list_conversations(
+            conversations, total_count = await asyncio.to_thread(db.list_conversations,
                 user_id,
                 limit=limit,
                 offset=offset,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
 
         return chat_pb2.ListConversationsResponse(
             conversations=[
@@ -427,11 +458,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         )
 
 
-    def GetConversation(self, request, context):
+    async def GetConversation(self, request, context):
         user_id = current_user_id()
-        conversation = db.get_conversation(user_id, request.conversation_id)
+        conversation, messages, drafts = await asyncio.to_thread(
+            _conversation_with_messages, user_id, request.conversation_id
+        )
         if conversation is None:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         return chat_pb2.GetConversationResponse(
             conversation=_conversation_message(conversation),
             messages=[
@@ -443,35 +476,33 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     content=row["content"],
                     created_at=str(row["created_at"] or ""),
                 )
-                for row in db.get_conversation_messages(
-                    user_id, request.conversation_id
-                )
+                for row in messages
             ],
             drafts=[
                 chat_pb2.StoppedDraft(
                     **{**row, "created_at": str(row["created_at"] or "")}
                 )
-                for row in db.list_stopped_drafts(user_id, request.conversation_id)
+                for row in drafts
             ],
         )
 
-    def DeleteConversation(self, request, context):
-        deleted = db.delete_conversation(
+    async def DeleteConversation(self, request, context):
+        deleted = await asyncio.to_thread(db.delete_conversation,
             current_user_id(), request.conversation_id
         )
         if not deleted:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         return chat_pb2.DeleteConversationResponse(success=True)
 
-    def SearchConversations(self, request, context):
+    async def SearchConversations(self, request, context):
         user_id = current_user_id()
         try:
             # Titles only: message content and vectors are not searched.
-            rows = db.search_conversation_titles(
+            rows = await asyncio.to_thread(db.search_conversation_titles,
                 user_id, request.keyword, limit=request.limit or 20
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SearchConversationsResponse(
             results=[
                 chat_pb2.ConversationSearchResult(
@@ -487,31 +518,31 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             ]
         )
 
-    def EditConversationMessage(self, request, context):
+    async def EditConversationMessage(self, request, context):
         try:
-            success, content = db.edit_conversation_message(
+            success, content = await asyncio.to_thread(db.edit_conversation_message,
                 current_user_id(),
                 request.conversation_id,
                 request.message_id,
                 request.content,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         if not success:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
         return chat_pb2.EditConversationMessageResponse(
             success=True,
             user_content=content,
         )
 
-    def RegenerateConversationMessage(self, request, context):
-        success, user_content, history = db.get_regeneration_context(
+    async def RegenerateConversationMessage(self, request, context):
+        success, user_content, history = await asyncio.to_thread(db.get_regeneration_context,
             current_user_id(),
             request.conversation_id,
             request.assistant_message_id,
         )
         if not success:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
         return chat_pb2.RegenerateConversationMessageResponse(
             success=True,
             user_content=user_content,
@@ -526,8 +557,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             ],
         )
 
-    def ReplaceConversationMessage(self, request, context):
-        success = db.replace_assistant_response(
+    async def ReplaceConversationMessage(self, request, context):
+        success = await asyncio.to_thread(db.replace_assistant_response,
             current_user_id(),
             request.conversation_id,
             request.message_id,
@@ -535,27 +566,27 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             request.request_id,
         )
         if not success:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
         return chat_pb2.ReplaceConversationMessageResponse(success=True)
 
     # ---------------------------------------------------------------- #
     # Notes  (db.save_note / db.search_notes)
     # ---------------------------------------------------------------- #
-    def SaveNote(self, request, context):
-        _require_text(context, request.title, request.content)
+    async def SaveNote(self, request, context):
+        await _require_text(context, request.title, request.content)
         try:
-            result = db.save_note_idempotent(
+            result = await asyncio.to_thread(db.save_note_idempotent,
                 current_user_id(),
                 request.title,
                 request.content,
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SaveNoteResponse(
             note=chat_pb2.Note(
                 id=result["id"],
@@ -565,11 +596,11 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         )
 
-    def UpdateNote(self, request, context):
-        _require_text(context, request.title, request.content)
+    async def UpdateNote(self, request, context):
+        await _require_text(context, request.title, request.content)
         user_id = current_user_id()
         try:
-            result = db.update_note_idempotent(
+            result = await asyncio.to_thread(db.update_note_idempotent,
                 user_id,
                 request.note_id,
                 request.title,
@@ -577,13 +608,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         if not result["found"]:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Note not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Note not found.")
         return chat_pb2.UpdateNoteResponse(
             note=chat_pb2.Note(
                 id=result["id"],
@@ -593,13 +624,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         )
 
-    def DeleteNote(self, request, context):
+    async def DeleteNote(self, request, context):
         return chat_pb2.DeleteNoteResponse(
-            success=db.delete_note(current_user_id(), request.note_id)
+            success=await asyncio.to_thread(db.delete_note, current_user_id(), request.note_id)
         )
 
-    def SearchNotes(self, request, context):
-        rows = db.search_notes(current_user_id(), request.keyword)
+    async def SearchNotes(self, request, context):
+        rows = await asyncio.to_thread(db.search_notes, current_user_id(), request.keyword)
         return chat_pb2.SearchNotesResponse(
             notes=[
                 chat_pb2.Note(
@@ -612,9 +643,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             ]
         )
 
-    def SearchNotesHybrid(self, request, context):
+    async def SearchNotesHybrid(self, request, context):
         try:
-            rows = db.search_notes_hybrid(
+            rows = await asyncio.to_thread(db.search_notes_hybrid,
                 current_user_id(),
                 request.keyword,
                 list(request.embedding),
@@ -622,7 +653,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 limit=request.limit or 20,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SearchNotesResponse(
             notes=[
                 chat_pb2.Note(
@@ -635,9 +666,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             ]
         )
 
-    def UpsertNoteEmbedding(self, request, context):
+    async def UpsertNoteEmbedding(self, request, context):
         try:
-            indexed = db.upsert_note_embedding(
+            indexed = await asyncio.to_thread(db.upsert_note_embedding,
                 current_user_id(),
                 request.note_id,
                 list(request.embedding),
@@ -645,21 +676,21 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.content_hash,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.UpsertNoteEmbeddingResponse(indexed=indexed)
 
-    def ClearNotes(self, request, context):
+    async def ClearNotes(self, request, context):
         try:
-            result = db.clear_notes_idempotent(
+            result = await asyncio.to_thread(db.clear_notes_idempotent,
                 current_user_id(),
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.ClearNotesResponse(
             deleted_count=result["deleted_count"]
         )
@@ -667,21 +698,21 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
     # ---------------------------------------------------------------- #
     # Memories
     # ---------------------------------------------------------------- #
-    def SaveMemory(self, request, context):
-        _require_text(context, request.title, request.content)
+    async def SaveMemory(self, request, context):
+        await _require_text(context, request.title, request.content)
         try:
-            result = memory_store.save_memory_idempotent(
+            result = await asyncio.to_thread(memory_store.save_memory_idempotent,
                 current_user_id(),
                 request.title,
                 request.content,
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SaveMemoryResponse(
             memory=chat_pb2.Memory(
                 id=result["id"],
@@ -691,10 +722,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         )
 
-    def UpdateMemory(self, request, context):
-        _require_text(context, request.title, request.content)
+    async def UpdateMemory(self, request, context):
+        await _require_text(context, request.title, request.content)
         try:
-            result = memory_store.update_memory_idempotent(
+            result = await asyncio.to_thread(memory_store.update_memory_idempotent,
                 current_user_id(),
                 request.memory_id,
                 request.title,
@@ -702,13 +733,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         if not result["found"]:
-            context.abort(grpc.StatusCode.NOT_FOUND, "Memory not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Memory not found.")
         return chat_pb2.UpdateMemoryResponse(
             memory=chat_pb2.Memory(
                 id=result["id"],
@@ -718,22 +749,22 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         )
 
-    def DeleteMemory(self, request, context):
+    async def DeleteMemory(self, request, context):
         return chat_pb2.DeleteMemoryResponse(
-            success=memory_store.delete_memory(
+            success=await asyncio.to_thread(memory_store.delete_memory,
                 current_user_id(), request.memory_id
             )
         )
 
-    def ListMemories(self, request, context):
+    async def ListMemories(self, request, context):
         try:
-            rows, total_count = memory_store.list_memories(
+            rows, total_count = await asyncio.to_thread(memory_store.list_memories,
                 current_user_id(),
                 limit=request.limit or 20,
                 offset=request.offset,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         # this passes memory to memory_store.py    
         return chat_pb2.ListMemoriesResponse(
             memories=[
@@ -748,13 +779,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             total_count=total_count,
         )
 
-    def SearchMemories(self, request, context):
+    async def SearchMemories(self, request, context):
         try:
-            rows = memory_store.search_memories(
+            rows = await asyncio.to_thread(memory_store.search_memories,
                 current_user_id(), request.keyword
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SearchMemoriesResponse(
             memories=[
                 chat_pb2.Memory(
@@ -767,9 +798,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             ]
         )
 
-    def SearchMemoriesHybrid(self, request, context):
+    async def SearchMemoriesHybrid(self, request, context):
         try:
-            rows = memory_store.search_memories_hybrid(
+            rows = await asyncio.to_thread(memory_store.search_memories_hybrid,
                 current_user_id(),
                 request.keyword,
                 list(request.embedding),
@@ -777,7 +808,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 limit=request.limit or 20,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SearchMemoriesResponse(
             memories=[
                 chat_pb2.Memory(
@@ -790,9 +821,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             ]
         )
 
-    def UpsertMemoryEmbedding(self, request, context):
+    async def UpsertMemoryEmbedding(self, request, context):
         try:
-            indexed = memory_store.upsert_memory_embedding(
+            indexed = await asyncio.to_thread(memory_store.upsert_memory_embedding,
                 current_user_id(),
                 request.memory_id,
                 list(request.embedding),
@@ -800,27 +831,27 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.content_hash,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.UpsertMemoryEmbeddingResponse(indexed=indexed)
 
     # ---------------------------------------------------------------- #
     # Tasks  (db.create_task / db.get_tasks / db.complete_task)
     # ---------------------------------------------------------------- #
-    def CreateTask(self, request, context):
-        _require_text(context, request.title)
+    async def CreateTask(self, request, context):
+        await _require_text(context, request.title)
         try:
-            result = db.create_task_idempotent(
+            result = await asyncio.to_thread(db.create_task_idempotent,
                 current_user_id(),
                 request.title,
                 request.due_at_local,
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.CreateTaskResponse(
             task=chat_pb2.Task(
                 id=result["id"],
@@ -833,22 +864,22 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         )
 
-    def UpdateTask(self, request, context):
+    async def UpdateTask(self, request, context):
         try:
-            result = db.update_task_deadline_idempotent(
+            result = await asyncio.to_thread(db.update_task_deadline_idempotent,
                 current_user_id(),
                 request.task_id,
                 request.due_at_local,
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         if not result.get("found"):
-            context.abort(grpc.StatusCode.NOT_FOUND, "Task not found.")
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Task not found.")
         return chat_pb2.UpdateTaskResponse(
             task=chat_pb2.Task(
                 id=result["id"],
@@ -861,8 +892,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             )
         )
 
-    def ListTasks(self, request, context):
-        rows = db.get_tasks(current_user_id())
+    async def ListTasks(self, request, context):
+        rows = await asyncio.to_thread(db.get_tasks, current_user_id())
         return chat_pb2.ListTasksResponse(
             tasks=[
                 chat_pb2.Task(
@@ -878,80 +909,102 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             ]
         )
 
-    def CompleteTask(self, request, context):
+    async def CompleteTask(self, request, context):
         try:
-            result = db.complete_task_idempotent(
+            result = await asyncio.to_thread(db.complete_task_idempotent,
                 current_user_id(),
                 request.task_id,
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.CompleteTaskResponse(success=result["success"])
 
-    def DeleteTask(self, request, context):
+    async def DeleteTask(self, request, context):
         try:
-            result = db.delete_task_idempotent(
+            result = await asyncio.to_thread(db.delete_task_idempotent,
                 current_user_id(),
                 request.task_id,
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.DeleteTaskResponse(success=result["success"])
 
-    def ClearTasks(self, request, context):
+    async def ClearTasks(self, request, context):
         try:
-            result = db.clear_tasks_idempotent(
+            result = await asyncio.to_thread(db.clear_tasks_idempotent,
                 current_user_id(),
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:
-            context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
-            context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.ClearTasksResponse(deleted_count=result["deleted_count"])
 
-    def SetUserTimezone(self, request, context):
+    async def SetUserTimezone(self, request, context):
         try:
-            if not db.set_user_timezone(current_user_id(), request.timezone):
-                context.abort(grpc.StatusCode.NOT_FOUND, "User not found.")
+            if not await asyncio.to_thread(db.set_user_timezone, current_user_id(), request.timezone):
+                await context.abort(grpc.StatusCode.NOT_FOUND, "User not found.")
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SetUserTimezoneResponse()
 
-    def SavePushSubscription(self, request, context):
+    async def SavePushSubscription(self, request, context):
         if not request.endpoint or not request.p256dh or not request.auth:
-            context.abort(
+            await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
                 "Push endpoint and keys are required.",
             )
         try:
-            db.save_push_subscription(
+            await asyncio.to_thread(db.save_push_subscription,
                 current_user_id(),
                 request.endpoint,
                 request.p256dh,
                 request.auth,
             )
         except ValueError as exc:
-            _abort_invalid(context, exc)
+            await _abort_invalid(context, exc)
         return chat_pb2.SavePushSubscriptionResponse()
 
-    def DeletePushSubscription(self, request, context):
-        success = db.delete_push_subscription(
+    async def DeletePushSubscription(self, request, context):
+        success = await asyncio.to_thread(db.delete_push_subscription,
             current_user_id(), request.endpoint
         )
         return chat_pb2.DeletePushSubscriptionResponse(success=success)
+
+
+def _login(username: str, password: str) -> tuple[int | None, str | None]:
+    user_id = db.authenticate(username, password)
+    if user_id is None:
+        return None, None
+    return user_id, db.create_session(user_id)
+
+
+def _session_user_and_name(token: str) -> tuple[int | None, str | None]:
+    return db.get_session_user(token), db.get_session_username(token)
+
+
+def _conversation_with_messages(user_id: int, conversation_id: int):
+    conversation = db.get_conversation(user_id, conversation_id)
+    if conversation is None:
+        return None, [], []
+    return (
+        conversation,
+        db.get_conversation_messages(user_id, conversation_id),
+        db.list_stopped_drafts(user_id, conversation_id),
+    )
 
 
 def _conversation_message(row: dict) -> chat_pb2.Conversation:
@@ -969,18 +1022,15 @@ def create_server(
     host: str | None = None,
     gemini_client=None,
     model: str | None = None,
-    max_workers: int = 50,
     max_concurrent_streams: int = 40,
     gemini_aio=None,
-) -> grpc.Server:
+) -> grpc.aio.Server:
+    """An unstarted async server; the caller awaits ``server.start()``."""
     # Loopback by default (safe for local runs). In Docker the orchestrator is a
     # different container, so compose sets GRPC_BIND=0.0.0.0 and the port stays
     # on the private compose network (it is never published to the host).
     host = host or os.getenv("GRPC_BIND", "127.0.0.1")
-    server = grpc.server(
-        futures.ThreadPoolExecutor(max_workers=max_workers),
-        interceptors=[AuthInterceptor()],
-    )
+    server = grpc.aio.server(interceptors=[AuthInterceptor()])
     chat_pb2_grpc.add_ChatServiceServicer_to_server(
         ChatServicer(
             gemini_client=gemini_client,

@@ -12,7 +12,8 @@ from google.genai import types
 from backend.generated import chat_pb2
 from backend.service import auth_interceptor, db, gemini_chat, memory_store, note_vector_index
 from backend.service.chat_service import ChatServicer
-from backend.service.gemini import runner
+from backend.service.grpc_test_support import call_async
+from backend.service.gemini.fake_async import collect_turn
 from backend.service.main import build_http_options
 from backend.service.turn_control import TurnControl
 
@@ -72,8 +73,8 @@ class Models:
 
 def run(first, replies=(), user_id=1, **kwargs):
     models = Models(first, replies)
-    events = list(runner.run_turn(
-        "go", SimpleNamespace(models=models), "m", [], user_id, "req", **kwargs))
+    events = collect_turn(
+        "go", SimpleNamespace(models=models), "m", [], user_id, "req", **kwargs)
     saved = "".join(event[1] for event in events if event[0] in ("chunk", "final"))
     return events, saved, models
 
@@ -193,7 +194,7 @@ def test_later_connections_skip_passphrase_derivation(user, monkeypatch):
 
 # ---- service handlers -------------------------------------------------- #
 class Context:
-    def abort(self, code, message):
+    async def abort(self, code, message):
         raise ValueError(f"{code.name}: {message}")
 
 
@@ -209,7 +210,7 @@ def test_service_rejects_blank_text(user, method, request_message):
     token = auth_interceptor._current_user.set(user)
     try:
         with pytest.raises(ValueError, match="INVALID_ARGUMENT"):
-            getattr(ChatServicer(), method)(request_message, Context())
+            call_async(getattr(ChatServicer(), method), request_message, Context())
     finally:
         auth_interceptor._current_user.reset(token)
 
@@ -218,7 +219,7 @@ def list_conversations_error(user, request):
     token = auth_interceptor._current_user.set(user)
     try:
         with pytest.raises(ValueError) as caught:
-            ChatServicer().ListConversations(request, Context())
+            call_async(ChatServicer().ListConversations, request, Context())
     finally:
         auth_interceptor._current_user.reset(token)
     return str(caught.value)
@@ -251,7 +252,7 @@ def test_named_input_errors_are_shown_to_users(error):
 def search_titles(user, keyword):
     token = auth_interceptor._current_user.set(user)
     try:
-        response = ChatServicer().SearchConversations(
+        response = call_async(ChatServicer().SearchConversations,
             chat_pb2.SearchConversationsRequest(keyword=keyword), Context())
     finally:
         auth_interceptor._current_user.reset(token)
@@ -280,7 +281,7 @@ def test_conversation_search_needs_four_characters(user):
     token = auth_interceptor._current_user.set(user)
     try:
         with pytest.raises(ValueError, match="INVALID_ARGUMENT: .*at least 4 characters"):
-            ChatServicer().SearchConversations(
+            call_async(ChatServicer().SearchConversations,
                 chat_pb2.SearchConversationsRequest(keyword=" abc "), Context())
     finally:
         auth_interceptor._current_user.reset(token)

@@ -1,5 +1,6 @@
 """Authenticate every gRPC call using session-token metadata (default deny)."""
 
+import asyncio
 from contextvars import ContextVar
 
 import grpc
@@ -24,7 +25,7 @@ _current_user: ContextVar[int | None] = ContextVar("current_user", default=None)
 
 
 def current_user_id() -> int:
-    """The authenticated user for the RPC being handled on this thread."""
+    """The authenticated user for the RPC being handled (task or its threads)."""
     user_id = _current_user.get()
     if user_id is None:
         raise RuntimeError("current_user_id() called outside an authenticated RPC")
@@ -32,36 +33,48 @@ def current_user_id() -> int:
 
 
 def _deny_handler(code: grpc.StatusCode, message: str):
-    def deny(request, context):
-        context.abort(code, message)
+    async def deny(request, context):
+        await context.abort(code, message)
 
     return grpc.unary_unary_rpc_method_handler(deny)
 
 
-class AuthInterceptor(grpc.ServerInterceptor):
-    def intercept_service(self, continuation, handler_call_details):
-        handler = continuation(handler_call_details) # checks what kind of method is being invoked
+async def _authenticate(context) -> int:
+    """The caller's user id from the session metadata, or abort the RPC."""
+    metadata = dict(context.invocation_metadata() or ())
+    token = metadata.get(SESSION_METADATA_KEY, "")
+    user_id = await asyncio.to_thread(db.get_session_user, token)
+    if user_id is None:
+        await context.abort(
+            grpc.StatusCode.UNAUTHENTICATED, "Missing or invalid session."
+        )
+    return user_id
+
+
+def _trace_id(context) -> str:
+    return dict(context.invocation_metadata() or ()).get(TRACE_METADATA_KEY) or "-"
+
+
+class AuthInterceptor(grpc.aio.ServerInterceptor):
+    async def intercept_service(self, continuation, handler_call_details):
+        handler = await continuation(handler_call_details)
 
         if handler is None or handler_call_details.method in PUBLIC_METHODS:
             return handler
 
         if handler.response_streaming and not handler.request_streaming:
-            inner = handler.unary_stream
+            inner_stream = handler.unary_stream
 
-            def authenticated_stream(request, context):
-                metadata = dict(context.invocation_metadata())
-                with trace_context(metadata.get(TRACE_METADATA_KEY) or "-"):
-                    user_id = db.get_session_user(
-                        metadata.get(SESSION_METADATA_KEY, "")
-                    )
-                    if user_id is None:
-                        context.abort(
-                            grpc.StatusCode.UNAUTHENTICATED,
-                            "Missing or invalid session.",
-                        )
+            async def authenticated_stream(request, context):
+                # The ContextVars are set inside this generator, which gRPC
+                # runs in one task, so they hold for the whole stream and
+                # flow into asyncio.to_thread work.
+                with trace_context(_trace_id(context)):
+                    user_id = await _authenticate(context)
                     reset = _current_user.set(user_id)
                     try:
-                        yield from inner(request, context)
+                        async for response in inner_stream(request, context):
+                            yield response
                     finally:
                         _current_user.reset(reset)
 
@@ -80,19 +93,12 @@ class AuthInterceptor(grpc.ServerInterceptor):
 
         inner = handler.unary_unary
 
-        def authenticated(request, context):
-            # Runs on the worker thread, so a slow DB lookup does not block
-            # gRPC's dispatch loop.
-            metadata = dict(context.invocation_metadata())
-            with trace_context(metadata.get(TRACE_METADATA_KEY) or "-"):
-                user_id = db.get_session_user(metadata.get(SESSION_METADATA_KEY, ""))
-                if user_id is None:
-                    context.abort(
-                        grpc.StatusCode.UNAUTHENTICATED, "Missing or invalid session."
-                    )
+        async def authenticated(request, context):
+            with trace_context(_trace_id(context)):
+                user_id = await _authenticate(context)
                 reset = _current_user.set(user_id)
                 try:
-                    return inner(request, context)
+                    return await inner(request, context)
                 finally:
                     _current_user.reset(reset)
 

@@ -7,6 +7,7 @@ import pytest
 
 from backend.generated import chat_pb2
 from backend.service import db
+from backend.service.grpc_test_support import call_async
 from backend.service.test_chat_stream import _Context, _GeminiClient, _chunk, _request, chat_setup  # noqa: F401
 
 MODES = ["edit", "regenerate"]
@@ -322,7 +323,7 @@ class _Abort(Exception):
 
 
 class _Ctx:
-    def abort(self, code, details):
+    async def abort(self, code, details):
         raise _Abort(code.name, details)
 
 
@@ -332,7 +333,7 @@ def call(user_id, method, request):
 
     token = auth_interceptor._current_user.set(user_id)
     try:
-        return getattr(ChatServicer(gemini_client=_GeminiClient([])), method)(request, _Ctx())
+        return call_async(getattr(ChatServicer(), method), request, _Ctx())
     finally:
         auth_interceptor._current_user.reset(token)
 

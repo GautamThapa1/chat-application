@@ -1,11 +1,11 @@
-"""Runs the LangGraph agent for one turn (async, with a sync bridge)."""
+"""Runs the LangGraph agent for one turn."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from typing import Any
 
 from langchain_core.messages import RemoveMessage
@@ -103,45 +103,6 @@ async def run_turn_async(
             await asyncio.to_thread(_keep_latest_checkpoint, graph, saver_thread)
 
 
-def run_turn(
-    message: str,
-    gemini_client,
-    model: str,
-    history: list[dict[str, str]],
-    user_id: int,
-    request_id: str,
-    *,
-    control: TurnControl | None = None,
-    gemini_aio=None,
-) -> Iterator[TurnEvent]:
-    """`run_turn_async` driven from a private event loop, for sync callers.
-
-    Without `gemini_aio`, uses ``gemini_client.aio``, or wraps a test fake
-    that has no ``aio`` in an async face.
-    """
-    if gemini_aio is None:
-        gemini_aio = getattr(gemini_client, "aio", None)
-    if gemini_aio is None:
-        from backend.service.gemini.fake_async import as_async_client
-
-        gemini_aio = as_async_client(gemini_client)
-    turn = run_turn_async(
-        message, gemini_client, gemini_aio, model, history, user_id, request_id,
-        control=control,
-    )
-    loop = asyncio.new_event_loop()
-    try:
-        while True:
-            try:
-                event = loop.run_until_complete(turn.__anext__())
-            except StopAsyncIteration:
-                return
-            yield event
-    finally:
-        loop.run_until_complete(turn.aclose())
-        loop.close()
-
-
 def turn_input(contents, request_id: str) -> dict[str, Any]:
     """A fresh state for a new turn.
 
@@ -171,4 +132,4 @@ def _keep_latest_checkpoint(graph, thread_id: str) -> None:
         logger.warning("Could not prune saved agent state.", exc_info=True)
 
 
-__all__ = ["run_turn", "run_turn_async", "turn_input", "TurnEvent"]
+__all__ = ["run_turn_async", "turn_input", "TurnEvent"]

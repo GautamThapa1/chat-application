@@ -13,6 +13,7 @@ from backend.service import db
 from backend.service.auth_interceptor import SESSION_METADATA_KEY
 from backend.service.gemini.fake_async import as_async_client
 from backend.service.chat_service import create_server
+from backend.service.grpc_test_support import ThreadedServer
 
 
 def _chunk(text):
@@ -122,20 +123,18 @@ def grpc_runtime(tmp_path, monkeypatch):
     metadata = ((SESSION_METADATA_KEY, token),)
     resources = []
 
-    def start_server(client, *, max_workers=4, max_concurrent_streams=40):
+    def start_server(client, *, max_concurrent_streams=40):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        server = create_server(
+        server = ThreadedServer(lambda: create_server(
             port=port,
             host="127.0.0.1",
             gemini_client=client,
             gemini_aio=as_async_client(client),
             model="integration-model",
-            max_workers=max_workers,
             max_concurrent_streams=max_concurrent_streams,
-        )
-        server.start()
+        ))
         channel = grpc.insecure_channel(f"127.0.0.1:{port}")
         grpc.channel_ready_future(channel).result(timeout=5)
         resources.append((server, channel))
@@ -145,7 +144,7 @@ def grpc_runtime(tmp_path, monkeypatch):
 
     for server, channel in reversed(resources):
         channel.close()
-        server.stop(grace=0).wait(timeout=5)
+        server.stop()
 
 
 def _request(conversation_id, *, message="Hello", request_id="grpc-request", **kwargs):
@@ -399,7 +398,6 @@ def test_stream_limit_fails_fast_with_resource_exhausted(grpc_runtime):
 
     stub = start_server(
         _Client(generate_chunks()),
-        max_workers=2,
         max_concurrent_streams=1,
     )
     first_call = stub.StreamMessage(

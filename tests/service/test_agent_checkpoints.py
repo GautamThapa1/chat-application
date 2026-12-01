@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from backend.service import db
 from backend.service.checkpoint_store import SqlCipherSaver, thread_id_for
-from backend.service.gemini import runner
+from backend.service.gemini.fake_async import collect_turn
 from backend.service.gemini.agent.graph import get_agent_graph
 from backend.service.turn_control import TurnControl
 
@@ -68,10 +68,10 @@ class Models:
 
 
 def turn(user_id, conversation_id, message, models, history=(), request_id="req"):
-    events = list(runner.run_turn(
+    events = collect_turn(
         message, SimpleNamespace(models=models), "m", list(history), user_id, request_id,
         control=TurnControl(conversation_id=conversation_id),
-    ))
+    )
     return "".join(e[1] for e in events if e[0] in ("chunk", "final")), events
 
 

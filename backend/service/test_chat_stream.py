@@ -12,6 +12,7 @@ from backend.service import db
 from backend.service.auth_interceptor import AuthInterceptor, SESSION_METADATA_KEY
 from backend.service.chat_service import ChatServicer
 from backend.service.gemini.fake_async import as_async_client
+from backend.service.grpc_test_support import iterate_async
 from backend.service.turn_control import TurnControl
 
 
@@ -29,16 +30,15 @@ class _Context:
     def invocation_metadata(self):
         return self._metadata
 
-    def add_callback(self, callback):
+    def add_done_callback(self, callback):
         self._callbacks.append(callback)
-        return True
 
-    def abort(self, code, details):
+    async def abort(self, code, details):
         raise _Abort(code, details)
 
     def cancel(self):
         for callback in self._callbacks:
-            callback()
+            callback(self)
 
 
 class _Models:
@@ -102,11 +102,16 @@ def chat_setup(tmp_path, monkeypatch):
             gemini_client=client, model="test-model", gemini_aio=as_async_client(client)
         )
         details = type("Details", (), {"method": "/chat.ChatService/StreamMessage"})()
-        return AuthInterceptor().intercept_service(
-            lambda _: grpc.unary_stream_rpc_method_handler(
-                servicer.StreamMessage
-            ),
-            details,
+
+        async def continuation(_details):
+            return grpc.unary_stream_rpc_method_handler(servicer.StreamMessage)
+
+        handler = asyncio.run(AuthInterceptor().intercept_service(continuation, details))
+        # The tests step the async stream synchronously, one event per next().
+        return SimpleNamespace(
+            unary_stream=lambda request, context: iterate_async(
+                lambda: handler.unary_stream(request, context)
+            )
         )
 
     return user_id, token, conversation["id"], handler_for
@@ -528,22 +533,13 @@ def _turn_calls():
 
 
 @pytest.mark.asyncio
-async def test_run_turn_async_yields_same_events_as_sync(chat_setup):
+async def test_run_turn_async_yields_turn_events(chat_setup):
     from backend.service.gemini import runner
 
     user_id, _, conversation_id, _ = chat_setup
 
     def control():
         return TurnControl(conversation_id=conversation_id)
-
-    sync_client = _GeminiClient([], calls=_turn_calls())
-    # The sync runner drives its own loop, so it runs off this test's loop.
-    expected = await asyncio.to_thread(lambda: [
-        tuple(event)
-        for event in runner.run_turn(
-            "hi", sync_client, "m", [], user_id, "req-sync", control=control()
-        )
-    ])
 
     fake = _GeminiClient([], calls=_turn_calls())
     actual = [
@@ -554,7 +550,6 @@ async def test_run_turn_async_yields_same_events_as_sync(chat_setup):
         )
     ]
 
-    assert actual == expected
     assert [kind for kind, *_ in actual] == ["tool_result", "chunk", "chunk"]
 
 
@@ -575,3 +570,9 @@ def test_thought_parts_are_not_streamed(chat_setup):
 
     assert chunks == ["Answer"]
     assert events[-1].completed.full_text == "Answer"
+
+
+def test_servicer_needs_an_async_client_when_given_a_gemini_client():
+    with pytest.raises(ValueError, match="async Gemini client"):
+        ChatServicer(gemini_client=_GeminiClient([]))
+    ChatServicer()  # auth and database RPCs need no Gemini client

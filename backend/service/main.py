@@ -1,8 +1,10 @@
 """Entry point: start the gRPC server."""
 
+import asyncio
 import logging
 import os
 import signal
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -43,16 +45,23 @@ def apply_env_settings() -> None:
     db.DB_PATH = os.getenv("DB_PATH", db.DB_PATH)
 
 
-def main() -> None:
+DEFAULT_EXECUTOR_THREADS = 32  # bounds concurrent database (thread) work, not streams
+
+
+async def main() -> None:
     apply_env_settings()
     from shared_common.common.log import setup_logging
 
     setup_logging("chat-service")
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(
+        ThreadPoolExecutor(max_workers=DEFAULT_EXECUTOR_THREADS)
+    )
     # Optional: restore/keep the DB in object storage (hosts without a disk).
     backup = db_backup.from_env()
     if backup is not None:
-        backup.restore_and_claim()
-    init_db()
+        await asyncio.to_thread(backup.restore_and_claim)
+    await asyncio.to_thread(init_db)
 
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
@@ -65,14 +74,16 @@ def main() -> None:
             gemini_client=gemini_client,
             model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         )
-        server.start()
+        await server.start()
         # Hosting platforms stop containers with SIGTERM: shut down cleanly so
         # the workers stop and the final database backup runs.
-        def _on_sigterm(*_):
-            logging.info("SIGTERM received; shutting down...")
-            server.stop(grace=5)
+        stopping = []
 
-        signal.signal(signal.SIGTERM, _on_sigterm)
+        def _on_sigterm():
+            logging.info("SIGTERM received; shutting down...")
+            stopping.append(asyncio.create_task(server.stop(grace=5)))
+
+        loop.add_signal_handler(signal.SIGTERM, _on_sigterm)
         embedding_worker = EmbeddingWorker()
         task_reminder_worker = TaskReminderWorker()
         embedding_worker.start()
@@ -82,16 +93,20 @@ def main() -> None:
         logging.info("ChatService listening on :50051")
 
         try:
-            server.wait_for_termination()
-        except KeyboardInterrupt:
+            await server.wait_for_termination()
+        except (KeyboardInterrupt, asyncio.CancelledError):
             logging.info("Shutting down...")
         finally:
-            task_reminder_worker.stop()
-            embedding_worker.stop()
-            server.stop(grace=1)
+            for task in stopping:
+                await task
+            await server.stop(grace=1)
+            await asyncio.to_thread(task_reminder_worker.stop)
+            await asyncio.to_thread(embedding_worker.stop)
             if backup is not None:
-                backup.stop()  # final snapshot after all writers stopped
+                # final snapshot after all writers stopped
+                await asyncio.to_thread(backup.stop)
             logging.info("ChatService stopped.")
 
-if __name__== "__main__":
-    main()
+
+if __name__ == "__main__":
+    asyncio.run(main())

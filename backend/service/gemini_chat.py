@@ -402,20 +402,19 @@ def _count_tokens_sync(gemini_client, model: str, contents: list[types.Content])
     return result.total_tokens
 
 
-def bounded_contents_sync(
-    message: str,
-    gemini_client,
-    model: str,
-    history: list[dict[str, str]],
-) -> list[types.Content]:
-    """Build token-bounded Gemini contents using the synchronous client."""
+def _bounded_contents_search(message: str, history: list[dict[str, str]]):
+    """The one token-trimming search, shared by the sync and async callers.
+
+    A generator: it yields candidate contents, is sent each one's token
+    count, and returns the contents to use (dropping the oldest turns).
+    """
     token_limit = _max_input_tokens()
     contents = _contents_for_history(history, message)
-    if _count_tokens_sync(gemini_client, model, contents) <= token_limit:
+    if (yield contents) <= token_limit:
         return contents
 
     current_message = _contents_for_history([], message)
-    if _count_tokens_sync(gemini_client, model, current_message) > token_limit:
+    if (yield current_message) > token_limit:
         raise ValueError("The current message exceeds the Gemini input token limit.")
 
     starts = [0]
@@ -431,12 +430,28 @@ def bounded_contents_sync(
     while too_many_history + 1 < fits:
         midpoint = (too_many_history + fits) // 2
         candidate = _contents_for_history(history[starts[midpoint]:], message)
-        if _count_tokens_sync(gemini_client, model, candidate) <= token_limit:
+        if (yield candidate) <= token_limit:
             fits = midpoint
         else:
             too_many_history = midpoint
 
     return _contents_for_history(history[starts[fits]:], message)
+
+
+def bounded_contents_sync(
+    message: str,
+    gemini_client,
+    model: str,
+    history: list[dict[str, str]],
+) -> list[types.Content]:
+    """Build token-bounded Gemini contents using the synchronous client."""
+    search = _bounded_contents_search(message, history)
+    try:
+        candidate = next(search)
+        while True:
+            candidate = search.send(_count_tokens_sync(gemini_client, model, candidate))
+    except StopIteration as done:
+        return done.value
 
 
 async def _count_tokens_async(aio_client, model: str, contents: list[types.Content]) -> int:
@@ -453,34 +468,15 @@ async def bounded_contents_async(
     history: list[dict[str, str]],
 ) -> list[types.Content]:
     """`bounded_contents_sync`, counting tokens with the async client."""
-    token_limit = _max_input_tokens()
-    contents = _contents_for_history(history, message)
-    if await _count_tokens_async(aio_client, model, contents) <= token_limit:
-        return contents
-
-    current_message = _contents_for_history([], message)
-    if await _count_tokens_async(aio_client, model, current_message) > token_limit:
-        raise ValueError("The current message exceeds the Gemini input token limit.")
-
-    starts = [0]
-    starts.extend(
-        index
-        for index, item in enumerate(history)
-        if index > 0 and item["role"] == "user"
-    )
-    starts.append(len(history))
-
-    too_many_history = 0
-    fits = len(starts) - 1
-    while too_many_history + 1 < fits:
-        midpoint = (too_many_history + fits) // 2
-        candidate = _contents_for_history(history[starts[midpoint]:], message)
-        if await _count_tokens_async(aio_client, model, candidate) <= token_limit:
-            fits = midpoint
-        else:
-            too_many_history = midpoint
-
-    return _contents_for_history(history[starts[fits]:], message)
+    search = _bounded_contents_search(message, history)
+    try:
+        candidate = next(search)
+        while True:
+            candidate = search.send(
+                await _count_tokens_async(aio_client, model, candidate)
+            )
+    except StopIteration as done:
+        return done.value
 
 
 def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
