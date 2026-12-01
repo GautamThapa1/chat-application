@@ -280,8 +280,8 @@ on it, and remove it once fixed.
 
 - Resending or editing a request can repeat earlier tool writes, because idempotency keys come from `request_id`.
 - A Stop that arrives between the last cancel check and the database commit still saves the reply.
-- If a regeneration fails while the browser is disconnected, the old answer reappears with no
-  error notice: `loadMessages` has no unsaved-result check for regenerate.
+- If a regeneration fails while the page is closed or reloaded, the old answer reappears with no
+  error notice (a dropped connection on an open page does show one).
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in
   [search_text.py](backend/service/search_text.py) is unset until measured with
   `scripts/measure_memory_search.py --live`.

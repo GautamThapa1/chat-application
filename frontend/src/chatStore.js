@@ -900,6 +900,7 @@ export function createChatStore() {
       chat.generation = {
         afterId: known ? known.afterId : lastMessageId(chat),
         editMessageId: known?.editMessageId,
+        previous: known?.previous,
         requestId: item.request_id,
         mode: item.mode,
         prompt: item.prompt,
@@ -914,6 +915,7 @@ export function createChatStore() {
     for (const [conversationId, chat] of state.chats) {
       const gen = chat.generation;
       if (gen?.awaitingSync && !runningIds.has(conversationId) && !gen.finishing) {
+        gen.outcomeUnknown = true; // its final event was lost with the connection
         finishGeneration(conversationId);
       }
     }
@@ -1009,6 +1011,14 @@ export function createChatStore() {
         setNotice(chat, finished.stopped
           ? stopNotice(finished.changes, true)
           : "Your message was not saved. It is back in the box.");
+      }
+      // A regeneration whose ending we missed may have failed: if the old
+      // answer is still saved, say so instead of letting it reappear silently.
+      if (finished?.outcomeUnknown && finished.previous
+          && chat.messages.some((m) => m.message_id === finished.assistantMessageId
+            && m.content === finished.previous.content
+            && m.created_at === finished.previous.createdAt)) {
+        setNotice(chat, "The regeneration did not finish. The previous answer was kept.", true);
       }
       // An edit that did not finish changed nothing: offer the new text again.
       if (finished?.mode === "edit" && reopenRejectedEdit(chat, finished) && !finished.stopped) {
@@ -1481,6 +1491,8 @@ export function createChatStore() {
     }
     startGeneration(chat, {
       requestId, mode: "regenerate", assistantMessageId: message.message_id,
+      // To tell later whether the saved answer was ever replaced.
+      previous: { content: message.content, createdAt: message.created_at },
     });
   }
 

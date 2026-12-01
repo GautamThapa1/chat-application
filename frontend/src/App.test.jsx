@@ -867,6 +867,60 @@ test("a message lost with the connection is put back in the box", async () => {
   assert.match(page.$(".notice").textContent, /not saved.*back in the box/);
 });
 
+/** Start regenerating Chat A's answer and return the request id. */
+async function regenerateInChatA(page) {
+  await page.open("Chat A");
+  page.click(page.buttons("Regenerate")[0]);
+  await tick();
+  return page.socket.sentOfType("message").at(-1).request_id;
+}
+
+const KEPT = /regeneration did not finish.*previous answer was kept/i;
+
+test("a regeneration that ended unfinished while disconnected says so", async () => {
+  const page = await boot();
+  await regenerateInChatA(page);
+  await reconnect(page);
+  page.socket.serverSend({ type: "active", generations: [] });
+  await tick(20);
+
+  assert.match(page.$(".notice").textContent, KEPT);
+  assert.match(page.threadText(), /answer A/);
+});
+
+test("a regeneration still running after a reconnect is reported if it then ends unsaved", async () => {
+  const page = await boot();
+  const request_id = await regenerateInChatA(page);
+  await reconnect(page);
+  page.socket.serverSend({
+    type: "active",
+    generations: [{
+      conversation_id: 1, request_id, mode: "regenerate", prompt: "",
+      assistant_message_id: 12, content: "Half", tool_results: [],
+    }],
+  });
+  await tick(20);
+  await reconnect(page);
+  page.socket.serverSend({ type: "active", generations: [] });
+  await tick(20);
+
+  assert.match(page.$(".notice").textContent, KEPT);
+});
+
+test("a regeneration saved while disconnected shows no error", async () => {
+  const page = await boot();
+  await regenerateInChatA(page);
+  page.db.messages[1] = page.db.messages[1].map((m) => (
+    m.message_id === 12 ? { ...m, content: "a better answer" } : m
+  ));
+  await reconnect(page);
+  page.socket.serverSend({ type: "active", generations: [] });
+  await tick(20);
+
+  assert.match(page.threadText(), /a better answer/);
+  assert.doesNotMatch(page.$(".notice")?.textContent ?? "", KEPT);
+});
+
 test("an older sync answer does not end a reply that was just sent", async () => {
   const page = await boot();
   await sendInChatA(page, "just sent");
