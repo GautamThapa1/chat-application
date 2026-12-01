@@ -4,16 +4,34 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "rewrites": [
+  "routes": [
     {
-      "source": "/api/:path*",
-      "destination": "https://chat-application-api-m2n9.onrender.com/api/:path*"
+      "src": "/api/(.*)",
+      "dest": "https://chat-application-api-m2n9.onrender.com/api/$1",
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": {
+            "key": "x-proxy-secret"
+          },
+          "args": "$PROXY_SHARED_SECRET",
+          "env": [
+            "PROXY_SHARED_SECRET"
+          ]
+        }
+      ]
     }
   ],
   "headers": [
     {
       "source": "/service-worker.js",
-      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
     }
   ]
 }

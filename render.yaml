@@ -20,6 +20,10 @@ services:
         value: /data/app.db
       - key: COOKIE_SECURE
         value: "true"
+      - key: TRUSTED_CLIENT_IP_HEADER
+        value: cf-connecting-ip   # set by Cloudflare in front of Render
+      - key: PROXY_SHARED_SECRET
+        sync: false          # 32+ random characters; same value on Vercel
       - key: ALLOWED_ORIGINS
         sync: false          # https://<your-project>.vercel.app
       - key: DATABASE_KEY

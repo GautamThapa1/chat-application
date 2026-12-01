@@ -156,6 +156,8 @@ Open [http://localhost:8000](http://localhost:8000).
 | `GRPC_TARGET` | app | Address of the gRPC service (Compose sets `service:50051`; local default is `127.0.0.1:50051`) |
 | `GRPC_BIND` | service | Interface the gRPC server listens on (default `127.0.0.1`) |
 | `DB_PATH` | service | Database file path (default `app.db`) |
+| `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
+| `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
 
 ## ☁️ Free Deploy (Vercel + Render + Backblaze B2)
 
@@ -172,6 +174,8 @@ Everything runs on free tiers ($0, no credit card):
   included) and connects straight to `wss://<render>/ws?ticket=…`. Set
   `VITE_WS_URL=wss://<render-host>/ws` on Vercel and
   `ALLOWED_ORIGINS=https://<project>.vercel.app` on Render.
+- **Rate limits:** set the same `PROXY_SHARED_SECRET` on Render and Vercel (generate one with
+  `openssl rand -hex 32`), then redeploy both. `vercel.json` sends it with `/api` requests.
 - **Spin-down:** Render Free sleeps after 15 idle minutes, which would pause task
   reminders. Ping `/api/health` every 5–10 minutes (cron-job.org or UptimeRobot,
   plus `.github/workflows/keep-awake.yml` with repo variable `BACKEND_HEALTH_URL`).

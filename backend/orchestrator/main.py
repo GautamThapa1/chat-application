@@ -13,7 +13,6 @@ from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 
 # Before the backend imports: some of them read settings when imported.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env") # parents move upto 3 levels above
@@ -22,7 +21,7 @@ from backend.generated import chat_pb2_grpc
 from backend.orchestrator import auth, conversations, memories, notes, reminders
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rate_limit import (
-    connector_limit_retry_after,
+    client_address,
     default_limit_retry_after,
     limiter,
 )
@@ -55,12 +54,7 @@ app.add_exception_handler(
 
 @app.middleware("http")  # HTTP only: WebSockets are not touched
 async def default_rate_limit(request: Request, call_next):
-    retry_after = default_limit_retry_after(get_remote_address(request))
-    connector = request.headers.get("cf-connecting-ip")
-    if retry_after is None and connector:
-        retry_after = connector_limit_retry_after(
-            connector, request.method, request.url.path
-        )
+    retry_after = default_limit_retry_after(client_address(request))
     if retry_after is not None:
         return JSONResponse(
             {"detail": "Too many requests. Please slow down."},

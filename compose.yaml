@@ -37,6 +37,8 @@ services:
     environment:
       GRPC_TARGET: service:50051
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUSTED_CLIENT_IP_HEADER: ${TRUSTED_CLIENT_IP_HEADER:-}
+      PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
     ports:

@@ -1,15 +1,47 @@
+import hmac
+import ipaddress
 import math
+import os
 import time
 
 from limits import parse
 from limits.storage import MemoryStorage
 from limits.strategies import FixedWindowRateLimiter, MovingWindowRateLimiter
 from slowapi import Limiter
-from slowapi.util import get_remote_address  # identifies the client using the address
+from starlette.requests import Request
 
-limiter = Limiter(
-    key_func=get_remote_address,
-)
+# Sent by the frontend host's proxy, together with the visitor's address.
+PROXY_SECRET_HEADER = "x-proxy-secret"
+MIN_PROXY_SECRET_LENGTH = 32
+
+
+def client_address(request: Request) -> str:
+    """The address per-client limits count.
+
+    Headers are believed only as configured:
+    1. With the PROXY_SHARED_SECRET value, our own proxy is calling, and the
+       first X-Forwarded-For entry is the visitor it saw.
+    2. Otherwise the TRUSTED_CLIENT_IP_HEADER header, one the host's edge
+       sets itself (cf-connecting-ip behind Cloudflare).
+    3. Otherwise the address of the connection.
+    """
+    secret = os.getenv("PROXY_SHARED_SECRET", "")
+    if len(secret) >= MIN_PROXY_SECRET_LENGTH and hmac.compare_digest(
+        request.headers.get(PROXY_SECRET_HEADER, "").encode("latin-1"),
+        secret.encode("utf-8"),
+    ):
+        visitor = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        try:
+            return str(ipaddress.ip_address(visitor))
+        except ValueError:
+            pass
+    trusted = os.getenv("TRUSTED_CLIENT_IP_HEADER", "")
+    if trusted and request.headers.get(trusted):
+        return request.headers[trusted]
+    return request.client.host if request.client else "unknown"
+
+
+limiter = Limiter(key_func=client_address)
 
 storage = MemoryStorage()
 strategy = FixedWindowRateLimiter(storage)
@@ -35,31 +67,7 @@ def message_limit_retry_after(user_id: int) -> int | None:
     stats = moving_strategy.get_window_stats(MESSAGE_LIMIT, "ws-message", key)
     return max(1, math.ceil(stats.reset_time - time.time()))
 
-# The limits above go by the client address, which can be forged where
-# X-Forwarded-For is trusted. Cloudflare (in front of Render) sets
-# CF-Connecting-IP itself and rejects clients that send it, so these looser caps
-# cannot be escaped. They are looser because every visitor coming through the
-# Vercel proxy may share one such address.
-CONNECTOR_DEFAULT_LIMIT = parse("600/minute")
-CONNECTOR_PATH_LIMITS = {
-    "/api/login": parse("100/15 minutes"),
-    "/api/register": parse("30/15 minutes"),
-}
-
-
-def connector_limit_retry_after(address: str, method: str, path: str) -> int | None:
-    """None if this connecting address is within its caps, else seconds to wait."""
-    checks = [("connector", CONNECTOR_DEFAULT_LIMIT)]
-    if method == "POST" and path in CONNECTOR_PATH_LIMITS:
-        checks.append((f"connector{path}", CONNECTOR_PATH_LIMITS[path]))
-    for namespace, limit in checks:
-        if not moving_strategy.hit(limit, namespace, address):
-            stats = moving_strategy.get_window_stats(limit, namespace, address)
-            return max(1, math.ceil(stats.reset_time - time.time()))
-    return None
-
-
-# Per account, so it holds even if the client address is forged. The cost: someone
+# Per account, so it holds across many client addresses. The cost: someone
 # who keeps guessing can also lock the real owner out until the window passes.
 LOGIN_LIMIT = parse("10/15 minutes")
 

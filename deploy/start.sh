@@ -18,10 +18,10 @@ import grpc
 grpc.channel_ready_future(grpc.insecure_channel("127.0.0.1:50051")).result(timeout=60)
 PY
 
-# --proxy-headers: trust Render's X-Forwarded-For so rate limits see real
-# client IPs. Keep ONE worker (in-memory generation state).
+# Client addresses for rate limits come from rate_limit.client_address, not
+# from uvicorn's forwarded headers. Keep ONE worker (in-memory generation state).
 uvicorn backend.orchestrator.main:app --host 0.0.0.0 --port "${PORT:-8000}" \
-  --proxy-headers --forwarded-allow-ips='*' &
+  --no-proxy-headers &
 APP_PID=$!
 
 trap 'kill "$SERVICE_PID" "$APP_PID" 2>/dev/null' TERM INT

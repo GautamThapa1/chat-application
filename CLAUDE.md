@@ -201,6 +201,9 @@ Preserve these when changing code:
   deadline applied to each await of the turn (`asyncio.timeout_at`); the shielded final save is
   outside it.
 - `/api` routes must be registered before the static mount at `/`.
+- Per-client rate limits get the address only from `client_address`
+  ([rate_limit.py](backend/orchestrator/rate_limit.py)). Never use `request.client.host` or enable
+  uvicorn's proxy headers for this.
 - Background indexing and search check content hashes to reject stale vectors.
 - Losing `DATABASE_KEY` makes the database unreadable. Changing it does not re-encrypt data.
 
@@ -251,7 +254,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Agent:** `AGENT_MODE` (`single` default, or `supervisor`), `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
-- **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script).
+- **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),
+  `TRUSTED_CLIENT_IP_HEADER`, `PROXY_SHARED_SECRET` (also set on Vercel).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
 - **Other:** `LOG_LEVEL`, `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.

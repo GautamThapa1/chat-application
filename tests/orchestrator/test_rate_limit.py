@@ -6,10 +6,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+from starlette.requests import Request
 
 from backend.orchestrator import auth
-from backend.orchestrator.rate_limit import limiter, reset_limits
+from backend.orchestrator.rate_limit import client_address, limiter, reset_limits
 
 @pytest.fixture
 def client():
@@ -97,28 +97,130 @@ def test_blocked_response_tells_client_when_to_retry(app_client):
     assert blocked.status_code == 429
     assert 1 <= int(blocked.headers["Retry-After"]) <= 60
 
-# ---- per-username limit: holds even when the client address is forged ---- #
+# ---- which address a limit counts -------------------------------------- #
+SECRET = "s" * 40
+
+
+@pytest.fixture(autouse=True)
+def no_proxy_settings(monkeypatch):
+    monkeypatch.delenv("TRUSTED_CLIENT_IP_HEADER", raising=False)
+    monkeypatch.delenv("PROXY_SHARED_SECRET", raising=False)
+
+
 @pytest.fixture
-def proxied(client):
-    """The app as start.sh runs it: forwarded addresses from anyone are believed."""
-    wrong_password = grpc.aio.AioRpcError(
+def hosted(monkeypatch):
+    """Settings of the live host: behind Cloudflare, with the proxy secret."""
+    monkeypatch.setenv("TRUSTED_CLIENT_IP_HEADER", "cf-connecting-ip")
+    monkeypatch.setenv("PROXY_SHARED_SECRET", SECRET)
+
+
+def address(headers):
+    raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+    request = Request({"type": "http", "headers": raw, "client": ("10.9.9.9", 1)})
+    return client_address(request)
+
+
+def via_proxy(visitor, secret=SECRET, edge="198.51.100.7"):
+    return {
+        "x-proxy-secret": secret,
+        "x-forwarded-for": f"{visitor}, {edge}",
+        "cf-connecting-ip": edge,
+    }
+
+
+def test_without_settings_only_the_connection_address_counts():
+    headers = {"x-forwarded-for": "1.1.1.1", "cf-connecting-ip": "2.2.2.2",
+               "x-proxy-secret": SECRET}
+    assert address(headers) == "10.9.9.9"
+
+
+def test_the_trusted_header_is_used_and_forwarded_for_is_ignored(hosted):
+    headers = {"x-forwarded-for": "1.1.1.1", "cf-connecting-ip": "203.0.113.5"}
+    assert address(headers) == "203.0.113.5"
+
+
+def test_a_missing_trusted_header_falls_back_to_the_connection(hosted):
+    assert address({"x-forwarded-for": "1.1.1.1"}) == "10.9.9.9"
+
+
+def test_the_proxy_secret_unlocks_the_visitor_address(hosted):
+    assert address(via_proxy("203.0.113.99")) == "203.0.113.99"
+    assert address(via_proxy("2001:db8::1")) == "2001:db8::1"
+
+
+@pytest.mark.parametrize("secret", ["", "wrong" * 8, SECRET[:-1], "$PROXY_SHARED_SECRET", "é" * 40])
+def test_a_wrong_secret_is_ignored(hosted, secret):
+    request = Request({"type": "http", "client": ("10.9.9.9", 1), "headers": [
+        (b"x-proxy-secret", secret.encode("utf-8")),
+        (b"x-forwarded-for", b"1.1.1.1"),
+        (b"cf-connecting-ip", b"198.51.100.7"),
+    ]})
+    assert client_address(request) == "198.51.100.7"
+
+
+def test_a_short_secret_is_never_accepted(monkeypatch, hosted):
+    monkeypatch.setenv("PROXY_SHARED_SECRET", "short")
+    assert address(via_proxy("1.1.1.1", secret="short")) == "198.51.100.7"
+
+
+@pytest.mark.parametrize("visitor", ["", "not-an-address", "1.1.1.1:80"])
+def test_an_unreadable_visitor_address_falls_back(hosted, visitor):
+    assert address(via_proxy(visitor)) == "198.51.100.7"
+
+
+def register(http, number, headers):
+    body = {"username": f"user{number}", "password": "password123"}
+    return http.post("/api/register", json=body, headers=headers).status_code
+
+
+def test_changing_forwarded_for_does_not_reset_the_register_limit(app_client, hosted):
+    app_client.app.state.grpc_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
+    codes = [
+        register(app_client, n, {"x-forwarded-for": f"10.0.{n}.1",
+                                 "cf-connecting-ip": "203.0.113.50"})
+        for n in range(6)
+    ]
+    assert codes == [201] * 5 + [429]
+
+
+def test_changing_forwarded_for_does_not_reset_the_global_limit(app_client, hosted):
+    codes = [
+        app_client.get("/api/me", headers={
+            "x-forwarded-for": f"10.0.{n}.1", "cf-connecting-ip": "203.0.113.50",
+        }).status_code
+        for n in range(61)
+    ]
+    assert codes == [401] * 60 + [429]
+
+
+def test_visitors_behind_the_proxy_have_separate_limits(app_client, hosted):
+    app_client.app.state.grpc_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
+    first = [register(app_client, n, via_proxy("203.0.113.1")) for n in range(6)]
+    assert first == [201] * 5 + [429]
+    assert register(app_client, 7, via_proxy("203.0.113.2")) == 201
+
+
+# ---- per-username limit: holds across many addresses -------------------- #
+@pytest.fixture
+def wrong_password(client, hosted):
+    error = grpc.aio.AioRpcError(
         grpc.StatusCode.UNAUTHENTICATED, grpc.aio.Metadata(), grpc.aio.Metadata(),
         details="Invalid username or password.",
     )
-    client.app.state.grpc_stub.Login = AsyncMock(side_effect=wrong_password)
-    return TestClient(ProxyHeadersMiddleware(client.app, trusted_hosts="*")), client.app.state.grpc_stub
+    client.app.state.grpc_stub.Login = AsyncMock(side_effect=error)
+    return client, client.app.state.grpc_stub
 
 
 def guess(http, number, username="victim"):
     return http.post(
         "/api/login",
         json={"username": username, "password": "wrong"},
-        headers={"X-Forwarded-For": f"10.0.{number}.1"},
+        headers={"cf-connecting-ip": f"10.0.{number}.1"},
     )
 
 
-def test_forged_addresses_cannot_guess_one_account_forever(proxied):
-    http, stub = proxied
+def test_many_addresses_cannot_guess_one_account_forever(wrong_password):
+    http, stub = wrong_password
     codes = [guess(http, n).status_code for n in range(10)]
     blocked = guess(http, 11, username="VICTIM")  # usernames ignore case
 
@@ -130,61 +232,14 @@ def test_forged_addresses_cannot_guess_one_account_forever(proxied):
     assert guess(http, 12, username="someone_else").status_code == 401
 
 
-def test_successful_login_resets_the_account_limit(proxied):
-    http, stub = proxied
+def test_successful_login_resets_the_account_limit(wrong_password):
+    http, stub = wrong_password
     for n in range(9):
         guess(http, n)
-    wrong_password = stub.Login.side_effect
+    error = stub.Login.side_effect
     stub.Login.side_effect = None
     stub.Login.return_value = MagicMock(session_token="t", user_id=1)
     assert guess(http, 20).status_code == 200
 
-    stub.Login.side_effect = wrong_password
+    stub.Login.side_effect = error
     assert [guess(http, n).status_code for n in range(30, 40)] == [401] * 10
-
-
-# ---- caps on the address Cloudflare reports, which cannot be forged ------ #
-def forged_requests(app_client, count, method, path, connector="203.0.113.50", **kwargs):
-    """Send requests that claim a new X-Forwarded-For address every time."""
-    http = TestClient(ProxyHeadersMiddleware(app_client.app, trusted_hosts="*"))
-    codes = []
-    for n in range(count):
-        headers = {"X-Forwarded-For": f"10.{n // 250}.{n % 250}.1"}
-        if connector:
-            headers["CF-Connecting-IP"] = connector
-        body = kwargs["json"](n) if "json" in kwargs else None
-        codes.append(http.request(method, path, json=body, headers=headers).status_code)
-    return codes
-
-
-def test_forged_addresses_stop_at_the_connector_cap(app_client):
-    codes = forged_requests(app_client, 602, "GET", "/api/me")
-
-    assert codes[:600] == [401] * 600
-    assert codes[600:] == [429, 429]
-    assert forged_requests(app_client, 1, "GET", "/api/me", connector="203.0.113.51") == [401]
-
-
-def test_forged_addresses_cannot_spray_logins_across_accounts(app_client):
-    codes = forged_requests(
-        app_client, 101, "POST", "/api/login",
-        json=lambda n: {"username": f"user{n}", "password": "guess"},
-    )
-
-    assert codes == [200] * 100 + [429]
-
-
-def test_forged_addresses_cannot_mass_register(app_client):
-    app_client.app.state.grpc_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
-    codes = forged_requests(
-        app_client, 31, "POST", "/api/register",
-        json=lambda n: {"username": f"user{n}", "password": "password123"},
-    )
-
-    assert codes == [201] * 30 + [429]
-
-
-def test_no_connector_cap_without_the_cloudflare_header(app_client):
-    codes = forged_requests(app_client, 602, "GET", "/api/me", connector=None)
-
-    assert codes == [401] * 602
