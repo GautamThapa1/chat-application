@@ -701,3 +701,26 @@ def test_unknown_methods_are_protected_by_default():
     assert "/chat.ChatService/SearchNotesHybrid" not in auth_interceptor.PUBLIC_METHODS
     assert "/chat.ChatService/SearchConversations" not in auth_interceptor.PUBLIC_METHODS
     assert "/chat.ChatService/ListTasks" not in auth_interceptor.PUBLIC_METHODS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("valid", [True, False])
+async def test_validate_session_uses_one_database_lookup(aio_stub, monkeypatch, valid):
+    user_id = db.register_user("lookup_user", "correct-horse")
+    token = db.create_session(user_id) if valid else "not-a-session"
+    opened = []
+    real_get_connection = db.get_connection
+
+    def counting_get_connection():
+        opened.append(True)
+        return real_get_connection()
+
+    monkeypatch.setattr(db, "get_connection", counting_get_connection)
+    response = await aio_stub.ValidateSession(
+        chat_pb2.ValidateSessionRequest(session_token=token)
+    )
+
+    assert len(opened) == 1
+    assert (response.valid, response.user_id, response.username) == (
+        (True, user_id, "lookup_user") if valid else (False, 0, "")
+    )

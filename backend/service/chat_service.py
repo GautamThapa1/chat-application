@@ -391,13 +391,14 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         return chat_pb2.LogoutResponse()
 
     async def ValidateSession(self, request, context):
-        user_id, username = await asyncio.to_thread(
-            _session_user_and_name, request.session_token
+        identity = await asyncio.to_thread(
+            db.get_session_identity, request.session_token
         )
+        user_id, username = identity or (0, "")
         return chat_pb2.ValidateSessionResponse(
-            valid=user_id is not None,
-            user_id=user_id or 0,
-            username=username or "",
+            valid=identity is not None,
+            user_id=user_id,
+            username=username,
         )
 
     async def SaveConversation(self, request, context):
@@ -1011,10 +1012,6 @@ def _login(username: str, password: str) -> tuple[int | None, str | None]:
     if user_id is None:
         return None, None
     return user_id, db.create_session(user_id)
-
-
-def _session_user_and_name(token: str) -> tuple[int | None, str | None]:
-    return db.get_session_user(token), db.get_session_username(token)
 
 
 def _conversation_with_messages(user_id: int, conversation_id: int):

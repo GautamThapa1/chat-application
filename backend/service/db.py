@@ -2928,14 +2928,14 @@ def get_session_user(token: str) -> int | None:
     return row["user_id"] if row else None
 
 
-def get_session_username(token: str) -> str | None:
-    """Return the username for a valid session without exposing session tokens."""
+def get_session_identity(token: str) -> tuple[int, str] | None:
+    """(user_id, username) for a valid, unexpired token, in one lookup."""
     if not token:
         return None
     conn = get_connection()
     try:
         row = conn.execute(
-            """SELECT u.username
+            """SELECT u.id, u.username
                  FROM sessions AS s
                  JOIN users AS u ON u.id = s.user_id
                 WHERE s.token_hash = ? AND s.expires_at > ?""",
@@ -2943,7 +2943,7 @@ def get_session_username(token: str) -> str | None:
         ).fetchone()
     finally:
         conn.close()
-    return row["username"] if row else None
+    return (row["id"], row["username"]) if row else None
 
 
 def delete_session(token: str) -> None:
