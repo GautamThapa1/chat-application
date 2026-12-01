@@ -162,7 +162,10 @@ chosen by `AGENT_MODE`:
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
   vector table, `item_vectors` (deleted with its item by cascade). Search compares the query with
   every one of the user's vectors in memory (NumPy); there is no vector index. Chat messages are
-  not embedded. All their SQL lives in
+  not embedded. Embeddings have `EMBEDDING_DIMENSIONS` (768) values
+  ([embeddings.py](backend/embeddings.py)). Startup does not re-embed items whose vector has another
+  size, so changing it leaves them to keyword search until edited. Compare sizes with
+  `scripts/measure_memory_search.py --live --dimensions <n>`. All their SQL lives in
   [text_items.py](backend/service/text_items.py); `db.py` note functions and `memory_store.py` are
   thin wrappers. Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
   HTTP API still treat them as separate.

@@ -2,6 +2,7 @@
 
     uv run python scripts/measure_memory_search.py          # word matching only, no API calls
     uv run python scripts/measure_memory_search.py --live   # 50 Gemini embedding calls
+    uv run python scripts/measure_memory_search.py --live --dimensions 3072  # compare a size
 
 --live needs GEMINI_API_KEY (read from .env). No stored user data is used.
 Put the suggested value in MIN_SIMILARITY in backend/service/search_text.py.
@@ -18,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend.embeddings import (  # noqa: E402
     DOCUMENT_TASK_TYPE,
+    EMBEDDING_DIMENSIONS,
     QUERY_TASK_TYPE,
     embed_text,
     embedding_model,
@@ -130,10 +132,19 @@ def _report(label, result):
     )
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--live", action="store_true", help="call Gemini for embeddings")
-    live = parser.parse_args().live
+    parser.add_argument(
+        "--dimensions", type=int, default=EMBEDDING_DIMENSIONS,
+        help="embedding size to measure (default: the size the app uses)",
+    )
+    return parser.parse_args(argv)
+
+
+def main():
+    args = parse_args()
+    live = args.live
 
     keys = [key for key, _, _ in MEMORIES]
     expected = [{keys.index(key) for key in answers} for _, answers in QUESTIONS]
@@ -164,16 +175,18 @@ def main():
     with genai.Client(api_key=os.environ["GEMINI_API_KEY"]) as client:
         documents = [
             embed_text(client, note_embedding_text(title, content),
-                       task_type=DOCUMENT_TASK_TYPE, model=model)
+                       task_type=DOCUMENT_TASK_TYPE, model=model,
+                       dimensions=args.dimensions)
             for _, title, content in MEMORIES
         ]
         queries = [
-            embed_text(client, q, task_type=QUERY_TASK_TYPE, model=model)
+            embed_text(client, q, task_type=QUERY_TASK_TYPE, model=model,
+                       dimensions=args.dimensions)
             for q, _ in QUESTIONS
         ]
     sims = [[_cosine(query, document) for document in documents] for query in queries]
 
-    print(f"\nmeaning + words, model {model}")
+    print(f"\nmeaning + words, model {model}, {len(documents[0])} dimensions")
     _report("no cutoff", evaluate(sims, words, expected, None))
     suggestion = suggest_cutoff(sims, words, expected)
     for cutoff in sorted({0.5, 0.55, 0.6, 0.65, 0.7, 0.75, suggestion}):

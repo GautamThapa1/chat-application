@@ -8,6 +8,9 @@ from typing import Any
 from google.genai import types
 
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+# Stored vectors are only compared with queries of the same size, so changing
+# this leaves existing items to keyword search until they are embedded again.
+EMBEDDING_DIMENSIONS = 768
 EMBEDDING_MODEL_ENV = "GEMINI_EMBEDDING_MODEL"
 DOCUMENT_TASK_TYPE = "RETRIEVAL_DOCUMENT"
 QUERY_TASK_TYPE = "RETRIEVAL_QUERY"
@@ -51,17 +54,24 @@ def _embedding_values(response: Any) -> list[float]:
     return values
 
 
+def _embed_config(task_type: str, dimensions: int) -> types.EmbedContentConfig:
+    return types.EmbedContentConfig(
+        task_type=task_type, output_dimensionality=dimensions
+    )
+
+
 def embed_text(
     client,
     text: str,
     *,
     task_type: str,
     model: str | None = None,
+    dimensions: int = EMBEDDING_DIMENSIONS,
 ) -> list[float]:
     response = client.models.embed_content(
         model=model or embedding_model(),
         contents=text,
-        config=types.EmbedContentConfig(task_type=task_type),
+        config=_embed_config(task_type, dimensions),
     )
     return _embedding_values(response)
 
@@ -72,10 +82,11 @@ async def embed_text_async(
     *,
     task_type: str,
     model: str | None = None,
+    dimensions: int = EMBEDDING_DIMENSIONS,
 ) -> list[float]:
     response = await client.models.embed_content(
         model=model or embedding_model(),
         contents=text,
-        config=types.EmbedContentConfig(task_type=task_type),
+        config=_embed_config(task_type, dimensions),
     )
     return _embedding_values(response)

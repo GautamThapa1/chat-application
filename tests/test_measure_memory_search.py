@@ -19,3 +19,15 @@ def test_cutoff_keeps_every_right_answer_and_drops_noise():
         "recall": 1.0, "unrelated": 0.0, "quiet": 1.0,
     }
 
+
+
+def test_measurement_size_defaults_to_the_app_size_and_can_be_changed():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "measure_memory_search.py"
+    spec = importlib.util.spec_from_file_location("measure_sizes", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.parse_args([]).dimensions == 768
+    assert script.parse_args(["--live", "--dimensions", "3072"]).dimensions == 3072
