@@ -50,6 +50,11 @@ def response(*parts, finish=None):
     )
 
 
+def _after_tools(contents):
+    """True for a model call that follows tool results."""
+    return any(p.function_response for p in contents[-1].parts or [])
+
+
 class Models:
     def __init__(self, first, replies=()):
         self.first, self.replies, self.configs = first, list(replies), []
@@ -59,11 +64,10 @@ class Models:
 
     def generate_content_stream(self, *, model, contents, config):
         self.configs.append(config)
-        yield from self.first
+        yield from [self.replies.pop(0)] if _after_tools(contents) else self.first
 
     def generate_content(self, *, model, contents, config):
-        self.configs.append(config)
-        return self.replies.pop(0)
+        raise AssertionError("Unexpected non-streaming Gemini call")
 
 
 def run(first, replies=(), user_id=1, **kwargs):

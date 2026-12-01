@@ -82,13 +82,18 @@ class _Models:
         return SimpleNamespace(total_tokens=1)
 
     def generate_content_stream(self, *, model, contents, config):
+        after_tools = any(p.function_response for p in contents[-1].parts or [])
+
         def stream():
-            yield from self.chunks
+            if after_tools:
+                yield next(self.generated)
+            else:
+                yield from self.chunks
 
         return stream()
 
     def generate_content(self, *, model, contents, config):
-        return next(self.generated)
+        raise AssertionError("Unexpected non-streaming Gemini call")
 
 
 class _Client:

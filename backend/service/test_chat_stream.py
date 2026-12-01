@@ -39,8 +39,9 @@ class _Context:
 
 
 class _Models:
-    def __init__(self, responses, *, failure=None):
+    def __init__(self, responses, *, failure=None, calls=None):
         self.responses = responses
+        self.calls = list(calls) if calls is not None else None
         self.failure = failure
         self.inputs = []
         self.stream_calls = []
@@ -61,8 +62,10 @@ class _Models:
     def generate_content_stream(self, *, model, contents, config):
         self.stream_calls.append((model, contents, config))
 
+        responses = self.calls.pop(0) if self.calls is not None else self.responses
+
         def stream():
-            yield from self.responses
+            yield from responses
             if self.failure is not None:
                 raise self.failure
 
@@ -73,8 +76,8 @@ class _Models:
 
 
 class _GeminiClient:
-    def __init__(self, responses, *, failure=None):
-        self.models = _Models(responses, failure=failure)
+    def __init__(self, responses, *, failure=None, calls=None):
+        self.models = _Models(responses, failure=failure, calls=calls)
 
 
 @pytest.fixture
@@ -442,3 +445,66 @@ def test_unsuccessful_edit_keeps_the_original_messages(chat_setup, outcome):
             next(events)
 
     assert db.get_conversation_messages(user_id, conversation_id) == before
+
+
+def _tool_call_chunk(name, **args):
+    return SimpleNamespace(
+        candidates=[
+            SimpleNamespace(
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(function_call=types.FunctionCall(name=name, args=args))],
+                )
+            )
+        ]
+    )
+
+
+def _run_after_tools(chat_setup, calls):
+    user_id, token, conversation_id, handler_for = chat_setup
+    handler = handler_for(_GeminiClient([], calls=calls))
+    events = list(
+        handler.unary_stream(_request(conversation_id, mode="message"), _Context(token))
+    )
+    chunks = [e.chunk.content for e in events if e.WhichOneof("payload") == "chunk"]
+    return events, chunks
+
+
+def test_call_after_tools_streams_in_chunks(chat_setup):
+    events, chunks = _run_after_tools(
+        chat_setup,
+        [
+            [_tool_call_chunk("list_notes")],
+            [_chunk("A"), _chunk("B"), _chunk("C")],
+        ],
+    )
+
+    assert chunks == ["A", "B", "C"]
+    assert events[-1].completed.full_text == "ABC"
+
+
+def test_after_tools_stream_appends_confirmation_prompt(chat_setup):
+    events, chunks = _run_after_tools(
+        chat_setup,
+        [
+            [_tool_call_chunk("clear_notes")],
+            [_chunk("Sure.")],
+        ],
+    )
+
+    assert chunks[0] == "Sure."
+    assert chunks[-1].startswith("\n\n") and len(chunks) == 2
+    assert events[-1].completed.full_text.endswith(chunks[-1])
+
+
+def test_after_tools_stream_keeps_incomplete_note(chat_setup):
+    last = _chunk("cut")
+    last.candidates[0].finish_reason = types.FinishReason.MAX_TOKENS
+    events, chunks = _run_after_tools(
+        chat_setup,
+        [[_tool_call_chunk("list_notes")], [_chunk("A"), last]],
+    )
+
+    assert events[-1].completed.full_text.endswith(
+        "[This reply was cut off at the length limit.]"
+    )

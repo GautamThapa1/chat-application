@@ -42,6 +42,11 @@ def response(*parts):
     )
 
 
+def _after_tools(contents):
+    """True for a model call that follows tool results."""
+    return any(p.function_response for p in contents[-1].parts or [])
+
+
 class Models:
     """Fake Gemini. `streams` answer streamed calls and `replies` the others,
     in order; every call's config is recorded."""
@@ -55,14 +60,17 @@ class Models:
         return SimpleNamespace(total_tokens=1)
 
     def generate_content_stream(self, *, model, contents, config):
+        if _after_tools(contents):
+            self.reply_configs.append(config)
+            yield self.replies.pop(0)
+            return
         self.stream_configs.append(config)
         if self.on_stream:
             self.on_stream(len(self.stream_configs))
         yield from self.streams.pop(0)
 
     def generate_content(self, *, model, contents, config):
-        self.reply_configs.append(config)
-        return self.replies.pop(0)
+        raise AssertionError("Unexpected non-streaming Gemini call")
 
 
 def turn(user_id, models, message="go", **control):

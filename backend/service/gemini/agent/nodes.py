@@ -219,23 +219,29 @@ def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> d
         generation_config = (
             spec.final_config if confirmation_prompt else spec.tool_config
         )
-        response = gemini_client.models.generate_content(
+        stream = gemini_client.models.generate_content_stream(
             model=model,
             contents=contents,
             config=configured(generation_config),
         )
-        content, calls = existing_tools._response_content_and_calls(response)
+        content, calls, streamed_text, finish_reason = _content_from_stream(
+            stream, writer, "\n\n" if emitted_text else ""
+        )
 
         if not calls:
-            final_text = existing_tools._final_text(response, confirmation_prompt)
-            note = _incomplete_note(_finish_reason(response))
+            if not streamed_text.strip():
+                raise ValueError("Gemini returned an empty tool response.")
+            if confirmation_prompt and confirmation_prompt not in streamed_text:
+                extra = f"\n\n{confirmation_prompt}"
+                writer({"kind": "chunk", "text": extra})
+                streamed_text += extra
+            note = _incomplete_note(finish_reason)
             if note:
-                final_text = f"{final_text}\n\n{note}"
-            if emitted_text:
-                final_text = f"\n\n{final_text}"
-            writer({"kind": "final", "text": final_text})
+                extra = f"\n\n{note}"
+                writer({"kind": "chunk", "text": extra})
+                streamed_text += extra
             return {
-                "messages": [AIMessage(content=final_text)],
+                "messages": [AIMessage(content=streamed_text)],
                 "agent_contents": contents,
                 "agent_calls": agent_calls + 1,
                 "round_index": round_index,
@@ -244,16 +250,8 @@ def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig) -> d
 
         if confirmation_prompt:
             raise ValueError("Gemini attempted another tool call during a confirmation response.")
-        if content is None:
-            raise ValueError("Gemini returned tool calls without response content.")
-        # Text sent alongside a later tool call is part of the reply too.
-        text = "".join(
-            part.text for part in content.parts or []
-            if part.text and not part.thought
-        )
-        if text:
-            writer({"kind": "chunk", "text": f"\n\n{text}" if emitted_text else text})
-            emitted_text = True
+        # Text sent alongside a later tool call was streamed above.
+        emitted_text = emitted_text or bool(streamed_text)
 
     if len(calls) > MAX_TOOL_CALLS_PER_ROUND:
         raise ValueError("Gemini requested too many tools at once.")
