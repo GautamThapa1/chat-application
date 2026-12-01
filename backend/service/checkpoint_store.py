@@ -4,7 +4,7 @@ Each conversation has one thread, ``"<user_id>:<conversation_id>"``. The saved
 state is a record of the conversation's latest turn, not a source of truth:
 every turn rebuilds the model's input from the ``messages`` table, so losing a
 checkpoint loses nothing. Like every other database function, each call opens
-its own short-lived connection; nothing here calls Qdrant or Gemini.
+its own short-lived connection; nothing here calls Gemini.
 """
 
 from __future__ import annotations

@@ -10,7 +10,7 @@ import pytest
 from google.genai import types
 
 from backend.generated import chat_pb2
-from backend.service import auth_interceptor, db, gemini_chat, memory_store, note_vector_index
+from backend.service import auth_interceptor, db, gemini_chat, memory_store
 from backend.service.chat_service import ChatServicer
 from backend.service.grpc_test_support import call_async
 from backend.service.gemini.fake_async import collect_turn
@@ -22,8 +22,6 @@ from backend.service.turn_control import TurnControl
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "fix.db"))
     monkeypatch.setenv("DATABASE_KEY", "defect-test-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"fix_{tmp_path.name.replace('-', '_')}")
     db.init_db()
     return db.register_user("fix_user", "correct-horse")
 
@@ -160,21 +158,6 @@ def test_expired_sessions_and_old_idempotency_rows_are_purged(user):
     assert conn.execute("SELECT count(*) FROM api_idempotency").fetchone()[0] == 0
     conn.close()
     assert db.get_session_user(live) == user and db.get_session_user(expired) is None
-
-
-def test_vector_store_outage_does_not_block_search_or_delete(user, monkeypatch):
-    note = db.save_note(user, "Garden", "tomatoes")
-    memory = memory_store.save_memory(user, "Garden", "tomatoes")
-
-    def down():
-        raise ConnectionError("qdrant is down")
-
-    monkeypatch.setattr(note_vector_index, "_client_for_config", down)
-
-    assert [r["id"] for r in db.search_notes_hybrid(user, "Garden", [1.0], "m")] == [note]
-    assert memory_store.delete_memory(user, memory) is True
-    note_vector_index.delete_points("any", [1])
-    assert db.delete_note(user, note) is True
 
 
 def test_later_connections_skip_passphrase_derivation(user, monkeypatch):
@@ -376,32 +359,6 @@ def test_expired_confirmations_are_purged(user):
     conn = db.get_connection()
     assert conn.execute("SELECT count(*) FROM pending_confirmations").fetchone()[0] == 0
     conn.close()
-
-
-@pytest.mark.parametrize("action", ["delete", "update"])
-def test_failed_note_write_never_removes_its_vector(user, monkeypatch, action):
-    note = db.save_note(user, "Old", "first")
-    assert db.upsert_note_embedding(
-        user, note, [1.0, 0.0], "m", db.note_content_hash("Old", "first"))
-    removed = []
-    monkeypatch.setattr(note_vector_index, "delete_points", lambda *a: removed.append(a))
-
-    def fail(*args, **kwargs):
-        raise RuntimeError("injected")
-
-    from backend.service import text_items
-
-    if action == "delete":
-        monkeypatch.setattr(db, "_forget_stored_text", fail)
-    else:
-        monkeypatch.setattr(text_items, "queue_embedding", fail)
-    with pytest.raises(RuntimeError):
-        if action == "delete":
-            db.delete_note(user, note)
-        else:
-            db.update_note(user, note, "New", "second")
-
-    assert removed == []
 
 
 @pytest.mark.parametrize("name", ["Asia/Katmandu", "Asia/Calcutta"])

@@ -18,8 +18,6 @@ from backend.service.turn_control import TurnControl, TurnStopped
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "sup.db"))
     monkeypatch.setenv("DATABASE_KEY", "supervisor-test-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"sup_{tmp_path.name.replace('-', '_')}")
     monkeypatch.setenv("AGENT_MODE", "supervisor")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()

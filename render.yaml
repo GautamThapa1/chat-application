@@ -34,10 +34,6 @@ services:
         value: single
       - key: AGENT_CHECKPOINTS
         value: "0"
-      - key: QDRANT_URL
-        sync: false          # https://<cluster>.cloud.qdrant.io:6333
-      - key: QDRANT_API_KEY
-        sync: false
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY

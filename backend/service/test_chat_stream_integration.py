@@ -111,11 +111,6 @@ class _Client:
 def grpc_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
     monkeypatch.setenv("DATABASE_KEY", "integration-test-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv(
-        "QDRANT_COLLECTION_PREFIX",
-        f"integration_{tmp_path.name.replace('-', '_')}",
-    )
     db.init_db()
     user_id = db.register_user("grpc_user", "integration-password")
     token = db.create_session(user_id)

@@ -38,8 +38,8 @@ jobs:
 
       - name: Run tests
         env:
-          # Tests use a throwaway database and in-memory Qdrant; no real
-          # secrets are needed (or wanted) in CI.
+          # Tests use a throwaway database; no real secrets are needed (or
+          # wanted) in CI.
           DATABASE_KEY: ci-only-test-key
         run: uv run pytest -q
 

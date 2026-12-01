@@ -13,7 +13,7 @@ from backend.embeddings import (
     note_content_hash,
     validate_embedding_vector,
 )
-from backend.service import db, note_vector_index, search_text
+from backend.service import db, search_text, vectors
 
 
 @dataclass(frozen=True)
@@ -88,9 +88,9 @@ def queue_embedding(
 def reconcile_jobs(conn) -> None:
     """Queue items whose model or content changed since they were indexed."""
     rows = conn.execute(
-        """SELECT t.id, t.user_id, t.title, t.content, e.model, e.content_hash
+        """SELECT t.id, t.user_id, t.title, t.content, v.model, v.content_hash
              FROM items AS t
-             LEFT JOIN item_embedding_index AS e ON e.item_id = t.id"""
+             LEFT JOIN item_vectors AS v ON v.item_id = t.id"""
     ).fetchall()
     current_model = embedding_model()
     for row in rows:
@@ -143,20 +143,9 @@ def save_idempotent(
     )
 
 
-def _indexed_collection(conn, kind: ItemKind, user_id: int, item_id: int):
-    return conn.execute(
-        """SELECT i.collection
-             FROM item_embedding_index AS i
-             JOIN items AS t ON t.id = i.item_id
-            WHERE i.item_id = ? AND t.user_id = ? AND t.kind = ?""",
-        (item_id, user_id, kind.name),
-    ).fetchone()
-
-
 def update_in_transaction(
     conn, kind: ItemKind, user_id: int, item_id: int, title: str, content: str
 ) -> dict:
-    indexed = _indexed_collection(conn, kind, user_id, item_id)
     updated = conn.execute(
         """UPDATE items SET title = ?, content = ?
             WHERE id = ? AND user_id = ? AND kind = ?""",
@@ -164,16 +153,12 @@ def update_in_transaction(
     )
     if not updated.rowcount:
         return {"found": False}
-    # A content update invalidates the old point immediately and leaves
-    # re-indexing to the retry queue.
-    conn.execute("DELETE FROM item_embedding_index WHERE item_id = ?", (item_id,))
+    # The old vector describes the old text; the queue makes the new one.
+    conn.execute("DELETE FROM item_vectors WHERE item_id = ?", (item_id,))
     queue_embedding(conn, item_id, user_id, title, content)
-    if indexed is not None:
-        db.delete_vectors_after_commit(indexed["collection"], [item_id])
     return {"found": True, **_result(item_id, title, content)}
 
 
-@db.vector_deletes_after_commit()
 def update(kind: ItemKind, user_id: int, item_id: int, title: str, content: str) -> bool:
     conn = db.get_connection()
     try:
@@ -211,7 +196,6 @@ def update_idempotent(
 
 
 def delete_in_transaction(conn, kind: ItemKind, user_id: int, item_id: int) -> dict:
-    indexed = _indexed_collection(conn, kind, user_id, item_id)
     deleted = conn.execute(
         "DELETE FROM items WHERE id = ? AND user_id = ? AND kind = ?",
         (item_id, user_id, kind.name),
@@ -219,12 +203,9 @@ def delete_in_transaction(conn, kind: ItemKind, user_id: int, item_id: int) -> d
     if not deleted.rowcount:
         return {"success": False}
     db._forget_stored_text(conn, user_id, kind.write_ops, item_id)
-    if indexed is not None:
-        db.delete_vectors_after_commit(indexed["collection"], [item_id])
     return {"success": True}
 
 
-@db.vector_deletes_after_commit()
 def delete(kind: ItemKind, user_id: int, item_id: int) -> bool:
     conn = db.get_connection()
     try:
@@ -254,22 +235,10 @@ def delete_idempotent(
 
 def clear_in_transaction(conn, kind: ItemKind, user_id: int) -> int:
     """Delete every item of this kind for the user; return how many."""
-    indexed_rows = conn.execute(
-        """SELECT i.item_id, i.collection
-             FROM item_embedding_index AS i
-             JOIN items AS t ON t.id = i.item_id
-            WHERE t.user_id = ? AND t.kind = ?""",
-        (user_id, kind.name),
-    ).fetchall()
-    by_collection: dict[str, list[int]] = {}
-    for row in indexed_rows:
-        by_collection.setdefault(row["collection"], []).append(row["item_id"])
     cur = conn.execute(
         "DELETE FROM items WHERE user_id = ? AND kind = ?", (user_id, kind.name)
     )
     db._forget_stored_text(conn, user_id, kind.write_ops)
-    for collection, item_ids in by_collection.items():
-        db.delete_vectors_after_commit(collection, item_ids)
     return cur.rowcount
 
 
@@ -331,7 +300,7 @@ def search_hybrid(
     model: str,
     limit: int = 20,
 ) -> list[dict]:
-    """Combine Qdrant similarity with word matching."""
+    """Combine vector similarity with word matching."""
     query_vector = validate_embedding_vector(query_embedding)
     if not model:
         raise ValueError("Embedding model is required.")
@@ -340,61 +309,38 @@ def search_hybrid(
 
     conn = db.get_connection()
     try:
-        # Qdrant provides semantic candidates; SQLite adds exact keyword
-        # matches and then validates ownership, kind, model, dimensions, hash.
-        vector_matches = dict(
-            note_vector_index.search(
-                user_id=user_id,
-                vector=query_vector,
-                model=model,
-                limit=limit,
-                entity="items",
-                kind=kind.name,
-            )
-        )
-        rows_by_id = {row["id"]: row for row in _rows_for_search(conn, kind, user_id)}
-        keyword_scores = search_text.keyword_scores(list(rows_by_id.values()), keyword)
-        candidate_ids = (set(vector_matches) | set(keyword_scores)) & set(rows_by_id)
-        if not candidate_ids:
-            return []
-        placeholders = ",".join("?" for _ in candidate_ids)
-        indexed_rows = conn.execute(
-            f"""SELECT item_id, model, dimensions, content_hash
-                  FROM item_embedding_index
-                 WHERE user_id = ? AND item_id IN ({placeholders})""",
-            [user_id, *candidate_ids],
+        rows = _rows_for_search(conn, kind, user_id)
+        stored = conn.execute(
+            """SELECT v.item_id, v.content_hash, v.vector
+                 FROM item_vectors AS v
+                 JOIN items AS t ON t.id = v.item_id
+                WHERE t.user_id = ? AND t.kind = ?
+                  AND v.model = ? AND v.dimensions = ?""",
+            (user_id, kind.name, model, len(query_vector)),
         ).fetchall()
-        indexed_by_id = {row["item_id"]: row for row in indexed_rows}
-        ranked = []
-        for item_id in candidate_ids:
-            row = rows_by_id[item_id]
-            index_entry = indexed_by_id.get(item_id)
-            similarity = vector_matches.get(item_id)
-            if (
-                index_entry is None
-                or index_entry["model"] != model
-                or index_entry["dimensions"] != len(query_vector)
-                or index_entry["content_hash"]
-                != note_content_hash(row["title"], row["content"])
-            ):
-                similarity = None
-            word_score = keyword_scores.get(item_id, 0)
-            if not search_text.is_relevant(similarity, word_score):
-                continue
-            semantic_score = (similarity + 1) / 2 if similarity is not None else 0
-            ranked.append((0.7 * semantic_score + 0.3 * word_score, row))
-        ranked.sort(key=lambda result: (-result[0], result[1]["id"]))
-        return [
-            {
-                "id": row["id"],
-                "title": row["title"],
-                "content": row["content"],
-                "created_at": row["created_at"],
-            }
-            for _, row in ranked[:limit]
-        ]
     finally:
         conn.close()
+
+    # A vector counts only if it was made from the item's current text.
+    hashes = {row["id"]: note_content_hash(row["title"], row["content"]) for row in rows}
+    current = [v for v in stored if v["content_hash"] == hashes.get(v["item_id"])]
+    similarities = dict(
+        zip(
+            (v["item_id"] for v in current),
+            vectors.cosine_similarities(query_vector, [v["vector"] for v in current]),
+        )
+    )
+    keyword_scores = search_text.keyword_scores(rows, keyword)
+    ranked = []
+    for row in rows:
+        similarity = similarities.get(row["id"])
+        word_score = keyword_scores.get(row["id"], 0)
+        if not search_text.is_relevant(similarity, word_score):
+            continue
+        semantic_score = (similarity + 1) / 2 if similarity is not None else 0
+        ranked.append((0.7 * semantic_score + 0.3 * word_score, row))
+    ranked.sort(key=lambda result: (-result[0], result[1]["id"]))
+    return [dict(row) for _, row in ranked[:limit]]
 
 
 # --------------------------------------------------------------------------- #
@@ -479,81 +425,31 @@ def upsert_embedding(
     model: str,
     content_hash: str,
 ) -> bool:
-    """Idempotently replace the searchable vector for an owned item.
-
-    Qdrant is written with no SQLite lock held, then the index row is recorded
-    only if the item still has the embedded text. Only the one embedding worker
-    calls this, so a newer text's vector cannot be overwritten meanwhile: a
-    change deletes the index row and queues a job that embeds the new text.
-    """
+    """Store an owned item's vector, if the item still has the embedded text."""
     vector = validate_embedding_vector(embedding)
     if not model or not content_hash:
         raise ValueError("Embedding model and content hash are required.")
 
-    def current_hash(conn) -> str | None:
-        row = conn.execute(
-            "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
-            (item_id, user_id, kind.name),
-        ).fetchone()
-        return None if row is None else note_content_hash(row["title"], row["content"])
-
-    conn = db.get_connection()
-    try:
-        if current_hash(conn) != content_hash:  # missing, not owned, or stale
-            return False
-    finally:
-        conn.close()
-
-    collection = note_vector_index.upsert(
-        record_id=item_id,
-        user_id=user_id,
-        vector=vector,
-        model=model,
-        content_hash=content_hash,
-        entity="items",
-        kind=kind.name,
-    )
-    return _record_embedding(
-        item_id, user_id, len(vector), model, content_hash, collection, current_hash
-    )
-
-
-@db.vector_deletes_after_commit()
-def _record_embedding(
-    item_id, user_id, dimensions, model, content_hash, collection, current_hash
-) -> bool:
     conn = db.get_connection()
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            current = current_hash(conn)
-            if current is None:
-                # Deleted while Qdrant was written: remove the new point too.
-                db.delete_vectors_after_commit(collection, [item_id])
-                return False
-            if current != content_hash:
-                return False  # changed meanwhile; its own job re-embeds it
-
-            previous = conn.execute(
-                "SELECT collection FROM item_embedding_index WHERE item_id = ?",
-                (item_id,),
+            row = conn.execute(
+                "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
+                (item_id, user_id, kind.name),
             ).fetchone()
-            if previous is not None and previous["collection"] != collection:
-                db.delete_vectors_after_commit(previous["collection"], [item_id])
+            if row is None or note_content_hash(row["title"], row["content"]) != content_hash:
+                return False  # missing, not owned, or changed: its own job re-embeds it
             conn.execute(
-                """INSERT INTO item_embedding_index
-                       (item_id, user_id, model, dimensions, collection,
-                        content_hash, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                """INSERT INTO item_vectors
+                       (item_id, model, dimensions, content_hash, vector)
+                   VALUES (?, ?, ?, ?, ?)
                    ON CONFLICT(item_id) DO UPDATE SET
-                       user_id = excluded.user_id,
                        model = excluded.model,
                        dimensions = excluded.dimensions,
-                       collection = excluded.collection,
                        content_hash = excluded.content_hash,
-                       updated_at = excluded.updated_at""",
-                (item_id, user_id, model, dimensions, collection, content_hash,
-                 int(time.time())),
+                       vector = excluded.vector""",
+                (item_id, model, len(vector), content_hash, vectors.pack(vector)),
             )
             conn.execute("DELETE FROM item_embedding_jobs WHERE item_id = ?", (item_id,))
             return True

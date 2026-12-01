@@ -15,13 +15,6 @@ from backend.service import memory_store
 def owners_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
-    # Keep vector tests isolated and deterministic; no external Qdrant service
-    # is needed for database-level search and migration tests.
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv(
-        "QDRANT_COLLECTION_PREFIX",
-        f"test_{tmp_path.name.replace('-', '_')}",
-    )
     db.init_db()
     user_a = db.register_user("alice", "correct-horse")
     user_b = db.register_user("bob", "another-horse")
@@ -187,14 +180,6 @@ def test_memory_embeddings_are_separate_and_deleted_with_the_memory(
         user_a, memory_id, [1.0, 0.0], "test-model", content_hash
     )
 
-    deleted_points = []
-    delete_points = db.note_vector_index.delete_points
-
-    def record_delete(collection, ids):
-        deleted_points.append((collection, list(ids)))
-        return delete_points(collection, ids)
-
-    monkeypatch.setattr(db.note_vector_index, "delete_points", record_delete)
     assert memory_store.update_memory(
         user_a, memory_id, "Project", "An updated project context"
     )
@@ -207,8 +192,6 @@ def test_memory_embeddings_are_separate_and_deleted_with_the_memory(
     )
     assert not memory_store.delete_memory(user_b, memory_id)
     assert memory_store.delete_memory(user_a, memory_id)
-    assert len(deleted_points) == 2
-    assert all(point_ids == [memory_id] for _, point_ids in deleted_points)
     assert not memory_store.upsert_memory_embedding(
         user_a, memory_id, [0.0, 1.0], "test-model", updated_hash
     )
@@ -320,11 +303,11 @@ def test_embedding_upsert_is_idempotent_and_requires_current_note_content(owners
     conn = db.get_connection()
     try:
         assert conn.execute(
-            "SELECT COUNT(*) FROM item_embedding_index WHERE item_id = ?",
+            "SELECT COUNT(*) FROM item_vectors WHERE item_id = ?",
             (note_id,),
         ).fetchone()[0] == 1
         assert "embedding" not in {
-            row[1] for row in conn.execute("PRAGMA table_info(item_embedding_index)")
+            row[1] for row in conn.execute("PRAGMA table_info(item_vectors)")
         }
         assert conn.execute(
             "SELECT COUNT(*) FROM item_embedding_jobs WHERE item_id = ?",
@@ -372,7 +355,7 @@ def test_note_updates_requeue_embeddings_and_clear_cascades_index(owners_db):
     conn = db.get_connection()
     try:
         assert conn.execute(
-            "SELECT COUNT(*) FROM item_embedding_index WHERE item_id = ?",
+            "SELECT COUNT(*) FROM item_vectors WHERE item_id = ?",
             (note_id,),
         ).fetchone()[0] == 0
         assert conn.execute(
@@ -474,20 +457,9 @@ def test_delete_note_is_owner_scoped_and_cleans_up_its_vector(owners_db, monkeyp
         user_a, note_id, [1.0, 0.0], "test-model", content_hash
     )
 
-    deleted_points = []
-    delete_points = db.note_vector_index.delete_points
-
-    def record_delete(collection, note_ids):
-        deleted_points.append((collection, list(note_ids)))
-        return delete_points(collection, note_ids)
-
-    monkeypatch.setattr(db.note_vector_index, "delete_points", record_delete)
-
     assert not db.delete_note(user_b, note_id)
     assert db.delete_note(user_a, note_id)
     assert not db.delete_note(user_a, note_id)
-    assert len(deleted_points) == 1
-    assert deleted_points[0][1] == [note_id]
     assert db.search_notes(user_a, "stable project") == []
     assert [note["id"] for note in db.search_notes(user_b, "memory")] == [
         other_note_id
@@ -499,7 +471,7 @@ def test_delete_note_is_owner_scoped_and_cleans_up_its_vector(owners_db, monkeyp
     conn = db.get_connection()
     try:
         assert conn.execute(
-            "SELECT COUNT(*) FROM item_embedding_index WHERE item_id = ?",
+            "SELECT COUNT(*) FROM item_vectors WHERE item_id = ?",
             (note_id,),
         ).fetchone()[0] == 0
         assert conn.execute(
@@ -1062,30 +1034,6 @@ def test_failed_idempotent_write_leaves_nothing(owners_db, monkeypatch):
     monkeypatch.setattr(db, "_schedule_task_reminder", real)
     db.create_task_idempotent(user_a, "Once", "", "task-key")
     assert [task["title"] for task in db.get_tasks(user_a)] == ["Once"]
-
-
-def test_failed_note_update_keeps_note_and_vector(owners_db, monkeypatch):
-    user_a, _ = owners_db
-    note_id = db.save_note(user_a, "Old", "first")
-    assert db.upsert_note_embedding(
-        user_a, note_id, [1.0, 0.0], "test-model", note_content_hash("Old", "first")
-    )
-    deleted = []
-    monkeypatch.setattr(
-        db.note_vector_index, "delete_points", lambda *args: deleted.append(args)
-    )
-
-    def fail(*args, **kwargs):
-        raise RuntimeError("injected")
-
-    from backend.service import text_items
-
-    monkeypatch.setattr(text_items, "queue_embedding", fail)
-    with pytest.raises(RuntimeError):
-        db.update_note_idempotent(user_a, note_id, "New", "second", "update-key")
-
-    assert deleted == []
-    assert db.search_notes(user_a, "")[0]["title"] == "Old"
 
 
 def test_confirmation_is_scoped_single_use_and_expires(owners_db):

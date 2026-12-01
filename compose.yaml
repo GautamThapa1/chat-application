@@ -1,19 +1,8 @@
 # Whole stack:  docker compose up --build
-# Only Qdrant (for running the Python services directly on your machine):
-#               docker compose up -d qdrant
 #
 # Secrets come from a `.env` file next to this file (see README.md).
 
 services:
-  qdrant:
-    image: qdrant/qdrant:latest
-    restart: unless-stopped
-    # Published on loopback only, so `make service` on the host can reach it.
-    ports:
-      - "127.0.0.1:6333:6333"
-    volumes:
-      - qdrant_storage:/qdrant/storage
-
   # gRPC ChatService + SQLite database + shared embedding worker.
   service:
     build: .
@@ -28,18 +17,12 @@ services:
       GEMINI_MAX_INPUT_TOKENS: ${GEMINI_MAX_INPUT_TOKENS:-24000}
       AGENT_MODE: ${AGENT_MODE:-single}
       AGENT_CHECKPOINTS: ${AGENT_CHECKPOINTS:-0}
-      QDRANT_COLLECTION_PREFIX: ${QDRANT_COLLECTION_PREFIX:-note_embeddings}
-      QDRANT_ITEM_COLLECTION_PREFIX: ${QDRANT_ITEM_COLLECTION_PREFIX:-}
-      QDRANT_CONVERSATION_COLLECTION_PREFIX: ${QDRANT_CONVERSATION_COLLECTION_PREFIX:-}
-      QDRANT_URL: http://qdrant:6333
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
       GRPC_BIND: 0.0.0.0   # reachable from the "app" container only (no ports: published)
       DB_PATH: /data/app.db
     volumes:
       - app_data:/data
-    depends_on:
-      - qdrant
     healthcheck:
       test: ["CMD", "python", "-c", "import grpc; grpc.channel_ready_future(grpc.insecure_channel('127.0.0.1:50051')).result(timeout=3)"]
       interval: 10s
@@ -69,5 +52,4 @@ services:
       start_period: 10s
 
 volumes:
-  qdrant_storage:
   app_data:

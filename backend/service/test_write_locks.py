@@ -18,8 +18,6 @@ from backend.service import db
 def chat(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "locks.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setattr(db.note_vector_index, "delete_points", lambda *args: None)
     db.init_db()
     user_id = db.register_user("lock_user", "correct-horse")
     conversation_id = db.create_conversation(user_id, "Chat")["id"]

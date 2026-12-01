@@ -15,10 +15,6 @@ MODEL = "test-model"
 def users(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "items.db"))
     monkeypatch.setenv("DATABASE_KEY", "items-test-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv(
-        "QDRANT_COLLECTION_PREFIX", f"items_{tmp_path.name.replace('-', '_')}"
-    )
     db.init_db()
     return db.register_user("alice", "correct-horse"), db.register_user(
         "bob", "another-horse"

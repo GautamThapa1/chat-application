@@ -15,7 +15,6 @@ MODES = ["edit", "regenerate"]
 
 @pytest.fixture
 def chat(chat_setup, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(db.note_vector_index, "delete_points", lambda *args: None)
     user_id, token, conversation_id, handler_for = chat_setup
     db.save_conversation(user_id, conversation_id, "Question", "Old answer", "seed-1")
     db.save_conversation(user_id, conversation_id, "Later", "Later answer", "seed-2")

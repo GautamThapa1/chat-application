@@ -33,7 +33,7 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
         raise KeyError(f"No existing Gemini tool named {tool_name!r}.")
 
     def execute_body(runtime: ToolRuntime, arguments: dict[str, Any]):
-        """Blocking part of a tool call: database, Qdrant and embeddings."""
+        """Blocking part of a tool call: database and embeddings."""
         configurable = runtime.config.get("configurable", {})
         app_context = configurable.get("app_context")
         if not isinstance(app_context, dict):

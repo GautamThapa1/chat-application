@@ -91,36 +91,16 @@ The browser's timezone is saved with the account; date-only task deadlines use
 deadline, and its push-service TTL is limited to the remaining time before that
 deadline.
 
-Notes are indexed with Gemini embeddings. The gRPC service queues new and
-updated notes, backfills existing notes at startup, and retries failed
-embeddings without delaying or undoing note saves. The encrypted SQLite
-database remains the source of truth for note content and indexing jobs;
-Qdrant stores note vectors and performs owner-scoped nearest-neighbor search.
-Existing SQLite vectors are moved to Qdrant on the next indexing pass without
-re-embedding when their model and content hash are still current.
-
-Memories are stored in a separate encrypted SQLite table and indexed in a
-distinct Qdrant collection by the shared background worker. Conversation history
-is indexed in its own Qdrant collection: each user prompt and its assistant
-reply form a chunk, and long turns are split at natural text boundaries. The
-worker backfills existing conversations, incrementally embeds new turns, and
-reindexes edited branches. `/api/conversations/search` matches conversation
-titles only (case-insensitive, at least 4 characters), newest first. The
-`/api/memories` list, search, create, update, and delete endpoints provide a
-separate management API for a future Settings page. Legacy notes titled
-`Memory: ...` are moved into memory storage at startup. Search combines
-semantic similarity with keyword matching and falls back to keyword-only
-search if query embedding fails.
-
-Start a local Qdrant instance before the gRPC service:
-
-```bash
-docker compose up -d qdrant
-```
-
-By default, the service connects to `http://localhost:6333`. Set `QDRANT_URL`
-and, for authenticated deployments, `QDRANT_API_KEY` in `.env` to override the
-connection. Qdrant data persists in the `qdrant_storage` Docker volume.
+Notes and memories are indexed with Gemini embeddings. The gRPC service queues
+new and updated items, backfills missing ones at startup, and retries failed
+embeddings without delaying or undoing saves. Text, vectors and indexing jobs
+all live in the encrypted SQLite database; search compares the query with each
+of the user's own vectors, combines that with keyword matching, and falls back
+to keyword-only search if query embedding fails.
+`/api/conversations/search` matches conversation titles only (case-insensitive,
+at least 4 characters), newest first. The `/api/memories` list, search, create,
+update, and delete endpoints provide a separate management API for a future
+Settings page.
 
 Chat history is trimmed to the newest complete turns that fit this input-token
 budget. The current message is included in the count; messages exceeding the
@@ -150,7 +130,7 @@ Visit [http://localhost:8000](http://localhost:8000).
 
 ## 🐳 Docker
 
-Run the whole stack (Qdrant, gRPC service, web app) with one command:
+Run the whole stack (gRPC service and web app) with one command:
 
 ```bash
 cp .env.example .env        # then set GEMINI_API_KEY and DATABASE_KEY
@@ -162,8 +142,8 @@ over gRPC and does not receive the Gemini API key.
 
 Open [http://localhost:8000](http://localhost:8000).
 
-- The SQLite database lives in the `app_data` volume and Qdrant vectors in
-  `qdrant_storage`, so data survives `docker compose down`. Only
+- The SQLite database, vectors included, lives in the `app_data` volume, so
+  data survives `docker compose down`. Only
   `docker compose down -v` deletes it.
 - Only port `8000` (web) is published. The gRPC port stays on the private
   compose network.
@@ -176,11 +156,8 @@ Open [http://localhost:8000](http://localhost:8000).
 | `GRPC_TARGET` | app | Address of the gRPC service (Compose sets `service:50051`; local default is `127.0.0.1:50051`) |
 | `GRPC_BIND` | service | Interface the gRPC server listens on (default `127.0.0.1`) |
 | `DB_PATH` | service | Database file path (default `app.db`) |
-| `QDRANT_URL` | service | Qdrant address (default `http://localhost:6333`) |
-| `QDRANT_ITEM_COLLECTION_PREFIX` | service | Optional note-and-memory vector collection prefix (default `note_embeddings_items`, derived from `QDRANT_COLLECTION_PREFIX`) |
-| `QDRANT_CONVERSATION_COLLECTION_PREFIX` | service | Optional conversation-vector collection prefix (default `note_embeddings_conversations`, derived from `QDRANT_COLLECTION_PREFIX`) |
 
-## ☁️ Free Deploy (Vercel + Render + Qdrant Cloud + Backblaze B2)
+## ☁️ Free Deploy (Vercel + Render + Backblaze B2)
 
 Everything runs on free tiers ($0, no credit card):
 
@@ -189,7 +166,6 @@ Everything runs on free tiers ($0, no credit card):
 | Frontend | Vercel Hobby (`frontend/`, `vercel.json`) | `/api/*` is proxied to Render, so the session cookie is first-party on `*.vercel.app` |
 | API + gRPC service | Render Free (`render.yaml`) | `deploy/start.sh` runs both processes in one container |
 | Database | SQLite (SQLCipher) + Backblaze B2 | Render Free has no disk: `backend/service/db_backup.py` restores the encrypted file on start and uploads a snapshot every 60 s and on shutdown |
-| Vectors | Qdrant Cloud Free | `QDRANT_URL`, `QDRANT_API_KEY` |
 
 - **WebSocket:** Vercel cannot proxy WebSockets, so the page fetches a 30-second,
   single-use ticket from `POST /api/ws-ticket` (through the proxy, cookie
@@ -214,8 +190,7 @@ Everything runs on free tiers ($0, no credit card):
    `compose.yaml`. Pushes to `main` and `v*` tags also publish the image to
    `ghcr.io/<owner>/<repo>`.
 
-CI needs no secrets of its own: tests use a throwaway database key and an
-in-memory Qdrant.
+CI needs no secrets of its own: tests use a throwaway database key.
 
 ## 🧪 Testing
 

@@ -21,8 +21,6 @@ from backend.service.turn_control import TurnControl
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "ckpt.db"))
     monkeypatch.setenv("DATABASE_KEY", "checkpoint-test-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"ck_{tmp_path.name.replace('-', '_')}")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "1")
     db.init_db()
     return db.register_user("ck_user", "correct-horse")

@@ -21,7 +21,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 |---|---|
 | Install | `uv sync` and `cd frontend && npm ci` |
 | Full stack on :8000 | `docker compose up --build` |
-| Local backend | `docker compose up -d qdrant`, then `make service` and `make back` in separate terminals |
+| Local backend | `make service` and `make back` in separate terminals |
 | Frontend dev server on :5173 | `cd frontend && npm run dev` (proxies to `BACKEND_URL`, default :8000) |
 | Backend tests | `DATABASE_KEY=test-key make test` |
 | One backend test | `DATABASE_KEY=test-key uv run pytest tests/orchestrator/test_websocket.py -k cancel` |
@@ -36,7 +36,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 - The Docker stack and `make back` both use port 8000, so run one at a time.
 - Backend tests live in **both** `tests/` and `backend/service/test_*.py`. They use fake Gemini
   clients (`backend/service/gemini/fake_async.py`, `backend/service/grpc_test_support.py` for
-  gRPC), temporary databases and `QDRANT_URL=:memory:`, so no real secrets are needed.
+  gRPC) and temporary databases, so no real secrets are needed.
 - CI ([ci.yml](.github/workflows/ci.yml)) runs backend tests, fails if `make proto` changes
   `backend/generated/`, then runs frontend tests and the build. Before finishing a change, run
   backend tests, frontend tests and the build.
@@ -49,8 +49,7 @@ React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator"
                                                   ▼
                                           gRPC "service" (backend/service/, grpc.aio; DB work in a 64-thread pool)
                                           ├─ LangGraph agent ─► Gemini
-                                          ├─ SQLite + SQLCipher (source of truth)
-                                          ├─ Qdrant (vectors)
+                                          ├─ SQLite + SQLCipher (all data, vectors included)
                                           └─ threads: embeddings, reminders, optional S3 backup
 ```
 
@@ -63,7 +62,7 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 | [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [text_items.py](backend/service/text_items.py) (notes and memories), workers |
 | [backend/service/gemini/](backend/service/gemini/) | Agent graph, Gemini adapter, tool wrappers |
 | [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
-| [backend/embeddings.py](backend/embeddings.py), [conversation_chunks.py](backend/conversation_chunks.py) | Embedding and chunking helpers |
+| [backend/embeddings.py](backend/embeddings.py), [vectors.py](backend/service/vectors.py) | Embedding helpers and vector comparison |
 | [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
 | [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it |
 | [deploy/start.sh](deploy/start.sh), [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [render.yaml](render.yaml) | Deployment |
@@ -148,8 +147,8 @@ chosen by `AGENT_MODE`:
   `run_turn`; both share one search helper). There is no summarization.
 - Memory is **not** injected automatically. The system prompt tells the model to call memory
   tools, and to save memories only when asked (enforced by the prompt, not the code).
-- `search_memories` combines vector and keyword search and falls back to keywords if embedding or
-  Qdrant fails. Keyword search for memories and notes matches individual words and ranks by how
+- `search_memories` combines vector and keyword search and falls back to keywords if embedding
+  fails. Keyword search for memories and notes matches individual words and ranks by how
   many match.
 - The system prompt includes the user's current date and timezone.
 - List and search tools return at most 50 items, with content cut to 2,000 characters.
@@ -161,7 +160,9 @@ chosen by `AGENT_MODE`:
 
 - Schema and migrations live in `init_db()`. There is no version table.
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
-  Qdrant collection (`kind` is in the point payload). All their SQL lives in
+  vector table, `item_vectors` (deleted with its item by cascade). Search compares the query with
+  every one of the user's vectors in memory (NumPy); there is no vector index. Chat messages are
+  not embedded. All their SQL lives in
   [text_items.py](backend/service/text_items.py); `db.py` note functions and `memory_store.py` are
   thin wrappers. Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
   HTTP API still treat them as separate.
@@ -197,7 +198,7 @@ Preserve these when changing code:
   deadline applied to each await of the turn (`asyncio.timeout_at`); the shielded final save is
   outside it.
 - `/api` routes must be registered before the static mount at `/`.
-- SQLite is authoritative. Background indexing checks content hashes to reject stale vectors.
+- Background indexing and search check content hashes to reject stale vectors.
 - Losing `DATABASE_KEY` makes the database unreadable. Changing it does not re-encrypt data.
 
 ## Conventions
@@ -209,17 +210,15 @@ Preserve these when changing code:
   service handlers reject input with `_abort_invalid`: only `db.InvalidInput` messages are sent,
   and any other `ValueError` becomes "Invalid request.". Raise `InvalidInput` for errors the user
   should read. Chat stream errors always reach the browser as a fixed generic message.
-- **Never block the event loop:** wrap sync work (database, Qdrant, tools) in `asyncio.to_thread`.
+- **Never block the event loop:** wrap sync work (database, tools) in `asyncio.to_thread`.
 - **Database writes** use `*_idempotent` / `*_in_transaction` pairs. Job claims use `BEGIN IMMEDIATE`.
-- **Never call Qdrant while holding the SQLite write lock:** other writers give up after 5 s, which
-  can lose a chat reply. Plan deletes with `delete_vectors_after_commit` inside a function decorated
-  with `@vector_deletes_after_commit()` (it raises otherwise). Embedding upserts write Qdrant first,
-  then re-check the content in a short transaction; this relies on there being one embedding worker.
 - **Frontend store** mutates state, then calls `emit()`. `userStateGeneration` drops late responses.
 - **Replies and drafts render as Markdown** ([Markdown.jsx](frontend/src/components/Markdown.jsx));
   user messages stay plain. Model text is untrusted: no raw HTML (`rehype-raw`) and no images.
 - **Tests first:** add a failing test, then make it pass.
-- **Commits** use `type(scope): summary`.
+- **Commits** use `type(scope): summary`, followed by a blank line and a short body that says what
+  changed, why, and anything a reader or deployer must know (removed features, schema or setting
+  changes). Wrap the body at about 72 characters. One logical change per commit.
 - **Logs** go to stdout with service name and trace ID. Chat replies propagate `x-trace-id`;
   ordinary HTTP requests show `-`. There are no metrics or error reporting, and `/api/health`
   does not check the service.
@@ -249,8 +248,6 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Agent:** `AGENT_MODE` (`single` default, or `supervisor`), `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
-- **Qdrant:** `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION_PREFIX`,
-  `QDRANT_ITEM_COLLECTION_PREFIX`, `QDRANT_CONVERSATION_COLLECTION_PREFIX`.
 - **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
@@ -261,7 +258,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - Pushes to `main` run CI and publish an image to GHCR; `render.yaml` enables Render auto-deploy.
   **Ask before pushing.**
 - The `items` table has no migration from the old `notes` / `memories` tables (development phase:
-  old data is not kept). Reset the database and Qdrant collections when deploying it.
+  old data is not kept). Reset the database when deploying it.
 - [vercel.json](frontend/vercel.json) hardcodes the Render API host. Vercel cannot proxy the WebSocket.
 - Rate-limit and abuse notes for the live host are kept in the untracked `CLAUDE.local.md`.
 - Not verified from this repo: live host settings, Vercel auto-deploy, and whether unused code is
@@ -282,7 +279,7 @@ on it, and remove it once fixed.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
 - Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC,
   `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
-  `search_conversations_hybrid` / `search_conversations_keyword` in `db.py` (conversation chunks are
-  still indexed). Check callers and tests before removing them.
+  the `item_embedding_dedupe` table (written, never read). Check callers and tests before removing
+  them.
 - One flaky test seen once on 2026-11-30: `test_websocket_maps_stream_events_and_completed_suffix`
   failed in a full run and passed on rerun.

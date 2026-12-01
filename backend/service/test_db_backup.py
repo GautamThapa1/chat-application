@@ -41,8 +41,6 @@ def fresh_db(tmp_path, monkeypatch):
     path.parent.mkdir()
     monkeypatch.setattr(db, "DB_PATH", str(path))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"test_{tmp_path.name.replace('-', '_')}")
     return path
 
 

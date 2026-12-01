@@ -11,8 +11,6 @@ MODEL = "test-embedding"
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "search.db"))
     monkeypatch.setenv("DATABASE_KEY", "search-test-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"search_{tmp_path.name.replace('-', '_')}")
     db.init_db()
     return db.register_user("search_user", "correct-horse")
 

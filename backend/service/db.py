@@ -8,9 +8,7 @@ import re
 import secrets
 import sqlite3
 import tempfile
-import threading
 import time
-from contextlib import contextmanager
 from datetime import (
     date,
     datetime,
@@ -30,7 +28,7 @@ from backend.embeddings import (
     note_content_hash,
     validate_embedding_vector,
 )
-from backend.service import note_vector_index, search_text
+from backend.service import search_text
 
 
 # DB_PATH lets Docker keep the database on a mounted volume (e.g. /data/app.db).
@@ -150,46 +148,6 @@ def _open_with_key(key: str):
     return conn
 
 
-# --------------------------------------------------------------------------- #
-# Qdrant writes stay outside SQLite write transactions
-# --------------------------------------------------------------------------- #
-# SQLite has one writer at a time and others wait at most busy_timeout (5 s).
-# A slow Qdrant call made while holding the write lock would make unrelated
-# writes, such as saving a chat reply, fail with "database is locked".
-_vector_writes = threading.local()
-
-
-@contextmanager
-def vector_deletes_after_commit():
-    """Send the Qdrant deletes planned inside this block once it succeeds.
-
-    Use it as a decorator on a function that owns a write transaction, so the
-    commit has happened by the time the deletes are sent. A rolled-back write
-    sends none. Nested blocks join the outermost one.
-    """
-    if getattr(_vector_writes, "pending", None) is not None:
-        yield
-        return
-    _vector_writes.pending = []
-    try:
-        yield
-        pending = _vector_writes.pending
-    finally:
-        _vector_writes.pending = None
-    for collection, point_ids in pending:
-        note_vector_index.delete_points(collection, point_ids)
-
-
-def delete_vectors_after_commit(collection: str, point_ids) -> None:
-    """Plan a Qdrant delete for when the current write has committed."""
-    pending = getattr(_vector_writes, "pending", None)
-    if pending is None:
-        raise RuntimeError(
-            "Vector deletes must be planned inside vector_deletes_after_commit()."
-        )
-    pending.append((collection, list(point_ids)))
-
-
 def get_connection():
     key = _database_key()
     if _is_plaintext_database(DB_PATH):
@@ -244,7 +202,6 @@ def _preserve_unowned_table(conn, table: str, ownership_columns: set[str]) -> No
 
 
 
-@vector_deletes_after_commit()
 def init_db():
     conn = get_connection()
     try:
@@ -434,15 +391,15 @@ def init_db():
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            # Replaced by item_vectors; vectors are re-made from the items.
+            conn.execute("DROP TABLE IF EXISTS item_embedding_index")
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS item_embedding_index (
+                CREATE TABLE IF NOT EXISTS item_vectors (
                     item_id       INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
-                    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     model         TEXT NOT NULL,
                     dimensions    INTEGER NOT NULL CHECK (dimensions > 0),
-                    collection    TEXT NOT NULL,
                     content_hash  TEXT NOT NULL,
-                    updated_at    INTEGER NOT NULL
+                    vector        BLOB NOT NULL
                 )
             """)
             conn.execute("""
@@ -528,10 +485,6 @@ def init_db():
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_items_user_kind "
                 "ON items(user_id, kind, id)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_item_embedding_index_user "
-                "ON item_embedding_index(user_id, item_id)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_item_embedding_jobs_due "
@@ -651,7 +604,6 @@ def get_conversation_messages(user_id: int, conversation_id: int) -> list[dict]:
         conn.close()
 
 
-@vector_deletes_after_commit()
 def edit_conversation_message(
     user_id: int,
     conversation_id: int,
@@ -903,7 +855,6 @@ def get_edit_context(
         conn.close()
 
 
-@vector_deletes_after_commit()
 def replace_edited_turn(
     user_id: int,
     conversation_id: int,
@@ -968,7 +919,6 @@ def replace_edited_turn(
         conn.close()
 
 
-@vector_deletes_after_commit()
 def replace_assistant_response(
     user_id: int,
     conversation_id: int,
@@ -1030,7 +980,6 @@ def replace_assistant_response(
         conn.close()
 
 
-@vector_deletes_after_commit()
 def delete_conversation(user_id: int, conversation_id: int) -> bool:
     conn = get_connection()
     try:
@@ -1207,7 +1156,6 @@ def _forget_stored_text(
         )
 
 
-@vector_deletes_after_commit()
 def run_idempotent_request(
     user_id: int,
     idempotency_key: str,
@@ -1419,14 +1367,13 @@ def upsert_note_embedding(
 def search_notes_hybrid(
     user_id: int, keyword: str, query_embedding: list[float], model: str, limit: int = 20
 ) -> list[dict]:
-    """Combine Qdrant similarity with word matching."""
+    """Combine vector similarity with word matching."""
     from backend.service import text_items
     return text_items.search_hybrid(
         text_items.NOTE, user_id, keyword, query_embedding, model, limit
     )
 
 
-@vector_deletes_after_commit()
 def clear_notes(user_id: int) -> int:
     """Delete all notes owned by a user and return the number deleted."""
     from backend.service import text_items

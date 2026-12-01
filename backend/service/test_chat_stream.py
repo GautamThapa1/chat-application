@@ -90,11 +90,6 @@ class _GeminiClient:
 def chat_setup(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
-    monkeypatch.setenv("QDRANT_URL", ":memory:")
-    monkeypatch.setenv(
-        "QDRANT_COLLECTION_PREFIX",
-        f"test_{tmp_path.name.replace('-', '_')}",
-    )
     db.init_db()
     user_id = db.register_user("stream_user", "correct-horse")
     token = db.create_session(user_id)
