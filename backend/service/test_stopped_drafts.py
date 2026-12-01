@@ -225,9 +225,7 @@ def test_drafts_stay_out_of_history_search_indexing_and_ai_context(chat, mode):
         prompt="zebracorn prompt" if mode == "edit" else ""))
 
     assert "zebracorn" not in str(history(user_id, cid))
-    assert db.search_conversations_keyword(user_id, "zebracorn") == []
-    jobs = db.get_pending_conversation_embeddings(limit=10)
-    assert "zebracorn" not in str(jobs)
+    assert db.search_conversation_titles(user_id, "zebracorn") == []
 
     client = _GeminiClient([_chunk("Next")])
     list(handler_for(client).unary_stream(

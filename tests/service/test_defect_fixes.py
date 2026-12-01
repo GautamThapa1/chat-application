@@ -260,8 +260,6 @@ def search_titles(user, keyword):
 
 
 def test_conversation_search_matches_titles_only(user, monkeypatch):
-    monkeypatch.setattr(db, "search_conversations_hybrid",
-                        lambda *a, **k: pytest.fail("title search must not use vectors"))
     garden = db.create_conversation(user, "Garden PLANS")
     db.save_conversation(user, garden["id"], "hello", "hi")
     other = db.create_conversation(user, "Cooking")

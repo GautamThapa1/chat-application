@@ -8,7 +8,6 @@ embedding upserts run before a short transaction that re-checks the content.
 
 import pytest
 
-from backend.conversation_chunks import chunk_conversation, conversation_snapshot_hash
 from backend.embeddings import note_content_hash
 from backend.service import db, memory_store
 
@@ -84,27 +83,6 @@ def indexed_memory(user_id, title="Style", content="Prefers short answers"):
     return memory_id
 
 
-def index_conversation(user_id, conversation_id):
-    messages = db.get_conversation_messages(user_id, conversation_id)
-    chunks = chunk_conversation(conversation_id, messages)
-    return db.upsert_conversation_embeddings(
-        user_id, conversation_id, chunks,
-        {chunk["chunk_id"]: [1.0, 0.0] for chunk in chunks},
-        MODEL, conversation_snapshot_hash(messages),
-    )
-
-
-def indexed_conversation(user_id):
-    conversation_id = db.create_conversation(user_id, "Chat")["id"]
-    db.save_conversation(user_id, conversation_id, "Question", "Answer", "seed")
-    assert index_conversation(user_id, conversation_id)
-    return conversation_id
-
-
-def messages(user_id, conversation_id):
-    return db.get_conversation_messages(user_id, conversation_id)
-
-
 # ---- every write path that touches Qdrant --------------------------------- #
 def update_note(u):
     assert db.update_note(u, indexed_note(u), "Project", "Changed")
@@ -141,36 +119,10 @@ def delete_memory_idempotent(u):
     assert memory_store.delete_memory_idempotent(u, indexed_memory(u), "k")["success"]
 
 
-def edit_message(u):
-    cid = indexed_conversation(u)
-    assert db.edit_conversation_message(u, cid, messages(u, cid)[0]["id"], "Edited")[0]
-
-
-def replace_edited_turn(u):
-    cid = indexed_conversation(u)
-    assert db.replace_edited_turn(u, cid, messages(u, cid)[0]["id"], "Edited", "New", "r")
-
-
-def regenerate(u):
-    cid = indexed_conversation(u)
-    assert db.replace_assistant_response(u, cid, messages(u, cid)[1]["id"], "New", "r")
-
-
-def delete_conversation(u):
-    assert db.delete_conversation(u, indexed_conversation(u))
-
-
-def reindex_conversation(u):
-    cid = indexed_conversation(u)
-    db.save_conversation(u, cid, "More", "Reply", "second")
-    assert index_conversation(u, cid)
-
-
 WRITES = [
     update_note, update_note_idempotent, delete_note, clear_notes,
     clear_notes_idempotent, update_memory_idempotent, delete_memory,
-    delete_memory_idempotent, edit_message, replace_edited_turn, regenerate,
-    delete_conversation, reindex_conversation,
+    delete_memory_idempotent,
 ]
 
 
@@ -182,8 +134,7 @@ def test_qdrant_is_never_called_under_the_write_lock(qdrant, user, write):
     assert qdrant.under_lock() == []
 
 
-@pytest.mark.parametrize("write", [w for w in WRITES if w is not reindex_conversation],
-                         ids=lambda write: write.__name__)
+@pytest.mark.parametrize("write", WRITES, ids=lambda write: write.__name__)
 def test_writes_still_remove_the_old_vectors(qdrant, user, write):
     write(user)
 
@@ -278,54 +229,6 @@ def test_memory_deleted_during_the_upsert_has_its_new_vector_removed(qdrant, use
     assert ("collection-items", [memory_id]) in qdrant.deletes()
 
 
-def test_conversation_changed_during_the_upsert_is_not_recorded(qdrant, user, monkeypatch):
-    cid = db.create_conversation(user, "Chat")["id"]
-    db.save_conversation(user, cid, "Question", "Answer", "seed")
-    old = messages(user, cid)
-    chunks = chunk_conversation(cid, old)
-    upsert = qdrant.upsert
-
-    def reply_meanwhile(**kwargs):
-        db.save_conversation(user, cid, "More", "Reply", f"late-{len(qdrant.calls)}")
-        return upsert(**kwargs)
-
-    monkeypatch.setattr(db.note_vector_index, "upsert", reply_meanwhile)
-    assert not db.upsert_conversation_embeddings(
-        user, cid, chunks, {c["chunk_id"]: [1.0, 0.0] for c in chunks},
-        MODEL, conversation_snapshot_hash(old),
-    )
-    assert db.get_conversation_embedding_index(user, cid) == []
-
-
-def test_reused_chunk_vector_removed_meanwhile_keeps_the_job(qdrant, user, monkeypatch):
-    # The same text is saved again (e.g. a regeneration with identical output):
-    # its chunk vector is deleted, so it may no longer be reused.
-    cid = indexed_conversation(user)
-    db.save_conversation(user, cid, "More", "Reply", "second")
-    current = messages(user, cid)
-    chunks = chunk_conversation(cid, current)
-    upsert = qdrant.upsert
-
-    def regenerate_same_text_meanwhile(**kwargs):
-        db.replace_assistant_response(user, cid, current[1]["id"], "Answer", "regen")
-        return upsert(**kwargs)
-
-    monkeypatch.setattr(db.note_vector_index, "upsert", regenerate_same_text_meanwhile)
-    result = db.upsert_conversation_embeddings(
-        user, cid, chunks, {c["chunk_id"]: [1.0, 0.0] for c in chunks},
-        MODEL, conversation_snapshot_hash(current),
-    )
-
-    assert not result
-    conn = db.get_connection()
-    try:
-        assert conn.execute(
-            "SELECT 1 FROM conversation_embedding_jobs WHERE conversation_id = ?", (cid,)
-        ).fetchone() is not None
-    finally:
-        conn.close()
-
-
 def test_vector_search_filters_by_kind(tmp_path, monkeypatch):
     monkeypatch.setenv("QDRANT_URL", ":memory:")
     monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", f"kind_{tmp_path.name.replace('-', '_')}")
@@ -347,20 +250,3 @@ def test_notes_and_memories_share_one_collection(monkeypatch):
     assert name.startswith("app_items_")
 
 
-def test_conversation_collection_name_unchanged(monkeypatch):
-    monkeypatch.setenv("QDRANT_COLLECTION_PREFIX", "app")
-    monkeypatch.delenv("QDRANT_CONVERSATION_COLLECTION_PREFIX", raising=False)
-    monkeypatch.delenv("QDRANT_MEMORY_COLLECTION_PREFIX", raising=False)
-    import hashlib
-
-    suffix = hashlib.sha256(f"{MODEL}:2".encode()).hexdigest()[:12]
-    assert db.note_vector_index.collection_name(MODEL, 2, "conversations") == (
-        f"app_conversations_{suffix}"
-    )
-
-
-def test_item_and_conversation_prefixes_must_differ(monkeypatch):
-    monkeypatch.setenv("QDRANT_ITEM_COLLECTION_PREFIX", "same")
-    monkeypatch.setenv("QDRANT_CONVERSATION_COLLECTION_PREFIX", "same")
-    with pytest.raises(ValueError):
-        db.note_vector_index.collection_name(MODEL, 2, "conversations")
