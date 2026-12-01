@@ -290,56 +290,6 @@ def _reconcile_conversation_embedding_jobs(conn) -> None:
         _queue_conversation_embedding(conn, row["user_id"], row["conversation_id"])
 
 
-_OLD_ITEM_TABLES = (
-    # Children first, so foreign keys never point at a dropped table.
-    "note_embedding_dedupe", "note_embedding_jobs", "note_embedding_index",
-    "memory_embedding_dedupe", "memory_embedding_jobs", "memory_embedding_index",
-    "note_embeddings_legacy", "note_embeddings",
-    "memories", "notes",
-)
-
-
-def _migrate_to_items(conn) -> None:
-    """Move notes and memories from their old tables into `items`.
-
-    Note ids are kept. Memories get new ids, so anything that stored an old
-    memory id is dropped: its retry records and the saved agent state. Vectors
-    are not copied; `reconcile_jobs` queues every item for re-embedding.
-    Does nothing once the old tables are gone.
-    """
-    has_notes = _table_exists(conn, "notes")
-    has_memories = _table_exists(conn, "memories")
-    if has_notes:
-        conn.execute(
-            """INSERT INTO items (id, user_id, kind, title, content, created_at)
-               SELECT id, user_id, 'note', title, content, created_at
-                 FROM notes ORDER BY id"""
-        )
-    if has_memories:
-        # New memory ids start above every old note and memory id, so a stale
-        # memory id (an open browser tab, a retry) can never hit another item.
-        first_free = conn.execute(
-            """SELECT MAX(COALESCE((SELECT MAX(id) FROM items), 0),
-                          COALESCE((SELECT MAX(id) FROM memories), 0))"""
-        ).fetchone()[0]
-        conn.execute(
-            """INSERT INTO items (id, user_id, kind, title, content, created_at)
-               SELECT ? + ROW_NUMBER() OVER (ORDER BY id),
-                      user_id, 'memory', title, content, created_at
-                 FROM memories""",
-            (first_free,),
-        )
-        conn.execute(
-            """DELETE FROM api_idempotency
-                WHERE operation IN ('save_memory', 'update_memory', 'delete_memory')"""
-        )
-        for table in ("agent_checkpoint_writes", "agent_checkpoints"):
-            if _table_exists(conn, table):
-                conn.execute(f"DELETE FROM {table}")
-    for table in _OLD_ITEM_TABLES:
-        conn.execute(f'DROP TABLE IF EXISTS "{table}"')
-
-
 @vector_deletes_after_commit()
 def init_db():
     conn = get_connection()
@@ -590,7 +540,6 @@ def init_db():
                     FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
                 )
             """)
-            _migrate_to_items(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -677,7 +626,6 @@ def init_db():
             )
             from backend.service import text_items
 
-            text_items.convert_legacy_memory_titles(conn)
             _purge_expired(conn)
             text_items.reconcile_jobs(conn)
             _reconcile_conversation_embedding_jobs(conn)

@@ -105,28 +105,6 @@ def reconcile_jobs(conn) -> None:
         )
 
 
-def convert_legacy_memory_titles(conn) -> None:
-    """Turn notes titled "Memory: ..." (the old way to save one) into memories."""
-    rows = conn.execute(
-        """SELECT id, user_id, title, content FROM items
-            WHERE kind = 'note' AND lower(trim(title)) LIKE 'memory:%'"""
-    ).fetchall()
-    for row in rows:
-        title = row["title"].strip()[7:].strip() or "Memory"
-        conn.execute(
-            "UPDATE items SET kind = 'memory', title = ? WHERE id = ? AND kind = 'note'",
-            (title, row["id"]),
-        )
-        indexed = conn.execute(
-            "SELECT collection FROM item_embedding_index WHERE item_id = ?",
-            (row["id"],),
-        ).fetchone()
-        if indexed is not None:
-            conn.execute("DELETE FROM item_embedding_index WHERE item_id = ?", (row["id"],))
-            db.delete_vectors_after_commit(indexed["collection"], [row["id"]])
-        queue_embedding(conn, row["id"], row["user_id"], title, row["content"])
-
-
 # --------------------------------------------------------------------------- #
 # Writes
 # --------------------------------------------------------------------------- #

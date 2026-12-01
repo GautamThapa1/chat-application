@@ -217,37 +217,6 @@ def test_memory_embeddings_are_separate_and_deleted_with_the_memory(
 
 
 
-def test_legacy_memory_notes_move_to_memory_storage(owners_db, monkeypatch):
-    user_id, _ = owners_db
-    legacy_id = db.save_note(
-        user_id, "Memory: Answer style", "Prefers concise answers"
-    )
-    content_hash = note_content_hash(
-        "Memory: Answer style", "Prefers concise answers"
-    )
-    assert db.upsert_note_embedding(
-        user_id, legacy_id, [1.0, 0.0], "test-model", content_hash
-    )
-
-    deleted_points = []
-    delete_points = db.note_vector_index.delete_points
-
-    def record_delete(collection, ids):
-        deleted_points.append((collection, list(ids)))
-        return delete_points(collection, ids)
-
-    monkeypatch.setattr(db.note_vector_index, "delete_points", record_delete)
-    db.init_db()
-
-    assert db.search_notes(user_id, "concise") == []
-    migrated, count = memory_store.list_memories(user_id)
-    assert count == 1
-    assert migrated[0]["title"] == "Answer style"
-    assert migrated[0]["content"] == "Prefers concise answers"
-    assert len(deleted_points) == 1
-    assert deleted_points[0][1] == [legacy_id]
-
-
 def test_mutation_idempotency_retries_and_payload_conflicts(owners_db):
     user_a, user_b = owners_db
 

@@ -40,15 +40,6 @@ def _notes_prefix() -> str:
     return os.getenv("QDRANT_COLLECTION_PREFIX", "note_embeddings")
 
 
-def legacy_item_prefixes() -> tuple[str, str]:
-    """Prefixes of the old separate note and memory collections."""
-    notes_prefix = _notes_prefix()
-    memory_prefix = os.getenv(
-        "QDRANT_MEMORY_COLLECTION_PREFIX", f"{notes_prefix}_memories"
-    )
-    return notes_prefix, memory_prefix
-
-
 def collection_name(model: str, dimensions: int, entity: str = "items") -> str:
     # Embedding dimensions and models define incompatible vector spaces, so
     # keep each combination and entity in a separate collection. Notes and

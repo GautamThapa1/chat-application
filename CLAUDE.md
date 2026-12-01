@@ -240,7 +240,6 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
 - **Qdrant:** `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION_PREFIX`,
   `QDRANT_ITEM_COLLECTION_PREFIX`, `QDRANT_CONVERSATION_COLLECTION_PREFIX`.
-  `QDRANT_MEMORY_COLLECTION_PREFIX` is read only by `scripts/drop_legacy_item_collections.py`.
 - **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
@@ -250,9 +249,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 
 - Pushes to `main` run CI and publish an image to GHCR; `render.yaml` enables Render auto-deploy.
   **Ask before pushing.**
-- The first deploy with the `items` table migrates notes and memories on startup (memories get new
-  ids) and re-embeds every item; search uses keywords until that finishes. Back up first. After
-  `item_embedding_jobs` drains, run `scripts/drop_legacy_item_collections.py` (then `--yes`).
+- The `items` table has no migration from the old `notes` / `memories` tables (development phase:
+  old data is not kept). Reset the database and Qdrant collections when deploying it.
 - [vercel.json](frontend/vercel.json) hardcodes the Render API host. Vercel cannot proxy the WebSocket.
 - Rate-limit and abuse notes for the live host are kept in the untracked `CLAUDE.local.md`.
 - Not verified from this repo: live host settings, Vercel auto-deploy, and whether unused code is
