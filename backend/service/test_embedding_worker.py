@@ -1,5 +1,5 @@
 import backend.service.db as db
-from backend.service import embedding_worker, memory_store
+from backend.service import embedding_worker, memory_store, text_items
 
 
 def _setup_database(tmp_path, monkeypatch):
@@ -19,7 +19,7 @@ def test_worker_indexes_queued_note_with_existing_note_id(tmp_path, monkeypatch)
     user_id = _setup_database(tmp_path, monkeypatch)
     note_id = db.save_note(user_id, "Plan", "launch checklist")
     worker = embedding_worker.NoteEmbeddingWorker()
-    original_upsert = db.upsert_note_embedding
+    original_upsert = text_items.upsert_embedding
 
     def upsert_and_stop(*args):
         indexed = original_upsert(*args)
@@ -31,7 +31,7 @@ def test_worker_indexes_queued_note_with_existing_note_id(tmp_path, monkeypatch)
         "embed_text",
         lambda *args, **kwargs: [1.0, 0.0],
     )
-    monkeypatch.setattr(db, "upsert_note_embedding", upsert_and_stop)
+    monkeypatch.setattr(text_items, "upsert_embedding", upsert_and_stop)
 
     worker._process_jobs(object())
 
@@ -46,7 +46,7 @@ def test_worker_indexes_queued_memory_in_its_own_collection(tmp_path, monkeypatc
         user_id, "Answer style", "Prefers concise answers"
     )
     worker = embedding_worker.EmbeddingWorker()
-    original_upsert = memory_store.upsert_memory_embedding
+    original_upsert = text_items.upsert_embedding
 
     def upsert_and_stop(*args):
         indexed = original_upsert(*args)
@@ -58,7 +58,7 @@ def test_worker_indexes_queued_memory_in_its_own_collection(tmp_path, monkeypatc
         "embed_text",
         lambda *args, **kwargs: [1.0, 0.0],
     )
-    monkeypatch.setattr(memory_store, "upsert_memory_embedding", upsert_and_stop)
+    monkeypatch.setattr(text_items, "upsert_embedding", upsert_and_stop)
 
     worker._process_jobs(object())
 
@@ -77,7 +77,7 @@ def test_worker_retries_a_failed_memory_embedding(tmp_path, monkeypatch):
         user_id, "Answer style", "Prefers concise answers"
     )
     worker = embedding_worker.EmbeddingWorker()
-    original_record_failure = memory_store.record_memory_embedding_failure
+    original_record_failure = text_items.record_failure
 
     def record_failure_and_stop(failed_id, error):
         original_record_failure(failed_id, error)
@@ -87,11 +87,7 @@ def test_worker_retries_a_failed_memory_embedding(tmp_path, monkeypatch):
         raise RuntimeError("temporary embedding failure")
 
     monkeypatch.setattr(embedding_worker, "embed_text", fail_embedding)
-    monkeypatch.setattr(
-        memory_store,
-        "record_memory_embedding_failure",
-        record_failure_and_stop,
-    )
+    monkeypatch.setattr(text_items, "record_failure", record_failure_and_stop)
 
     worker._process_jobs(object())
 
@@ -99,8 +95,8 @@ def test_worker_retries_a_failed_memory_embedding(tmp_path, monkeypatch):
     conn = db.get_connection()
     try:
         job = conn.execute(
-            """SELECT attempts, last_error FROM memory_embedding_jobs
-                 WHERE memory_id = ?""",
+            """SELECT attempts, last_error FROM item_embedding_jobs
+                 WHERE item_id = ?""",
             (memory_id,),
         ).fetchone()
         assert job["attempts"] == 1
@@ -113,7 +109,7 @@ def test_worker_records_embedding_failure_and_keeps_note(tmp_path, monkeypatch):
     user_id = _setup_database(tmp_path, monkeypatch)
     note_id = db.save_note(user_id, "Plan", "launch checklist")
     worker = embedding_worker.NoteEmbeddingWorker()
-    original_record_failure = db.record_note_embedding_failure
+    original_record_failure = text_items.record_failure
 
     def record_failure_and_stop(failed_note_id, error):
         original_record_failure(failed_note_id, error)
@@ -123,9 +119,7 @@ def test_worker_records_embedding_failure_and_keeps_note(tmp_path, monkeypatch):
         raise RuntimeError("temporary embedding failure")
 
     monkeypatch.setattr(embedding_worker, "embed_text", fail_embedding)
-    monkeypatch.setattr(
-        db, "record_note_embedding_failure", record_failure_and_stop
-    )
+    monkeypatch.setattr(text_items, "record_failure", record_failure_and_stop)
 
     worker._process_jobs(object())
 
@@ -134,7 +128,7 @@ def test_worker_records_embedding_failure_and_keeps_note(tmp_path, monkeypatch):
     conn = db.get_connection()
     try:
         job = conn.execute(
-            "SELECT attempts, last_error FROM note_embedding_jobs WHERE note_id = ?",
+            "SELECT attempts, last_error FROM item_embedding_jobs WHERE item_id = ?",
             (note_id,),
         ).fetchone()
         assert job["attempts"] == 1
@@ -162,7 +156,7 @@ def test_worker_restart_reclaims_expired_embedding_job(tmp_path, monkeypatch):
     try:
         with conn:
             conn.execute(
-                "UPDATE note_embedding_jobs SET lease_until = 0"
+                "UPDATE item_embedding_jobs SET lease_until = 0"
             )
     finally:
         conn.close()

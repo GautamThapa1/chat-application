@@ -237,10 +237,10 @@ def test_note_changed_during_the_upsert_is_not_recorded(qdrant, user, monkeypatc
     conn = db.get_connection()
     try:
         assert conn.execute(
-            "SELECT 1 FROM note_embedding_index WHERE note_id = ?", (note_id,)
+            "SELECT 1 FROM item_embedding_index WHERE item_id = ?", (note_id,)
         ).fetchone() is None
         assert conn.execute(
-            "SELECT 1 FROM note_embedding_jobs WHERE note_id = ?", (note_id,)
+            "SELECT 1 FROM item_embedding_jobs WHERE item_id = ?", (note_id,)
         ).fetchone() is not None
     finally:
         conn.close()

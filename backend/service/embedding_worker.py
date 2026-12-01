@@ -16,7 +16,7 @@ from backend.embeddings import (
     note_content_hash,
     note_embedding_text,
 )
-from backend.service import db, memory_store
+from backend.service import db, text_items
 
 logger = logging.getLogger(__name__)
 
@@ -61,77 +61,50 @@ class EmbeddingWorker:
 
     def _process_jobs(self, client) -> None:
         while not self._stop_event.is_set():
-            queues = [
-                (
-                    "note",
-                    db.get_pending_note_embeddings(
-                        self._batch_size,
-                        lease_owner=self._lease_owner,
-                    ),
-                    db.get_legacy_note_embedding,
-                    db.upsert_note_embedding,
-                    db.record_note_embedding_failure,
-                ),
-                (
-                    "memory",
-                    memory_store.get_pending_memory_embeddings(
-                        self._batch_size,
-                        lease_owner=self._lease_owner,
-                    ),
-                    None,
-                    memory_store.upsert_memory_embedding,
-                    memory_store.record_memory_embedding_failure,
-                ),
-            ]
+            item_jobs = text_items.get_pending(
+                self._batch_size, lease_owner=self._lease_owner
+            )
             conversation_jobs = db.get_pending_conversation_embeddings(
                 self._batch_size,
                 lease_owner=self._lease_owner,
             )
-            if not any(jobs for _, jobs, _, _, _ in queues) and not conversation_jobs:
+            if not item_jobs and not conversation_jobs:
                 self._stop_event.wait(self._poll_interval)
                 continue
-            for entity, jobs, get_legacy, upsert, record_failure in queues:
-                for job in jobs:
-                    if self._stop_event.is_set():
-                        break
-                    model = embedding_model()
-                    content_hash = note_content_hash(job["title"], job["content"])
-                    try:
-                        legacy = get_legacy(job["id"]) if get_legacy else None
-                        if (
-                            legacy is not None
-                            and legacy["model"] == model
-                            and legacy["content_hash"] == content_hash
-                        ):
-                            vector = legacy["embedding"]
-                        else:
-                            vector = embed_text(
-                                client,
-                                note_embedding_text(job["title"], job["content"]),
-                                task_type=DOCUMENT_TASK_TYPE,
-                                model=model,
-                            )
-                        indexed = upsert(
-                            job["user_id"],
+            for job in item_jobs:
+                if self._stop_event.is_set():
+                    break
+                model = embedding_model()
+                content_hash = note_content_hash(job["title"], job["content"])
+                try:
+                    vector = embed_text(
+                        client,
+                        note_embedding_text(job["title"], job["content"]),
+                        task_type=DOCUMENT_TASK_TYPE,
+                        model=model,
+                    )
+                    indexed = text_items.upsert_embedding(
+                        text_items.KINDS[job["kind"]],
+                        job["user_id"],
+                        job["id"],
+                        vector,
+                        model,
+                        content_hash,
+                    )
+                    if not indexed:
+                        logger.info(
+                            "Skipped stale embedding result for %s %s.",
+                            job["kind"],
                             job["id"],
-                            vector,
-                            model,
-                            content_hash,
                         )
-                        if not indexed:
-                            logger.info(
-                                "Skipped stale embedding result for %s %s.",
-                                entity,
-                                job["id"],
-                            )
-                    except Exception as exc:
-                        record_failure(job["id"], str(exc))
-                        logger.warning(
-                            "Could not index %s %s; it will be retried.",
-                            entity,
-                            job["id"],
-                            exc_info=True,
-                        )
+                except Exception as exc:
+                    text_items.record_failure(job["id"], str(exc))
+                    logger.warning(
+                        "Could not index %s %s; it will be retried.",
+                        job["kind"],
+                        job["id"],
+                        exc_info=True,
+                    )
 
             for job in conversation_jobs:
                 if self._stop_event.is_set():

@@ -1,8 +1,8 @@
 """Persistence and embedding lifecycle shared by notes and memories.
 
-Each kind is described by an `ItemKind`. Table and column names come only
-from the constants below, never from user input, so building them into SQL
-text is safe.
+Both live in the `items` table, told apart by `kind`. Every query on
+`items` filters by `user_id` and `kind`, and raw SQL against these tables
+lives only in this module.
 """
 
 import time
@@ -18,48 +18,31 @@ from backend.service import db, note_vector_index, search_text
 
 @dataclass(frozen=True)
 class ItemKind:
-    name: str
-    table: str
-    id_column: str
-    index_table: str
-    jobs_table: str
-    dedupe_table: str
+    name: str  # the `kind` column value
+    id_field: str  # id name in retry payloads, kept so stored hashes still match
     vector_entity: str
     write_ops: tuple[str, ...]
     # Notes list everything for a blank search; memories reject it.
     blank_search_lists_all: bool
-    # Notes still carry vectors from the old SQLite table during migration.
-    legacy_table: str | None = None
 
 
 NOTE = ItemKind(
     name="note",
-    table="notes",
-    id_column="note_id",
-    index_table="note_embedding_index",
-    jobs_table="note_embedding_jobs",
-    dedupe_table="note_embedding_dedupe",
+    id_field="note_id",
     vector_entity="notes",
     write_ops=("save_note", "update_note"),
     blank_search_lists_all=True,
-    legacy_table="note_embeddings_legacy",
 )
 
 MEMORY = ItemKind(
     name="memory",
-    table="memories",
-    id_column="memory_id",
-    index_table="memory_embedding_index",
-    jobs_table="memory_embedding_jobs",
-    dedupe_table="memory_embedding_dedupe",
+    id_field="memory_id",
     vector_entity="memories",
     write_ops=("save_memory", "update_memory"),
     blank_search_lists_all=False,
 )
 
-
-def _has_legacy(conn, kind: ItemKind) -> bool:
-    return kind.legacy_table is not None and db._table_exists(conn, kind.legacy_table)
+KINDS = {kind.name: kind for kind in (NOTE, MEMORY)}
 
 
 def _result(item_id: int, title: str, content: str) -> dict:
@@ -71,7 +54,6 @@ def _result(item_id: int, title: str, content: str) -> dict:
 # --------------------------------------------------------------------------- #
 def queue_embedding(
     conn,
-    kind: ItemKind,
     item_id: int,
     user_id: int,
     title: str,
@@ -84,16 +66,15 @@ def queue_embedding(
     # A persistent dedupe key makes worker restarts and duplicate queue calls
     # converge on the same item/model/content combination.
     conn.execute(
-        f"""INSERT OR IGNORE INTO {kind.dedupe_table}
-               ({kind.id_column}, content_hash, model)
+        """INSERT OR IGNORE INTO item_embedding_dedupe (item_id, content_hash, model)
            VALUES (?, ?, ?)""",
         (item_id, content_hash, model),
     )
     if reset_attempts:
         conn.execute(
-            f"""INSERT INTO {kind.jobs_table} ({kind.id_column}, user_id)
+            """INSERT INTO item_embedding_jobs (item_id, user_id)
                VALUES (?, ?)
-               ON CONFLICT({kind.id_column}) DO UPDATE SET
+               ON CONFLICT(item_id) DO UPDATE SET
                    user_id = excluded.user_id,
                    attempts = 0,
                    next_attempt_at = 0,
@@ -102,18 +83,17 @@ def queue_embedding(
         )
     else:
         conn.execute(
-            f"""INSERT OR IGNORE INTO {kind.jobs_table} ({kind.id_column}, user_id)
-               VALUES (?, ?)""",
+            "INSERT OR IGNORE INTO item_embedding_jobs (item_id, user_id) VALUES (?, ?)",
             (item_id, user_id),
         )
 
 
-def reconcile_jobs(conn, kind: ItemKind) -> None:
+def reconcile_jobs(conn) -> None:
     """Queue items whose model or content changed since they were indexed."""
     rows = conn.execute(
-        f"""SELECT t.id, t.user_id, t.title, t.content, e.model, e.content_hash
-             FROM {kind.table} AS t
-             LEFT JOIN {kind.index_table} AS e ON e.{kind.id_column} = t.id"""
+        """SELECT t.id, t.user_id, t.title, t.content, e.model, e.content_hash
+             FROM items AS t
+             LEFT JOIN item_embedding_index AS e ON e.item_id = t.id"""
     ).fetchall()
     current_model = embedding_model()
     for row in rows:
@@ -123,21 +103,31 @@ def reconcile_jobs(conn, kind: ItemKind) -> None:
         ):
             continue
         queue_embedding(
-            conn, kind, row["id"], row["user_id"], row["title"], row["content"],
+            conn, row["id"], row["user_id"], row["title"], row["content"],
             reset_attempts=False,
         )
-    if _has_legacy(conn, kind):
-        legacy_rows = conn.execute(
-            f"""SELECT e.{kind.id_column} AS id, e.user_id, t.title, t.content
-                 FROM {kind.legacy_table} AS e
-                 JOIN {kind.table} AS t
-                   ON t.id = e.{kind.id_column} AND t.user_id = e.user_id"""
-        ).fetchall()
-        for row in legacy_rows:
-            queue_embedding(
-                conn, kind, row["id"], row["user_id"], row["title"], row["content"],
-                reset_attempts=False,
-            )
+
+
+def convert_legacy_memory_titles(conn) -> None:
+    """Turn notes titled "Memory: ..." (the old way to save one) into memories."""
+    rows = conn.execute(
+        """SELECT id, user_id, title, content FROM items
+            WHERE kind = 'note' AND lower(trim(title)) LIKE 'memory:%'"""
+    ).fetchall()
+    for row in rows:
+        title = row["title"].strip()[7:].strip() or "Memory"
+        conn.execute(
+            "UPDATE items SET kind = 'memory', title = ? WHERE id = ? AND kind = 'note'",
+            (title, row["id"]),
+        )
+        indexed = conn.execute(
+            "SELECT collection FROM item_embedding_index WHERE item_id = ?",
+            (row["id"],),
+        ).fetchone()
+        if indexed is not None:
+            conn.execute("DELETE FROM item_embedding_index WHERE item_id = ?", (row["id"],))
+            db.delete_vectors_after_commit(indexed["collection"], [row["id"]])
+        queue_embedding(conn, row["id"], row["user_id"], title, row["content"])
 
 
 # --------------------------------------------------------------------------- #
@@ -147,11 +137,11 @@ def save_in_transaction(conn, kind: ItemKind, user_id: int, title: str, content:
     if conn is None:
         return _result(save(kind, user_id, title, content), title, content)
     cur = conn.execute(
-        f"INSERT INTO {kind.table} (user_id, title, content) VALUES (?, ?, ?)",
-        (user_id, title, content),
+        "INSERT INTO items (user_id, kind, title, content) VALUES (?, ?, ?, ?)",
+        (user_id, kind.name, title, content),
     )
     item_id = cur.lastrowid
-    queue_embedding(conn, kind, item_id, user_id, title, content)
+    queue_embedding(conn, item_id, user_id, title, content)
     return _result(item_id, title, content)
 
 
@@ -178,26 +168,31 @@ def save_idempotent(
     )
 
 
+def _indexed_collection(conn, kind: ItemKind, user_id: int, item_id: int):
+    return conn.execute(
+        """SELECT i.collection
+             FROM item_embedding_index AS i
+             JOIN items AS t ON t.id = i.item_id
+            WHERE i.item_id = ? AND t.user_id = ? AND t.kind = ?""",
+        (item_id, user_id, kind.name),
+    ).fetchone()
+
+
 def update_in_transaction(
     conn, kind: ItemKind, user_id: int, item_id: int, title: str, content: str
 ) -> dict:
-    indexed = conn.execute(
-        f"""SELECT collection FROM {kind.index_table}
-             WHERE {kind.id_column} = ? AND user_id = ?""",
-        (item_id, user_id),
-    ).fetchone()
+    indexed = _indexed_collection(conn, kind, user_id, item_id)
     updated = conn.execute(
-        f"UPDATE {kind.table} SET title = ?, content = ? WHERE id = ? AND user_id = ?",
-        (title, content, item_id, user_id),
+        """UPDATE items SET title = ?, content = ?
+            WHERE id = ? AND user_id = ? AND kind = ?""",
+        (title, content, item_id, user_id, kind.name),
     )
     if not updated.rowcount:
         return {"found": False}
     # A content update invalidates the old point immediately and leaves
     # re-indexing to the retry queue.
-    conn.execute(
-        f"DELETE FROM {kind.index_table} WHERE {kind.id_column} = ?", (item_id,)
-    )
-    queue_embedding(conn, kind, item_id, user_id, title, content)
+    conn.execute("DELETE FROM item_embedding_index WHERE item_id = ?", (item_id,))
+    queue_embedding(conn, item_id, user_id, title, content)
     if indexed is not None:
         db.delete_vectors_after_commit(indexed["collection"], [item_id])
     return {"found": True, **_result(item_id, title, content)}
@@ -235,27 +230,19 @@ def update_idempotent(
         user_id,
         idempotency_key,
         kind.write_ops[1],
-        {kind.id_column: item_id, "title": title, "content": content},
+        {kind.id_field: item_id, "title": title, "content": content},
         execute,
     )
 
 
 def delete_in_transaction(conn, kind: ItemKind, user_id: int, item_id: int) -> dict:
-    indexed = conn.execute(
-        f"""SELECT collection FROM {kind.index_table}
-             WHERE {kind.id_column} = ? AND user_id = ?""",
-        (item_id, user_id),
-    ).fetchone()
+    indexed = _indexed_collection(conn, kind, user_id, item_id)
     deleted = conn.execute(
-        f"DELETE FROM {kind.table} WHERE id = ? AND user_id = ?",
-        (item_id, user_id),
+        "DELETE FROM items WHERE id = ? AND user_id = ? AND kind = ?",
+        (item_id, user_id, kind.name),
     )
     if not deleted.rowcount:
         return {"success": False}
-    if _has_legacy(conn, kind):
-        conn.execute(
-            f"DELETE FROM {kind.legacy_table} WHERE {kind.id_column} = ?", (item_id,)
-        )
     db._forget_stored_text(conn, user_id, kind.write_ops, item_id)
     if indexed is not None:
         db.delete_vectors_after_commit(indexed["collection"], [item_id])
@@ -285,9 +272,30 @@ def delete_idempotent(
         user_id,
         idempotency_key,
         f"delete_{kind.name}",
-        {kind.id_column: item_id},
+        {kind.id_field: item_id},
         execute,
     )
+
+
+def clear_in_transaction(conn, kind: ItemKind, user_id: int) -> int:
+    """Delete every item of this kind for the user; return how many."""
+    indexed_rows = conn.execute(
+        """SELECT i.item_id, i.collection
+             FROM item_embedding_index AS i
+             JOIN items AS t ON t.id = i.item_id
+            WHERE t.user_id = ? AND t.kind = ?""",
+        (user_id, kind.name),
+    ).fetchall()
+    by_collection: dict[str, list[int]] = {}
+    for row in indexed_rows:
+        by_collection.setdefault(row["collection"], []).append(row["item_id"])
+    cur = conn.execute(
+        "DELETE FROM items WHERE user_id = ? AND kind = ?", (user_id, kind.name)
+    )
+    db._forget_stored_text(conn, user_id, kind.write_ops)
+    for collection, item_ids in by_collection.items():
+        db.delete_vectors_after_commit(collection, item_ids)
+    return cur.rowcount
 
 
 # --------------------------------------------------------------------------- #
@@ -303,32 +311,39 @@ def list_items(
     conn = db.get_connection()
     try:
         rows = conn.execute(
-            f"""SELECT id, title, content, created_at FROM {kind.table}
-                WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?""",
-            (user_id, limit, offset),
+            """SELECT id, title, content, created_at FROM items
+                WHERE user_id = ? AND kind = ?
+                ORDER BY id DESC LIMIT ? OFFSET ?""",
+            (user_id, kind.name, limit, offset),
         ).fetchall()
         total = conn.execute(
-            f"SELECT COUNT(*) FROM {kind.table} WHERE user_id = ?", (user_id,)
+            "SELECT COUNT(*) FROM items WHERE user_id = ? AND kind = ?",
+            (user_id, kind.name),
         ).fetchone()[0]
         return [dict(row) for row in rows], total
     finally:
         conn.close()
 
 
+def _rows_for_search(conn, kind: ItemKind, user_id: int):
+    return conn.execute(
+        """SELECT id, title, content, created_at FROM items
+            WHERE user_id = ? AND kind = ? ORDER BY id""",
+        (user_id, kind.name),
+    ).fetchall()
+
+
 def search(kind: ItemKind, user_id: int, keyword: str) -> list[dict]:
     """Items matching words of `keyword`, best first."""
-    if not keyword.strip() and not kind.blank_search_lists_all:
+    keyword = keyword.strip()
+    if not keyword and not kind.blank_search_lists_all:
         raise db.InvalidInput("Keyword cannot be blank.")
     conn = db.get_connection()
     try:
-        rows = conn.execute(
-            f"""SELECT id, title, content, created_at FROM {kind.table}
-                WHERE user_id = ? ORDER BY id""",
-            (user_id,),
-        ).fetchall()
-        if not keyword.strip():
+        rows = _rows_for_search(conn, kind, user_id)
+        if not keyword:
             return [dict(row) for row in rows]
-        return search_text.rank_by_keywords(rows, keyword.strip())
+        return search_text.rank_by_keywords(rows, keyword)
     finally:
         conn.close()
 
@@ -351,7 +366,7 @@ def search_hybrid(
     conn = db.get_connection()
     try:
         # Qdrant provides semantic candidates; SQLite adds exact keyword
-        # matches and then validates ownership, model, dimensions, and hash.
+        # matches and then validates ownership, kind, model, dimensions, hash.
         vector_matches = dict(
             note_vector_index.search(
                 user_id=user_id,
@@ -361,33 +376,24 @@ def search_hybrid(
                 entity=kind.vector_entity,
             )
         )
-        keyword_scores = search_text.keyword_scores(
-            conn.execute(
-                f"SELECT id, title, content FROM {kind.table} WHERE user_id = ?",
-                (user_id,),
-            ).fetchall(),
-            keyword,
-        )
-        candidate_ids = set(vector_matches) | set(keyword_scores)
+        rows_by_id = {row["id"]: row for row in _rows_for_search(conn, kind, user_id)}
+        keyword_scores = search_text.keyword_scores(list(rows_by_id.values()), keyword)
+        candidate_ids = (set(vector_matches) | set(keyword_scores)) & set(rows_by_id)
         if not candidate_ids:
             return []
         placeholders = ",".join("?" for _ in candidate_ids)
-        rows = conn.execute(
-            f"""SELECT id, title, content, created_at FROM {kind.table}
-                 WHERE user_id = ? AND id IN ({placeholders})""",
-            [user_id, *candidate_ids],
-        ).fetchall()
         indexed_rows = conn.execute(
-            f"""SELECT {kind.id_column} AS id, model, dimensions, content_hash
-                  FROM {kind.index_table}
-                 WHERE user_id = ? AND {kind.id_column} IN ({placeholders})""",
+            f"""SELECT item_id, model, dimensions, content_hash
+                  FROM item_embedding_index
+                 WHERE user_id = ? AND item_id IN ({placeholders})""",
             [user_id, *candidate_ids],
         ).fetchall()
-        indexed_by_id = {row["id"]: row for row in indexed_rows}
+        indexed_by_id = {row["item_id"]: row for row in indexed_rows}
         ranked = []
-        for row in rows:
-            index_entry = indexed_by_id.get(row["id"])
-            similarity = vector_matches.get(row["id"])
+        for item_id in candidate_ids:
+            row = rows_by_id[item_id]
+            index_entry = indexed_by_id.get(item_id)
+            similarity = vector_matches.get(item_id)
             if (
                 index_entry is None
                 or index_entry["model"] != model
@@ -396,7 +402,7 @@ def search_hybrid(
                 != note_content_hash(row["title"], row["content"])
             ):
                 similarity = None
-            word_score = keyword_scores.get(row["id"], 0)
+            word_score = keyword_scores.get(item_id, 0)
             if not search_text.is_relevant(similarity, word_score):
                 continue
             semantic_score = (similarity + 1) / 2 if similarity is not None else 0
@@ -419,10 +425,17 @@ def search_hybrid(
 # Embedding worker
 # --------------------------------------------------------------------------- #
 def get_pending(
-    kind: ItemKind, limit: int = 20, lease_owner: str | None = None
+    limit: int = 20, lease_owner: str | None = None, kind: ItemKind | None = None
 ) -> list[dict]:
+    """Claim due embedding jobs; each row carries its `kind`.
+
+    One queue serves every kind. `kind` narrows it, for callers that only
+    handle one kind.
+    """
     if not 1 <= limit <= 100:
         raise ValueError("Embedding batch size must be between 1 and 100.")
+    kind_names = [kind.name] if kind else list(KINDS)
+    kind_marks = ",".join("?" for _ in kind_names)
     conn = db.get_connection()
     try:
         with conn:
@@ -430,28 +443,28 @@ def get_pending(
             now = int(time.time())
             if lease_owner:
                 conn.execute(
-                    f"""UPDATE {kind.jobs_table}
+                    """UPDATE item_embedding_jobs
                           SET lease_owner = NULL, lease_until = 0
                         WHERE lease_until > 0 AND lease_until <= ?""",
                     (now,),
                 )
             rows = conn.execute(
-                f"""SELECT t.id, t.user_id, t.title, t.content
-                     FROM {kind.jobs_table} AS j
-                     JOIN {kind.table} AS t
-                       ON t.id = j.{kind.id_column} AND t.user_id = j.user_id
-                    WHERE j.next_attempt_at <= ?
+                f"""SELECT t.id, t.user_id, t.kind, t.title, t.content
+                     FROM item_embedding_jobs AS j
+                     JOIN items AS t ON t.id = j.item_id AND t.user_id = j.user_id
+                    WHERE t.kind IN ({kind_marks})
+                      AND j.next_attempt_at <= ?
                       AND (j.lease_owner IS NULL OR j.lease_until <= ?
                            OR j.lease_owner = ?)
-                    ORDER BY j.next_attempt_at, j.{kind.id_column}
+                    ORDER BY j.next_attempt_at, j.item_id
                     LIMIT ?""",
-                (now, now, lease_owner or "", limit),
+                (*kind_names, now, now, lease_owner or "", limit),
             ).fetchall()
             if lease_owner:
                 conn.executemany(
-                    f"""UPDATE {kind.jobs_table}
+                    """UPDATE item_embedding_jobs
                           SET lease_owner = ?, lease_until = ?
-                        WHERE {kind.id_column} = ?""",
+                        WHERE item_id = ?""",
                     [(lease_owner, now + 300, row["id"]) for row in rows],
                 )
             return [dict(row) for row in rows]
@@ -459,12 +472,12 @@ def get_pending(
         conn.close()
 
 
-def record_failure(kind: ItemKind, item_id: int, error: str) -> None:
+def record_failure(item_id: int, error: str) -> None:
     conn = db.get_connection()
     try:
         with conn:
             row = conn.execute(
-                f"SELECT attempts FROM {kind.jobs_table} WHERE {kind.id_column} = ?",
+                "SELECT attempts FROM item_embedding_jobs WHERE item_id = ?",
                 (item_id,),
             ).fetchone()
             if row is None:
@@ -472,10 +485,10 @@ def record_failure(kind: ItemKind, item_id: int, error: str) -> None:
             attempts = row["attempts"] + 1
             retry_delay = min(3600, 2 ** min(attempts, 12))
             conn.execute(
-                f"""UPDATE {kind.jobs_table}
+                """UPDATE item_embedding_jobs
                       SET attempts = ?, next_attempt_at = ?, last_error = ?,
                           lease_owner = NULL, lease_until = 0
-                    WHERE {kind.id_column} = ?""",
+                    WHERE item_id = ?""",
                 (attempts, int(time.time()) + retry_delay, error[:500], item_id),
             )
     finally:
@@ -503,8 +516,8 @@ def upsert_embedding(
 
     def current_hash(conn) -> str | None:
         row = conn.execute(
-            f"SELECT title, content FROM {kind.table} WHERE id = ? AND user_id = ?",
-            (item_id, user_id),
+            "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
+            (item_id, user_id, kind.name),
         ).fetchone()
         return None if row is None else note_content_hash(row["title"], row["content"])
 
@@ -524,13 +537,13 @@ def upsert_embedding(
         entity=kind.vector_entity,
     )
     return _record_embedding(
-        kind, user_id, item_id, len(vector), model, content_hash, collection, current_hash
+        item_id, user_id, len(vector), model, content_hash, collection, current_hash
     )
 
 
 @db.vector_deletes_after_commit()
 def _record_embedding(
-    kind, user_id, item_id, dimensions, model, content_hash, collection, current_hash
+    item_id, user_id, dimensions, model, content_hash, collection, current_hash
 ) -> bool:
     conn = db.get_connection()
     try:
@@ -545,17 +558,17 @@ def _record_embedding(
                 return False  # changed meanwhile; its own job re-embeds it
 
             previous = conn.execute(
-                f"SELECT collection FROM {kind.index_table} WHERE {kind.id_column} = ?",
+                "SELECT collection FROM item_embedding_index WHERE item_id = ?",
                 (item_id,),
             ).fetchone()
             if previous is not None and previous["collection"] != collection:
                 db.delete_vectors_after_commit(previous["collection"], [item_id])
             conn.execute(
-                f"""INSERT INTO {kind.index_table}
-                       ({kind.id_column}, user_id, model, dimensions, collection,
+                """INSERT INTO item_embedding_index
+                       (item_id, user_id, model, dimensions, collection,
                         content_hash, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT({kind.id_column}) DO UPDATE SET
+                   ON CONFLICT(item_id) DO UPDATE SET
                        user_id = excluded.user_id,
                        model = excluded.model,
                        dimensions = excluded.dimensions,
@@ -565,14 +578,7 @@ def _record_embedding(
                 (item_id, user_id, model, dimensions, collection, content_hash,
                  int(time.time())),
             )
-            if _has_legacy(conn, kind):
-                conn.execute(
-                    f"DELETE FROM {kind.legacy_table} WHERE {kind.id_column} = ?",
-                    (item_id,),
-                )
-            conn.execute(
-                f"DELETE FROM {kind.jobs_table} WHERE {kind.id_column} = ?", (item_id,)
-            )
+            conn.execute("DELETE FROM item_embedding_jobs WHERE item_id = ?", (item_id,))
             return True
     finally:
         conn.close()

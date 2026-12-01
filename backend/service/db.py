@@ -7,7 +7,6 @@ import os
 import re
 import secrets
 import sqlite3
-import struct
 import tempfile
 import threading
 import time
@@ -291,9 +290,46 @@ def _reconcile_conversation_embedding_jobs(conn) -> None:
         _queue_conversation_embedding(conn, row["user_id"], row["conversation_id"])
 
 
-def _reconcile_note_embedding_jobs(conn) -> None:
-    from backend.service import text_items
-    text_items.reconcile_jobs(conn, text_items.NOTE)
+_OLD_ITEM_TABLES = (
+    # Children first, so foreign keys never point at a dropped table.
+    "note_embedding_dedupe", "note_embedding_jobs", "note_embedding_index",
+    "memory_embedding_dedupe", "memory_embedding_jobs", "memory_embedding_index",
+    "note_embeddings_legacy", "note_embeddings",
+    "memories", "notes",
+)
+
+
+def _migrate_to_items(conn) -> None:
+    """Move notes and memories from their old tables into `items`.
+
+    Note ids are kept. Memories get new ids, so anything that stored an old
+    memory id is dropped: its retry records and the saved agent state. Vectors
+    are not copied; `reconcile_jobs` queues every item for re-embedding.
+    Does nothing once the old tables are gone.
+    """
+    has_notes = _table_exists(conn, "notes")
+    has_memories = _table_exists(conn, "memories")
+    if has_notes:
+        conn.execute(
+            """INSERT INTO items (id, user_id, kind, title, content, created_at)
+               SELECT id, user_id, 'note', title, content, created_at
+                 FROM notes ORDER BY id"""
+        )
+    if has_memories:
+        conn.execute(
+            """INSERT INTO items (user_id, kind, title, content, created_at)
+               SELECT user_id, 'memory', title, content, created_at
+                 FROM memories ORDER BY id"""
+        )
+        conn.execute(
+            """DELETE FROM api_idempotency
+                WHERE operation IN ('save_memory', 'update_memory', 'delete_memory')"""
+        )
+        for table in ("agent_checkpoint_writes", "agent_checkpoints"):
+            if _table_exists(conn, table):
+                conn.execute(f"DELETE FROM {table}")
+    for table in _OLD_ITEM_TABLES:
+        conn.execute(f'DROP TABLE IF EXISTS "{table}"')
 
 
 @vector_deletes_after_commit()
@@ -504,29 +540,20 @@ def init_db():
                     lease_until      INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            # Notes and memories share one table, told apart by `kind`.
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS notes (
+                CREATE TABLE IF NOT EXISTS items (
                     id         INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    kind       TEXT NOT NULL CHECK (kind IN ('note', 'memory')),
                     title      TEXT NOT NULL,
                     content    TEXT NOT NULL,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
-            # Preserve the old SQLite vector table as a migration source. The
-            # worker copies its vectors into Qdrant, then removes them from here.
-            if _table_exists(conn, "note_embeddings"):
-                if _table_exists(conn, "note_embeddings_legacy"):
-                    raise RuntimeError(
-                        "Cannot migrate note_embeddings: "
-                        "note_embeddings_legacy already exists."
-                    )
-                conn.execute(
-                    "ALTER TABLE note_embeddings RENAME TO note_embeddings_legacy"
-                )
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS note_embedding_index (
-                    note_id       INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+                CREATE TABLE IF NOT EXISTS item_embedding_index (
+                    item_id       INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
                     user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     model         TEXT NOT NULL,
                     dimensions    INTEGER NOT NULL CHECK (dimensions > 0),
@@ -536,8 +563,8 @@ def init_db():
                 )
             """)
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS note_embedding_jobs (
-                    note_id         INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+                CREATE TABLE IF NOT EXISTS item_embedding_jobs (
+                    item_id         INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
                     user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     attempts        INTEGER NOT NULL DEFAULT 0,
                     next_attempt_at INTEGER NOT NULL DEFAULT 0,
@@ -546,25 +573,16 @@ def init_db():
                     lease_until     INTEGER NOT NULL DEFAULT 0
                 )
             """)
-            job_columns = _table_columns(conn, "note_embedding_jobs")
-            if "lease_owner" not in job_columns:
-                conn.execute(
-                    "ALTER TABLE note_embedding_jobs ADD COLUMN lease_owner TEXT"
-                )
-            if "lease_until" not in job_columns:
-                conn.execute(
-                    "ALTER TABLE note_embedding_jobs "
-                    "ADD COLUMN lease_until INTEGER NOT NULL DEFAULT 0"
-                )
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS note_embedding_dedupe (
-                    note_id       INTEGER NOT NULL,
+                CREATE TABLE IF NOT EXISTS item_embedding_dedupe (
+                    item_id       INTEGER NOT NULL,
                     content_hash  TEXT NOT NULL,
                     model         TEXT NOT NULL,
-                    PRIMARY KEY (note_id, content_hash, model),
-                    FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
+                    PRIMARY KEY (item_id, content_hash, model),
+                    FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
                 )
             """)
+            _migrate_to_items(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -634,26 +652,26 @@ def init_db():
                 "ON conversation_embedding_jobs(next_attempt_at, conversation_id)"
             )
             conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_notes_user "
-                "ON notes(user_id, id)"
+                "CREATE INDEX IF NOT EXISTS idx_items_user_kind "
+                "ON items(user_id, kind, id)"
             )
             conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_note_embedding_index_user "
-                "ON note_embedding_index(user_id, note_id)"
+                "CREATE INDEX IF NOT EXISTS idx_item_embedding_index_user "
+                "ON item_embedding_index(user_id, item_id)"
             )
             conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_note_embedding_jobs_due "
-                "ON note_embedding_jobs(next_attempt_at, note_id)"
+                "CREATE INDEX IF NOT EXISTS idx_item_embedding_jobs_due "
+                "ON item_embedding_jobs(next_attempt_at, item_id)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_tasks_user_status "
                 "ON tasks(user_id, completed, id)"
             )
-            from backend.service.memory_store import init_memory_storage
+            from backend.service import text_items
 
-            init_memory_storage(conn)
+            text_items.convert_legacy_memory_titles(conn)
             _purge_expired(conn)
-            _reconcile_note_embedding_jobs(conn)
+            text_items.reconcile_jobs(conn)
             _reconcile_conversation_embedding_jobs(conn)
     finally:
         conn.close()
@@ -1469,12 +1487,12 @@ def search_notes(user_id: int, keyword: str) -> list[dict]:
 
 def get_pending_note_embeddings(limit: int = 20, lease_owner: str | None = None) -> list[dict]:
     from backend.service import text_items
-    return text_items.get_pending(text_items.NOTE, limit, lease_owner)
+    return text_items.get_pending(limit, lease_owner, kind=text_items.NOTE)
 
 
 def record_note_embedding_failure(note_id: int, error: str) -> None:
     from backend.service import text_items
-    text_items.record_failure(text_items.NOTE, note_id, error)
+    text_items.record_failure(note_id, error)
 
 
 def get_pending_conversation_embeddings(
@@ -1960,32 +1978,6 @@ def search_conversations_hybrid(
         conn.close()
 
 
-def get_legacy_note_embedding(note_id: int) -> dict | None:
-    # Read a legacy vector only for migration. It avoids re-calling Gemini
-    # when the stored model and content hash still match the current note.
-    conn = get_connection()
-    try:
-        if not _table_exists(conn, "note_embeddings_legacy"):
-            return None
-        row = conn.execute(
-            """SELECT model, dimensions, embedding, content_hash
-                 FROM note_embeddings_legacy WHERE note_id = ?""",
-            (note_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        dimensions = row["dimensions"]
-        if dimensions <= 0 or len(row["embedding"]) != dimensions * 4:
-            raise ValueError(f"Legacy embedding for note {note_id} is malformed.")
-        return {
-            "model": row["model"],
-            "embedding": list(struct.unpack(f"<{dimensions}f", row["embedding"])),
-            "content_hash": row["content_hash"],
-        }
-    finally:
-        conn.close()
-
-
 def _float_vector(values: list[float]) -> list[float]:
     return validate_embedding_vector(values)
 
@@ -2015,23 +2007,13 @@ def search_notes_hybrid(
 @vector_deletes_after_commit()
 def clear_notes(user_id: int) -> int:
     """Delete all notes owned by a user and return the number deleted."""
+    from backend.service import text_items
+
     conn = get_connection()
     try:
         with conn:
-            # Read the user's own points before deleting the SQL note rows.
-            indexed_rows = conn.execute(
-                """SELECT note_id, collection FROM note_embedding_index
-                     WHERE user_id = ?""",
-                (user_id,),
-            ).fetchall()
-            by_collection: dict[str, list[int]] = {}
-            for row in indexed_rows:
-                by_collection.setdefault(row["collection"], []).append(row["note_id"])
-            cur = conn.execute("DELETE FROM notes WHERE user_id = ?", (user_id,))
-            _forget_stored_text(conn, user_id, NOTE_WRITES)
-            for collection, note_ids in by_collection.items():
-                delete_vectors_after_commit(collection, note_ids)
-            return cur.rowcount
+            conn.execute("BEGIN IMMEDIATE")
+            return text_items.clear_in_transaction(conn, text_items.NOTE, user_id)
     finally:
         conn.close()
 
@@ -2100,19 +2082,9 @@ def _consume_confirmation(
 def clear_notes_in_transaction(conn, user_id: int) -> dict:
     if conn is None:
         return {"deleted_count": clear_notes(user_id)}
-    indexed_rows = conn.execute(
-        """SELECT note_id, collection FROM note_embedding_index
-             WHERE user_id = ?""",
-        (user_id,),
-    ).fetchall()
-    by_collection: dict[str, list[int]] = {}
-    for row in indexed_rows:
-        by_collection.setdefault(row["collection"], []).append(row["note_id"])
-    cur = conn.execute("DELETE FROM notes WHERE user_id = ?", (user_id,))
-    _forget_stored_text(conn, user_id, NOTE_WRITES)
-    for collection, note_ids in by_collection.items():
-        delete_vectors_after_commit(collection, note_ids)
-    return {"deleted_count": cur.rowcount}
+    from backend.service import text_items
+
+    return {"deleted_count": text_items.clear_in_transaction(conn, text_items.NOTE, user_id)}
 
 
 def clear_notes_idempotent(
