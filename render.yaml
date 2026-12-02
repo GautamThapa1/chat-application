@@ -35,9 +35,9 @@ services:
       - key: GEMINI_EMBEDDING_MODEL
         value: gemini-embedding-001
       - key: AGENT_MODE
-        value: single
+        value: supervisor
       - key: AGENT_CHECKPOINTS
-        value: "0"
+        value: "1"
       # Attachments: images and PDFs (read by the service; MAX_IMAGE_BYTES also by the web app)
       - key: MAX_IMAGE_BYTES
         value: "4000000"
