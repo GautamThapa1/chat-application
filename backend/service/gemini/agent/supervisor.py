@@ -34,7 +34,7 @@ from backend.service.gemini.tools.registry import declarations_for
 MAX_HANDOFFS = 3
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts" / "agents"
 
-COMMON = ("Role", "Formatting", "Dates and time", "Images")
+COMMON = ("Role", "Formatting", "Dates and time", "Attachments")
 CARE = ("Health, legal, and money questions", "Wellbeing", "Safety")
 
 # Which sections of prompts/system_prompt.txt each agent gets, and its tools.

@@ -1,7 +1,9 @@
-"""Image attachment storage: type detection, quotas, ownership, cascades."""
+"""Attachment storage: type detection, PDFs, quotas, ownership, cascades, migration."""
 
+import io
 import threading
 
+import pypdf
 import pytest
 
 from backend.service import attachments, db
@@ -82,10 +84,10 @@ def test_user_quota_and_global_quota_enforced(env, monkeypatch):
     a, ac, b, bc = env["alice"], env["a_conv"], env["bob"], env["b_conv"]
     attachments.save_attachment_idempotent(a, ac, "1", "f", PNG)
     attachments.save_attachment_idempotent(a, ac, "2", "f", PNG)
-    with pytest.raises(db.InvalidInput, match="Image storage is full"):
+    with pytest.raises(db.InvalidInput, match="File storage is full"):
         attachments.save_attachment_idempotent(a, ac, "3", "f", PNG)
     attachments.save_attachment_idempotent(b, bc, "4", "f", PNG)
-    with pytest.raises(db.InvalidInput, match="Image storage is full"):
+    with pytest.raises(db.InvalidInput, match="File storage is full"):
         attachments.save_attachment_idempotent(b, bc, "5", "f", PNG)
     assert attachments.usage(a) == {"user_bytes": size * 2, "global_bytes": size * 3}
 
@@ -266,8 +268,10 @@ def test_saved_message_lists_its_attachments(env):
     db.save_conversation(env["alice"], env["a_conv"], "Look", "Nice.", "r1",
                          attachment_ids=[first, second])
     assert _messages(env)[0]["attachments"] == [
-        {"id": first, "mime": "image/png", "filename": "one.png", "size_bytes": len(PNG)},
-        {"id": second, "mime": "image/jpeg", "filename": "two.png", "size_bytes": len(JPEG)},
+        {"id": first, "mime": "image/png", "filename": "one.png", "size_bytes": len(PNG),
+         "pages": 0},
+        {"id": second, "mime": "image/jpeg", "filename": "two.png", "size_bytes": len(JPEG),
+         "pages": 0},
     ]
     # Bob sees none of it.
     assert db.get_conversation_messages(env["bob"], env["a_conv"]) == []
@@ -363,3 +367,201 @@ def test_save_fails_when_a_purge_removed_the_upload_during_the_turn(env):
         db.save_conversation(env["alice"], env["a_conv"], "Q", "A", "r1",
                              attachment_ids=[image])
     assert _messages(env) == []
+
+
+# --------------------------------------------------------------------------- #
+# PDFs
+# --------------------------------------------------------------------------- #
+def _pdf(pages=1, password=None):
+    writer = pypdf.PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=72, height=72)
+    if password:
+        writer.encrypt(password)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_detect_mime_recognises_pdf():
+    assert attachments.detect_mime(_pdf()) == "application/pdf"
+    assert attachments.detect_mime(PNG) == "image/png"
+    assert attachments.detect_mime(b"%PD") is None
+
+
+def test_save_accepts_a_pdf_and_reports_pages(env):
+    u, c = env["alice"], env["a_conv"]
+    pdf = attachments.save_attachment_idempotent(u, c, "p1", "notes.pdf", _pdf(3))
+    png = attachments.save_attachment_idempotent(u, c, "p2", "a.png", PNG)
+    assert pdf["mime"] == "application/pdf" and pdf["pages"] == 3
+    assert png["pages"] == 0
+    assert attachments.get_attachment(u, pdf["id"])["mime"] == "application/pdf"
+
+
+def test_pdf_over_the_page_limit_is_rejected(env, monkeypatch):
+    monkeypatch.setattr(attachments, "MAX_PDF_PAGES", 2)
+    u, c = env["alice"], env["a_conv"]
+    assert attachments.save_attachment_idempotent(u, c, "ok", "a.pdf", _pdf(2))["pages"] == 2
+    with pytest.raises(db.InvalidInput, match="more than 2 pages"):
+        attachments.save_attachment_idempotent(u, c, "big", "b.pdf", _pdf(3))
+    assert _count() == 1
+
+
+def test_password_protected_pdf_is_rejected(env):
+    with pytest.raises(db.InvalidInput, match="password-protected"):
+        attachments.save_attachment_idempotent(
+            env["alice"], env["a_conv"], "pw", "s.pdf", _pdf(1, password="pw")
+        )
+    assert _count() == 0
+
+
+@pytest.mark.parametrize("data", [
+    _pdf(2)[:150],                     # truncated
+    b"%PDF-1.4 not really a pdf",      # right signature, junk body
+    b"%PDF-",                          # signature only
+])
+def test_unreadable_pdf_is_rejected(env, data):
+    with pytest.raises(db.InvalidInput, match="could not be read"):
+        attachments.save_attachment_idempotent(
+            env["alice"], env["a_conv"], "bad", "x.pdf", data
+        )
+    assert _count() == 0
+
+
+def test_text_named_pdf_is_rejected_as_unsupported(env):
+    with pytest.raises(db.InvalidInput, match="Only PNG, JPEG and PDF"):
+        attachments.save_attachment_idempotent(
+            env["alice"], env["a_conv"], "t", "notes.pdf", b"just some text"
+        )
+
+
+def test_pdf_parser_errors_become_invalid_input(env, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RecursionError("page tree loops")
+
+    monkeypatch.setattr(attachments.pypdf, "PdfReader", boom)
+    with pytest.raises(db.InvalidInput, match="could not be read"):
+        attachments.save_attachment_idempotent(
+            env["alice"], env["a_conv"], "r", "loop.pdf", _pdf(1)
+        )
+    assert _count() == 0
+
+
+def test_pdf_is_inspected_outside_the_write_transaction(env, monkeypatch):
+    events = []
+    real_inspect = attachments.inspect_pdf
+    real_run = db.run_idempotent_request
+
+    def inspect(data):
+        events.append("inspect")
+        return real_inspect(data)
+
+    def run(*args, **kwargs):
+        events.append("transaction")
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(attachments, "inspect_pdf", inspect)
+    monkeypatch.setattr(db, "run_idempotent_request", run)
+    attachments.save_attachment_idempotent(
+        env["alice"], env["a_conv"], "o", "a.pdf", _pdf(1)
+    )
+    assert events == ["inspect", "transaction"]
+
+
+def test_metadata_lists_pages(env):
+    u, c = env["alice"], env["a_conv"]
+    pdf = attachments.save_attachment_idempotent(u, c, "m1", "a.pdf", _pdf(4))
+    png = attachments.save_attachment_idempotent(u, c, "m2", "a.png", PNG)
+    db.save_conversation(u, c, "look", "ok", "req-1", attachment_ids=[pdf["id"], png["id"]])
+    conn = db.get_connection()
+    try:
+        found = attachments.metadata_by_message(conn, u, c)
+    finally:
+        conn.close()
+    items = [item for group in found.values() for item in group]
+    assert {(i["id"], i["pages"]) for i in items} == {(pdf["id"], 4), (png["id"], 0)}
+
+
+# --------------------------------------------------------------------------- #
+# Migration of the table created by the image-only release
+# --------------------------------------------------------------------------- #
+_OLD_DDL = """
+    CREATE TABLE attachments (
+        attachment_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id         INTEGER NOT NULL,
+        conversation_id INTEGER NOT NULL,
+        message_id      INTEGER REFERENCES messages(message_id) ON DELETE CASCADE,
+        mime            TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg')),
+        filename        TEXT NOT NULL,
+        size_bytes      INTEGER NOT NULL,
+        sha256          TEXT NOT NULL,
+        data            BLOB NOT NULL,
+        created_at      INTEGER NOT NULL,
+        FOREIGN KEY (conversation_id, user_id)
+            REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
+    )
+"""
+
+
+def _index_names(conn):
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'attachments'"
+        " AND name LIKE 'idx_attachments_%'"
+    ).fetchall()
+    return sorted(row[0] for row in rows)
+
+
+def test_existing_database_with_old_attachments_table_is_migrated(env):
+    u, c = env["alice"], env["a_conv"]
+    db.save_conversation(u, c, "hello", "hi", "seed")
+    message_id = db.get_conversation_messages(u, c)[0]["id"]
+
+    conn = db.get_connection()
+    try:
+        with conn:
+            conn.execute("DROP TABLE attachments")
+            conn.execute(_OLD_DDL)
+            conn.execute("CREATE INDEX idx_attachments_user ON attachments(user_id)")
+            conn.execute("CREATE INDEX idx_attachments_message ON attachments(message_id)")
+            for attachment_id, msg, data in ((1, None, PNG), (2, message_id, JPEG), (3, None, PNG)):
+                conn.execute(
+                    "INSERT INTO attachments (attachment_id, user_id, conversation_id,"
+                    " message_id, mime, filename, size_bytes, sha256, data, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (attachment_id, u, c, msg,
+                     "image/png" if data is PNG else "image/jpeg",
+                     f"f{attachment_id}", len(data), "x", data, 4_000_000_000),
+                )
+            conn.execute("DELETE FROM attachments WHERE attachment_id = 3")  # counter stays at 3
+    finally:
+        conn.close()
+
+    for _ in range(2):  # the second start must change nothing
+        conn = db.get_connection()
+        try:
+            with conn:
+                attachments.create_tables(conn)
+            rows = conn.execute(
+                "SELECT attachment_id, message_id, mime, filename, data FROM attachments"
+                " ORDER BY attachment_id"
+            ).fetchall()
+            assert [(r[0], r[1], r[2], r[3], bytes(r[4])) for r in rows] == [
+                (1, None, "image/png", "f1", PNG),
+                (2, message_id, "image/jpeg", "f2", JPEG),
+            ]
+            assert _index_names(conn) == ["idx_attachments_message", "idx_attachments_user"]
+            names = [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()]
+            assert "attachments_old" not in names
+            columns = [r[1] for r in conn.execute("PRAGMA table_info(attachments)").fetchall()]
+            assert "pages" in columns
+        finally:
+            conn.close()
+
+    # a PDF is accepted now, and ids that were ever used are not reused
+    pdf = attachments.save_attachment_idempotent(u, c, "after", "a.pdf", _pdf(2))
+    assert pdf["pages"] == 2 and pdf["id"] > 3
+
+    # cascades survive the rebuild: deleting the conversation removes its rows
+    assert db.delete_conversation(u, c) is True
+    assert _count() == 0

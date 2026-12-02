@@ -19,7 +19,7 @@ MULTIPART_OVERHEAD = 64 * 1024
 CHUNK_SIZE = 64 * 1024
 MAX_FILENAME_CHARS = 120
 MAX_UPLOAD_ID_CHARS = 64
-IMAGE_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")
+FILE_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"%PDF-")
 _UNSAFE_FILENAME = re.compile(r"[/\\\x00-\x1f\x7f]")
 
 
@@ -58,7 +58,7 @@ async def _bounded_form(request: Request, max_body: int):
     async for chunk in request.stream():
         body += chunk
         if len(body) > max_body:
-            raise HTTPException(status_code=413, detail="Image is too large.")
+            raise HTTPException(status_code=413, detail="File is too large.")
     replayed = False
 
     async def receive():
@@ -77,7 +77,7 @@ async def _read_limited(upload, limit: int) -> bytes:
     while chunk := await upload.read(CHUNK_SIZE):
         data += chunk
         if len(data) > limit:
-            raise HTTPException(status_code=413, detail="Image is too large.")
+            raise HTTPException(status_code=413, detail="File is too large.")
     return bytes(data)
 
 
@@ -90,7 +90,7 @@ async def upload_attachment(
     limit = _max_image_bytes()
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit + MULTIPART_OVERHEAD:
-        raise HTTPException(status_code=413, detail="Image is too large.")
+        raise HTTPException(status_code=413, detail="File is too large.")
 
     form = await _bounded_form(request, limit + MULTIPART_OVERHEAD)
     upload = form.get("file")
@@ -102,9 +102,9 @@ async def upload_attachment(
 
     data = await _read_limited(upload, limit)
     if not data:
-        raise HTTPException(status_code=400, detail="The image is empty.")
-    if not data.startswith(IMAGE_SIGNATURES):
-        raise HTTPException(status_code=400, detail="Only PNG and JPEG images are allowed.")
+        raise HTTPException(status_code=400, detail="The file is empty.")
+    if not data.startswith(FILE_SIGNATURES):
+        raise HTTPException(status_code=400, detail="Only PNG, JPEG and PDF files are allowed.")
 
     stub = SessionStub(request.app.state.grpc_stub, token)
     try:
@@ -123,6 +123,7 @@ async def upload_attachment(
         "mime": info.mime,
         "filename": info.filename,
         "size_bytes": info.size_bytes,
+        "pages": info.pages,
     }
 
 
@@ -135,12 +136,19 @@ async def download_attachment(request: Request, attachment_id: int = Path(gt=0))
         )
     except grpc.aio.AioRpcError as exc:
         raise _http_error(exc) from exc
+    # A PDF is never shown inline from our origin: it downloads under a name
+    # we generate (never the uploaded filename). Everything is sandboxed.
+    if result.mime == "application/pdf":
+        disposition = f'attachment; filename="attachment-{attachment_id}.pdf"'
+    else:
+        disposition = "inline"
     return Response(
         content=result.data,
         media_type=result.mime,
         headers={
             "X-Content-Type-Options": "nosniff",
-            "Content-Disposition": "inline",
+            "Content-Security-Policy": "sandbox",
+            "Content-Disposition": disposition,
             "Cache-Control": "private, max-age=3600",
         },
     )

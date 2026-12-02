@@ -1259,3 +1259,23 @@ svg.icon {
 .attachment img { display: block; max-width: 220px; max-height: 220px; border-radius: var(--radius-sm); border: 1px solid var(--line); }
 .attachment figcaption { margin-top: 2px; overflow-wrap: anywhere; }
 .attachment-expired { padding: 18px 14px; border: 1px dashed var(--line); border-radius: var(--radius-sm); }
+
+/* PDF attachments: a file chip instead of a thumbnail */
+.attachment-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  text-decoration: none;
+}
+.attachment-file svg.icon { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.attachment-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-file small { flex: none; color: var(--muted); }
+a.attachment-file:hover { border-color: var(--muted); }
+.attachment-chip .attachment-file { max-width: 180px; height: 100%; padding: 0 28px 0 10px; border: 0; }

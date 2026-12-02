@@ -243,8 +243,31 @@ def test_messages_list_their_attachments():
 
     assert [m["attachments"] for m in messages] == [
         [
-            {"id": 1, "mime": "image/png", "filename": "a.png", "size_bytes": 10},
-            {"id": 2, "mime": "image/jpeg", "filename": "b.jpg", "size_bytes": 20},
+            {"id": 1, "mime": "image/png", "filename": "a.png", "size_bytes": 10,
+             "pages": 0},
+            {"id": 2, "mime": "image/jpeg", "filename": "b.jpg", "size_bytes": 20,
+             "pages": 0},
         ],
         [],
+    ]
+
+
+def test_messages_include_pdf_pages():
+    from backend.generated import chat_pb2
+
+    client, stub = conversation_stub()
+    stub.GetConversation.return_value.messages = [
+        chat_pb2.ConversationMessage(
+            message_id=5, conversation_id=11, role="user", content="",
+            attachments=[chat_pb2.AttachmentInfo(
+                id=3, mime="application/pdf", filename="n.pdf", size_bytes=99, pages=4)],
+        ),
+    ]
+    client.cookies.set("session", "user-session")
+
+    messages = client.get("/api/conversations/11").json()["messages"]
+
+    assert messages[0]["attachments"] == [
+        {"id": 3, "mime": "application/pdf", "filename": "n.pdf", "size_bytes": 99,
+         "pages": 4},
     ]

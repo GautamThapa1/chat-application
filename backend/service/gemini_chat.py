@@ -398,7 +398,7 @@ def _max_input_tokens() -> int:
     return limit
 
 
-IMAGE_PLACEHOLDER = "[Image attached]"
+ATTACHMENT_PLACEHOLDER = "[File attached]"
 
 
 def _contents_for_history(
@@ -415,7 +415,7 @@ def _contents_for_history(
     contents = [
         types.Content(
             role="user" if item["role"] == "user" else "model",
-            parts=[types.Part.from_text(text=item["content"] or IMAGE_PLACEHOLDER)],
+            parts=[types.Part.from_text(text=item["content"] or ATTACHMENT_PLACEHOLDER)],
         )
         for item in history
     ]

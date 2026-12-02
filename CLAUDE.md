@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project overview
 
 Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, and tasks
-with Web Push reminders, and PNG/JPEG image attachments. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
+with Web Push reminders, and PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
 service that runs a LangGraph agent on Gemini and owns the SQLCipher database.
 
 [README.md](README.md) covers features and deployment but is stale in places. When this file
@@ -60,7 +60,7 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 |---|---|
 | [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers, [websocket.py](backend/orchestrator/websocket.py) |
 | [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [text_items.py](backend/service/text_items.py) (notes and memories), workers |
-| [backend/service/attachments.py](backend/service/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Image storage, quotas and purge (service); upload, download and delete routes (orchestrator) |
+| [backend/service/attachments.py](backend/service/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/service/gemini/](backend/service/gemini/) | Agent graph, Gemini adapter, tool wrappers |
 | [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
 | [backend/embeddings.py](backend/embeddings.py), [vectors.py](backend/service/vectors.py) | Embedding helpers and vector comparison |
@@ -78,14 +78,14 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 3. **Generation:** `GenerationHub` runs each reply as an asyncio task that survives socket
    disconnects. `sync` returns `active` (running replies); `ping` returns `pong`.
 4. **Service:** `StreamMessage` loads history for mode `message`, `edit` or `regenerate` and runs
-   the agent. Text is optional when images are attached (`attachment_ids`, at most 3, new
-   messages only). The images are loaded and validated at the start of the turn and sent to Gemini
-   only on that turn. Edit and regenerate re-send the target message's images. History replays a
-   blank user message as `[Image attached]` (`IMAGE_PLACEHOLDER`).
+   the agent. Text is optional when files are attached (`attachment_ids`, at most 3, new
+   messages only). The files (images or PDFs) are loaded and validated at the start of the turn and
+   sent to Gemini only on that turn. Edit and regenerate re-send the target message's files.
+   History replays a blank user message as `[File attached]` (`ATTACHMENT_PLACEHOLDER`).
 5. **Events:** `start`, `chunk` (with an offset), `tool_result`, then exactly one of `complete`,
    `cancelled` or `error`.
 6. **Saving:** the service writes to the database after generation and *before* sending
-   `completed`, so `complete` means the reply is saved. Images are linked to the user message
+   `completed`, so `complete` means the reply is saved. Attachments are linked to the user message
    (`link_to_message`) in the same transaction as the saved reply, so only a saved reply keeps them.
    - A normal message and its reply are saved only on success, or on Stop with partial text.
    - A failed generation saves neither.
@@ -120,7 +120,7 @@ chosen by `AGENT_MODE`:
 - **Checkpointer** (`AGENT_CHECKPOINTS=1`): the graph state is saved per conversation, thread
   `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/service/checkpoint_store.py))
   in the encrypted database. It is a record of the latest turn, **not** a source of truth:
-  image bytes are stripped before saving (`strip_images` in `checkpoint_store.py`); `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
+  image and PDF bytes are stripped before saving (`strip_images` in `checkpoint_store.py`); `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
   edit, regenerate, Stop and drafts are unaffected. Only the latest checkpoint is kept. Deleting a
   conversation or user cascades; deleting a note, task or memory drops that user's checkpoints
   (`_forget_stored_text`). Turns with no conversation are not saved. Inspect with
@@ -174,12 +174,15 @@ chosen by `AGENT_MODE`:
   [text_items.py](backend/service/text_items.py); `db.py` note functions and `memory_store.py` are
   thin wrappers. Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
   HTTP API still treat them as separate.
-- Image attachments live in the `attachments` table (`attachments.py`): the bytes are a BLOB, a
-  message delete cascades, and a row with no `message_id` is an unsent upload. Quotas are per user
+- Attachments (PNG, JPEG, PDF) live in the `attachments` table (`attachments.py`): the bytes are a
+  BLOB, `pages` holds a PDF's page count (NULL for images), a message delete cascades, and a row with no `message_id` is an unsent upload. Quotas are per user
   and global (`ATTACHMENT_*_QUOTA_BYTES`). Unsent uploads older than `ORPHAN_TTL_SECONDS` and any
-  image older than `ATTACHMENT_RETENTION_DAYS` are purged at startup, login and upload. Freed
-  pages are reused but the file does not shrink. Backups include the image bytes, so they grow too.
-  gRPC messages are capped at 8 MiB on both sides.
+  file older than `ATTACHMENT_RETENTION_DAYS` are purged at startup, login and upload. Freed
+  pages are reused but the file does not shrink. Backups include the file bytes, so they grow too.
+  gRPC messages are capped at 8 MiB on both sides. The `mime` CHECK constraint cannot be altered
+  in place, so `create_tables` rebuilds a pre-PDF table (rows, ids and the id counter kept) when
+  its SQL lacks `application/pdf`. `inspect_pdf` counts pages with `pypdf` (rejecting encrypted,
+  unreadable and over-`MAX_PDF_PAGES` files) before the write transaction opens.
 - Each database function opens its own connection. The SQLCipher key is derived once per process
   and file, then reused as a raw key (`get_connection`).
 - Expired sessions and confirmations, and idempotency records older than 7 days, are purged at
@@ -200,7 +203,8 @@ Preserve these when changing code:
 - Only the service touches the database. The orchestrator imports nothing from `backend.service`.
 - Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
-  client's type or file name.
+  client's type or file name. A PDF is only ever served as an `attachment` download under a name the
+  server generates, with `Content-Security-Policy: sandbox`, never inline from our origin.
 - Scope every user-data query and vector search by `user_id`. Tool calls take it from server
   context, never from model arguments.
 - RPC auth is default-deny ([auth_interceptor.py](backend/service/auth_interceptor.py)). Only
@@ -277,7 +281,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Attachments:** `MAX_IMAGE_BYTES` (4000000; read by the service **and** the web app),
   `MAX_IMAGES_PER_MESSAGE` (3), `ATTACHMENT_USER_QUOTA_BYTES` (50000000),
   `ATTACHMENT_GLOBAL_QUOTA_BYTES` (500000000), `ATTACHMENT_RETENTION_DAYS` (90),
-  `ORPHAN_TTL_SECONDS` (3600). Some limits are enforced twice: the 3-image cap is also hardcoded in
+  `ORPHAN_TTL_SECONDS` (3600), `MAX_PDF_PAGES` (10; the service only, the browser does not check pages). Some limits are enforced twice: the 3-image cap is also hardcoded in
   `websocket.py` and `chatStore.js`, and 4,000,000 bytes also in `chatStore.js`, so the env var alone
   does not change them.
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
@@ -316,6 +320,12 @@ on it, and remove it once fixed.
 - Rejected uploads still count toward the 20 per 15 minutes upload limit.
 - Not checked: that a 4 MB upload passes the Vercel `/api` proxy (Vercel may cap proxied bodies).
 - The unsent-image and retention purges scan the whole `attachments` table (no `created_at` index).
+- A PDF chip cannot tell that its file expired: the link just returns 404 (images show an "Image
+  expired" placeholder).
+- `pypdf` parses untrusted PDFs inside the service process. The 4 MB cap bounds the work and every
+  parser error is caught, but a pathological file can still use CPU for a while.
+- Gemini counts roughly 258 tokens per PDF page, so three 10-page PDFs (about 7,700 tokens, re-sent on
+  every tool round) take a third of the default 24,000 token input budget.
 - On the new-chat screen the first attach creates an empty conversation, and a second attach while
   that is in progress is dropped silently (`createConversation` returns `null`).
 - Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC,

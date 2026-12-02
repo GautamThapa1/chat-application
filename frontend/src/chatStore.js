@@ -17,9 +17,9 @@ const PONG_TIMEOUT_MS = 10000; // how long we wait for the answer
 const CONVERSATION_PAGE_SIZE = 20;
 export const DEFAULT_TITLE = "New chat";
 
-const ATTACHMENT_TYPES = ["image/png", "image/jpeg"]; // as on the server
-const MAX_IMAGE_BYTES = 4_000_000;
-const MAX_IMAGES_PER_MESSAGE = 3;
+const ATTACHMENT_TYPES = ["image/png", "image/jpeg", "application/pdf"]; // as on the server
+const MAX_FILE_BYTES = 4_000_000;
+const MAX_FILES_PER_MESSAGE = 3;
 const NOT_CONNECTED = "Not connected — try again in a moment.";
 const WAIT_FOR_REPLY = "Wait for the reply to finish, or press Stop.";
 const STOPPED = "Stopped.";
@@ -164,6 +164,10 @@ const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
 // Where the browser loads an attachment's image from.
 export const attachmentUrl = (id, base = API_BASE) => `${base}/api/attachments/${id}`;
+
+// A PDF is shown as a file chip with a download link, not as a picture.
+export const isPdf = (item) => item?.mime === "application/pdf";
+export const pagesLabel = (pages) => (pages > 0 ? `${pages} page${pages === 1 ? "" : "s"}` : "");
 // Set when the WebSocket host is on another site than the page (e.g. page on
 // *.vercel.app with /api proxied, socket straight to wss://*.onrender.com/ws).
 // The browser will not send the cookie there, so we first fetch a single-use
@@ -287,7 +291,7 @@ export function createChatStore() {
         noticeIsError: false,
         loadError: "", // the last reload failed; offers Retry
         draft: "",
-        pending: [], // images attached to the next message
+        pending: [], // files attached to the next message
         editingId: null,
         editDraft: "",
         loadSeq: 0,
@@ -951,7 +955,7 @@ export function createChatStore() {
   function returnPrompt(conversationId, prompt, images = []) {
     const chat = chatState(conversationId);
     for (const image of images) {
-      if (chat.pending.length >= MAX_IMAGES_PER_MESSAGE) break;
+      if (chat.pending.length >= MAX_FILES_PER_MESSAGE) break;
       if (!chat.pending.some((p) => p.id === image.id)) chat.pending.push(image);
     }
     const join = (typed) => (typed && typed !== prompt ? `${prompt}\n${typed}` : prompt);
@@ -1477,18 +1481,18 @@ export function createChatStore() {
     const generation = userStateGeneration;
     for (const file of list) {
       if (!ATTACHMENT_TYPES.includes(file.type)) {
-        setNotice(chat, `${file.name}: only PNG or JPEG images can be attached.`, true);
+        setNotice(chat, `${file.name}: only PNG, JPEG or PDF files can be attached.`, true);
         continue;
       }
-      if (file.size > MAX_IMAGE_BYTES) {
-        setNotice(chat, `${file.name}: images can be at most 4 MB.`, true);
+      if (file.size > MAX_FILE_BYTES) {
+        setNotice(chat, `${file.name}: files can be at most 4 MB.`, true);
         continue;
       }
-      if (chat.pending.length >= MAX_IMAGES_PER_MESSAGE) {
-        setNotice(chat, `You can attach at most ${MAX_IMAGES_PER_MESSAGE} images to a message.`, true);
+      if (chat.pending.length >= MAX_FILES_PER_MESSAGE) {
+        setNotice(chat, `You can attach at most ${MAX_FILES_PER_MESSAGE} files to a message.`, true);
         continue;
       }
-      const entry = { key: crypto.randomUUID(), id: null, filename: file.name, mime: file.type, size_bytes: file.size };
+      const entry = { key: crypto.randomUUID(), id: null, filename: file.name, mime: file.type, size_bytes: file.size, pages: 0 };
       chat.pending.push(entry);
       setNotice(chat, "");
       emit();
@@ -1517,6 +1521,7 @@ export function createChatStore() {
       entry.id = result.data.id;
       entry.mime = result.data.mime;
       entry.filename = result.data.filename;
+      entry.pages = result.data.pages ?? 0;
       emit();
       return;
     }

@@ -344,6 +344,7 @@ async def test_bounded_contents_async_matches_sync(monkeypatch):
 
 PNG = {"id": 1, "mime": "image/png", "data": b"\x89PNG\r\n\x1a\nxx"}
 JPG = {"id": 2, "mime": "image/jpeg", "data": b"\xff\xd8\xffyy"}
+PDF = {"id": 3, "mime": "application/pdf", "data": b"%PDF-1.4 zz"}
 
 
 def _shape(content):
@@ -411,7 +412,7 @@ def test_history_turns_never_include_images():
     ]
 
 
-def test_blank_history_message_becomes_image_placeholder():
+def test_blank_history_message_becomes_file_placeholder():
     history = [
         {"role": "user", "content": ""},
         {"role": "assistant", "content": "A dog."},
@@ -419,7 +420,7 @@ def test_blank_history_message_becomes_image_placeholder():
     contents = gemini_chat.bounded_contents_sync(
         "and now?", _count_client(), "m", history
     )
-    assert _shape(contents[0]) == [("text", "[Image attached]")]
+    assert _shape(contents[0]) == [("text", "[File attached]")]
 
 
 def test_blank_current_message_sends_only_image_parts():
@@ -484,3 +485,46 @@ async def test_bounded_contents_async_passes_images():
         "hi", aio, "m", [], images=[JPG]
     )
     assert _shape(contents[-1])[1] == ("image", "image/jpeg", JPG["data"])
+
+
+# --- PDF attachments --------------------------------------------------------
+
+def test_pdf_part_is_sent_with_application_pdf_mime():
+    contents = gemini_chat.bounded_contents_sync(
+        "summarise this", _count_client(), "m", [], images=[PDF]
+    )
+    assert _shape(contents[-1]) == [
+        ("text", "summarise this"),
+        ("image", "application/pdf", PDF["data"]),
+    ]
+
+
+def test_mixed_pdf_and_images_reach_the_model_in_order(monkeypatch):
+    from backend.service.gemini.fake_async import collect_turn
+
+    monkeypatch.delenv("AGENT_MODE", raising=False)
+    client = _client(_response(text="Got them."))
+    collect_turn("look", client, "m", [], 1, "req-mixed", images=[PDF, PNG, JPG])
+    sent = client.models.generate_content_stream.call_args.kwargs["contents"]
+    assert _shape(sent[-1]) == [
+        ("text", "look"),
+        ("image", "application/pdf", PDF["data"]),
+        ("image", "image/png", PNG["data"]),
+        ("image", "image/jpeg", JPG["data"]),
+    ]
+
+
+def test_pdf_counts_toward_the_token_budget(monkeypatch):
+    monkeypatch.setenv(gemini_chat.MAX_INPUT_TOKENS_ENV, "10")
+
+    def counter(contents):
+        return sum(
+            100 if part.inline_data else 1
+            for content in contents
+            for part in content.parts
+        )
+
+    with pytest.raises(ValueError, match="current message exceeds"):
+        gemini_chat.bounded_contents_sync(
+            "x", _count_client(counter), "m", [], images=[PDF]
+        )

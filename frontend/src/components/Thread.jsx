@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PROMPT_HINTS, attachmentUrl, isVisibleMemoryResult } from "../chatStore.js";
+import { PROMPT_HINTS, attachmentUrl, isPdf, isVisibleMemoryResult, pagesLabel } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import Markdown from "./Markdown.jsx";
@@ -41,9 +41,25 @@ function CopyButton({ text }) {
   return <ActionButton label={label} icon={icon} title={title} onClick={copy} />;
 }
 
-// Images the user attached. Filenames are plain text; nothing here is Markdown.
+// Files the user attached. Filenames are plain text; nothing here is Markdown.
 function Attachment({ attachment }) {
   const [expired, setExpired] = useState(false);
+  if (isPdf(attachment)) {
+    // The server sends a PDF as a download, never inline from our own origin.
+    return (
+      <a
+        className="attachment-file"
+        href={attachmentUrl(attachment.id)}
+        target="_blank"
+        rel="noopener noreferrer"
+        download={attachment.filename}
+      >
+        <Icon name="file" />
+        <span className="attachment-file-name">{attachment.filename}</span>
+        <small>{pagesLabel(attachment.pages)}</small>
+      </a>
+    );
+  }
   return (
     <figure className="attachment">
       {expired ? (

@@ -520,6 +520,7 @@ message AttachmentInfo {
   string mime = 2;
   string filename = 3;
   int64 size_bytes = 4;
+  int64 pages = 5;  // PDF page count; 0 for images
 }
 
 message GetAttachmentRequest {

@@ -226,7 +226,7 @@ def test_every_tool_belongs_to_exactly_one_specialist():
 @pytest.mark.parametrize("agent", ["router", "notes", "tasks", "search"])
 def test_every_agent_prompt_keeps_the_safety_rules(agent):
     prompt = supervisor.agent_prompt(agent)
-    for heading in ("# Role", "# Safety", "# Wellbeing", "# Health, legal, and money questions", "# Images"):
+    for heading in ("# Role", "# Safety", "# Wellbeing", "# Health, legal, and money questions", "# Attachments"):
         assert heading in prompt
     assert ("# Using tools" in prompt) == (agent != "router")
 
@@ -265,3 +265,30 @@ def test_router_and_specialist_both_receive_the_image(user):
         assert last_user.parts[0].text == "what is this"
         assert last_user.parts[-1].inline_data.data == secret
         assert last_user.parts[-1].inline_data.mime_type == "image/jpeg"
+
+
+def test_router_and_specialist_both_receive_the_pdf(user):
+    secret = b"%PDF-1.4 SUPERVISOR-PDF"
+    seen = []
+
+    class Recording(Models):
+        def generate_content_stream(self, *, model, contents, config):
+            seen.append(list(contents))
+            yield from super().generate_content_stream(
+                model=model, contents=contents, config=config)
+
+    models = Recording(streams=[
+        [response(call("transfer_to_notes", instruction="save note"))],
+        [response(text("Saved."))],
+    ])
+    collect_turn(
+        "summarise", SimpleNamespace(models=models), "m", [], user, "req",
+        control=TurnControl(conversation_id=None),
+        images=[{"mime": "application/pdf", "data": secret}],
+    )
+
+    assert len(seen) == 2
+    for contents in seen:
+        last_user = [c for c in contents if c.role == "user"][-1]
+        assert last_user.parts[-1].inline_data.data == secret
+        assert last_user.parts[-1].inline_data.mime_type == "application/pdf"

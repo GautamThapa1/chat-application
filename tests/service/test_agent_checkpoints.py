@@ -314,3 +314,42 @@ def test_a_turn_with_an_image_checkpoints_no_image_bytes(user):
         assert sent[0].parts[1].inline_data.data == SECRET
     assert saved_state(user, chat) is not None
     assert SECRET not in _all_stored_bytes()
+
+
+PDF_SECRET = b"%PDF-1.4 DISTINCTIVE-PDF-BYTES-0123456789"
+
+
+def test_put_strips_pdf_bytes_but_keeps_text(user):
+    chat = db.create_conversation(user, "A")["id"]
+    content = types.Content(role="user", parts=[
+        types.Part.from_text(text="summarise"),
+        types.Part.from_bytes(data=PDF_SECRET, mime_type="application/pdf"),
+    ])
+    checkpoint = {"v": 4, "id": "0001", "ts": "t", "channel_values": {"contents": [content]},
+                  "channel_versions": {}, "versions_seen": {}}
+    config = {"configurable": {"thread_id": thread_id_for(user, chat), "checkpoint_ns": ""}}
+
+    SqlCipherSaver().put(config, checkpoint, {"source": "loop", "step": 0}, {})
+
+    assert b"DISTINCTIVE-PDF" not in _all_stored_bytes()
+    loaded = SqlCipherSaver().get_tuple(config).checkpoint["channel_values"]["contents"][0]
+    assert loaded.parts[0].text == "summarise"
+    assert content.parts[1].inline_data.data == PDF_SECRET  # the live object is untouched
+
+
+def test_a_turn_with_a_pdf_checkpoints_no_pdf_bytes(user):
+    chat = db.create_conversation(user, "A")["id"]
+    models = Models(streams=[[response(call("list_tasks"))]], replies=[response(text("Done."))])
+
+    collect_turn(
+        "summarise", SimpleNamespace(models=models), "m", [], user, "req-pdf",
+        control=TurnControl(conversation_id=chat),
+        images=[{"mime": "application/pdf", "data": PDF_SECRET}],
+    )
+
+    assert len(models.contents) == 2  # the model saw the PDF on both rounds
+    for sent in models.contents:
+        assert sent[0].parts[1].inline_data.data == PDF_SECRET
+        assert sent[0].parts[1].inline_data.mime_type == "application/pdf"
+    assert saved_state(user, chat) is not None
+    assert b"DISTINCTIVE-PDF" not in _all_stored_bytes()

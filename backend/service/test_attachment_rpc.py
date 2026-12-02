@@ -101,7 +101,7 @@ async def test_save_rejects_non_image(stub):
     with pytest.raises(grpc.RpcError) as err:
         await _save(stub, meta, conv, data=b"GIF89a....")
     assert err.value.code() == grpc.StatusCode.INVALID_ARGUMENT
-    assert "PNG and JPEG" in err.value.details()
+    assert "PNG, JPEG and PDF" in err.value.details()
 
 
 @pytest.mark.asyncio
@@ -138,3 +138,31 @@ async def test_five_mb_payload_passes_transport(stub):
         chat_pb2.GetAttachmentRequest(attachment_id=info.id), metadata=meta
     )
     assert got.data == big
+
+
+@pytest.mark.asyncio
+async def test_save_attachment_rpc_returns_pages_for_a_pdf(stub):
+    import io
+
+    import pypdf
+
+    writer = pypdf.PdfWriter()
+    for _ in range(3):
+        writer.add_blank_page(width=72, height=72)
+    out = io.BytesIO()
+    writer.write(out)
+    meta, conv = _user("pdfuser")
+
+    info = await stub.SaveAttachment(
+        chat_pb2.SaveAttachmentRequest(
+            conversation_id=conv, upload_id="p1", filename="n.pdf", data=out.getvalue()
+        ),
+        metadata=meta,
+    )
+    assert (info.mime, info.pages) == ("application/pdf", 3)
+    png = await _save(stub, meta, conv, upload_id="p2")
+    assert (png.mime, png.pages) == ("image/png", 0)
+    got = await stub.GetAttachment(
+        chat_pb2.GetAttachmentRequest(attachment_id=info.id), metadata=meta
+    )
+    assert got.mime == "application/pdf" and got.data == out.getvalue()

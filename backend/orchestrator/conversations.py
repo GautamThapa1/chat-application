@@ -146,6 +146,7 @@ async def get_conversation(conversation_id: int, request: Request):
                         "mime": info.mime,
                         "filename": info.filename,
                         "size_bytes": info.size_bytes,
+                        "pages": info.pages,
                     }
                     for info in message.attachments
                 ],

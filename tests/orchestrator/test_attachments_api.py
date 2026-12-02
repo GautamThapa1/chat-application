@@ -27,7 +27,7 @@ def env():
     stub = SimpleNamespace(
         SaveAttachment=AsyncMock(
             return_value=SimpleNamespace(
-                id=7, mime="image/png", filename="a.png", size_bytes=28
+                id=7, mime="image/png", filename="a.png", size_bytes=28, pages=0
             )
         ),
         GetAttachment=AsyncMock(
@@ -60,7 +60,8 @@ def test_upload_accepts_png_and_jpeg(env):
     r = upload(client, PNG)
     assert r.status_code == 201
     assert r.json() == {
-        "id": 7, "mime": "image/png", "filename": "a.png", "size_bytes": 28
+        "id": 7, "mime": "image/png", "filename": "a.png", "size_bytes": 28,
+        "pages": 0,
     }
     req = stub.SaveAttachment.await_args.args[0]
     assert (req.conversation_id, req.upload_id, req.data) == (3, "u1", PNG)
@@ -143,6 +144,7 @@ def test_download_sets_nosniff_and_stored_mime(env):
     assert r.headers["content-type"] == "image/jpeg"
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["content-disposition"] == "inline"
+    assert r.headers["content-security-policy"] == "sandbox"
     assert r.headers["cache-control"] == "private, max-age=3600"
 
 
@@ -236,3 +238,54 @@ def test_upload_chunked_within_limit_works(env):
     client, stub = env
     assert chunked_upload(client, PNG).status_code == 201
     assert stub.SaveAttachment.await_args.args[0].data == PNG
+
+
+PDF = b"%PDF-1.4\n" + b"x" * 40
+
+
+def test_upload_accepts_a_pdf_and_returns_pages(env):
+    client, stub = env
+    stub.SaveAttachment.return_value = SimpleNamespace(
+        id=8, mime="application/pdf", filename="n.pdf", size_bytes=len(PDF), pages=3
+    )
+    r = upload(client, PDF, "n.pdf", "u9", "application/pdf")
+    assert r.status_code == 201
+    assert r.json() == {
+        "id": 8, "mime": "application/pdf", "filename": "n.pdf",
+        "size_bytes": len(PDF), "pages": 3,
+    }
+    assert stub.SaveAttachment.await_args.args[0].data == PDF
+
+
+@pytest.mark.parametrize("name,ctype", [
+    ("notes.pdf", "application/pdf"),
+    ("notes.txt", "text/plain"),
+    ("page.pdf", "image/png"),
+])
+def test_upload_rejects_text_posing_as_a_pdf(env, name, ctype):
+    client, stub = env
+    r = upload(client, b"just text, not a pdf", name, "u3", ctype)
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Only PNG, JPEG and PDF files are allowed."
+    stub.SaveAttachment.assert_not_awaited()
+
+
+def test_pdf_download_is_an_attachment_with_sandbox_headers(env):
+    client, stub = env
+    stub.GetAttachment.return_value = SimpleNamespace(
+        mime="application/pdf", filename='../evil"\n.pdf', data=PDF
+    )
+    r = client.get("/api/attachments/7")
+    assert r.status_code == 200 and r.content == PDF
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.headers["content-disposition"] == 'attachment; filename="attachment-7.pdf"'
+    assert r.headers["content-security-policy"] == "sandbox"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "private, max-age=3600"
+    assert "evil" not in " ".join(r.headers.values())
+
+
+def test_foreign_pdf_download_is_404(env):
+    client, stub = env
+    stub.GetAttachment.side_effect = rpc_error(grpc.StatusCode.NOT_FOUND, "Not found.")
+    assert client.get("/api/attachments/123").status_code == 404

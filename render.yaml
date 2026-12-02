@@ -38,11 +38,13 @@ services:
         value: single
       - key: AGENT_CHECKPOINTS
         value: "0"
-      # Image attachments (read by the service; MAX_IMAGE_BYTES also by the web app)
+      # Attachments: images and PDFs (read by the service; MAX_IMAGE_BYTES also by the web app)
       - key: MAX_IMAGE_BYTES
         value: "4000000"
       - key: MAX_IMAGES_PER_MESSAGE
         value: "3"
+      - key: MAX_PDF_PAGES
+        value: "10"
       - key: ATTACHMENT_USER_QUOTA_BYTES
         value: "50000000"
       - key: ATTACHMENT_GLOBAL_QUOTA_BYTES

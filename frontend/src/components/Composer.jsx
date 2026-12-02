@@ -1,11 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { attachmentUrl } from "../chatStore.js";
+import { attachmentUrl, isPdf, pagesLabel } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 
 // A pending upload the server no longer has shows a marker; it can still be removed.
 function PendingImage({ item }) {
   const [expired, setExpired] = useState(false);
+  if (isPdf(item)) {
+    return (
+      <span className="attachment-file">
+        <Icon name="file" />
+        <span className="attachment-file-name">{item.filename}</span>
+        <small>{pagesLabel(item.pages)}</small>
+      </span>
+    );
+  }
   if (expired) return <span className="attachment-expired">Image expired</span>;
   return <img src={attachmentUrl(item.id)} alt={item.filename} onError={() => setExpired(true)} />;
 }
@@ -48,10 +57,10 @@ export default function Composer() {
           ref={fileRef}
           type="file"
           className="visually-hidden"
-          accept="image/png,image/jpeg"
+          accept="image/png,image/jpeg,application/pdf"
           multiple
           tabIndex={-1}
-          aria-label="Attach images"
+          aria-label="Attach files"
           onChange={(e) => {
             const files = [...e.target.files];
             e.target.value = "";
@@ -61,15 +70,15 @@ export default function Composer() {
         <button
           type="button"
           className="attach-button"
-          title="Attach images"
-          aria-label="Add images"
+          title="Attach files"
+          aria-label="Add files"
           onClick={() => fileRef.current?.click()}
         >
-          <Icon name="image" />
+          <Icon name="paperclip" />
         </button>
         <div className="composer-main">
           {pending.length > 0 && (
-            <ul className="attachment-chips" aria-label="Attached images">
+            <ul className="attachment-chips" aria-label="Attached files">
               {pending.map((item) => (
                 <li className="attachment-chip" key={item.key}>
                   {item.id === null ? (

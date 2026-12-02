@@ -165,7 +165,7 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.uploads.push({ conversation: Number(uploadMatch[1]), uploadId: options.body.get("upload_id"), name: file.name });
       if (db.uploadError) return json({ detail: db.uploadError[1] }, db.uploadError[0]);
       db.nextAttachmentId = (db.nextAttachmentId || 100) + 1;
-      return json({ id: db.nextAttachmentId, mime: file.type, filename: file.name, size_bytes: file.size }, 201);
+      return json({ id: db.nextAttachmentId, mime: file.type, filename: file.name, size_bytes: file.size, pages: file.type === "application/pdf" ? 3 : 0 }, 201);
     }
     const attachmentMatch = path.match(/^\/api\/attachments\/(\d+)$/);
     if (attachmentMatch && method === "DELETE") return json({ ok: true });
@@ -1902,7 +1902,7 @@ const sendButton = (page) => page.$("#send");
 test("attaching an image uploads it and shows a thumbnail", async () => {
   const page = await boot();
   await page.open("Chat A");
-  assert.equal(page.$("input[type=file]").getAttribute("accept"), "image/png,image/jpeg");
+  assert.equal(page.$("input[type=file]").getAttribute("accept"), "image/png,image/jpeg,application/pdf");
   assert.equal(page.$("input[type=file]").multiple, true);
   await attach(page, picture("cat.png"));
 
@@ -1946,7 +1946,7 @@ test("rejects a non-image or a fourth image before uploading", async () => {
   await page.open("Chat A");
   await attach(page, picture("notes.txt", "text/plain"));
   assert.equal(page.db.uploads, undefined);
-  assert.match(page.threadText(), /PNG or JPEG/);
+  assert.match(page.threadText(), /PNG, JPEG or PDF/);
 
   await attach(page, picture("huge.png", "image/png", 4_000_001));
   assert.equal(page.db.uploads, undefined);
@@ -1955,7 +1955,7 @@ test("rejects a non-image or a fourth image before uploading", async () => {
   await attach(page, picture("4.png"));
   assert.equal(page.db.uploads.length, 3);
   assert.equal(thumbs(page).length, 3);
-  assert.match(page.threadText(), /3 images/);
+  assert.match(page.threadText(), /3 files/);
 });
 
 test("shows the server's reason when an attachment upload is refused", async () => {
@@ -2168,4 +2168,96 @@ test("a pending thumbnail that fails to load shows a placeholder and can still b
   await tick(20);
   assert.equal(page.$$(".attachment-chip").length, 0);
   assert.ok(page.db.calls.includes("DELETE /api/attachments/101"));
+});
+
+
+// ---------- PDF attachments ----------
+const pdf = (name = "notes.pdf", size = 10) => picture(name, "application/pdf", size);
+const chips = (page) => page.$$(".attachment-chip");
+
+test("attaching a PDF uploads it and shows a chip with its page count", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, pdf("notes.pdf"));
+
+  assert.deepEqual(page.db.uploads.map((u) => u.name), ["notes.pdf"]);
+  assert.equal(chips(page).length, 1);
+  assert.equal(thumbs(page).length, 0, "a PDF has no thumbnail");
+  assert.match(chips(page)[0].textContent, /notes\.pdf/);
+  assert.match(chips(page)[0].textContent, /3 pages/);
+});
+
+test("a sent PDF is a download link that opens safely", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, pdf("brief.pdf"));
+  await page.send("summarise");
+
+  assert.deepEqual(page.socket.sentOfType("message")[0].attachment_ids, [101]);
+  const link = page.$(".message.user a.attachment-file");
+  assert.equal(link.getAttribute("href"), "/api/attachments/101");
+  assert.equal(link.getAttribute("target"), "_blank");
+  assert.match(link.getAttribute("rel"), /noopener/);
+  assert.match(link.textContent, /brief\.pdf/);
+  assert.match(link.textContent, /3 pages/);
+  assert.equal(page.$(".message.user .attachment img"), null);
+});
+
+test("a PDF and two images can be attached together, a fourth file is refused", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, pdf("a.pdf"), picture("b.png"), picture("c.jpg", "image/jpeg"));
+  assert.equal(chips(page).length, 3);
+  assert.equal(thumbs(page).length, 2);
+
+  await attach(page, pdf("d.pdf"));
+  assert.equal(page.db.uploads.length, 3);
+  assert.equal(chips(page).length, 3);
+  assert.match(page.threadText(), /3 files/);
+});
+
+test("a PDF-only message can be sent without text", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  assert.equal(sendButton(page).disabled, true);
+  await attach(page, pdf());
+  assert.equal(sendButton(page).disabled, false);
+  fireEvent.submit(page.$("#form"));
+  await tick(20);
+
+  const frame = page.socket.sentOfType("message")[0];
+  assert.equal(frame.content, "");
+  assert.deepEqual(frame.attachment_ids, [101]);
+});
+
+test("a saved message shows its PDF chip with the page count", async () => {
+  const page = await boot();
+  page.db.messages[1][0].attachments = [
+    { id: 9, mime: "application/pdf", filename: "report.pdf", size_bytes: 500, pages: 1 },
+  ];
+  await page.open("Chat A");
+  const link = page.$(".message.user a.attachment-file");
+  assert.equal(link.getAttribute("href"), "/api/attachments/9");
+  assert.match(link.textContent, /report\.pdf/);
+  assert.match(link.textContent, /1 page(?!s)/);
+});
+
+test("a failed send gives the PDF back in the composer", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, pdf("brief.pdf"));
+  type(page, "summarise this");
+  fireEvent.submit(page.$("#form"));
+  await tick(20);
+  const first = page.socket.sentOfType("message")[0];
+  assert.deepEqual(first.attachment_ids, [101]);
+  assert.equal(chips(page).length, 0);
+  await failSend(page, first.request_id);
+
+  assert.equal(page.$("#input").value, "summarise this");
+  assert.equal(chips(page).length, 1);
+  assert.match(chips(page)[0].textContent, /brief\.pdf/);
+  fireEvent.submit(page.$("#form"));
+  await tick(20);
+  assert.deepEqual(page.socket.sentOfType("message").at(-1).attachment_ids, [101]);
 });

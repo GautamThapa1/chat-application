@@ -678,6 +678,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             mime=result["mime"],
             filename=result["filename"],
             size_bytes=result["size_bytes"],
+            pages=result["pages"],
         )
 
     async def GetAttachment(self, request, context):
