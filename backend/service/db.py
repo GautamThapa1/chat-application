@@ -494,12 +494,17 @@ def init_db():
                 "CREATE INDEX IF NOT EXISTS idx_tasks_user_status "
                 "ON tasks(user_id, completed, id)"
             )
-            from backend.service import text_items
+            from backend.service import attachments, text_items
 
+            attachments.create_tables(conn)
             _purge_expired(conn)
             text_items.reconcile_jobs(conn)
     finally:
         conn.close()
+
+
+MAX_MESSAGE_CHARS = 10_000
+MAX_REQUEST_ID_CHARS = 64
 
 
 class InvalidInput(ValueError):
@@ -590,6 +595,9 @@ def get_conversation(user_id: int, conversation_id: int) -> dict | None:
 
 
 def get_conversation_messages(user_id: int, conversation_id: int) -> list[dict]:
+    """Saved messages, each with the metadata of its images ("attachments")."""
+    from backend.service import attachments  # it imports this module
+
     conn = get_connection()
     try:
         rows = conn.execute(
@@ -599,7 +607,8 @@ def get_conversation_messages(user_id: int, conversation_id: int) -> list[dict]:
                 ORDER BY id""",
             (conversation_id, user_id),
         ).fetchall()
-        return [dict(row) for row in rows]
+        images = attachments.metadata_by_message(conn, user_id, conversation_id)
+        return [{**dict(row), "attachments": images.get(row["id"], [])} for row in rows]
     finally:
         conn.close()
 
@@ -708,6 +717,25 @@ def get_regeneration_context(
             (conversation_id, user_id, user_message["message_id"]),
         ).fetchall()
         return True, user_message["content"], [dict(row) for row in history]
+    finally:
+        conn.close()
+
+
+def preceding_user_message_id(
+    user_id: int, conversation_id: int, assistant_message_id: int
+) -> int | None:
+    """The user message an assistant reply answers, or None."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """SELECT message_id FROM messages
+                WHERE conversation_id = ? AND user_id = ?
+                  AND role = 'user' AND message_id < ?
+                ORDER BY message_id DESC
+                LIMIT 1""",
+            (conversation_id, user_id, assistant_message_id),
+        ).fetchone()
+        return None if row is None else row["message_id"]
     finally:
         conn.close()
 
@@ -1016,8 +1044,10 @@ def delete_conversation(user_id: int, conversation_id: int) -> bool:
         conn.close()
 
 
-def conversation_title_from_message(message: str) -> str:
+def conversation_title_from_message(message: str, has_images: bool = False) -> str:
     """Make a short sidebar title from the first user message."""
+    if has_images and not message.strip():
+        return "Image"
     title = re.split(r"(?<=[.!?])\s+|\r?\n", message.strip(), maxsplit=1)[0]
     title = title.strip(" \t\r\n.,!?;:-")
     title = re.sub(
@@ -1045,12 +1075,17 @@ def save_conversation(
     user_content: str,
     assistant_content: str,
     request_id: str = "",
+    attachment_ids=(),
 ) -> str:
     """Save one question and reply, once per request_id.
 
+    `attachment_ids` (pending uploads) are linked to the user message in the
+    same transaction; an unusable one raises InvalidInput and saves nothing.
     Returns "saved", or "already_completed" if this request already saved a
     reply other than `assistant_content`.
     """
+    from backend.service import attachments  # it imports this module
+
     conn = get_connection()
     try:
         with conn:
@@ -1092,7 +1127,7 @@ def save_conversation(
             # no answer yet. Saving it again would show the prompt twice, so in
             # that case only the assistant reply is appended.
             last = conn.execute(
-                """SELECT role, content FROM messages
+                """SELECT message_id, role, content FROM messages
                     WHERE conversation_id = ? AND user_id = ?
                     ORDER BY message_id DESC LIMIT 1""",
                 (conversation_id, user_id),
@@ -1102,19 +1137,23 @@ def save_conversation(
                 and last["role"] == "user"
                 and last["content"] == user_content
             )
-            new_rows = [(conversation_id, user_id, "assistant", assistant_content)]
-            if not user_already_saved:
-                new_rows.insert(0, (conversation_id, user_id, "user", user_content))
-            conn.executemany(
-                """INSERT INTO messages
-                   (conversation_id, user_id, role, content)
-                   VALUES (?, ?, ?, ?)""",
-                new_rows,
-            )
+            insert = """INSERT INTO messages
+                        (conversation_id, user_id, role, content)
+                        VALUES (?, ?, ?, ?)"""
+            if user_already_saved:
+                user_message_id = last["message_id"]
+            else:
+                user_message_id = conn.execute(
+                    insert, (conversation_id, user_id, "user", user_content)
+                ).lastrowid
+            conn.execute(insert, (conversation_id, user_id, "assistant", assistant_content))
+            attachments.link_to_message(conn, user_id, user_message_id, attachment_ids)
             title = conversation["title"]
             if title == "New chat":
                 # Set the title once, from the first user message only.
-                title = conversation_title_from_message(user_content)
+                title = conversation_title_from_message(
+                    user_content, has_images=bool(attachment_ids)
+                )
             conn.execute(
                 """UPDATE conversations
                       SET title = ?, updated_at = CURRENT_TIMESTAMP
@@ -1158,6 +1197,10 @@ def _purge_expired(conn) -> None:
         "DELETE FROM api_idempotency WHERE updated_at < ?",
         (now - IDEMPOTENCY_TTL_SECONDS,),
     )
+    # attachments imports db, so import it here rather than at module top.
+    from backend.service import attachments
+
+    attachments.purge_attachments(conn, now)
 
 
 def _forget_stored_text(

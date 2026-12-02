@@ -26,10 +26,7 @@ if _version_not_supported:
 
 
 class ChatServiceStub:
-    """=========================================================================== #
-    Service
-    =========================================================================== #
-    """
+    """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
         """Constructor.
@@ -237,13 +234,25 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.DeletePushSubscriptionRequest.SerializeToString,
                 response_deserializer=chat__pb2.DeletePushSubscriptionResponse.FromString,
                 _registered_method=True)
+        self.SaveAttachment = channel.unary_unary(
+                '/chat.ChatService/SaveAttachment',
+                request_serializer=chat__pb2.SaveAttachmentRequest.SerializeToString,
+                response_deserializer=chat__pb2.AttachmentInfo.FromString,
+                _registered_method=True)
+        self.GetAttachment = channel.unary_unary(
+                '/chat.ChatService/GetAttachment',
+                request_serializer=chat__pb2.GetAttachmentRequest.SerializeToString,
+                response_deserializer=chat__pb2.AttachmentData.FromString,
+                _registered_method=True)
+        self.DeleteAttachment = channel.unary_unary(
+                '/chat.ChatService/DeleteAttachment',
+                request_serializer=chat__pb2.DeleteAttachmentRequest.SerializeToString,
+                response_deserializer=chat__pb2.DeleteAttachmentResponse.FromString,
+                _registered_method=True)
 
 
 class ChatServiceServicer:
-    """=========================================================================== #
-    Service
-    =========================================================================== #
-    """
+    """Missing associated documentation comment in .proto file."""
 
     def SendMessage(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -485,6 +494,24 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SaveAttachment(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetAttachment(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteAttachment(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ChatServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -688,6 +715,21 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     request_deserializer=chat__pb2.DeletePushSubscriptionRequest.FromString,
                     response_serializer=chat__pb2.DeletePushSubscriptionResponse.SerializeToString,
             ),
+            'SaveAttachment': grpc.unary_unary_rpc_method_handler(
+                    servicer.SaveAttachment,
+                    request_deserializer=chat__pb2.SaveAttachmentRequest.FromString,
+                    response_serializer=chat__pb2.AttachmentInfo.SerializeToString,
+            ),
+            'GetAttachment': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetAttachment,
+                    request_deserializer=chat__pb2.GetAttachmentRequest.FromString,
+                    response_serializer=chat__pb2.AttachmentData.SerializeToString,
+            ),
+            'DeleteAttachment': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteAttachment,
+                    request_deserializer=chat__pb2.DeleteAttachmentRequest.FromString,
+                    response_serializer=chat__pb2.DeleteAttachmentResponse.SerializeToString,
+            ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
             'chat.ChatService', rpc_method_handlers)
@@ -697,10 +739,7 @@ def add_ChatServiceServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class ChatService:
-    """=========================================================================== #
-    Service
-    =========================================================================== #
-    """
+    """Missing associated documentation comment in .proto file."""
 
     @staticmethod
     def SendMessage(request,
@@ -1772,6 +1811,87 @@ class ChatService:
             '/chat.ChatService/DeletePushSubscription',
             chat__pb2.DeletePushSubscriptionRequest.SerializeToString,
             chat__pb2.DeletePushSubscriptionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SaveAttachment(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/SaveAttachment',
+            chat__pb2.SaveAttachmentRequest.SerializeToString,
+            chat__pb2.AttachmentInfo.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetAttachment(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/GetAttachment',
+            chat__pb2.GetAttachmentRequest.SerializeToString,
+            chat__pb2.AttachmentData.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteAttachment(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/DeleteAttachment',
+            chat__pb2.DeleteAttachmentRequest.SerializeToString,
+            chat__pb2.DeleteAttachmentResponse.FromString,
             options,
             channel_credentials,
             insecure,

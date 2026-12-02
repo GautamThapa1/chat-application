@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, test, vi } from "vitest";
 import assert from "node:assert/strict";
 import App from "./App.jsx";
-import { createChatStore, describeChanges } from "./chatStore.js";
+import { attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
 import { StoreContext } from "./StoreContext.js";
 
 const stores = [];
@@ -158,6 +158,17 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.drafts[id] = db.drafts[id].filter((d) => d.draft_id !== Number(draftMatch[2]));
       return json({ ok: true });
     }
+    const uploadMatch = path.match(/^\/api\/conversations\/(\d+)\/attachments$/);
+    if (uploadMatch && method === "POST") {
+      const file = options.body.get("file");
+      db.uploads ??= [];
+      db.uploads.push({ conversation: Number(uploadMatch[1]), uploadId: options.body.get("upload_id"), name: file.name });
+      if (db.uploadError) return json({ detail: db.uploadError[1] }, db.uploadError[0]);
+      db.nextAttachmentId = (db.nextAttachmentId || 100) + 1;
+      return json({ id: db.nextAttachmentId, mime: file.type, filename: file.name, size_bytes: file.size }, 201);
+    }
+    const attachmentMatch = path.match(/^\/api\/attachments\/(\d+)$/);
+    if (attachmentMatch && method === "DELETE") return json({ ok: true });
     const memoryMatch = path.match(/^\/api\/memories\/(\d+)$/);
     if (memoryMatch && method === "DELETE") {
       if (db.sessionExpired) return json({ detail: "Not logged in." }, 401);
@@ -1875,4 +1886,286 @@ test("Copy keeps the original Markdown", async () => {
   await tick();
 
   assert.deepEqual(written, ["**bold**"]);
+});
+
+// ---------- Image attachments ----------
+const picture = (name = "cat.png", type = "image/png", size = 10) => (
+  new File([new Uint8Array(size)], name, { type })
+);
+const attach = async (page, ...files) => {
+  fireEvent.change(page.$("input[type=file]"), { target: { files } });
+  await tick(20);
+};
+const thumbs = (page) => page.$$(".attachment-chip img");
+const sendButton = (page) => page.$("#send");
+
+test("attaching an image uploads it and shows a thumbnail", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  assert.equal(page.$("input[type=file]").getAttribute("accept"), "image/png,image/jpeg");
+  assert.equal(page.$("input[type=file]").multiple, true);
+  await attach(page, picture("cat.png"));
+
+  assert.deepEqual(page.db.uploads.map((u) => u.conversation), [1]);
+  assert.ok(page.db.uploads[0].uploadId.length >= 1 && page.db.uploads[0].uploadId.length <= 64);
+  assert.equal(thumbs(page).length, 1);
+  assert.equal(thumbs(page)[0].getAttribute("src"), "/api/attachments/101");
+  assert.equal(thumbs(page)[0].getAttribute("alt"), "cat.png");
+});
+
+test("removing a thumbnail forgets it", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, picture());
+  page.click(page.$(".attachment-chip button"));
+  await tick(20);
+
+  assert.equal(thumbs(page).length, 0);
+  assert.ok(page.db.calls.includes("DELETE /api/attachments/101"));
+  await page.send("hi");
+  assert.equal(page.socket.sentOfType("message")[0].attachment_ids, undefined);
+});
+
+test("sending includes attachment_ids and clears the thumbnails", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, picture("a.png"), picture("b.jpg", "image/jpeg"));
+  await page.send("what is this?");
+
+  const frame = page.socket.sentOfType("message")[0];
+  assert.deepEqual(frame.attachment_ids, [101, 102]);
+  assert.equal(frame.content, "what is this?");
+  assert.equal(thumbs(page).length, 0, "the composer is cleared");
+  const shown = page.$$(".message.user .attachment img").map((i) => i.getAttribute("src"));
+  assert.deepEqual(shown, ["/api/attachments/101", "/api/attachments/102"]);
+  assert.match(page.$(".message.user .attachment").textContent, /a\.png/);
+});
+
+test("rejects a non-image or a fourth image before uploading", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, picture("notes.txt", "text/plain"));
+  assert.equal(page.db.uploads, undefined);
+  assert.match(page.threadText(), /PNG or JPEG/);
+
+  await attach(page, picture("huge.png", "image/png", 4_000_001));
+  assert.equal(page.db.uploads, undefined);
+
+  await attach(page, picture("1.png"), picture("2.png"), picture("3.png"));
+  await attach(page, picture("4.png"));
+  assert.equal(page.db.uploads.length, 3);
+  assert.equal(thumbs(page).length, 3);
+  assert.match(page.threadText(), /3 images/);
+});
+
+test("shows the server's reason when an attachment upload is refused", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.db.uploadError = [413, "Image is too large."];
+  await attach(page, picture());
+  assert.match(page.threadText(), /Image is too large\./);
+  assert.equal(thumbs(page).length, 0);
+});
+
+test("an expired image shows a placeholder", async () => {
+  const page = await boot();
+  page.db.messages[1][0].attachments = [{ id: 7, mime: "image/png", filename: "old.png", size_bytes: 5 }];
+  await page.open("Chat A");
+  const img = page.$(".message.user .attachment img");
+  assert.equal(img.getAttribute("loading"), "lazy");
+  fireEvent.error(img);
+  assert.equal(page.$(".message.user .attachment img"), null);
+  assert.match(page.$(".message.user .attachment").textContent, /Image expired/);
+});
+
+test("send is enabled with an image and no text, and disabled with neither", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  assert.equal(sendButton(page).disabled, true);
+  await attach(page, picture());
+  assert.equal(sendButton(page).disabled, false);
+  fireEvent.submit(page.$("#form"));
+  await tick(20);
+  const frame = page.socket.sentOfType("message")[0];
+  assert.equal(frame.content, "");
+  assert.deepEqual(frame.attachment_ids, [101]);
+});
+
+test("send is disabled while an attachment upload is in progress", async () => {
+  const hold = deferred();
+  const page = await boot({ holds: { "POST /api/conversations/1/attachments": hold.promise } });
+  await page.open("Chat A");
+  type(page, "text");
+  await attach(page, picture());
+  assert.equal(sendButton(page).disabled, true);
+  hold.release();
+  await tick(20);
+  assert.equal(sendButton(page).disabled, false);
+});
+
+test("an upload that finishes after its thumbnail was removed is deleted and never sent", async () => {
+  const hold = deferred();
+  const page = await boot({ holds: { "POST /api/conversations/1/attachments": hold.promise } });
+  await page.open("Chat A");
+  await attach(page, picture());
+  page.click(page.$(".attachment-chip button"));
+  assert.equal(thumbs(page).length, 0);
+  hold.release();
+  await tick(20);
+
+  assert.ok(page.db.calls.includes("DELETE /api/attachments/101"));
+  assert.equal(thumbs(page).length, 0);
+  await page.send("hi");
+  assert.equal(page.socket.sentOfType("message")[0].attachment_ids, undefined);
+});
+
+test("an upload refused after its thumbnail was removed shows nothing", async () => {
+  const hold = deferred();
+  const page = await boot({ holds: { "POST /api/conversations/1/attachments": hold.promise } });
+  await page.open("Chat A");
+  page.db.uploadError = [400, "Not an image."];
+  await attach(page, picture());
+  page.click(page.$(".attachment-chip button"));
+  hold.release();
+  await tick(20);
+
+  assert.doesNotMatch(page.threadText(), /Not an image|Could not attach/);
+  assert.equal(thumbs(page).length, 0);
+  assert.equal(page.socket.sentOfType("message").length, 0);
+  assert.ok(!page.db.calls.some((c) => c.startsWith("DELETE /api/attachments")));
+});
+
+test("a 401 on upload sends the user to sign in", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.db.uploadError = [401, "Not logged in."];
+  await attach(page, picture());
+
+  assert.ok(page.$("#auth-form"));
+  assert.equal(thumbs(page).length, 0);
+});
+
+test("a send that cannot start keeps the text and the attached images", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, picture());
+  type(page, "look");
+  const socket = page.socket;
+  socket.readyState = 3; // the socket dropped; the page has not noticed yet
+  fireEvent.submit(page.$("#form"));
+  await tick(20);
+
+  assert.equal(socket.sentOfType("message").length, 0);
+  assert.match(page.threadText(), /Not connected/);
+  assert.equal(page.$("#input").value, "look");
+  assert.equal(thumbs(page).length, 1);
+});
+
+test("attaching in a new chat creates the conversation first", async () => {
+  const page = await boot();
+  page.click(page.$("#new-chat"));
+  await attach(page, picture());
+
+  const calls = page.db.calls;
+  const created = calls.indexOf("POST /api/conversations");
+  assert.ok(created >= 0, "a conversation was created");
+  assert.deepEqual(page.db.uploads.map((u) => u.conversation), [3]);
+  assert.ok(calls.indexOf("POST /api/conversations/3/attachments") > created);
+  assert.equal(thumbs(page).length, 1);
+
+  await page.send("hello");
+  const frame = page.socket.sentOfType("message")[0];
+  assert.equal(frame.conversation_id, 3);
+  assert.deepEqual(frame.attachment_ids, [101]);
+});
+
+// ---------- Images come back after a message that was not saved ----------
+async function sendWithImage(page, text) {
+  await page.open("Chat A");
+  await attach(page, picture("cat.png"));
+  if (text) await page.send(text);
+  else {
+    fireEvent.submit(page.$("#form"));
+    await tick(20);
+  }
+  return page.socket.sentOfType("message").at(-1);
+}
+
+const failSend = async (page, request_id) => {
+  page.socket.serverSend({
+    type: "error", conversation_id: 1, request_id, error: "Something went wrong.",
+  });
+  await tick(20);
+};
+
+test("a failed send gives back the text and the image, and a re-send reuses it", async () => {
+  const page = await boot();
+  const first = await sendWithImage(page, "make a task from this");
+  assert.deepEqual(first.attachment_ids, [101]);
+  assert.equal(thumbs(page).length, 0);
+  await failSend(page, first.request_id);
+
+  assert.equal(page.$("#input").value, "make a task from this");
+  assert.equal(thumbs(page).length, 1);
+  assert.equal(thumbs(page)[0].getAttribute("src"), "/api/attachments/101");
+  fireEvent.submit(page.$("#form"));
+  await tick(20);
+  assert.deepEqual(page.socket.sentOfType("message").at(-1).attachment_ids, [101]);
+});
+
+test("a failed image-only send gives the thumbnail back", async () => {
+  const page = await boot();
+  const first = await sendWithImage(page, "");
+  await failSend(page, first.request_id);
+
+  assert.equal(thumbs(page).length, 1);
+  assert.equal(sendButton(page).disabled, false);
+});
+
+test("a stopped message with no partial text gives back the text and the image", async () => {
+  const page = await boot();
+  const first = await sendWithImage(page, "keep me");
+  page.socket.serverSend({ type: "cancelled", conversation_id: 1, request_id: first.request_id });
+  await tick(20);
+
+  assert.equal(page.$("#input").value, "keep me");
+  assert.equal(thumbs(page).length, 1);
+});
+
+test("a message lost with the connection gives back its image", async () => {
+  const page = await boot();
+  await sendWithImage(page, "keep me");
+  await reconnect(page);
+  page.socket.serverSend({ type: "active", generations: [] });
+  await tick(20);
+
+  assert.equal(page.$("#input").value, "keep me");
+  assert.equal(thumbs(page).length, 1);
+});
+
+test("a returned image is not duplicated and the cap holds", async () => {
+  const page = await boot();
+  const first = await sendWithImage(page, "keep me");
+  await attach(page, picture("1.png"), picture("2.png"), picture("3.png"));
+  await failSend(page, first.request_id);
+  assert.equal(thumbs(page).length, 3);
+});
+
+test("image URLs go through the API base", () => {
+  assert.equal(attachmentUrl(5, "https://api.example.com"), "https://api.example.com/api/attachments/5");
+  assert.equal(attachmentUrl(5, ""), "/api/attachments/5");
+});
+
+test("a pending thumbnail that fails to load shows a placeholder and can still be removed", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await attach(page, picture("cat.png"));
+  fireEvent.error(thumbs(page)[0]);
+
+  assert.equal(thumbs(page).length, 0);
+  assert.match(page.$(".attachment-chip").textContent, /Image expired/);
+  page.click(page.$(".attachment-chip button"));
+  await tick(20);
+  assert.equal(page.$$(".attachment-chip").length, 0);
+  assert.ok(page.db.calls.includes("DELETE /api/attachments/101"));
 });

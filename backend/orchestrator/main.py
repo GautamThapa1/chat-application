@@ -18,7 +18,7 @@ from slowapi.errors import RateLimitExceeded
 load_dotenv(Path(__file__).resolve().parents[2] / ".env") # parents move upto 3 levels above
 
 from backend.generated import chat_pb2_grpc
-from backend.orchestrator import auth, conversations, memories, notes, reminders
+from backend.orchestrator import attachments, auth, conversations, memories, notes, reminders
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rate_limit import (
     client_address,
@@ -28,6 +28,11 @@ from backend.orchestrator.rate_limit import (
 from backend.orchestrator.websocket import websocket_endpoint
 from shared_common.common.log import setup_logging
 
+# Must match the service's limit: image uploads exceed gRPC's default 4 MiB.
+GRPC_MESSAGE_OPTIONS = [
+    ("grpc.max_receive_message_length", 8 * 1024 * 1024),
+    ("grpc.max_send_message_length", 8 * 1024 * 1024),
+]
 DEFAULT_GRPC_TARGET = "127.0.0.1:50051"
 
 
@@ -39,7 +44,7 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     # private Compose network, with its port unpublished. Session tokens cross this
     # channel, so use TLS (grpc.aio.secure_channel, and a secure port on the
     # service) before GRPC_TARGET ever points across an untrusted network.
-    channel = grpc.aio.insecure_channel(grpc_target)
+    channel = grpc.aio.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS)
     app.state.grpc_stub = chat_pb2_grpc.ChatServiceStub(channel) # stub object of orchestrator
     try:
         yield # pasue point to give handle to FastAPI
@@ -104,6 +109,7 @@ async def health():
 
 
 app.include_router(auth.router)  # must come BEFORE the "/" static mount
+app.include_router(attachments.router)
 app.include_router(conversations.router)
 app.include_router(memories.router)
 app.include_router(notes.router)

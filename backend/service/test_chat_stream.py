@@ -184,6 +184,37 @@ def test_stream_message_aborts_before_started_for_missing_conversation(chat_setu
     assert error.value.code == grpc.StatusCode.NOT_FOUND
 
 
+@pytest.mark.parametrize("fields", [
+    {"message": "x" * (db.MAX_MESSAGE_CHARS + 1)},
+    {"request_id": "r" * (db.MAX_REQUEST_ID_CHARS + 1)},
+])
+def test_stream_message_rejects_oversized_message_or_request_id(chat_setup, fields):
+    _, token, conversation_id, handler_for = chat_setup
+    handler = handler_for(_GeminiClient([_chunk("unused")]))
+
+    with pytest.raises(_Abort) as error:
+        list(handler.unary_stream(
+            _request(conversation_id, mode="message", **fields), _Context(token)))
+
+    assert error.value.code == grpc.StatusCode.INVALID_ARGUMENT
+
+
+def test_stream_message_accepts_message_and_request_id_at_the_limit(chat_setup):
+    _, token, conversation_id, handler_for = chat_setup
+    handler = handler_for(_GeminiClient([_chunk("ok")]))
+
+    events = list(handler.unary_stream(
+        _request(
+            conversation_id, mode="message",
+            message="x" * db.MAX_MESSAGE_CHARS,
+            request_id="r" * db.MAX_REQUEST_ID_CHARS,
+        ),
+        _Context(token),
+    ))
+
+    assert events[-1].WhichOneof("payload") == "completed"
+
+
 def test_stream_message_redacts_pre_generation_errors(
     chat_setup, monkeypatch, caplog
 ):
@@ -734,3 +765,234 @@ async def test_turn_timeout_sends_error(aio_chat, monkeypatch):
     assert events[-1].error.message == "Something went wrong. Please try again."
     assert db.get_conversation_messages(
         aio_chat.user_id, aio_chat.conversation_id) == []
+
+
+# --- Image attachments on a chat turn (Task 6).
+from backend.service import attachments  # noqa: E402
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"p" * 32
+
+
+def _upload(user_id, conversation_id, key="img"):
+    return attachments.save_attachment_idempotent(
+        user_id, conversation_id, key, f"{key}.png", PNG
+    )["id"]
+
+
+def _linked(user_id, conversation_id):
+    return [
+        (row["role"], row["content"], [a["id"] for a in row["attachments"]])
+        for row in db.get_conversation_messages(user_id, conversation_id)
+    ]
+
+
+def test_stream_saves_an_image_only_message_and_links_it(chat_setup):
+    user_id, token, conversation_id, handler_for = chat_setup
+    image = _upload(user_id, conversation_id)
+
+    events = list(handler_for(_GeminiClient([_chunk("A cat.")])).unary_stream(
+        _request(conversation_id, message="", mode="message", attachment_ids=[image]),
+        _Context(token),
+    ))
+
+    assert events[-1].WhichOneof("payload") == "completed"
+    assert _linked(user_id, conversation_id) == [
+        ("user", "", [image]), ("assistant", "A cat.", []),
+    ]
+    assert db.get_conversation(user_id, conversation_id)["title"] == "Image"
+
+
+def test_stream_rejects_blank_text_without_an_image(chat_setup):
+    user_id, token, conversation_id, handler_for = chat_setup
+
+    with pytest.raises(_Abort) as error:
+        list(handler_for(_GeminiClient([_chunk("unused")])).unary_stream(
+            _request(conversation_id, message="  ", mode="message"), _Context(token)))
+
+    assert error.value.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert db.get_conversation_messages(user_id, conversation_id) == []
+
+
+@pytest.mark.parametrize("case", ["foreign", "linked", "other_conversation", "duplicate"])
+def test_stream_rejects_foreign_or_linked_or_other_conversation_attachment(chat_setup, case):
+    user_id, token, conversation_id, handler_for = chat_setup
+    if case == "foreign":
+        other = db.register_user("other_user", "correct-horse")
+        image = _upload(other, db.create_conversation(other)["id"])
+    elif case == "other_conversation":
+        image = _upload(user_id, db.create_conversation(user_id)["id"])
+    else:
+        image = _upload(user_id, conversation_id)
+    if case == "linked":
+        db.save_conversation(user_id, conversation_id, "Q", "A", "seed",
+                             attachment_ids=[image])
+    before = db.get_conversation_messages(user_id, conversation_id)
+    ids = [image, image] if case == "duplicate" else [image]
+
+    with pytest.raises(_Abort) as error:
+        list(handler_for(_GeminiClient([_chunk("unused")])).unary_stream(
+            _request(conversation_id, mode="message", attachment_ids=ids),
+            _Context(token)))
+
+    assert error.value.code == grpc.StatusCode.FAILED_PRECONDITION
+    assert str(error.value) != "Invalid request."  # a message the user can read
+    assert db.get_conversation_messages(user_id, conversation_id) == before
+
+
+def test_stream_reports_expired_attachment(chat_setup, monkeypatch):
+    user_id, token, conversation_id, handler_for = chat_setup
+    image = _upload(user_id, conversation_id)
+    monkeypatch.setattr(attachments, "ORPHAN_TTL_SECONDS", -10)
+
+    with pytest.raises(_Abort) as error:
+        list(handler_for(_GeminiClient([_chunk("unused")])).unary_stream(
+            _request(conversation_id, mode="message", attachment_ids=[image]),
+            _Context(token)))
+
+    assert error.value.code == grpc.StatusCode.FAILED_PRECONDITION
+    assert str(error.value) == "An attached image is no longer available."
+
+
+def test_failed_generation_leaves_attachment_unlinked(chat_setup):
+    user_id, token, conversation_id, handler_for = chat_setup
+    image = _upload(user_id, conversation_id)
+    client = _GeminiClient([_chunk("Half")], failure=RuntimeError("down"))
+
+    events = list(handler_for(client).unary_stream(
+        _request(conversation_id, mode="message", attachment_ids=[image]),
+        _Context(token)))
+
+    assert events[-1].WhichOneof("payload") == "error"
+    assert db.get_conversation_messages(user_id, conversation_id) == []
+    # Still pending (message_id NULL), so it can be sent again or purged.
+    assert attachments.load_for_turn(user_id, conversation_id, [image])[0]["id"] == image
+
+
+def test_prepare_turn_loads_the_images_of_a_new_message(chat_setup):
+    user_id, _, conversation_id, _ = chat_setup
+    image = _upload(user_id, conversation_id)
+
+    *_, images = chat_service._prepare_turn(
+        _request(conversation_id, mode="message", attachment_ids=[image]), user_id, "message")
+
+    assert images == [{"id": image, "mime": "image/png", "data": PNG}]
+
+
+def test_regenerate_reuses_message_attachments(chat_setup):
+    user_id, token, conversation_id, handler_for = chat_setup
+    image = _upload(user_id, conversation_id)
+    db.save_conversation(user_id, conversation_id, "", "Old", "seed", attachment_ids=[image])
+    assistant_id = db.get_conversation_messages(user_id, conversation_id)[1]["id"]
+    request = _request(conversation_id, request_id="regen", mode="regenerate",
+                       assistant_message_id=assistant_id)
+
+    *_, images = chat_service._prepare_turn(request, user_id, "regenerate")
+    events = list(handler_for(_GeminiClient([_chunk("New")])).unary_stream(
+        request, _Context(token)))
+
+    assert images == [{"id": image, "mime": "image/png", "data": PNG}]
+    assert events[-1].WhichOneof("payload") == "completed"
+    assert _linked(user_id, conversation_id) == [
+        ("user", "", [image]), ("assistant", "New", []),
+    ]
+
+
+def test_edit_with_blank_text_needs_linked_images(chat_setup):
+    user_id, token, conversation_id, handler_for = chat_setup
+    image = _upload(user_id, conversation_id)
+    db.save_conversation(user_id, conversation_id, "With image", "A1", "s1",
+                         attachment_ids=[image])
+    db.save_conversation(user_id, conversation_id, "No image", "A2", "s2")
+    rows = db.get_conversation_messages(user_id, conversation_id)
+    with_image, without_image = rows[0]["id"], rows[2]["id"]
+
+    with pytest.raises(_Abort) as error:
+        list(handler_for(_GeminiClient([_chunk("unused")])).unary_stream(
+            _request(conversation_id, message=" ", request_id="e1", mode="edit",
+                     message_id=without_image), _Context(token)))
+    assert error.value.code == grpc.StatusCode.INVALID_ARGUMENT
+
+    request = _request(conversation_id, message=" ", request_id="e2", mode="edit",
+                       message_id=with_image)
+    *_, images = chat_service._prepare_turn(request, user_id, "edit")
+    events = list(handler_for(_GeminiClient([_chunk("Edited")])).unary_stream(
+        request, _Context(token)))
+
+    assert [image_["id"] for image_ in images] == [image]
+    assert events[-1].WhichOneof("payload") == "completed"
+    assert _linked(user_id, conversation_id) == [
+        ("user", "", [image]), ("assistant", "Edited", []),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_stop_with_partial_text_links_attachments(aio_chat):
+    image = _upload(aio_chat.user_id, aio_chat.conversation_id)
+
+    response = await aio_chat.stub.SaveConversation(chat_pb2.SaveConversationRequest(
+        conversation_id=aio_chat.conversation_id, user_content="",
+        assistant_content="Partial", request_id="stopped", attachment_ids=[image],
+    ), metadata=aio_chat.metadata)
+
+    assert response.outcome == "saved"
+    assert _linked(aio_chat.user_id, aio_chat.conversation_id) == [
+        ("user", "", [image]), ("assistant", "Partial", []),
+    ]
+    conversation = await aio_chat.stub.GetConversation(
+        chat_pb2.GetConversationRequest(conversation_id=aio_chat.conversation_id),
+        metadata=aio_chat.metadata)
+    assert [
+        [(a.id, a.mime, a.filename, a.size_bytes) for a in m.attachments]
+        for m in conversation.messages
+    ] == [[(image, "image/png", "img.png", len(PNG))], []]
+
+
+@pytest.mark.asyncio
+async def test_save_conversation_rejects_blank_text_without_an_image(aio_chat):
+    with pytest.raises(grpc.aio.AioRpcError) as error:
+        await aio_chat.stub.SaveConversation(chat_pb2.SaveConversationRequest(
+            conversation_id=aio_chat.conversation_id, user_content=" ",
+            assistant_content="Partial", request_id="stopped",
+        ), metadata=aio_chat.metadata)
+
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+    assert db.get_conversation_messages(aio_chat.user_id, aio_chat.conversation_id) == []
+
+
+@pytest.mark.asyncio
+async def test_save_conversation_reports_an_unusable_attachment(aio_chat):
+    image = _upload(aio_chat.user_id, aio_chat.conversation_id)
+    db.save_conversation(aio_chat.user_id, aio_chat.conversation_id, "Q", "A", "seed",
+                         attachment_ids=[image])
+
+    with pytest.raises(grpc.aio.AioRpcError) as error:
+        await aio_chat.stub.SaveConversation(chat_pb2.SaveConversationRequest(
+            conversation_id=aio_chat.conversation_id, user_content="Again",
+            assistant_content="Partial", request_id="stopped", attachment_ids=[image],
+        ), metadata=aio_chat.metadata)
+
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+    assert len(db.get_conversation_messages(aio_chat.user_id, aio_chat.conversation_id)) == 2
+
+
+@pytest.mark.asyncio
+async def test_stopped_edit_draft_allows_blank_prompt_only_with_linked_images(aio_chat):
+    user_id, conversation_id = aio_chat.user_id, aio_chat.conversation_id
+    image = _upload(user_id, conversation_id)
+    db.save_conversation(user_id, conversation_id, "With image", "A1", "s1",
+                         attachment_ids=[image])
+    db.save_conversation(user_id, conversation_id, "No image", "A2", "s2")
+    rows = db.get_conversation_messages(user_id, conversation_id)
+    revision = db.conversation_revision(user_id, conversation_id)
+
+    def draft(target, request_id):
+        return aio_chat.stub.SaveStoppedDraft(chat_pb2.SaveStoppedDraftRequest(
+            conversation_id=conversation_id, mode="edit", target_message_id=target,
+            prompt="", content="Partial", request_id=request_id, revision=revision,
+        ), metadata=aio_chat.metadata)
+
+    with pytest.raises(grpc.aio.AioRpcError) as error:
+        await draft(rows[2]["id"], "d1")
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+    assert (await draft(rows[0]["id"], "d2")).outcome == "saved"

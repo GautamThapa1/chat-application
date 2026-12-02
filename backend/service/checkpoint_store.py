@@ -25,6 +25,7 @@ from langgraph.checkpoint.base import (
     get_checkpoint_id,
     get_checkpoint_metadata,
 )
+from google.genai import types
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from backend.service import db
@@ -51,6 +52,31 @@ def _thread_config(thread_id: str, checkpoint_ns: str, checkpoint_id: str) -> Ru
 # Types outside LangGraph's own safe list that the agent state holds. Loading
 # is strict: anything else is refused instead of being trusted with a warning.
 ALLOWED_TYPES = [("google.genai.types", "Content")]
+
+
+IMAGE_OMITTED = "[image omitted from checkpoint]"
+
+
+def strip_images(value: Any) -> Any:
+    """A copy of ``value`` with every image part replaced by a text note.
+
+    The checkpoint is only a record of the turn, so uploaded image bytes must
+    not be stored in it. The live graph state is never touched: containers
+    and Contents that hold an image are copied, everything else is shared.
+    """
+    if isinstance(value, types.Part):
+        return types.Part.from_text(text=IMAGE_OMITTED) if value.inline_data else value
+    if isinstance(value, types.Content):
+        if not any(part.inline_data for part in value.parts or []):
+            return value
+        return types.Content(role=value.role, parts=[strip_images(p) for p in value.parts])
+    if isinstance(value, dict):
+        return {key: strip_images(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [strip_images(item) for item in value]
+    if isinstance(value, tuple) and type(value) is tuple:
+        return tuple(strip_images(item) for item in value)
+    return value
 
 
 class SqlCipherSaver(BaseCheckpointSaver[str]):
@@ -147,7 +173,7 @@ class SqlCipherSaver(BaseCheckpointSaver[str]):
         thread_id = configurable["thread_id"]
         ns = configurable.get("checkpoint_ns", "")
         user_id, conversation_id = _owner(thread_id)
-        checkpoint_type, checkpoint_blob = self.serde.dumps_typed(checkpoint)
+        checkpoint_type, checkpoint_blob = self.serde.dumps_typed(strip_images(checkpoint))
         metadata_type, metadata_blob = self.serde.dumps_typed(
             get_checkpoint_metadata(config, metadata)
         )
@@ -180,7 +206,7 @@ class SqlCipherSaver(BaseCheckpointSaver[str]):
                configurable["checkpoint_id"])
         rows = []
         for index, (channel, value) in enumerate(writes):
-            value_type, value_blob = self.serde.dumps_typed(value)
+            value_type, value_blob = self.serde.dumps_typed(strip_images(value))
             rows.append((*key, task_id, WRITES_IDX_MAP.get(channel, index),
                          channel, value_type, value_blob, task_path))
         # Special writes (errors, interrupts) replace; ordinary ones keep the first.

@@ -30,6 +30,13 @@ const PATHS = {
   ),
   stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   send: <path d="M12 19V5M5 12l7-7 7 7" />,
+  image: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <circle cx="9" cy="9" r="1.5" />
+      <path d="m21 15-5-5L5 21" />
+    </>
+  ),
   plus: <path d="M12 5v14M5 12h14" />,
   logout: <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />,
   menu: <path d="M3 6h18M3 12h18M3 18h18" />,

@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project overview
 
 Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, and tasks
-with Web Push reminders. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
+with Web Push reminders, and PNG/JPEG image attachments. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
 service that runs a LangGraph agent on Gemini and owns the SQLCipher database.
 
 [README.md](README.md) covers features and deployment but is stale in places. When this file
@@ -60,6 +60,7 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 |---|---|
 | [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers, [websocket.py](backend/orchestrator/websocket.py) |
 | [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [text_items.py](backend/service/text_items.py) (notes and memories), workers |
+| [backend/service/attachments.py](backend/service/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Image storage, quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/service/gemini/](backend/service/gemini/) | Agent graph, Gemini adapter, tool wrappers |
 | [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
 | [backend/embeddings.py](backend/embeddings.py), [vectors.py](backend/service/vectors.py) | Embedding helpers and vector comparison |
@@ -77,11 +78,15 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 3. **Generation:** `GenerationHub` runs each reply as an asyncio task that survives socket
    disconnects. `sync` returns `active` (running replies); `ping` returns `pong`.
 4. **Service:** `StreamMessage` loads history for mode `message`, `edit` or `regenerate` and runs
-   the agent.
+   the agent. Text is optional when images are attached (`attachment_ids`, at most 3, new
+   messages only). The images are loaded and validated at the start of the turn and sent to Gemini
+   only on that turn. Edit and regenerate re-send the target message's images. History replays a
+   blank user message as `[Image attached]` (`IMAGE_PLACEHOLDER`).
 5. **Events:** `start`, `chunk` (with an offset), `tool_result`, then exactly one of `complete`,
    `cancelled` or `error`.
 6. **Saving:** the service writes to the database after generation and *before* sending
-   `completed`, so `complete` means the reply is saved.
+   `completed`, so `complete` means the reply is saved. Images are linked to the user message
+   (`link_to_message`) in the same transaction as the saved reply, so only a saved reply keeps them.
    - A normal message and its reply are saved only on success, or on Stop with partial text.
    - A failed generation saves neither.
    - Edit and regenerate replace history only on success. Stopped ones are kept as drafts
@@ -115,7 +120,7 @@ chosen by `AGENT_MODE`:
 - **Checkpointer** (`AGENT_CHECKPOINTS=1`): the graph state is saved per conversation, thread
   `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/service/checkpoint_store.py))
   in the encrypted database. It is a record of the latest turn, **not** a source of truth:
-  `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
+  image bytes are stripped before saving (`strip_images` in `checkpoint_store.py`); `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
   edit, regenerate, Stop and drafts are unaffected. Only the latest checkpoint is kept. Deleting a
   conversation or user cascades; deleting a note, task or memory drops that user's checkpoints
   (`_forget_stored_text`). Turns with no conversation are not saved. Inspect with
@@ -169,6 +174,12 @@ chosen by `AGENT_MODE`:
   [text_items.py](backend/service/text_items.py); `db.py` note functions and `memory_store.py` are
   thin wrappers. Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
   HTTP API still treat them as separate.
+- Image attachments live in the `attachments` table (`attachments.py`): the bytes are a BLOB, a
+  message delete cascades, and a row with no `message_id` is an unsent upload. Quotas are per user
+  and global (`ATTACHMENT_*_QUOTA_BYTES`). Unsent uploads older than `ORPHAN_TTL_SECONDS` and any
+  image older than `ATTACHMENT_RETENTION_DAYS` are purged at startup, login and upload. Freed
+  pages are reused but the file does not shrink. Backups include the image bytes, so they grow too.
+  gRPC messages are capped at 8 MiB on both sides.
 - Each database function opens its own connection. The SQLCipher key is derived once per process
   and file, then reused as a raw key (`get_connection`).
 - Expired sessions and confirmations, and idempotency records older than 7 days, are purged at
@@ -187,6 +198,9 @@ Preserve these when changing code:
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
 - Only the service touches the database. The orchestrator imports nothing from `backend.service`.
+- Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
+  403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
+  client's type or file name.
 - Scope every user-data query and vector search by `user_id`. Tool calls take it from server
   context, never from model arguments.
 - RPC auth is default-deny ([auth_interceptor.py](backend/service/auth_interceptor.py)). Only
@@ -218,7 +232,7 @@ Preserve these when changing code:
   generic messages. Routers pass `INVALID_ARGUMENT` and `NOT_FOUND` details to the browser, so
   service handlers reject input with `_abort_invalid`: only `db.InvalidInput` messages are sent,
   and any other `ValueError` becomes "Invalid request.". Raise `InvalidInput` for errors the user
-  should read. Chat stream errors always reach the browser as a fixed generic message.
+  should read. Chat stream errors reach the browser as a fixed generic message, except the fixed attachment messages (`AttachmentUnavailable`, sent as `FAILED_PRECONDITION`).
 - **Never block the event loop:** wrap sync work (database, tools) in `asyncio.to_thread`.
 - **Database writes** use `*_idempotent` / `*_in_transaction` pairs. Job claims use `BEGIN IMMEDIATE`.
 - **Frontend store** mutates state, then calls `emit()`. `userStateGeneration` drops late responses.
@@ -244,6 +258,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | Change | Check all of |
 |---|---|
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
+| Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
 | Tool result shown in UI | Only saved memories render; `isVisibleMemoryResult` matches the exact status `🧠 Memory saved` |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
@@ -259,6 +274,12 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
 - **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),
   `TRUSTED_CLIENT_IP_HEADER`, `PROXY_SHARED_SECRET` (also set on Vercel).
+- **Attachments:** `MAX_IMAGE_BYTES` (4000000; read by the service **and** the web app),
+  `MAX_IMAGES_PER_MESSAGE` (3), `ATTACHMENT_USER_QUOTA_BYTES` (50000000),
+  `ATTACHMENT_GLOBAL_QUOTA_BYTES` (500000000), `ATTACHMENT_RETENTION_DAYS` (90),
+  `ORPHAN_TTL_SECONDS` (3600). Some limits are enforced twice: the 3-image cap is also hardcoded in
+  `websocket.py` and `chatStore.js`, and 4,000,000 bytes also in `chatStore.js`, so the env var alone
+  does not change them.
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
 - **Other:** `LOG_LEVEL`, `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
@@ -292,6 +313,11 @@ on it, and remove it once fixed.
   [search_text.py](backend/service/search_text.py) is unset until measured with
   `scripts/measure_memory_search.py --live`.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
+- Rejected uploads still count toward the 20 per 15 minutes upload limit.
+- Not checked: that a 4 MB upload passes the Vercel `/api` proxy (Vercel may cap proxied bodies).
+- The unsent-image and retention purges scan the whole `attachments` table (no `created_at` index).
+- On the new-chat screen the first attach creates an empty conversation, and a second attach while
+  that is in progress is dropped silently (`createConversation` returns `null`).
 - Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC,
   `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
   the `item_embedding_dedupe` table (written, never read). Check callers and tests before removing

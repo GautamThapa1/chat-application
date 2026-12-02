@@ -35,6 +35,7 @@ async def run_turn_async(
     request_id: str,
     *,
     control: TurnControl | None = None,
+    images: list[dict] | None = None,
 ) -> AsyncIterator[TurnEvent]:
     """Run one turn and yield the same events ChatService already consumes.
 
@@ -47,7 +48,9 @@ async def run_turn_async(
         gemini_aio,
         model,
         history,
+        images,
     )
+    # Image bytes live only in the Gemini contents, never in app_context.
     # application context
     app_context = {
         "user_id": user_id,

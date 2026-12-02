@@ -398,20 +398,33 @@ def _max_input_tokens() -> int:
     return limit
 
 
+IMAGE_PLACEHOLDER = "[Image attached]"
+
+
 def _contents_for_history(
     history: list[dict[str, str]],
     message: str,
+    images: list[dict] | None = None,
 ) -> list[types.Content]:
+    """History as text only, then the current message with its images.
+
+    A saved message with no text (images only) is replayed as a placeholder,
+    because Gemini rejects empty text parts. Only the current message carries
+    image parts, after its text, which is left out when blank.
+    """
     contents = [
         types.Content(
             role="user" if item["role"] == "user" else "model",
-            parts=[types.Part.from_text(text=item["content"])],
+            parts=[types.Part.from_text(text=item["content"] or IMAGE_PLACEHOLDER)],
         )
         for item in history
     ]
-    contents.append(
-        types.Content(role="user", parts=[types.Part.from_text(text=message)])
+    parts = [types.Part.from_text(text=message)] if message.strip() or not images else []
+    parts.extend(
+        types.Part.from_bytes(data=image["data"], mime_type=image["mime"])
+        for image in images or []
     )
+    contents.append(types.Content(role="user", parts=parts))
     return contents
 
 
@@ -422,18 +435,22 @@ def _count_tokens_sync(gemini_client, model: str, contents: list[types.Content])
     return result.total_tokens
 
 
-def _bounded_contents_search(message: str, history: list[dict[str, str]]):
+def _bounded_contents_search(
+    message: str,
+    history: list[dict[str, str]],
+    images: list[dict] | None = None,
+):
     """The one token-trimming search, shared by the sync and async callers.
 
     A generator: it yields candidate contents, is sent each one's token
     count, and returns the contents to use (dropping the oldest turns).
     """
     token_limit = _max_input_tokens()
-    contents = _contents_for_history(history, message)
+    contents = _contents_for_history(history, message, images)
     if (yield contents) <= token_limit:
         return contents
 
-    current_message = _contents_for_history([], message)
+    current_message = _contents_for_history([], message, images)
     if (yield current_message) > token_limit:
         raise ValueError("The current message exceeds the Gemini input token limit.")
 
@@ -449,13 +466,13 @@ def _bounded_contents_search(message: str, history: list[dict[str, str]]):
     fits = len(starts) - 1
     while too_many_history + 1 < fits:
         midpoint = (too_many_history + fits) // 2
-        candidate = _contents_for_history(history[starts[midpoint]:], message)
+        candidate = _contents_for_history(history[starts[midpoint]:], message, images)
         if (yield candidate) <= token_limit:
             fits = midpoint
         else:
             too_many_history = midpoint
 
-    return _contents_for_history(history[starts[fits]:], message)
+    return _contents_for_history(history[starts[fits]:], message, images)
 
 
 def bounded_contents_sync(
@@ -463,9 +480,10 @@ def bounded_contents_sync(
     gemini_client,
     model: str,
     history: list[dict[str, str]],
+    images: list[dict] | None = None,
 ) -> list[types.Content]:
     """Build token-bounded Gemini contents using the synchronous client."""
-    search = _bounded_contents_search(message, history)
+    search = _bounded_contents_search(message, history, images)
     try:
         candidate = next(search)
         while True:
@@ -486,9 +504,10 @@ async def bounded_contents_async(
     aio_client,
     model: str,
     history: list[dict[str, str]],
+    images: list[dict] | None = None,
 ) -> list[types.Content]:
     """`bounded_contents_sync`, counting tokens with the async client."""
-    search = _bounded_contents_search(message, history)
+    search = _bounded_contents_search(message, history, images)
     try:
         candidate = next(search)
         while True:

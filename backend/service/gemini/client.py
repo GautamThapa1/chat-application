@@ -18,9 +18,10 @@ async def build_initial_contents_async(
     gemini_aio: Any,
     model: str,
     history: list[dict[str, str]],
+    images: list[dict] | None = None,
 ) -> list[types.Content]:
     """Token-bounded history selection for a graph run (async client)."""
-    return await bounded_contents_async(message, gemini_aio, model, history)
+    return await bounded_contents_async(message, gemini_aio, model, history, images)
 
 
 __all__ = ["build_initial_contents_async"]

@@ -11,6 +11,7 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Chat History** — Create, manage, delete, and search conversations by title as you type.
 - **Notes Management** — Save, search, and retrieve personal notes.
 - **Long-Term Memory** — Save user context when you ask Luma to remember it (separately from notes), retrieve it when relevant, and undo a newly saved memory.
+- **Image Attachments** — Attach PNG or JPEG images to a message and ask Gemini about them (see [Image attachments](#-image-attachments)).
 - **Task Management** — Create, list, reschedule, complete, and delete tasks; clearing all tasks requires explicit confirmation.
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
@@ -158,6 +159,31 @@ Open [http://localhost:8000](http://localhost:8000).
 | `DB_PATH` | service | Database file path (default `app.db`) |
 | `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
 | `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
+
+## 🖼 Image attachments
+
+Attach up to 3 PNG or JPEG images to a message (text is optional when there is
+an image). The type is detected from the file contents, not the name.
+
+- Images are sent to Gemini only on the turn they are attached to (and when
+  that message is edited or regenerated). Later turns replay saved text only.
+- Originals are stored in the encrypted database and kept for
+  `ATTACHMENT_RETENTION_DAYS`, then deleted. Uploads never sent are deleted
+  after `ORPHAN_TTL_SECONDS`.
+- The database, and therefore its S3 backup, grows with stored images. Deleted
+  images free pages for reuse, but the file does not shrink.
+
+| Variable | Used by | Default | Purpose |
+|---|---|---|---|
+| `MAX_IMAGE_BYTES` | service, app | `4000000` | Largest image. Both processes read it; the browser has its own fixed 4,000,000 byte check, so raising it also needs `MAX_IMAGE_BYTES` in `frontend/src/chatStore.js` |
+| `MAX_IMAGES_PER_MESSAGE` | service | `3` | Images per message. The web app (`backend/orchestrator/websocket.py`) and `chatStore.js` hardcode 3 too; change all three |
+| `ATTACHMENT_USER_QUOTA_BYTES` | service | `50000000` | Stored image bytes per user |
+| `ATTACHMENT_GLOBAL_QUOTA_BYTES` | service | `500000000` | Stored image bytes in total |
+| `ATTACHMENT_RETENTION_DAYS` | service | `90` | Days before an image is deleted |
+| `ORPHAN_TTL_SECONDS` | service | `3600` | Seconds before an unsent upload expires |
+
+Not yet checked: whether a 4 MB upload passes the Vercel `/api` proxy, which may
+cap proxied request bodies.
 
 ## ☁️ Free Deploy (Vercel + Render + Backblaze B2)
 

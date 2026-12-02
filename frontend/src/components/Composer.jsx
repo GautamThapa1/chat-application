@@ -1,6 +1,14 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { attachmentUrl } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
+
+// A pending upload the server no longer has shows a marker; it can still be removed.
+function PendingImage({ item }) {
+  const [expired, setExpired] = useState(false);
+  if (expired) return <span className="attachment-expired">Image expired</span>;
+  return <img src={attachmentUrl(item.id)} alt={item.filename} onError={() => setExpired(true)} />;
+}
 
 export default function Composer() {
   const store = useStore();
@@ -8,6 +16,9 @@ export default function Composer() {
   const inputRef = useRef(null);
   const gen = store.activeChat()?.generation;
   const generating = Boolean(gen);
+  const chat = store.activeChat();
+  const pending = chat?.pending ?? [];
+  const fileRef = useRef(null);
   // A touch keyboard has no Shift+Enter, so there Enter makes a new line.
   const touch = Boolean(globalThis.matchMedia?.("(pointer: coarse)").matches);
 
@@ -33,7 +44,52 @@ export default function Composer() {
       }}
     >
       <div className="composer-box">
-        <textarea
+        <input
+          ref={fileRef}
+          type="file"
+          className="visually-hidden"
+          accept="image/png,image/jpeg"
+          multiple
+          tabIndex={-1}
+          aria-label="Attach images"
+          onChange={(e) => {
+            const files = [...e.target.files];
+            e.target.value = "";
+            void actions.uploadAttachments(files);
+          }}
+        />
+        <button
+          type="button"
+          className="attach-button"
+          title="Attach images"
+          aria-label="Add images"
+          onClick={() => fileRef.current?.click()}
+        >
+          <Icon name="image" />
+        </button>
+        <div className="composer-main">
+          {pending.length > 0 && (
+            <ul className="attachment-chips" aria-label="Attached images">
+              {pending.map((item) => (
+                <li className="attachment-chip" key={item.key}>
+                  {item.id === null ? (
+                    <span className="attachment-uploading" role="status">Uploading {item.filename}…</span>
+                  ) : (
+                    <PendingImage item={item} />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.filename}`}
+                    title="Remove"
+                    onClick={() => actions.removePendingAttachment(chat, item)}
+                  >
+                    <Icon name="failed" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <textarea
           id="input"
           ref={inputRef}
           rows={1}
@@ -48,7 +104,8 @@ export default function Composer() {
               e.currentTarget.form.requestSubmit();
             }
           }}
-        />
+          />
+        </div>
         {/* The send button turns into Stop while THIS conversation is generating. */}
         <button
           id="send"
@@ -56,7 +113,7 @@ export default function Composer() {
           type={generating ? "button" : "submit"}
           title={generating ? "Stop generating" : "Send"}
           aria-label={generating ? "Stop generating" : "Send message"}
-          disabled={Boolean(gen?.finishing || gen?.stopRequested)}
+          disabled={generating ? Boolean(gen.finishing || gen.stopRequested) : !actions.canSubmit()}
           onClick={generating ? actions.stopActiveGeneration : undefined}
         >
           <Icon name={generating ? "stop" : "send"} />

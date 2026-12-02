@@ -588,6 +588,36 @@ async def test_invalid_payload_does_not_call_stream():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fields", [
+    {"content": "x" * 10_001},
+    {"content": "hi", "request_id": "r" * 65},
+])
+async def test_websocket_rejects_oversized_message_or_request_id(fields):
+    fields = {"request_id": "request-1", **fields}
+    websocket = FakeWebSocket([create_message(**fields)])
+    stub = FakeStub()
+
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+
+    assert websocket.sent_messages == [{
+        "type": "error",
+        "request_id": fields["request_id"],
+        "error": "Invalid message payload.",
+    }]
+    stub.StreamMessage.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_websocket_accepts_message_and_request_id_at_the_limit():
+    websocket = FakeWebSocket([create_message("x" * 10_000, request_id="r" * 64)])
+    stub = FakeStub()
+
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+
+    stub.StreamMessage.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_session_is_revalidated_for_each_message():
     websocket = FakeWebSocket([create_message("Hello")])
     revalidations = 0
@@ -791,3 +821,83 @@ async def test_the_announcement_reflects_the_draft_outcome(outcome, expected):
 
     assert event["draft"] == expected
     assert stub.draft_attempts == 1
+
+
+# ---- image attachments ---------------------------------------------------- #
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content, ids", [("Look", [4, 5]), ("", [4]), ("Hi", [])])
+async def test_websocket_forwards_attachment_ids(content, ids):
+    stub = FakeStub()
+    websocket = FakeWebSocket([create_message(content, attachment_ids=ids)])
+
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+    await wait_until(lambda: hub.get(1, 3) is None)
+
+    request = stub.requests[0]
+    assert (request.message, list(request.attachment_ids)) == (content, ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fields", [
+    {"attachment_ids": [1, 2, 3, 4]},
+    {"attachment_ids": [2, 2]},
+    {"attachment_ids": [0]},
+    {"attachment_ids": [True]},
+    {"attachment_ids": ["1"]},
+    {"attachment_ids": 1},
+    {"attachment_ids": [1], "mode": "edit", "message_id": 8},
+    {"attachment_ids": [1], "mode": "regenerate", "assistant_message_id": 9},
+])
+async def test_websocket_rejects_more_than_three_or_duplicate_ids(fields):
+    stub = FakeStub()
+    websocket = FakeWebSocket([create_message("Hi", **fields)])
+
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+
+    assert websocket.sent_messages == [{
+        "type": "error", "request_id": "request-1", "error": "Invalid message payload.",
+    }]
+    stub.StreamMessage.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_blank_edit_is_left_to_the_service():
+    stub = FakeStub()
+    websocket = FakeWebSocket([create_message(" ", mode="edit", message_id=8)])
+
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+    await wait_until(lambda: hub.get(1, 3) is None)
+
+    stub.StreamMessage.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, shown", [
+    (grpc.StatusCode.FAILED_PRECONDITION, "An attached image is no longer available."),
+    (grpc.StatusCode.INVALID_ARGUMENT, "Something went wrong. Please try again."),
+])
+async def test_only_attachment_errors_reach_the_browser(code, shown):
+    async def stream(request):
+        raise grpc.aio.AioRpcError(
+            code, grpc.aio.Metadata(), grpc.aio.Metadata(),
+            details="An attached image is no longer available.",
+        )
+        yield  # pragma: no cover
+
+    stub = FakeStub(lambda request: stream(request))
+    websocket = FakeWebSocket([create_message("Hi", attachment_ids=[4])])
+
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+    await wait_until(lambda: hub.get(1, 3) is None)
+
+    assert websocket.sent_messages[-1]["type"] == "error"
+    assert websocket.sent_messages[-1]["error"] == shown
+
+
+@pytest.mark.asyncio
+async def test_stop_saves_the_attachment_ids_with_the_partial_reply():
+    stub = endless_stream(started(), chunk("partial", 0))
+
+    saved = await stop_reply(stub, LiveWebSocket(), attachment_ids=[4, 5])
+
+    assert [list(r.attachment_ids) for r in saved] == [[4, 5]]

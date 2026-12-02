@@ -226,7 +226,7 @@ def test_every_tool_belongs_to_exactly_one_specialist():
 @pytest.mark.parametrize("agent", ["router", "notes", "tasks", "search"])
 def test_every_agent_prompt_keeps_the_safety_rules(agent):
     prompt = supervisor.agent_prompt(agent)
-    for heading in ("# Role", "# Safety", "# Wellbeing", "# Health, legal, and money questions"):
+    for heading in ("# Role", "# Safety", "# Wellbeing", "# Health, legal, and money questions", "# Images"):
         assert heading in prompt
     assert ("# Using tools" in prompt) == (agent != "router")
 
@@ -237,3 +237,31 @@ def test_specialists_do_not_talk_about_other_assistants(agent):
     prompt = " ".join(supervisor.agent_prompt(agent).split()).lower()
     assert "never mention other assistants" in prompt
     assert "another assistant handles" not in prompt
+
+
+def test_router_and_specialist_both_receive_the_image(user):
+    secret = b"\xff\xd8\xffSUPERVISOR-IMAGE"
+    seen = []
+
+    class Recording(Models):
+        def generate_content_stream(self, *, model, contents, config):
+            seen.append(list(contents))
+            yield from super().generate_content_stream(
+                model=model, contents=contents, config=config)
+
+    models = Recording(streams=[
+        [response(call("transfer_to_notes", instruction="save note"))],
+        [response(text("Saved."))],
+    ])
+    collect_turn(
+        "what is this", SimpleNamespace(models=models), "m", [], user, "req",
+        control=TurnControl(conversation_id=None),
+        images=[{"mime": "image/jpeg", "data": secret}],
+    )
+
+    assert len(seen) == 2  # router, then the notes specialist
+    for contents in seen:
+        last_user = [c for c in contents if c.role == "user"][-1]
+        assert last_user.parts[0].text == "what is this"
+        assert last_user.parts[-1].inline_data.data == secret
+        assert last_user.parts[-1].inline_data.mime_type == "image/jpeg"

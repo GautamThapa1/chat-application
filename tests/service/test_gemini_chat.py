@@ -338,3 +338,149 @@ async def test_bounded_contents_async_matches_sync(monkeypatch):
 
     assert actual == expected
     assert len(actual) == 3
+
+
+# --- image attachments ------------------------------------------------------
+
+PNG = {"id": 1, "mime": "image/png", "data": b"\x89PNG\r\n\x1a\nxx"}
+JPG = {"id": 2, "mime": "image/jpeg", "data": b"\xff\xd8\xffyy"}
+
+
+def _shape(content):
+    return [
+        ("text", part.text) if part.text is not None
+        else ("image", part.inline_data.mime_type, part.inline_data.data)
+        for part in content.parts
+    ]
+
+
+def _count_client(counter=len):
+    return SimpleNamespace(
+        models=SimpleNamespace(
+            count_tokens=Mock(
+                side_effect=lambda *, model, contents: SimpleNamespace(
+                    total_tokens=counter(contents)
+                )
+            )
+        )
+    )
+
+
+def test_current_turn_contents_include_image_parts():
+    contents = gemini_chat.bounded_contents_sync(
+        "what is this", _count_client(), "m", [], images=[PNG, JPG]
+    )
+    assert len(contents) == 1
+    assert contents[0].role == "user"
+    assert _shape(contents[0]) == [
+        ("text", "what is this"),
+        ("image", "image/png", PNG["data"]),
+        ("image", "image/jpeg", JPG["data"]),
+    ]
+
+
+def test_first_model_call_contains_the_image_parts_in_single_mode(monkeypatch):
+    from backend.service.gemini.fake_async import collect_turn
+
+    monkeypatch.delenv("AGENT_MODE", raising=False)
+    client = _client(_response(text="A cat."))
+    events = collect_turn(
+        "what is this", client, "m", [], 1, "req-img", images=[PNG]
+    )
+    assert "A cat." in "".join(e[1] for e in events if e[0] in ("chunk", "final"))
+    sent = client.models.generate_content_stream.call_args.kwargs["contents"]
+    assert _shape(sent[-1]) == [
+        ("text", "what is this"),
+        ("image", "image/png", PNG["data"]),
+    ]
+
+
+def test_history_turns_never_include_images():
+    history = [
+        {"role": "user", "content": "earlier"},
+        {"role": "assistant", "content": "ok"},
+    ]
+    contents = gemini_chat.bounded_contents_sync(
+        "now", _count_client(), "m", history, images=[PNG]
+    )
+    assert [_shape(c) for c in contents[:-1]] == [
+        [("text", "earlier")], [("text", "ok")],
+    ]
+    assert _shape(contents[-1]) == [
+        ("text", "now"), ("image", "image/png", PNG["data"]),
+    ]
+
+
+def test_blank_history_message_becomes_image_placeholder():
+    history = [
+        {"role": "user", "content": ""},
+        {"role": "assistant", "content": "A dog."},
+    ]
+    contents = gemini_chat.bounded_contents_sync(
+        "and now?", _count_client(), "m", history
+    )
+    assert _shape(contents[0]) == [("text", "[Image attached]")]
+
+
+def test_blank_current_message_sends_only_image_parts():
+    contents = gemini_chat.bounded_contents_sync(
+        "  ", _count_client(), "m", [], images=[PNG]
+    )
+    assert _shape(contents[-1]) == [("image", "image/png", PNG["data"])]
+
+
+def test_images_count_toward_token_budget(monkeypatch):
+    monkeypatch.setenv(gemini_chat.MAX_INPUT_TOKENS_ENV, "10")
+
+    def counter(contents):
+        return sum(
+            100 if part.inline_data else 1
+            for content in contents
+            for part in content.parts
+        )
+
+    history = [
+        {"role": "user", "content": "old"},
+        {"role": "assistant", "content": "old a"},
+    ]
+    with pytest.raises(ValueError, match="current message exceeds"):
+        gemini_chat.bounded_contents_sync(
+            "x", _count_client(counter), "m", history, images=[PNG]
+        )
+    # Without the image the same history fits whole.
+    assert len(gemini_chat.bounded_contents_sync(
+        "x", _count_client(counter), "m", history
+    )) == 3
+
+
+def test_trimming_keeps_the_current_message_with_its_images(monkeypatch):
+    monkeypatch.setenv(gemini_chat.MAX_INPUT_TOKENS_ENV, "5")
+
+    def counter(contents):
+        return sum(
+            3 if part.inline_data else 1
+            for content in contents
+            for part in content.parts
+        )
+
+    history = [
+        {"role": "user", "content": "old"},
+        {"role": "assistant", "content": "old a"},
+    ]
+    contents = gemini_chat.bounded_contents_sync(
+        "x", _count_client(counter), "m", history, images=[PNG]
+    )
+    assert len(contents) == 1
+    assert _shape(contents[0])[1][0] == "image"
+
+
+@pytest.mark.asyncio
+async def test_bounded_contents_async_passes_images():
+    async def acount(*, model, contents):
+        return SimpleNamespace(total_tokens=1)
+
+    aio = SimpleNamespace(models=SimpleNamespace(count_tokens=acount))
+    contents = await gemini_chat.bounded_contents_async(
+        "hi", aio, "m", [], images=[JPG]
+    )
+    assert _shape(contents[-1])[1] == ("image", "image/jpeg", JPG["data"])

@@ -38,6 +38,19 @@ services:
         value: single
       - key: AGENT_CHECKPOINTS
         value: "0"
+      # Image attachments (read by the service; MAX_IMAGE_BYTES also by the web app)
+      - key: MAX_IMAGE_BYTES
+        value: "4000000"
+      - key: MAX_IMAGES_PER_MESSAGE
+        value: "3"
+      - key: ATTACHMENT_USER_QUOTA_BYTES
+        value: "50000000"
+      - key: ATTACHMENT_GLOBAL_QUOTA_BYTES
+        value: "500000000"
+      - key: ATTACHMENT_RETENTION_DAYS
+        value: "90"
+      - key: ORPHAN_TTL_SECONDS
+        value: "3600"
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY

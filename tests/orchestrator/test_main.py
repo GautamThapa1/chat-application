@@ -37,7 +37,9 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
         setup_logging.assert_called_once_with("orchestrator")
         assert app.state.grpc_stub is fake_stub
 
-        fake_channel_factory.assert_called_once_with("service:50051")
+        fake_channel_factory.assert_called_once_with(
+            "service:50051", options=main.GRPC_MESSAGE_OPTIONS
+        )
         fake_stub_factory.assert_called_once_with(fake_channel)
 
         assert fake_channel.close.await_count == 0

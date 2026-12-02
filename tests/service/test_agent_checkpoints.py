@@ -242,3 +242,75 @@ async def test_checkpointer_async_methods_round_trip(user):
 
     await saver.adelete_thread(thread)
     assert await saver.aget_tuple(config) is None
+
+
+# --- image bytes never reach checkpoint rows -------------------------------
+
+SECRET = b"\x89PNG\r\n\x1a\nDISTINCTIVE-IMAGE-BYTES-0123456789"
+
+
+def _image_content():
+    return types.Content(role="user", parts=[
+        types.Part.from_text(text="what is this"),
+        types.Part.from_bytes(data=SECRET, mime_type="image/png"),
+    ])
+
+
+def _all_stored_bytes():
+    conn = db.get_connection()
+    try:
+        blobs = []
+        for table in ("agent_checkpoints", "agent_checkpoint_writes"):
+            for row in conn.execute(f"SELECT * FROM {table}").fetchall():
+                blobs.extend(bytes(v) if isinstance(v, (bytes, memoryview)) else str(v).encode()
+                             for v in tuple(row))
+        return b"\n".join(blobs)
+    finally:
+        conn.close()
+
+
+def test_put_strips_image_bytes_but_keeps_text_and_the_original(user):
+    chat = db.create_conversation(user, "A")["id"]
+    content = _image_content()
+    checkpoint = {"v": 4, "id": "0001", "ts": "t", "channel_values": {"contents": [content]},
+                  "channel_versions": {}, "versions_seen": {}}
+    config = {"configurable": {"thread_id": thread_id_for(user, chat), "checkpoint_ns": ""}}
+
+    SqlCipherSaver().put(config, checkpoint, {"source": "loop", "step": 0}, {})
+
+    stored = _all_stored_bytes()
+    assert SECRET not in stored and b"DISTINCTIVE-IMAGE" not in stored
+    loaded = SqlCipherSaver().get_tuple(config).checkpoint["channel_values"]["contents"][0]
+    assert [p.text for p in loaded.parts] == ["what is this", "[image omitted from checkpoint]"]
+    assert content.parts[1].inline_data.data == SECRET  # the live object is untouched
+
+
+def test_put_writes_strips_image_bytes_but_keeps_the_original(user):
+    chat = db.create_conversation(user, "A")["id"]
+    content = _image_content()
+    config = {"configurable": {"thread_id": thread_id_for(user, chat),
+                               "checkpoint_ns": "", "checkpoint_id": "0001"}}
+
+    SqlCipherSaver().put_writes(config, [("contents", [content])], "task-1")
+
+    assert SECRET not in _all_stored_bytes()
+    assert content.parts[1].inline_data.data == SECRET
+    assert content.parts[0].text == "what is this"
+
+
+def test_a_turn_with_an_image_checkpoints_no_image_bytes(user):
+    chat = db.create_conversation(user, "A")["id"]
+    models = Models(streams=[[response(call("list_tasks"))]], replies=[response(text("Done."))])
+    image = {"mime": "image/png", "data": SECRET}
+
+    events = collect_turn(
+        "what is this", SimpleNamespace(models=models), "m", [], user, "req-img",
+        control=TurnControl(conversation_id=chat), images=[image],
+    )
+
+    assert "Done." in "".join(e[1] for e in events if e[0] in ("chunk", "final"))
+    assert len(models.contents) == 2  # tool round: the model saw the image both times
+    for sent in models.contents:
+        assert sent[0].parts[1].inline_data.data == SECRET
+    assert saved_state(user, chat) is not None
+    assert SECRET not in _all_stored_bytes()

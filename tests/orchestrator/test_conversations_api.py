@@ -21,6 +21,7 @@ def conversation_stub():
         role="user",
         content="Hello",
         created_at="created",
+        attachments=[],
     )
     stub = SimpleNamespace(
         ListConversations=AsyncMock(
@@ -219,3 +220,31 @@ def test_drafts_are_listed_apart_from_messages_and_can_be_discarded():
     request = stub.DeleteStoppedDraft.await_args.args[0]
     assert (request.conversation_id, request.draft_id) == (11, 3)
     assert client.delete("/api/conversations/11/drafts/0").status_code == 404
+
+
+def test_messages_list_their_attachments():
+    from backend.generated import chat_pb2
+
+    client, stub = conversation_stub()
+    stub.GetConversation.return_value.messages = [
+        chat_pb2.ConversationMessage(
+            message_id=5, conversation_id=11, role="user", content="",
+            attachments=[
+                chat_pb2.AttachmentInfo(id=1, mime="image/png", filename="a.png", size_bytes=10),
+                chat_pb2.AttachmentInfo(id=2, mime="image/jpeg", filename="b.jpg", size_bytes=20),
+            ],
+        ),
+        chat_pb2.ConversationMessage(
+            message_id=6, conversation_id=11, role="assistant", content="Cats."),
+    ]
+    client.cookies.set("session", "user-session")
+
+    messages = client.get("/api/conversations/11").json()["messages"]
+
+    assert [m["attachments"] for m in messages] == [
+        [
+            {"id": 1, "mime": "image/png", "filename": "a.png", "size_bytes": 10},
+            {"id": 2, "mime": "image/jpeg", "filename": "b.jpg", "size_bytes": 20},
+        ],
+        [],
+    ]

@@ -24,6 +24,8 @@ message ChatTurnRequest {
   string mode                 = 4;
   int64  message_id           = 5;
   int64  assistant_message_id = 6;
+  // Pending uploads to send with a new message (mode "message" only).
+  repeated int64 attachment_ids = 7;
 }
 
 message Started {
@@ -71,6 +73,8 @@ message SaveConversationRequest {
   string assistant_content = 2;
   int64  conversation_id   = 3;
   string request_id        = 4;
+  // Pending uploads linked to the saved user message in the same transaction.
+  repeated int64 attachment_ids = 5;
 }
 
 message SaveConversationResponse {
@@ -95,6 +99,7 @@ message ConversationMessage {
   string role            = 4;
   string content         = 5;
   string created_at      = 6;
+  repeated AttachmentInfo attachments = 7;
 }
 
 message CreateConversationRequest {
@@ -503,6 +508,38 @@ message ValidateSessionResponse {
 // =========================================================================== #
 // Service
 // =========================================================================== #
+message SaveAttachmentRequest {
+  int64 conversation_id = 1;
+  string upload_id = 2;
+  string filename = 3;
+  bytes data = 4;
+}
+
+message AttachmentInfo {
+  int64 id = 1;
+  string mime = 2;
+  string filename = 3;
+  int64 size_bytes = 4;
+}
+
+message GetAttachmentRequest {
+  int64 attachment_id = 1;
+}
+
+message AttachmentData {
+  string mime = 1;
+  string filename = 2;
+  bytes data = 3;
+}
+
+message DeleteAttachmentRequest {
+  int64 attachment_id = 1;
+}
+
+message DeleteAttachmentResponse {
+  bool success = 1;
+}
+
 service ChatService {
   rpc SendMessage(ChatMessage) returns (ChatResponse);
   rpc StreamMessage(ChatTurnRequest) returns (stream ChatEvent);
@@ -545,4 +582,7 @@ service ChatService {
   rpc SetUserTimezone(SetUserTimezoneRequest) returns (SetUserTimezoneResponse);
   rpc SavePushSubscription(SavePushSubscriptionRequest) returns (SavePushSubscriptionResponse);
   rpc DeletePushSubscription(DeletePushSubscriptionRequest) returns (DeletePushSubscriptionResponse);
+  rpc SaveAttachment(SaveAttachmentRequest) returns (AttachmentInfo);
+  rpc GetAttachment(GetAttachmentRequest) returns (AttachmentData);
+  rpc DeleteAttachment(DeleteAttachmentRequest) returns (DeleteAttachmentResponse);
 }

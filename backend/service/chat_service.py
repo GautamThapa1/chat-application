@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import grpc
 
 from backend.generated import chat_pb2, chat_pb2_grpc
-from backend.service import db, memory_store
+from backend.service import attachments, db, memory_store
 from backend.service.gemini import runner as gemini_chat
 from backend.service.auth_interceptor import AuthInterceptor, current_user_id
 from backend.service.turn_control import TurnControl, TurnStopped
@@ -54,10 +54,21 @@ async def _require_text(context, *values: str) -> None:
         await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Text cannot be blank.")
 
 
+async def _require_within_limits(context, *, message: str = "", request_id: str = "") -> None:
+    if len(message) > db.MAX_MESSAGE_CHARS:
+        await context.abort(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            f"Messages can be at most {db.MAX_MESSAGE_CHARS} characters.",
+        )
+    if len(request_id) > db.MAX_REQUEST_ID_CHARS:
+        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Request id is too long.")
+
+
 def _prepare_turn(request, user_id: int, mode: str):
     """Everything a turn reads before generation, in one thread hop.
 
-    Returns (revision, message, history, replace_assistant_id, anchor).
+    Returns (revision, message, history, replace_assistant_id, anchor,
+    images); images are the turn's attachments, each {"id", "mime", "data"}.
     """
     # Taken before the history is read, so a change in between makes a
     # stopped draft stale rather than wrongly current.
@@ -65,7 +76,7 @@ def _prepare_turn(request, user_id: int, mode: str):
         "" if mode == "message"
         else db.conversation_revision(user_id, request.conversation_id)
     )
-    message, history, replace_assistant_id = _load_history_for_mode(
+    message, history, replace_assistant_id, images = _load_history_for_mode(
         request, user_id, mode
     )
     anchor = db.turn_anchor(
@@ -73,7 +84,7 @@ def _prepare_turn(request, user_id: int, mode: str):
         request.conversation_id,
         request.message_id if mode == "edit" else None,
     )
-    return revision, message, history, replace_assistant_id, anchor
+    return revision, message, history, replace_assistant_id, anchor, images
 
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
@@ -106,22 +117,29 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             message,
             full_text,
             request.request_id,
+            attachment_ids=list(request.attachment_ids),
         )
+
+
+_EMPTY_MESSAGE = "Message content must not be empty."
 
 
 def _load_history_for_mode(
     request,
     user_id: int,
     mode: str,
-) -> tuple[str, list[dict[str, str]], int | None]:
+) -> tuple[str, list[dict[str, str]], int | None, list[dict]]:
+    """Returns (message, history, replace_assistant_id, images).
+
+    A message needs text or at least one image. Edit and regenerate re-send
+    the images already linked to the turn's user message.
+    """
     if db.get_conversation(user_id, request.conversation_id) is None:
         raise db.ConversationNotFound
 
     if mode == "edit":
         # Nothing is written until the new reply is complete.
         message = request.message.strip()
-        if not message:
-            raise db.InvalidInput("Message content must not be empty.")
         success, history = db.get_edit_context(
             user_id,
             request.conversation_id,
@@ -129,7 +147,10 @@ def _load_history_for_mode(
         )
         if not success:
             raise _ConversationMessageNotFound("Message not found.")
-        return message, history, None
+        images = attachments.list_for_message(user_id, request.message_id)
+        if not message and not images:
+            raise db.InvalidInput(_EMPTY_MESSAGE)
+        return message, history, None, images
 
     if mode == "regenerate":
         success, message, history = db.get_regeneration_context(
@@ -139,13 +160,22 @@ def _load_history_for_mode(
         )
         if not success:
             raise _ConversationMessageNotFound("Message not found.")
-        return message, history, request.assistant_message_id
+        user_message_id = db.preceding_user_message_id(
+            user_id, request.conversation_id, request.assistant_message_id
+        )
+        images = attachments.list_for_message(user_id, user_message_id)
+        return message, history, request.assistant_message_id, images
 
+    if not request.message.strip() and not request.attachment_ids:
+        raise db.InvalidInput(_EMPTY_MESSAGE)
+    images = attachments.load_for_turn(
+        user_id, request.conversation_id, request.attachment_ids
+    )
     history = [
         {"role": row["role"], "content": row["content"]}
         for row in db.get_conversation_messages(user_id, request.conversation_id)
     ]
-    return request.message, history, None
+    return request.message, history, None, images
 
 
 class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
@@ -192,6 +222,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def StreamMessage(self, request, context):
         user_id = current_user_id()
+        await _require_within_limits(
+            context, message=request.message, request_id=request.request_id
+        )
         if self._stream_slots.locked():
             await context.abort(
                 grpc.StatusCode.RESOURCE_EXHAUSTED,
@@ -236,13 +269,17 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         logger.info("StreamMessage started")
 
         try:
-            revision, message, history, replace_assistant_id, anchor = (
+            # images: the turn's attachments, validated here, for the model.
+            revision, message, history, replace_assistant_id, anchor, images = (
                 await asyncio.to_thread(_prepare_turn, request, user_id, mode)
             )
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         except _ConversationMessageNotFound as exc:
             await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+        except attachments.AttachmentUnavailable as exc:
+            # Its own status: the orchestrator shows only these details.
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except ValueError as exc:
             await _abort_invalid(context, exc)
         except Exception:
@@ -272,6 +309,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 history,
                 user_id,
                 request.request_id,
+                images=images,
                 control=TurnControl(
                     allow_writes=mode != "regenerate",
                     can_confirm=mode == "message",
@@ -408,7 +446,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         )
 
     async def SaveConversation(self, request, context):
-        await _require_text(context, request.user_content, request.assistant_content)
+        # The user's text may be blank only when the message has images.
+        await _require_text(context, request.assistant_content)
+        if not request.attachment_ids:
+            await _require_text(context, request.user_content)
+        await _require_within_limits(
+            context, message=request.user_content, request_id=request.request_id
+        )
         try:
             outcome = await asyncio.to_thread(db.save_conversation,
                 current_user_id(),
@@ -416,9 +460,12 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.user_content,
                 request.assistant_content,
                 request.request_id,
+                attachment_ids=list(request.attachment_ids),
             )
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
         return chat_pb2.SaveConversationResponse(success=True, outcome=outcome)
 
     async def SaveStoppedDraft(self, request, context):
@@ -430,8 +477,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 "target_message_id must be a positive integer.",
             )
         await _require_text(context, request.content, request.request_id, request.revision)
-        if request.mode == "edit":
-            await _require_text(context, request.prompt)
+        await _require_within_limits(
+            context, message=request.prompt, request_id=request.request_id
+        )
+        if request.mode == "edit" and not request.prompt.strip():
+            # A blank edit is valid only for a message that has images.
+            if not await asyncio.to_thread(attachments.message_has_images,
+                current_user_id(), request.target_message_id
+            ):
+                await _require_text(context, request.prompt)
         try:
             outcome = await asyncio.to_thread(db.save_stopped_draft,
                 current_user_id(),
@@ -503,6 +557,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     role=row["role"],
                     content=row["content"],
                     created_at=str(row["created_at"] or ""),
+                    attachments=[
+                        chat_pb2.AttachmentInfo(**info) for info in row["attachments"]
+                    ],
                 )
                 for row in messages
             ],
@@ -596,6 +653,50 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         if not success:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Message not found.")
         return chat_pb2.ReplaceConversationMessageResponse(success=True)
+
+    # ---------------------------------------------------------------- #
+    # Attachments (image bytes are never logged)
+    # ---------------------------------------------------------------- #
+    async def SaveAttachment(self, request, context):
+        try:
+            result = await asyncio.to_thread(
+                attachments.save_attachment_idempotent,
+                current_user_id(),
+                request.conversation_id,
+                request.upload_id,
+                request.filename,
+                request.data,
+            )
+        except db.IdempotencyConflict as exc:
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+        except db.IdempotencyInProgress as exc:
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        return chat_pb2.AttachmentInfo(
+            id=result["id"],
+            mime=result["mime"],
+            filename=result["filename"],
+            size_bytes=result["size_bytes"],
+        )
+
+    async def GetAttachment(self, request, context):
+        row = await asyncio.to_thread(
+            attachments.get_attachment, current_user_id(), request.attachment_id
+        )
+        if row is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Attachment not found.")
+        return chat_pb2.AttachmentData(
+            mime=row["mime"], filename=row["filename"], data=row["data"]
+        )
+
+    async def DeleteAttachment(self, request, context):
+        deleted = await asyncio.to_thread(
+            attachments.delete_attachment, current_user_id(), request.attachment_id
+        )
+        if not deleted:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Attachment not found.")
+        return chat_pb2.DeleteAttachmentResponse(success=True)
 
     # ---------------------------------------------------------------- #
     # Notes  (db.save_note / db.search_notes)
@@ -1041,6 +1142,14 @@ def _conversation_message(row: dict) -> chat_pb2.Conversation:
     )
 
 
+# Image uploads (up to MAX_IMAGE_BYTES) exceed gRPC's default 4 MiB limit.
+GRPC_MAX_MESSAGE_BYTES = 8 * 1024 * 1024
+GRPC_MESSAGE_OPTIONS = [
+    ("grpc.max_receive_message_length", GRPC_MAX_MESSAGE_BYTES),
+    ("grpc.max_send_message_length", GRPC_MAX_MESSAGE_BYTES),
+]
+
+
 def create_server(
     port: int = 50051,
     host: str | None = None,
@@ -1054,7 +1163,9 @@ def create_server(
     # different container, so compose sets GRPC_BIND=0.0.0.0 and the port stays
     # on the private compose network (it is never published to the host).
     host = host or os.getenv("GRPC_BIND", "127.0.0.1")
-    server = grpc.aio.server(interceptors=[AuthInterceptor()])
+    server = grpc.aio.server(
+        interceptors=[AuthInterceptor()], options=GRPC_MESSAGE_OPTIONS
+    )
     chat_pb2_grpc.add_ChatServiceServicer_to_server(
         ChatServicer(
             gemini_client=gemini_client,

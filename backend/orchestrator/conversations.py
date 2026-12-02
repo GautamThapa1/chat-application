@@ -140,6 +140,15 @@ async def get_conversation(conversation_id: int, request: Request):
                 "role": message.role,
                 "content": message.content,
                 "created_at": message.created_at,
+                "attachments": [
+                    {
+                        "id": info.id,
+                        "mime": info.mime,
+                        "filename": info.filename,
+                        "size_bytes": info.size_bytes,
+                    }
+                    for info in message.attachments
+                ],
             }
             for message in result.messages
         ],

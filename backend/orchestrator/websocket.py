@@ -29,6 +29,12 @@ from backend.orchestrator.rate_limit import message_limit_retry_after
 from shared_common.common.log import trace_context
 
 log = logging.getLogger("orchestrator")
+# Same numbers as MAX_MESSAGE_CHARS / MAX_REQUEST_ID_CHARS in backend/service/db.py;
+# the orchestrator must not import backend.service.
+MAX_MESSAGE_CHARS = 10_000
+MAX_REQUEST_ID_CHARS = 64
+MAX_IMAGES_PER_MESSAGE = 3  # MAX_IMAGES_PER_MESSAGE in backend/service/attachments.py
+
 _GENERIC_CHAT_ERROR = "Something went wrong. Please try again."
 _SAVE_PARTIAL_TIMEOUT_SECONDS = 5
 _SAVE_PARTIAL_ATTEMPTS = 2
@@ -45,6 +51,16 @@ def _friendly_grpc_error(code: grpc.StatusCode) -> str:
 def bad_id(value) -> bool:
     """True unless `value` is a positive integer (bools are not ids)."""
     return isinstance(value, bool) or not isinstance(value, int) or value < 1
+
+
+def bad_attachment_ids(value) -> bool:
+    """True unless `value` is a list of at most 3 distinct ids."""
+    return (
+        not isinstance(value, list)
+        or len(value) > MAX_IMAGES_PER_MESSAGE
+        or any(bad_id(item) for item in value)
+        or len(set(value)) != len(value)
+    )
 
 
 class Connection:
@@ -78,6 +94,7 @@ class Generation:
     prompt: str  # what the user asked (normal messages are saved only at the end)
     assistant_message_id: int | None = None  # set when regenerating
     message_id: int | None = None  # set when editing
+    attachment_ids: list[int] = field(default_factory=list)  # new messages only
     revision: str = ""  # history an edit/regeneration is based on, from the service
     chunks: list[str] = field(default_factory=list)
     tool_results: list[dict] = field(default_factory=list)
@@ -196,6 +213,7 @@ async def _save_stopped_reply(gen: Generation, stub) -> str | None:
                 user_content=gen.prompt,
                 assistant_content=gen.text,
                 request_id=gen.request_id,
+                attachment_ids=gen.attachment_ids,
             ))
             if saved is not None and saved.outcome == "already_completed":
                 return "completed"
@@ -288,6 +306,7 @@ async def _run_generation_with_trace(
             mode=gen.mode,
             message_id=message_id or 0,
             assistant_message_id=gen.assistant_message_id or 0,
+            attachment_ids=gen.attachment_ids,
         ))
         saw_terminal = False
         try:
@@ -332,7 +351,15 @@ async def _run_generation_with_trace(
             raise
         except grpc.aio.AioRpcError as exc:
             log.error("gRPC stream failed: %s", exc.code())
-            terminal = ("error", {"error": _friendly_grpc_error(exc.code())})
+            # FAILED_PRECONDITION carries only the service's attachment
+            # messages (an image expired, foreign or already sent), written
+            # for the user. Every other failure stays generic.
+            error = (
+                exc.details() or _GENERIC_CHAT_ERROR
+                if exc.code() == grpc.StatusCode.FAILED_PRECONDITION
+                else _friendly_grpc_error(exc.code())
+            )
+            terminal = ("error", {"error": error})
             saw_terminal = True
 
         if not saw_terminal:
@@ -430,13 +457,20 @@ async def websocket_endpoint(
             mode = payload.get("mode", "message")
             message_id = payload.get("message_id")
             assistant_message_id = payload.get("assistant_message_id")
+            attachment_ids = payload.get("attachment_ids", [])
 
             if (
                 not isinstance(message, str)
                 or not isinstance(request_id, str)
+                or len(message) > MAX_MESSAGE_CHARS
+                or len(request_id) > MAX_REQUEST_ID_CHARS
                 or bad_id(conversation_id)
                 or mode not in {"message", "edit", "regenerate"}
-                or (mode != "regenerate" and not message.strip())
+                or bad_attachment_ids(attachment_ids)
+                or (mode != "message" and attachment_ids)
+                # Blank text needs an image; for an edit the service checks
+                # the images already linked to the message.
+                or (mode == "message" and not message.strip() and not attachment_ids)
                 or (mode == "edit" and bad_id(message_id))
                 or (mode == "regenerate" and bad_id(assistant_message_id))
             ):
@@ -479,6 +513,7 @@ async def websocket_endpoint(
                     assistant_message_id if mode == "regenerate" else None
                 ),
                 message_id=message_id if mode == "edit" else None,
+                attachment_ids=attachment_ids,
             )
             hub.start(
                 gen,

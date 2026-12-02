@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PROMPT_HINTS, isVisibleMemoryResult } from "../chatStore.js";
+import { PROMPT_HINTS, attachmentUrl, isVisibleMemoryResult } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import Markdown from "./Markdown.jsx";
@@ -39,6 +39,26 @@ function CopyButton({ text }) {
   }
   const { label, icon, title } = COPY_STATES[result];
   return <ActionButton label={label} icon={icon} title={title} onClick={copy} />;
+}
+
+// Images the user attached. Filenames are plain text; nothing here is Markdown.
+function Attachment({ attachment }) {
+  const [expired, setExpired] = useState(false);
+  return (
+    <figure className="attachment">
+      {expired ? (
+        <div className="attachment-expired">Image expired</div>
+      ) : (
+        <img
+          src={attachmentUrl(attachment.id)}
+          alt={attachment.filename}
+          loading="lazy"
+          onError={() => setExpired(true)}
+        />
+      )}
+      <figcaption>{attachment.filename}</figcaption>
+    </figure>
+  );
 }
 
 function EditBox({ chat, message, busy }) {
@@ -96,9 +116,16 @@ function Message({ chat, message, busy, isLast, live = false }) {
           <EditBox chat={chat} message={message} busy={busy} />
         ) : (
           <>
-            <div className="bubble">
-              {isUser ? message.content : <Markdown text={message.content} />}
-            </div>
+            {isUser && Boolean(message.attachments?.length) && (
+              <div className="attachments">
+                {message.attachments.map((a) => <Attachment key={a.id} attachment={a} />)}
+              </div>
+            )}
+            {(!isUser || message.content || !message.attachments?.length) && (
+              <div className="bubble">
+                {isUser ? message.content : <Markdown text={message.content} />}
+              </div>
+            )}
             <div className="actions">
               {isUser ? (
                 <>
@@ -279,7 +306,7 @@ function ThreadContent() {
         <Message
           key="pending-question"
           chat={chat}
-          message={{ message_id: null, role: "user", content: gen.prompt }}
+          message={{ message_id: null, role: "user", content: gen.prompt, attachments: gen.attachments }}
           busy
           isLast={false}
           live

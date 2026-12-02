@@ -17,6 +17,9 @@ const PONG_TIMEOUT_MS = 10000; // how long we wait for the answer
 const CONVERSATION_PAGE_SIZE = 20;
 export const DEFAULT_TITLE = "New chat";
 
+const ATTACHMENT_TYPES = ["image/png", "image/jpeg"]; // as on the server
+const MAX_IMAGE_BYTES = 4_000_000;
+const MAX_IMAGES_PER_MESSAGE = 3;
 const NOT_CONNECTED = "Not connected — try again in a moment.";
 const WAIT_FOR_REPLY = "Wait for the reply to finish, or press Stop.";
 const STOPPED = "Stopped.";
@@ -158,6 +161,9 @@ function decodeBase64Url(value) {
 // Where the backend lives. Empty = same origin as the page (local dev, Docker).
 // In production set VITE_API_URL (e.g. https://api.example.com) at build time.
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+
+// Where the browser loads an attachment's image from.
+export const attachmentUrl = (id, base = API_BASE) => `${base}/api/attachments/${id}`;
 // Set when the WebSocket host is on another site than the page (e.g. page on
 // *.vercel.app with /api proxied, socket straight to wss://*.onrender.com/ws).
 // The browser will not send the cookie there, so we first fetch a single-use
@@ -167,7 +173,9 @@ const WS_URL = (import.meta.env.VITE_WS_URL || "").replace(/\/+$/, "");
 async function api(path, method = "GET", body) {
   // "include" sends the session cookie to the API subdomain as well.
   const options = { method, headers: {}, credentials: "include" };
-  if (body !== undefined) {
+  if (body instanceof FormData) {
+    options.body = body; // the browser sets the multipart Content-Type
+  } else if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
@@ -279,6 +287,7 @@ export function createChatStore() {
         noticeIsError: false,
         loadError: "", // the last reload failed; offers Retry
         draft: "",
+        pending: [], // images attached to the next message
         editingId: null,
         editDraft: "",
         loadSeq: 0,
@@ -938,8 +947,13 @@ export function createChatStore() {
 
   // Put text that never reached the database back where the user can resend it,
   // without throwing away anything typed since.
-  function returnPrompt(conversationId, prompt) {
+  // The images come back too: the server still holds them as pending uploads.
+  function returnPrompt(conversationId, prompt, images = []) {
     const chat = chatState(conversationId);
+    for (const image of images) {
+      if (chat.pending.length >= MAX_IMAGES_PER_MESSAGE) break;
+      if (!chat.pending.some((p) => p.id === image.id)) chat.pending.push(image);
+    }
     const join = (typed) => (typed && typed !== prompt ? `${prompt}\n${typed}` : prompt);
     if (conversationId === state.activeConversationId) state.input = join(state.input);
     else chat.draft = join(chat.draft);
@@ -956,7 +970,7 @@ export function createChatStore() {
     setNotice(chat, `${error || "Something went wrong."}${done}${kept}`, true);
     // A normal message is only saved when the reply succeeds. Give the text
     // back so the user can resend it with one click.
-    if (gen?.mode === "message") returnPrompt(conversationId, gen.prompt);
+    if (gen?.mode === "message") returnPrompt(conversationId, gen.prompt, gen.attachments);
     // Reload to show what the database really holds.
     void loadMessages(conversationId).then(() => {
       if (gen?.mode === "edit") reopenRejectedEdit(chat, gen);
@@ -1011,7 +1025,7 @@ export function createChatStore() {
       const saved = (m) => m.role === "user" && m.content === finished.prompt
         && m.message_id > finished.afterId;
       if (finished?.mode === "message" && !chat.messages.some(saved)) {
-        returnPrompt(conversationId, finished.prompt);
+        returnPrompt(conversationId, finished.prompt, finished.attachments);
         setNotice(chat, finished.stopped
           ? stopNotice(finished.changes, true)
           : "Your message was not saved. It is back in the box.");
@@ -1044,7 +1058,7 @@ export function createChatStore() {
   // have no database id, so their Edit and Regenerate stay disabled.
   function keepUnsaved(conversationId, chat, gen) {
     if (!gen.text) {
-      if (gen.mode === "message") returnPrompt(conversationId, gen.prompt);
+      if (gen.mode === "message") returnPrompt(conversationId, gen.prompt, gen.attachments);
       return;
     }
     const reply = { message_id: null, role: "assistant", content: gen.text };
@@ -1054,7 +1068,7 @@ export function createChatStore() {
       return;
     }
     const question = gen.mode === "message"
-      ? [{ message_id: null, role: "user", content: gen.prompt }]
+      ? [{ message_id: null, role: "user", content: gen.prompt, attachments: gen.attachments }]
       : [];
     chat.messages = [...chat.messages, ...question, reply];
   }
@@ -1379,9 +1393,9 @@ export function createChatStore() {
   }
 
   /** Returns the id of the conversation the message was sent to, or null. */
-  async function submitMessage(rawText) {
+  async function submitMessage(rawText, images = []) {
     const text = rawText.trim();
-    if (!text) return null;
+    if (!text && !images.length) return null;
 
     if (!socketIsOpen()) {
       notifyActive(NOT_CONNECTED, true);
@@ -1403,11 +1417,13 @@ export function createChatStore() {
       request_id: requestId,
       conversation_id: conversationId,
       content: text,
+      ...(images.length ? { attachment_ids: images.map((image) => image.id) } : {}),
     });
     if (!sent) {
       notifyActive(NOT_CONNECTED, true);
       return null;
     }
+    if (images.length) chat.pending = chat.pending.filter((p) => !images.includes(p));
 
     // Show a title right away; the server confirms it when the reply is saved.
     let listed = state.conversations.find((c) => c.conversation_id === conversationId);
@@ -1417,21 +1433,108 @@ export function createChatStore() {
       state.conversationOffset += 1; // it is now the newest on the server
     }
     if (listed && (!listed.title || listed.title === DEFAULT_TITLE) && chat.messages.length === 0) {
-      listed.title = shortTitle(text);
+      listed.title = text ? shortTitle(text) : "Image";
     }
     if (listed) listed.updated_at = new Date().toISOString();
     sortConversations();
 
-    startGeneration(chat, { requestId, mode: "message", prompt: text });
+    startGeneration(chat, { requestId, mode: "message", prompt: text, attachments: images });
     return conversationId;
   }
 
   async function submitComposer() {
     const text = state.input;
     const source = state.activeConversationId;
-    if (!text.trim()) return;
-    const target = await submitMessage(text);
+    const images = readyImages(activeChat());
+    if (!text.trim() && !images.length) return;
+    if (uploading(activeChat())) return;
+    const target = await submitMessage(text, images);
     if (target !== null) clearSent(text, [source, target]);
+  }
+
+  // ---------- Image attachments ----------
+  const readyImages = (chat) => (chat ? chat.pending.filter((p) => p.id !== null) : []);
+  const uploading = (chat) => Boolean(chat?.pending.some((p) => p.id === null));
+
+  function canSubmit() {
+    const chat = activeChat();
+    if (uploading(chat)) return false;
+    return Boolean(state.input.trim()) || readyImages(chat).length > 0;
+  }
+
+  // Best effort: a file that is not deleted here expires on the server.
+  function forgetUpload(id) {
+    void api(`/api/attachments/${id}`, "DELETE").catch(() => {});
+  }
+
+  async function uploadAttachments(files) {
+    const list = [...files];
+    if (!list.length) return;
+    // A new chat has no conversation to hold the files yet.
+    const conversationId = state.activeConversationId ?? await createConversation();
+    if (conversationId === null) return;
+    const chat = chatState(conversationId);
+    const generation = userStateGeneration;
+    for (const file of list) {
+      if (!ATTACHMENT_TYPES.includes(file.type)) {
+        setNotice(chat, `${file.name}: only PNG or JPEG images can be attached.`, true);
+        continue;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        setNotice(chat, `${file.name}: images can be at most 4 MB.`, true);
+        continue;
+      }
+      if (chat.pending.length >= MAX_IMAGES_PER_MESSAGE) {
+        setNotice(chat, `You can attach at most ${MAX_IMAGES_PER_MESSAGE} images to a message.`, true);
+        continue;
+      }
+      const entry = { key: crypto.randomUUID(), id: null, filename: file.name, mime: file.type, size_bytes: file.size };
+      chat.pending.push(entry);
+      setNotice(chat, "");
+      emit();
+      void sendUpload(chat, conversationId, entry, file, generation);
+    }
+    emit();
+  }
+
+  async function sendUpload(chat, conversationId, entry, file, generation) {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("upload_id", entry.key);
+    let result = null;
+    try {
+      result = await api(`/api/conversations/${conversationId}/attachments`, "POST", form);
+    } catch {
+      // Handled below, like an error answer.
+    }
+    if (generation !== userStateGeneration) return;
+    const kept = chat.pending.includes(entry);
+    if (result?.ok) {
+      if (!kept || !state.chats.has(conversationId)) { // removed meanwhile
+        forgetUpload(result.data.id);
+        return;
+      }
+      entry.id = result.data.id;
+      entry.mime = result.data.mime;
+      entry.filename = result.data.filename;
+      emit();
+      return;
+    }
+    if (!kept) return;
+    chat.pending = chat.pending.filter((p) => p !== entry);
+    if (result?.status === 401) {
+      showAuth("Your session has ended. Please log in again.");
+      return;
+    }
+    const readable = result && (result.status === 400 || result.status === 413) && result.data?.detail;
+    setNotice(chat, readable ? `${file.name}: ${result.data.detail}` : `Could not attach ${file.name}. Try again.`, true);
+    emit();
+  }
+
+  function removePendingAttachment(chat, entry) {
+    chat.pending = chat.pending.filter((p) => p !== entry);
+    if (entry.id !== null) forgetUpload(entry.id);
+    emit();
   }
 
   // Remove the text that was just sent, and nothing typed since.
@@ -1765,6 +1868,9 @@ export function createChatStore() {
       closeSidebar: closeSidebarAndEmit,
       setInput,
       submitComposer,
+      canSubmit,
+      uploadAttachments,
+      removePendingAttachment,
       stopActiveGeneration,
       useHint,
       startEdit,
