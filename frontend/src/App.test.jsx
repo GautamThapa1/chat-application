@@ -2261,3 +2261,72 @@ test("a failed send gives the PDF back in the composer", async () => {
   await tick(20);
   assert.deepEqual(page.socket.sentOfType("message").at(-1).attachment_ids, [101]);
 });
+
+// ---------- Attaching never leaves an empty chat behind ----------
+const newChats = (page) => page.$$(".conversation-item").filter((i) => i.textContent.includes("New chat"));
+const createdChats = (page) => page.db.calls.filter((c) => c === "POST /api/conversations").length;
+
+test("a refused file on the new-chat screen does not create a conversation", async () => {
+  const page = await boot();
+  page.click(page.$("#new-chat"));
+  await attach(page, picture("huge.png", "image/png", 4_000_001));
+  assert.equal(createdChats(page), 0);
+  assert.match(page.threadText(), /at most 4 MB/);
+
+  await attach(page, picture("notes.txt", "text/plain"));
+  assert.equal(createdChats(page), 0);
+  assert.match(page.threadText(), /PNG, JPEG or PDF/);
+  assert.equal(newChats(page).length, 0);
+  assert.equal(page.db.uploads, undefined);
+});
+
+test("a rejected upload on the new-chat screen deletes the empty chat again and keeps the typed text", async () => {
+  const page = await boot();
+  page.click(page.$("#new-chat"));
+  type(page, "make tasks from this");
+  page.db.uploadError = [413, "File is too large."];
+  await attach(page, picture());
+
+  assert.ok(page.db.calls.includes("DELETE /api/conversations/3"), "the empty chat was deleted");
+  assert.equal(newChats(page).length, 0);
+  assert.match(page.threadText(), /File is too large/);
+  assert.equal(page.$("#input").value, "make tasks from this");
+
+  // The blank screen still works: sending creates a fresh chat.
+  page.db.uploadError = null;
+  fireEvent.submit(page.$("#form"));
+  await tick(20);
+  assert.equal(createdChats(page), 2);
+  assert.equal(page.socket.sentOfType("message")[0].content, "make tasks from this");
+});
+
+test("removing the only file of a chat created by attaching deletes that empty chat", async () => {
+  const page = await boot();
+  page.click(page.$("#new-chat"));
+  await attach(page, picture("a.png"), picture("b.png"));
+  assert.equal(newChats(page).length, 1);
+
+  page.click(page.$$(".attachment-chip button")[0]);
+  await tick(20);
+  assert.ok(!page.db.calls.includes("DELETE /api/conversations/3"), "one file is still attached");
+  assert.equal(newChats(page).length, 1);
+
+  page.click(page.$(".attachment-chip button"));
+  await tick(20);
+  assert.ok(page.db.calls.includes("DELETE /api/conversations/3"));
+  assert.equal(newChats(page).length, 0);
+});
+
+test("a chat that already has messages is never deleted by a failed upload or a removed file", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.db.uploadError = [413, "File is too large."];
+  await attach(page, picture());
+  page.db.uploadError = null;
+  await attach(page, picture());
+  page.click(page.$(".attachment-chip button"));
+  await tick(20);
+
+  assert.ok(!page.db.calls.some((c) => c.startsWith("DELETE /api/conversations/")));
+  assert.ok(page.sidebarItem("Chat A"));
+});

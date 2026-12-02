@@ -1414,6 +1414,7 @@ export function createChatStore() {
       emit();
       return null;
     }
+    chat.createdByAttach = false; // it is a real chat from now on
 
     const requestId = newRequestId();
     const sent = wsSend({
@@ -1474,31 +1475,77 @@ export function createChatStore() {
   async function uploadAttachments(files) {
     const list = [...files];
     if (!list.length) return;
+    // Check the files BEFORE anything is created: a refused file must not
+    // leave an empty chat behind. The last notice wins, and a later accepted
+    // file clears an earlier refusal.
+    const onBlankScreen = state.activeConversationId === null;
+    const already = onBlankScreen ? 0 : chatState(state.activeConversationId).pending.length;
+    const accepted = [];
+    let notice = "";
+    for (const file of list) {
+      if (!ATTACHMENT_TYPES.includes(file.type)) {
+        notice = `${file.name}: only PNG, JPEG or PDF files can be attached.`;
+      } else if (file.size > MAX_FILE_BYTES) {
+        notice = `${file.name}: files can be at most 4 MB.`;
+      } else if (already + accepted.length >= MAX_FILES_PER_MESSAGE) {
+        notice = `You can attach at most ${MAX_FILES_PER_MESSAGE} files to a message.`;
+      } else {
+        accepted.push(file);
+        notice = "";
+      }
+    }
+    if (!accepted.length) {
+      if (onBlankScreen) showBlankError(notice);
+      else {
+        setNotice(chatState(state.activeConversationId), notice, true);
+        emit();
+      }
+      return;
+    }
     // A new chat has no conversation to hold the files yet.
     const conversationId = state.activeConversationId ?? await createConversation();
     if (conversationId === null) return;
     const chat = chatState(conversationId);
+    // Remembered so the empty chat can be deleted again if the files fail.
+    if (onBlankScreen) chat.createdByAttach = true;
     const generation = userStateGeneration;
-    for (const file of list) {
-      if (!ATTACHMENT_TYPES.includes(file.type)) {
-        setNotice(chat, `${file.name}: only PNG, JPEG or PDF files can be attached.`, true);
-        continue;
-      }
-      if (file.size > MAX_FILE_BYTES) {
-        setNotice(chat, `${file.name}: files can be at most 4 MB.`, true);
-        continue;
-      }
-      if (chat.pending.length >= MAX_FILES_PER_MESSAGE) {
-        setNotice(chat, `You can attach at most ${MAX_FILES_PER_MESSAGE} files to a message.`, true);
-        continue;
-      }
+    setNotice(chat, notice, Boolean(notice));
+    for (const file of accepted) {
       const entry = { key: crypto.randomUUID(), id: null, filename: file.name, mime: file.type, size_bytes: file.size, pages: 0 };
       chat.pending.push(entry);
-      setNotice(chat, "");
       emit();
       void sendUpload(chat, conversationId, entry, file, generation);
     }
     emit();
+  }
+
+  // A chat that exists only because a file was attached to it is deleted again
+  // when its files fail or are all removed and nothing else was added to it.
+  async function discardAttachChat(conversationId, message = "") {
+    const chat = state.chats.get(conversationId);
+    if (!chat?.createdByAttach || chat.pending.length || chat.messages.length || chat.generation) return;
+    chat.createdByAttach = false;
+    const generation = userStateGeneration;
+    let result = null;
+    try {
+      result = await api(`/api/conversations/${conversationId}`, "DELETE");
+    } catch {
+      // The empty chat stays in the list, as before; nothing else to undo.
+    }
+    if (generation !== userStateGeneration || !result?.ok) return;
+    const wasActive = state.activeConversationId === conversationId;
+    const typed = state.input;
+    if (wasActive) {
+      navigation += 1;
+      state.activeConversationId = null; // back to the blank "new chat" screen
+    }
+    dropConversation(conversationId);
+    if (wasActive) {
+      state.input = typed; // what the user typed stays in the box
+      state.blankDraft = typed;
+      if (message) state.blankError = message;
+      emit();
+    }
   }
 
   async function sendUpload(chat, conversationId, entry, file, generation) {
@@ -1532,14 +1579,18 @@ export function createChatStore() {
       return;
     }
     const readable = result && (result.status === 400 || result.status === 413) && result.data?.detail;
-    setNotice(chat, readable ? `${file.name}: ${result.data.detail}` : `Could not attach ${file.name}. Try again.`, true);
+    const reason = readable ? `${file.name}: ${result.data.detail}` : `Could not attach ${file.name}. Try again.`;
+    setNotice(chat, reason, true);
     emit();
+    void discardAttachChat(conversationId, reason);
   }
 
   function removePendingAttachment(chat, entry) {
     chat.pending = chat.pending.filter((p) => p !== entry);
     if (entry.id !== null) forgetUpload(entry.id);
     emit();
+    const conversationId = [...state.chats].find(([, c]) => c === chat)?.[0];
+    if (conversationId !== undefined) void discardAttachChat(conversationId);
   }
 
   // Remove the text that was just sent, and nothing typed since.
