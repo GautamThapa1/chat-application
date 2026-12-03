@@ -497,6 +497,14 @@ def init_db():
             from backend.service import attachments, text_items
 
             attachments.create_tables(conn)
+            # One row per web search attempt, for the daily and monthly caps.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS web_searches (
+                    search_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    created_at INTEGER NOT NULL
+                )
+            """)
             _purge_expired(conn)
             text_items.reconcile_jobs(conn)
     finally:
@@ -2302,6 +2310,56 @@ def record_task_reminder_failure(
                     lease_owner,
                 ),
             )
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------- #
+# Web search quota
+# --------------------------------------------------------------------------- #
+WEB_SEARCH_KEEP_SECONDS = 40 * 86_400  # longer than any month
+
+
+def reserve_web_search(
+    user_id: int,
+    daily_limit: int,
+    monthly_limit: int,
+    now: int | None = None,
+    user_monthly_limit: int = 100,
+) -> bool:
+    """Count one search attempt if every cap allows it (UTC day and month):
+    the user's day and month, and everyone's month."""
+    now = int(time.time()) if now is None else now
+    day_start = now - now % 86_400
+    month = time.gmtime(now)
+    month_start = day_start - (month.tm_mday - 1) * 86_400
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")  # count and insert cannot interleave
+            conn.execute(
+                "DELETE FROM web_searches WHERE created_at < ?",
+                (now - WEB_SEARCH_KEEP_SECONDS,),
+            )
+            today = conn.execute(
+                "SELECT COUNT(*) FROM web_searches WHERE user_id = ? AND created_at >= ?",
+                (user_id, day_start),
+            ).fetchone()[0]
+            this_month = conn.execute(
+                "SELECT COUNT(*) FROM web_searches WHERE created_at >= ?", (month_start,)
+            ).fetchone()[0]
+            own_month = conn.execute(
+                "SELECT COUNT(*) FROM web_searches WHERE user_id = ? AND created_at >= ?",
+                (user_id, month_start),
+            ).fetchone()[0]
+            if (today >= daily_limit or own_month >= user_monthly_limit
+                    or this_month >= monthly_limit):
+                return False
+            conn.execute(
+                "INSERT INTO web_searches (user_id, created_at) VALUES (?, ?)",
+                (user_id, now),
+            )
+            return True
     finally:
         conn.close()
 

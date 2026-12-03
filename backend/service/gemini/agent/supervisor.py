@@ -54,8 +54,12 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("search_notes", "search_memories", "list_memories", "save_memory",
          "update_memory", "delete_memory"),
     ),
+    # Not a tool loop (see web.py): one reading call that can call nothing.
+    "web": (("Formatting",) + CARE, ()),
 }
-SPECIALISTS = ("notes", "tasks", "search")
+SPECIALISTS = ("notes", "tasks", "search")  # the agents that run tools
+WEB = "web"
+ROUTABLE = SPECIALISTS + (WEB,)
 
 
 def prompt_sections(prompt: str) -> dict[str, str]:
@@ -103,6 +107,8 @@ TRANSFERS = [
     _transfer("notes", "create, edit, delete, list, or clear notes"),
     _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
     _transfer("search", "search notes and memories and manage memories"),
+    _transfer(WEB, "look up current information on the web; the instruction is "
+                   "one self-contained search question with no private details"),
 ]
 
 
@@ -150,7 +156,9 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     route = []
     for call in calls:
         agent = (call.name or "").removeprefix("transfer_to_")
-        if agent in SPECIALISTS and len(route) < MAX_HANDOFFS:
+        if agent == WEB and any(step["agent"] == WEB for step in route):
+            continue  # one web search per turn
+        if agent in ROUTABLE and len(route) < MAX_HANDOFFS:
             instruction = str((call.args or {}).get("instruction", "")).strip()
             route.append({"agent": agent, "instruction": instruction})
     if calls and not route:

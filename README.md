@@ -160,6 +160,32 @@ Open [http://localhost:8000](http://localhost:8000).
 | `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
 | `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
 
+## 🔎 Web search
+
+In supervisor mode (`AGENT_MODE=supervisor`) Luma can answer from the web with
+inline citations, using [Tavily](https://tavily.com). It is not available in
+single mode.
+
+Web pages are untrusted: one Gemini call with no tools and no chat history reads
+the results, and the server writes the reply itself, with links only to the URLs
+Tavily returned. A page can still make an answer wrong, so check the sources.
+The search question, written by the model, is sent to Tavily.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TAVILY_API_KEY` | none | Secret. Without it, web questions answer "Web search is unavailable right now." |
+| `WEB_SEARCH_DAILY_LIMIT` | `20` | Searches per user per UTC day |
+| `WEB_SEARCH_MONTHLY_LIMIT` | `800` | Searches in total per UTC month (Tavily's free plan has 1,000 credits; one search uses one, a retry may use another) |
+| `WEB_SEARCH_USER_MONTHLY_LIMIT` | `100` | Searches per user per UTC month |
+| `WEB_SEARCH_MAX_RESULTS` | `5` | Results read per search (1 to 10) |
+| `WEB_SEARCH_TRUSTED_DOMAINS` | built-in list | Comma-separated domains preferred in searches and labelled trusted (replaces the list in `web_search.py`) |
+
+The answer is a short summary with a citation link after each sentence. A
+sentence is shown only if a quote behind it is found in its source, and its names
+and numbers appear there. Other sites, and forums on trusted sites, are marked
+unconfirmed. This does not prove the sentence means what the page means, or that
+it is true, so open the link when it matters.
+
 ## 🖼 Attachments
 
 Attach up to 3 files to a message: PNG or JPEG images, or PDFs (text is optional

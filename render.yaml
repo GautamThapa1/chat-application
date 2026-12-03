@@ -38,6 +38,19 @@ services:
         value: supervisor
       - key: AGENT_CHECKPOINTS
         value: "1"
+      # Web search (supervisor mode only; off until the key is set)
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: WEB_SEARCH_DAILY_LIMIT
+        value: "20"
+      - key: WEB_SEARCH_MONTHLY_LIMIT
+        value: "800"
+      - key: WEB_SEARCH_USER_MONTHLY_LIMIT
+        value: "100"
+      - key: WEB_SEARCH_MAX_RESULTS
+        value: "5"
+      - key: WEB_SEARCH_TRUSTED_DOMAINS
+        value: ""            # empty: the built-in list
       # Attachments: images and PDFs (read by the service; MAX_IMAGE_BYTES also by the web app)
       - key: MAX_IMAGE_BYTES
         value: "4000000"

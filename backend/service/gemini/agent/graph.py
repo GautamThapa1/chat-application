@@ -4,7 +4,7 @@ Two shapes, chosen by AGENT_MODE:
 
 - ``single`` (default): assistant -> tools -> assistant, with every tool.
 - ``supervisor``: router -> handoff -> notes/tasks/search specialist, each
-  with its own tools, -> next handoff or END.
+  with its own tools, or the tool-less web node, -> next handoff or END.
 
 AGENT_CHECKPOINTS=1 compiles the graph with the encrypted SqlCipherSaver so
 the graph state is saved per conversation.
@@ -70,7 +70,7 @@ def build_graph(mode: str = "single", checkpointer=None):
         )
         builder.add_edge("tools", "assistant")
     elif mode == "supervisor":
-        from backend.service.gemini.agent import supervisor
+        from backend.service.gemini.agent import supervisor, web
 
         builder.add_node("router", supervisor.router_node)
         builder.add_node("handoff", supervisor.handoff_node)
@@ -80,7 +80,12 @@ def build_graph(mode: str = "single", checkpointer=None):
         )
         builder.add_conditional_edges(
             "handoff", supervisor.after_handoff,
-            {name: name for name in supervisor.SPECIALIST_SPECS},
+            {name: name for name in supervisor.ROUTABLE},
+        )
+        builder.add_node(supervisor.WEB, web.web_node)
+        builder.add_conditional_edges(
+            supervisor.WEB, supervisor.after_specialist,
+            {"handoff": "handoff", END: END},
         )
         for name, spec in supervisor.SPECIALIST_SPECS.items():
             builder.add_node(name, make_agent_node(spec))

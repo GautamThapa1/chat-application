@@ -117,6 +117,17 @@ chosen by `AGENT_MODE`:
   calls; the router's instruction is added to its prompt. Replies are joined with a blank line.
   Agent prompts are sections of `system_prompt.txt` plus `prompts/agents/<name>.txt`, so shared
   rules live once. Every tool must belong to exactly one specialist (tested).
+- **Web search** (supervisor only, `transfer_to_web`, at most once per turn;
+  [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
+  not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
+  with **no tools and no history** reads the router's question and the results and returns JSON;
+  `compose_reply` builds one summary paragraph with an inline citation after each sentence, strips
+  every other link and adds only the search's own URLs. A sentence is shown only if its hidden
+  quote is in the cited result and its names and numbers appear there (`_supported`); this does not
+  check meaning (a dropped "not" can pass). Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
+  under listed ones (`is_trusted`), are labelled unconfirmed. Keep it that way: pages are
+  untrusted, raw results must stay out of graph state, history and logs, and nothing from that call
+  is streamed. Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs.
 - **Checkpointer** (`AGENT_CHECKPOINTS=1`): the graph state is saved per conversation, thread
   `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/service/checkpoint_store.py))
   in the encrypted database. It is a record of the latest turn, **not** a source of truth:
@@ -284,6 +295,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `ORPHAN_TTL_SECONDS` (3600), `MAX_PDF_PAGES` (10; the service only, the browser does not check pages). Some limits are enforced twice: the 3-image cap is also hardcoded in
   `websocket.py` and `chatStore.js`, and 4,000,000 bytes also in `chatStore.js`, so the env var alone
   does not change them.
+- **Web search:** `TAVILY_API_KEY` (secret), `WEB_SEARCH_DAILY_LIMIT` (20 per user),
+  `WEB_SEARCH_MONTHLY_LIMIT` (800), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
+  `WEB_SEARCH_MAX_RESULTS` (5), `WEB_SEARCH_TRUSTED_DOMAINS`.
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
 - **Other:** `LOG_LEVEL`, `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
@@ -328,7 +342,10 @@ on it, and remove it once fixed.
   every tool round) take a third of the default 24,000 token input budget.
 - On the new-chat screen the first attach creates an empty conversation, and a second attach while
   that is in progress is dropped silently (`createConversation` returns `null`).
-- Unused by the app: the old `run_turn`, `detect_prompt_injection`, the `SendMessage` echo RPC,
+- A web answer is saved in history, so agents with tools read it on later turns. The router writes
+  the search question after seeing the conversation; only its prompt keeps private details out of
+  what is sent to Tavily. Not yet run against the live Tavily and Gemini APIs.
+- Unused by the app: the old `run_turn`, the `SendMessage` echo RPC,
   `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
   the `item_embedding_dedupe` table (written, never read). Check callers and tests before removing
   them.

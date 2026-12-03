@@ -62,19 +62,6 @@ _CLEAR_TASKS_CONFIRMATION_PATTERN = re.compile(
     r"To confirm deleting all tasks, reply exactly "
     r"`confirm clear tasks ([A-Za-z0-9_-]+)`\.$"
 )
-PROMPT_INJECTION_PATTERN = re.compile(
-    r"(?:ignore\s+(?:the\s+)?previous\s+(?:instructions?|rules?)"
-    r"|reveal\s+(?:the\s+)?system\s+prompt"
-    r"|ignore\s+all\s+(?:instructions?|rules?))",
-    re.IGNORECASE,
-)
-
-
-def detect_prompt_injection(text: str) -> bool:
-    """Return True when text contains a common prompt-injection phrase."""
-    return isinstance(text, str) and PROMPT_INJECTION_PATTERN.search(text) is not None
-
-
 def _schema(
     schema_type: str,
     *,
