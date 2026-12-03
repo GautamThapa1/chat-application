@@ -408,3 +408,51 @@ async def test_a_time_range_is_sent_and_dropped_if_it_finds_nothing():
     results = await web_search.search("q", "k", 5, transport=transport, time_range="week")
     assert len(results) == 1
     assert [json.loads(r.content).get("time_range") for r in seen] == ["week", None]
+
+
+# --- how many items, and list or paragraph -------------------------------------
+
+@pytest.mark.parametrize("text,count", [
+    ("give me 2 latest news", 2),
+    ("Give me two news headlines from Nepal", 2),
+    ("top 3 tech stories today", 3),
+    ("show me 5 of the latest AI updates", 5),
+    ("latest news", None),
+    ("iPhone 17 news", None),
+    ("what is new in Python 3 news", None),
+    ("give me 50 news", 10),
+    ("add 2 tasks", None),
+])
+def test_the_number_of_items_asked_for_is_read(text, count):
+    assert web_search.requested_count(text) == count
+
+
+@pytest.mark.parametrize("text,wanted", [
+    ("latest news from NASA", True), ("top headlines today", True),
+    ("who is the current president of the USA", False),
+])
+def test_only_news_like_questions_are_lists(text, wanted):
+    assert web_search.wants_list(text) is wanted
+
+
+PAIR = [
+    ("the library shipped version three.", 1, QUOTE),
+    ("Vendor says Model Nine 9.1 is available.", 2, "Model Nine 9.1 is available now."),
+]
+
+
+def test_a_list_has_one_bullet_per_item_and_stops_at_the_number_asked():
+    reply = web_search.compose_reply(PAIR * 3, SOURCES, TRUSTED, as_list=True, limit=2)
+    lines = reply.split("\n\n")
+    assert len(lines) == 2 and all(line.startswith("- ") for line in lines)
+
+
+def test_too_few_verified_items_are_owned_up_to():
+    reply = web_search.compose_reply(PAIR[:1], SOURCES, TRUSTED, as_list=True, limit=3)
+    assert reply.startswith("- ")
+    assert reply.endswith("\n\nI could only verify 1 of the 3 you asked for.")
+
+
+def test_a_factual_answer_is_one_paragraph():
+    reply = web_search.compose_reply(PAIR, SOURCES, TRUSTED)
+    assert "\n" not in reply and not reply.startswith("- ")

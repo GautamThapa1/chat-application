@@ -120,9 +120,12 @@ def _recording(record: dict, pages):
 
     def recorded_compose(claims, results, trusted, **options):
         shown = 0
+        cap = options.get("limit") or web_search.MAX_CLAIMS
         for text, number, quote in claims:
+            if options.get("limit") and shown == cap:
+                break  # not asked for, so neither shown nor wrongly dropped
             alone = compose([(text, number, quote)], results, trusted)
-            kept = shown < web_search.MAX_CLAIMS and not alone.startswith(web_search._UNVERIFIED)
+            kept = shown < cap and not alone.startswith(web_search._UNVERIFIED)
             shown += kept
             url = results[number - 1].url if 1 <= number <= len(results) else ""
             record["sentences"].append(

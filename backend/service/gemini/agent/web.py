@@ -100,6 +100,7 @@ def _parse(raw: str) -> list[tuple[str, int, str]] | None:
 
 
 async def _answer(question: str, app_context: dict[str, Any]) -> str:
+    asked = app_context.get("user_message", "")
     control = app_context["control"]
     api_key = os.getenv("TAVILY_API_KEY", "").strip()
     if not api_key:
@@ -158,7 +159,11 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
             finish_reason,
         )
         return UNAVAILABLE
-    return web_search.compose_reply(claims, results, trusted, dated=bool(time_range))
+    count = web_search.requested_count(asked) or web_search.requested_count(question)
+    return web_search.compose_reply(
+        claims, results, trusted, dated=bool(time_range),
+        as_list=bool(count) or web_search.wants_list(question), limit=count,
+    )
 
 
 async def web_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:

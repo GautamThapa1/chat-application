@@ -183,7 +183,8 @@ The search question, written by the model, is sent to Tavily.
 The answer is a short summary with a citation link after each sentence. A
 sentence is shown only if a quote behind it is found in its source, its numbers
 are in that quote or the page title, and its names are there or close by.
-Questions about recent events search recent pages and show their dates. If
+News comes back as a list with the number of items you ask for; other answers
+are a paragraph. Questions about recent events search recent pages and show their dates. If
 nothing passes, the reply says so and offers the closest pages. Other sites, and forums on trusted sites, are marked
 unconfirmed. This does not prove the sentence means what the page means, or that
 it is true, so open the link when it matters.

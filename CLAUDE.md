@@ -122,7 +122,8 @@ chosen by `AGENT_MODE`:
   [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
   with **no tools and no history** reads the router's question and the results and returns JSON;
-  `compose_reply` builds one summary paragraph with an inline citation after each sentence, strips
+  `compose_reply` builds a paragraph, or a bulleted list for news (`wants_list`) cut to the number
+  asked for (`requested_count`, read from the user message), with inline citations, strips
   every other link and adds only the search's own URLs. A sentence is shown only if its hidden
   quote's words are in the cited result or its title, its numbers are in the quote or title (a year
   may be nearby) and its names are there, near the quote or in the site name (`_supported`); this

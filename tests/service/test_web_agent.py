@@ -295,3 +295,12 @@ def test_a_news_question_filters_by_date_and_dates_its_sources(user, searches, m
     monkeypatch.setattr(web_search, "search", fake)
     text, _ = run(user, Models(to_web("latest news about the library"), reading()))
     assert seen["range"] == "month" and text.endswith(", 2 Dec 2026, unconfirmed\\]")
+
+
+def test_two_news_items_asked_for_means_two_bullets(user, searches):
+    claim = {"text": "the library shipped version three.", "source": 1, "quote": QUOTE}
+    answer = [response(part(json.dumps({"claims": [claim] * 5})))]
+    text, _ = run(user, Models(to_web("latest library news"), answer),
+                  message="give me 2 latest news")
+    assert text.count("- the library shipped") == 2 and text.startswith("- ")
+    assert "could only verify" not in text

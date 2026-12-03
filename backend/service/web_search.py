@@ -22,7 +22,7 @@ TIMEOUT_SECONDS = 10
 ATTEMPTS = 2
 MAX_QUESTION_CHARS = 400
 MAX_RESULT_CHARS = 1_500
-MAX_CLAIMS = 6
+MAX_CLAIMS = 6  # shown when no number is asked for
 MAX_CLAIM_CHARS = 300
 MIN_QUOTE_CHARS = 20
 MIN_VERSION_QUOTE_CHARS = 5  # a quote that holds a version number may be short
@@ -76,6 +76,16 @@ _MONTHS = (
 _ISO_DATE = re.compile(r"\b((?:19|20)\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b")
 _TICKER = re.compile(r"\((?:NYSE|NASDAQ|LSE|TSX)\s*:\s*[A-Z.]+\)")
 _VERSION = re.compile(r"\d+\.\d+")
+_NUMBER_WORDS = dict(zip(
+    "one two three four five six seven eight nine ten".split(), range(1, 11)))
+_ITEMS = r"(?:news|headlines?|stories|story|updates?|announcements?|articles?)"
+# A number counts only after a word that asks for items, so product versions
+# ("iPhone 17 news") are not read as a count.
+_COUNT = re.compile(
+    r"(?:^|\b(?:me|us|top|latest|just|only|give|show|list|tell|get|share|want|need|the)\s+)"
+    rf"(\d{{1,3}}|{'|'.join(_NUMBER_WORDS)})\s+(?:[a-z]+\s+){{0,4}}?{_ITEMS}\b"
+)
+_NEWS = re.compile(r"\b(?:news|headlines|stories|updates|announcements)\b")
 _MARKER = re.compile(r"\[[\d,\s]*\]")
 _INSTRUCTIONS = re.compile(
     r"(?:ignore|disregard|forget)\s+(?:(?:all|any|the|your|previous|prior|above|earlier)\s+)*"
@@ -190,6 +200,20 @@ def time_range_for(question: str, today: date) -> str:
     if this_month in text or re.search(r"\b(?:this month|recent|recently|news|headlines)\b", text):
         return "month"
     return ""
+
+
+def requested_count(text: str) -> int | None:
+    """How many news items were asked for (at most 10), if a number was given."""
+    found = _COUNT.search(text.casefold())
+    if not found:
+        return None
+    number = _NUMBER_WORDS.get(found[1]) or int(found[1])
+    return min(number, 10) or None
+
+
+def wants_list(text: str) -> bool:
+    """News reads as a list; other answers as a paragraph."""
+    return _NEWS.search(text.casefold()) is not None
 
 
 def looks_like_instructions(text: str) -> bool:
@@ -337,11 +361,15 @@ def _one_line(text: str, limit: int) -> str:
     return " ".join(clean_text(text).split())[:limit].strip()
 
 
-def compose_reply(claims, results: list[Result], trusted, dated: bool = False) -> str:
+def compose_reply(
+    claims, results: list[Result], trusted, dated: bool = False,
+    as_list: bool = False, limit: int | None = None,
+) -> str:
     """The reply shown and saved, from (sentence, source number, quote) triples.
 
-    Supported sentences form one paragraph, in order, each followed by its
-    citation (with the page's date if `dated`). With none left, no claim is
+    Supported sentences are shown in order, each followed by its citation (with
+    the page's date if `dated`): as one paragraph, or one bullet each if
+    `as_list`. `limit` is the number of items the user asked for. With none left, no claim is
     repeated; the reply says so and offers the closest pages.
     """
     shown = []
@@ -353,8 +381,13 @@ def compose_reply(claims, results: list[Result], trusted, dated: bool = False) -
         claim = re.sub(r"^(?:(?:[*+\-]\s+)|#+\s*)+", "", claim)  # no list or heading
         if claim and _supported(claim, quote, result):
             shown.append(f"{_escape(claim)} {_citation(result, trusted, dated)}")
-        if len(shown) == MAX_CLAIMS:
+        if len(shown) == (limit or MAX_CLAIMS):
             break
     if not shown:
         return f"{_UNVERIFIED} {_closest(results, trusted)}"
-    return " ".join(shown)
+    if not as_list:
+        return " ".join(shown)
+    reply = "\n\n".join(f"- {item}" for item in shown)
+    if limit and len(shown) < limit:
+        reply += f"\n\nI could only verify {len(shown)} of the {limit} you asked for."
+    return reply
