@@ -8,6 +8,7 @@ The reply was a list of claims with quotes and a source list. The user wanted a 
 - Sentences form one paragraph, each followed by `[site]` or `[site, unconfirmed]`. No source list, header or visible quotes.
 - Forums under trusted domains are not trusted; number formats and common sentence openers no longer cause rejections.
 - New cap: `WEB_SEARCH_USER_MONTHLY_LIMIT` (100).
+- After the first live evaluation: quotes match by words (punctuation and tickers ignored, title allowed, short version numbers allowed); names may sit within 200 characters of the quote; time-bound questions use Tavily `time_range` and dated citations; the "could not verify" reply offers at most three pages. The user declined a second checker call.
 
 ## Intent
 Let Luma answer questions that need current information from the web, and show where each answer came from with links. The hard part is safety: a web page is untrusted text and may try to instruct the agent. The user chose Tavily as the search provider, runs on Google's free Gemini tier, and now deploys in supervisor mode.

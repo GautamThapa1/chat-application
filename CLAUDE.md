@@ -124,8 +124,10 @@ chosen by `AGENT_MODE`:
   with **no tools and no history** reads the router's question and the results and returns JSON;
   `compose_reply` builds one summary paragraph with an inline citation after each sentence, strips
   every other link and adds only the search's own URLs. A sentence is shown only if its hidden
-  quote is in the cited result and its names and numbers appear there (`_supported`); this does not
-  check meaning (a dropped "not" can pass). Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
+  quote's words are in the cited result or its title, its numbers are in the quote or title (a year
+  may be nearby) and its names are there, near the quote or in the site name (`_supported`); this
+  does not check meaning (a dropped "not" can pass). Questions about recent events get a Tavily
+  `time_range` (`time_range_for`; retried without it if empty) and dated citations. Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
   under listed ones (`is_trusted`), are labelled unconfirmed. Keep it that way: pages are
   untrusted, raw results must stay out of graph state, history and logs, and nothing from that call
   is streamed. Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs.

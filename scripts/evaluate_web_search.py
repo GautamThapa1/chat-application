@@ -118,7 +118,7 @@ def _recording(record: dict, pages):
         record["results"] = [vars(result) for result in results]
         return results
 
-    def recorded_compose(claims, results, trusted):
+    def recorded_compose(claims, results, trusted, **options):
         shown = 0
         for text, number, quote in claims:
             alone = compose([(text, number, quote)], results, trusted)
@@ -127,7 +127,7 @@ def _recording(record: dict, pages):
             url = results[number - 1].url if 1 <= number <= len(results) else ""
             record["sentences"].append(
                 {"text": text, "quote": quote, "url": url, "shown": kept})
-        return compose(claims, results, trusted)
+        return compose(claims, results, trusted, **options)
 
     class Warnings(logging.Handler):
         def emit(self, entry):

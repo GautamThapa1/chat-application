@@ -120,10 +120,11 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
 
     control.checkpoint()  # no search after Stop
     trusted = _trusted_domains()
+    time_range = web_search.time_range_for(question, datetime.now(timezone.utc).date())
     try:
         results = await web_search.search(
             question, api_key, max(1, min(10, _setting("WEB_SEARCH_MAX_RESULTS", 5))),
-            trusted=trusted,
+            trusted=trusted, **({"time_range": time_range} if time_range else {}),
         )
     except web_search.SearchError as exc:
         logger.warning("Web search failed: %s", exc)
@@ -157,7 +158,7 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
             finish_reason,
         )
         return UNAVAILABLE
-    return web_search.compose_reply(claims, results, trusted)
+    return web_search.compose_reply(claims, results, trusted, dated=bool(time_range))
 
 
 async def web_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:

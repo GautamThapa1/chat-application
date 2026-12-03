@@ -97,7 +97,7 @@ def test_a_run_saves_what_happened_and_restores_the_app(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", "untouched.db")
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
 
-    async def fake(question, api_key, max_results, trusted=(), transport=None):
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
         return [PAGE]
 
     monkeypatch.setattr(web_search, "search", fake)
@@ -132,7 +132,7 @@ def grade(run_dir, answers):
 def test_grades_reach_the_history_and_carry_to_the_next_run(tmp_path, monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
 
-    async def fake(question, api_key, max_results, trusted=(), transport=None):
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
         return [PAGE]
 
     monkeypatch.setattr(web_search, "search", fake)
@@ -157,7 +157,7 @@ def test_resume_runs_only_what_is_missing_or_failed(tmp_path, monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
     calls = []
 
-    async def fake(question, api_key, max_results, trusted=(), transport=None):
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
         calls.append(question)
         return [PAGE]
 

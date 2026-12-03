@@ -11,6 +11,8 @@ That does not prove the sentence means what the page means, or that it is true.
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import date
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,6 +25,9 @@ MAX_RESULT_CHARS = 1_500
 MAX_CLAIMS = 6
 MAX_CLAIM_CHARS = 300
 MIN_QUOTE_CHARS = 20
+MIN_VERSION_QUOTE_CHARS = 5  # a quote that holds a version number may be short
+NEARBY_CHARS = 200  # names (and years) may sit this close to the quoted words
+MAX_CLOSEST_PAGES = 3
 MAX_TITLE_CHARS = 120
 MAX_URL_CHARS = 2_000
 
@@ -42,8 +47,8 @@ _FORUM_LABELS = frozenset(
 )
 _FORUM_PATHS = frozenset("answers community discussions forum forums thread".split())
 _UNVERIFIED = (
-    "I could not verify an answer to this from the search results. None of the "
-    "claims on these pages has been checked:"
+    "I could not verify an answer: I found nothing in the search results that "
+    "confirms one. That does not show that it is false. Closest pages:"
 )
 _WORD = re.compile(r"\w+(?:[.\-]\w+)*")
 # Capitalised only because they start a sentence.
@@ -52,7 +57,7 @@ a additionally according after all also although an and another as at because
 both but by currently during each finally following for from he her however if
 in it its later many meanwhile most new no now officials only overall people
 prices recently researchers several she since some starting still that the their
-then there these they this those today tomorrow users version we when while with
+then there these they this those today tomorrow too users version we when while with
 yesterday
 """.split())
 
@@ -64,6 +69,13 @@ _LINKABLE = (
     re.compile(r"//[\w-]+\.\S*"),
     re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+"),
 )
+_MONTHS = (
+    "january february march april may june july august september october "
+    "november december"
+).split()
+_ISO_DATE = re.compile(r"\b((?:19|20)\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b")
+_TICKER = re.compile(r"\((?:NYSE|NASDAQ|LSE|TSX)\s*:\s*[A-Z.]+\)")
+_VERSION = re.compile(r"\d+\.\d+")
 _MARKER = re.compile(r"\[[\d,\s]*\]")
 _INSTRUCTIONS = re.compile(
     r"(?:ignore|disregard|forget)\s+(?:(?:all|any|the|your|previous|prior|above|earlier)\s+)*"
@@ -124,9 +136,12 @@ def _results(payload) -> list[Result]:
 
 
 async def search(
-    question: str, api_key: str, max_results: int, trusted=(), transport=None
+    question: str, api_key: str, max_results: int, trusted=(), transport=None,
+    time_range: str = "",
 ) -> list[Result]:
-    """One basic Tavily search, retried once on a server or transport error."""
+    """A basic Tavily search, retried once on a server or transport error.
+
+    A time range that finds nothing is dropped and the search made again."""
     body = {
         "query": question, "search_depth": "basic", "max_results": max_results,
         "include_published_date": True,
@@ -135,23 +150,46 @@ async def search(
         body.update(include_domains=list(trusted), include_domains_mode="prefer")
     headers = {"Authorization": f"Bearer {api_key}"}
     async with httpx.AsyncClient(transport=transport, timeout=TIMEOUT_SECONDS) as client:
-        for attempt in range(1, ATTEMPTS + 1):
-            try:
-                response = await client.post(SEARCH_URL, json=body, headers=headers)
-            except httpx.TransportError as exc:
-                if attempt < ATTEMPTS:
-                    continue
-                raise SearchError(type(exc).__name__) from exc
-            if response.status_code >= 500 and attempt < ATTEMPTS:
+        if time_range:
+            found = await _post(client, {**body, "time_range": time_range}, headers)
+            if found:
+                return found[:max_results]
+        return (await _post(client, body, headers))[:max_results]
+
+
+async def _post(client, body: dict, headers: dict) -> list[Result]:
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            response = await client.post(SEARCH_URL, json=body, headers=headers)
+        except httpx.TransportError as exc:
+            if attempt < ATTEMPTS:
                 continue
-            if response.status_code != 200:
-                raise SearchError(f"HTTP {response.status_code}")
-            try:
-                payload = response.json()
-            except ValueError as exc:
-                raise SearchError("The search answer was not JSON.") from exc
-            return _results(payload)[:max_results]
+            raise SearchError(type(exc).__name__) from exc
+        if response.status_code >= 500 and attempt < ATTEMPTS:
+            continue
+        if response.status_code != 200:
+            raise SearchError(f"HTTP {response.status_code}")
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise SearchError("The search answer was not JSON.") from exc
+        return _results(payload)
     raise SearchError("No answer from the search.")  # pragma: no cover
+
+
+def time_range_for(question: str, today: date) -> str:
+    """The Tavily time range for a question about recent events, else ""."""
+    text = question.casefold()
+    if any(int(year) != today.year for year in re.findall(r"\b(?:19|20)\d\d\b", text)):
+        return ""
+    if re.search(r"\b(?:today|tonight|this morning)\b", text):
+        return "day"
+    if re.search(r"\b(?:this week|yesterday)\b", text):
+        return "week"
+    this_month = f"{_MONTHS[today.month - 1]} {today.year}"
+    if this_month in text or re.search(r"\b(?:this month|recent|recently|news|headlines)\b", text):
+        return "month"
+    return ""
 
 
 def looks_like_instructions(text: str) -> bool:
@@ -202,21 +240,61 @@ def _normal(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+def _words(text: str) -> str:
+    """The words alone, space-bounded, so punctuation cannot break a match."""
+    return f" {' '.join(_WORD.findall(_normal(_TICKER.sub(' ', text))))} "
+
+
+def _near(quote: str, result: Result) -> str | None:
+    """The page text around the quote ("" if it quotes only the title), or
+    None if the quote is in neither."""
+    wanted, page = _words(quote), _words(result.content)
+    at = page.find(wanted)
+    if at >= 0:
+        around = page[max(0, at - NEARBY_CHARS):at + len(wanted) + NEARBY_CHARS]
+        return " ".join(around.split(" ")[1:-1])  # no cut-off words
+    return "" if wanted in _words(result.title) else None
+
+
+def _spelled_out(claim: str, quote: str) -> set[str]:
+    """Words of the claim that write out an abbreviation in the quote."""
+    words, found = _WORD.findall(claim), set()
+    for short in re.findall(r"\b[A-Z]{2,6}\b", quote):
+        for start in range(len(words) - len(short) + 1):
+            run = words[start:start + len(short)]
+            if "".join(word[0] for word in run) == short:
+                found.update(_normal(word) for word in run)
+    return found
+
+
 def _supported(claim: str, quote: str, result: Result) -> bool:
-    """The quote is in the page, and every name and number in the claim is in
-    the quote, the page's title, or its site name."""
-    wanted = _normal(quote)
-    if len(wanted) < MIN_QUOTE_CHARS or wanted not in _normal(result.content):
+    """The quote is in the page or its title; every number in the claim is in
+    the quote or title, and every name there, near the quote, or in the site
+    name. A year may also be near the quote."""
+    size = len(_normal(quote))
+    if size < MIN_QUOTE_CHARS and not (
+        size >= MIN_VERSION_QUOTE_CHARS and _VERSION.search(quote)
+    ):
+        return False
+    near = _near(quote, result)
+    if near is None:
         return False
     known = set(_WORD.findall(_normal(f"{quote} {result.title}")))
-    known.update(re.split(r"[.\-]", _host(result.url)))
+    for year, month, day in _ISO_DATE.findall(quote):
+        known.update((year, _MONTHS[int(month) - 1], str(int(day))))
+    nearby = set(near.split())
+    names = known | nearby | set(re.split(r"[.\-]", _host(result.url)))
+    names |= _spelled_out(claim, quote)
     claim = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", claim)
     for index, word in enumerate(_WORD.findall(claim)):
-        specific = any(c.isdigit() for c in word) or (
-            word[0].isupper() and not (index == 0 and word.casefold() in _STARTERS)
-        )
-        if specific and _normal(word) not in known:
-            return False
+        plain = _normal(word)
+        if any(c.isdigit() for c in word):
+            year = re.fullmatch(r"(?:19|20)\d\d", word)
+            if plain not in known and not (year and plain in nearby):
+                return False
+        elif word[0].isupper() and not (index == 0 and plain in _STARTERS):
+            if plain not in names:
+                return False
     return True
 
 
@@ -229,21 +307,42 @@ def _link(result: Result) -> str:
     return f"[{name}](<{url}>)"
 
 
-def _citation(result: Result, trusted) -> str:
+def _date(published: str) -> str:
+    """The publication date in our own words, or "" if it cannot be read."""
+    try:
+        when = parsedate_to_datetime(published).date()
+    except (TypeError, ValueError):
+        try:
+            when = date.fromisoformat(published[:10])
+        except ValueError:
+            return ""
+    return f"{when.day} {_MONTHS[when.month - 1][:3].title()} {when.year}"
+
+
+def _citation(result: Result, trusted, dated: bool) -> str:
+    when = _date(result.published) if dated else ""
     note = "" if is_trusted(result.url, trusted) else ", unconfirmed"
-    return f"\\[{_link(result)}{note}\\]"
+    return f"\\[{_link(result)}{f', {when}' if when else ''}{note}\\]"
+
+
+def _closest(results: list[Result], trusted) -> str:
+    """A few pages to try, one per site, trusted ones first."""
+    pages = {}
+    for result in sorted(results, key=lambda r: not is_trusted(r.url, trusted)):
+        pages.setdefault(_host(result.url), result)
+    return ", ".join(_link(r) for r in list(pages.values())[:MAX_CLOSEST_PAGES])
 
 
 def _one_line(text: str, limit: int) -> str:
     return " ".join(clean_text(text).split())[:limit].strip()
 
 
-def compose_reply(claims, results: list[Result], trusted) -> str:
+def compose_reply(claims, results: list[Result], trusted, dated: bool = False) -> str:
     """The reply shown and saved, from (sentence, source number, quote) triples.
 
     Supported sentences form one paragraph, in order, each followed by its
-    citation. With none left, no claim is repeated and the pages are only
-    offered for the user to check.
+    citation (with the page's date if `dated`). With none left, no claim is
+    repeated; the reply says so and offers the closest pages.
     """
     shown = []
     for text, number, quote in claims:
@@ -253,9 +352,9 @@ def compose_reply(claims, results: list[Result], trusted) -> str:
         claim = _one_line(_MARKER.sub("", text), MAX_CLAIM_CHARS)
         claim = re.sub(r"^(?:(?:[*+\-]\s+)|#+\s*)+", "", claim)  # no list or heading
         if claim and _supported(claim, quote, result):
-            shown.append(f"{_escape(claim)} {_citation(result, trusted)}")
+            shown.append(f"{_escape(claim)} {_citation(result, trusted, dated)}")
         if len(shown) == MAX_CLAIMS:
             break
     if not shown:
-        return f"{_UNVERIFIED} {', '.join(_link(r) for r in results)}"
+        return f"{_UNVERIFIED} {_closest(results, trusted)}"
     return " ".join(shown)

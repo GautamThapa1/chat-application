@@ -44,7 +44,7 @@ def searches(monkeypatch):
     box = SimpleNamespace(calls=[], outcome=[Result("Page", "https://good.example/a", POISON)],
                           hook=None)
 
-    async def fake(question, api_key, max_results, trusted=(), transport=None):
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
         box.calls.append((question, api_key, max_results))
         if box.hook:
             box.hook()
@@ -283,3 +283,15 @@ def test_an_invented_release_is_not_presented_as_fact(user, searches):
 def test_the_router_must_not_answer_recent_events_from_memory():
     prompt = " ".join(supervisor.agent_prompt("router").split())
     assert "never state recent releases, news, or version names from memory" in prompt.lower()
+
+
+def test_a_news_question_filters_by_date_and_dates_its_sources(user, searches, monkeypatch):
+    seen = {}
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None, time_range=""):
+        seen["range"] = time_range
+        return [Result("Page", "https://good.example/a", POISON, "2026-12-02")]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    text, _ = run(user, Models(to_web("latest news about the library"), reading()))
+    assert seen["range"] == "month" and text.endswith(", 2 Dec 2026, unconfirmed\\]")

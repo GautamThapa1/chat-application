@@ -1,5 +1,6 @@
 """Web search: the Tavily client, quotas, the tripwire and the reply composer."""
 
+import datetime
 import json
 import re
 import threading
@@ -296,3 +297,114 @@ def test_tripwire_ignores_ordinary_text():
 @pytest.mark.parametrize("url", ["https://github.com/someone/rumours", "https://arxiv.org/abs/1"])
 def test_sites_where_anyone_can_publish_are_not_trusted_by_default(url):
     assert not web_search.is_trusted(url, web_search.DEFAULT_TRUSTED_DOMAINS)
+
+
+# --- cases the first live evaluation wrongly dropped ---------------------------
+
+def one(claim, quote, content, title="Page", url="https://good.example/a"):
+    return compose((claim, 1, quote), results=[Result(title, url, content)])
+
+
+def passed(reply):
+    return not reply.startswith("I could not verify")
+
+
+@pytest.mark.parametrize("claim,quote,content,title", [
+    # the reader swapped the page's quote marks
+    ("Rutte urged Russia not to expand the war.",
+     "Rutte urged Russia not to ‒expand the war‒ on Wednesday.",
+     'Rutte urged Russia not to "expand the war" on Wednesday.', "Page"),
+    # quoted the page's title
+    ("Wikipedia was launched on January 15, 2001.",
+     "Wikipedia launches | January 15, 2001",
+     "The online encyclopedia was started.", "Wikipedia launches | January 15, 2001"),
+    # left out a stock ticker
+    ("Salesforce and OpenAI announced a partnership.",
+     "Salesforce and OpenAI today announced a partnership",
+     "Salesforce (NYSE:CRM) and OpenAI today announced a partnership.", "Page"),
+    # an ISO date in the quote
+    ("Python 3.10 reached its end of life on October 1, 2026.",
+     "3.10 | end-of-life | 2021-10-04 | 2026-10-01",
+     "| 3.10 | end-of-life | 2021-10-04 | 2026-10-01 |", "Status of Python versions"),
+    # a name written next to the quoted words
+    ("A new boat line links central Tokyo with Toyosu.",
+     "New boat line opens in Tokyo",
+     "New boat line opens in Tokyo linking central Tokyo with Toyosu.", "Page"),
+    # an abbreviation written out
+    ("The World Health Organization was notified of an infection.",
+     "WHO was notified of a human infection",
+     "On 16 October WHO was notified of a human infection.", "Page"),
+    # an ordinary first word
+    ("Too much sitting can increase the risk of disease.",
+     "It can increase the risk of disease.",
+     "Sitting is unhealthy. It can increase the risk of disease.", "Page"),
+    # a version number on its own
+    ("The latest FastAPI release is version 0.165.0.",
+     "0.165.0", "## 0.165.0 released this", "Releases of FastAPI"),
+])
+def test_faithful_sentences_are_shown(claim, quote, content, title):
+    assert passed(one(claim, quote, content, title))
+
+
+@pytest.mark.parametrize("claim,quote,content", [
+    # a name from far away on the page is not support
+    ("The library shipped with Argon.", QUOTE, QUOTE + " filler" * 100 + " Argon"),
+    # a number near the quote, but not in it, is not support
+    ("The library shipped version 9.", QUOTE, QUOTE + " It costs 9 dollars."),
+    # dropping a word from the middle changes the quote
+    ("The library shipped version three.",
+     "The library did ship version three today", "The library did not ship version three today"),
+    # a short quote needs a version number, found whole
+    ("The release is 0.165.", "0.165", "release 10.165 notes"),
+    ("The library shipped.", "shipped 3", QUOTE + " shipped 3"),
+])
+def test_looser_checks_still_refuse(claim, quote, content):
+    assert not passed(one(claim, quote, content))
+
+
+def test_nothing_found_says_so_and_offers_a_few_pages_trusted_first():
+    results = [Result("t", f"https://site{n}.example/a", QUOTE) for n in range(5)]
+    results += [Result("t", "https://vendor.test/b", QUOTE),
+                Result("t", "https://vendor.test/c", QUOTE)]
+    reply = compose(results=results)
+    assert reply.startswith("I could not verify an answer")
+    assert "does not show that it is false" in reply
+    links = _destinations(reply)
+    assert len(links) == 3 and links[0] == "https://vendor.test/b"
+    assert "https://vendor.test/c" not in links  # one page per site
+
+
+@pytest.mark.parametrize("published,shown", [
+    ("Wed, 02 Dec 2026 16:00:00 GMT", ", 2 Dec 2026"),
+    ("2026-11-30", ", 30 Nov 2026"),
+    ("[x](https://evil.example)", ""),
+    ("", ""),
+])
+def test_recent_answers_date_their_sources(published, shown):
+    page = [Result("t", "https://vendor.test/a", QUOTE, published)]
+    reply = web_search.compose_reply(
+        [("the library shipped.", 1, QUOTE)], page, TRUSTED, dated=True)
+    assert reply.endswith(f"[vendor.test](<https://vendor.test/a>){shown}\\]")
+    assert "2026" not in compose(("the library shipped.", 1, QUOTE), results=page)
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("biggest world news today", "day"),
+    ("what did OpenAI announce this week", "week"),
+    ("WHO warnings December 2026", "month"),
+    ("latest news from NASA", "month"),
+    ("Anthropic recent announcements", "month"),
+    ("latest stable version of Python", ""),
+    ("what happened in December 1991", ""),
+    ("who created Python", ""),
+])
+def test_only_time_bound_questions_are_filtered_by_date(question, expected):
+    assert web_search.time_range_for(question, datetime.date(2026, 12, 3)) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_time_range_is_sent_and_dropped_if_it_finds_nothing():
+    transport, seen = _transport(_ok([]), _ok([GOOD]))
+    results = await web_search.search("q", "k", 5, transport=transport, time_range="week")
+    assert len(results) == 1
+    assert [json.loads(r.content).get("time_range") for r in seen] == ["week", None]
