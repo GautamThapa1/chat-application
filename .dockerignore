@@ -17,3 +17,4 @@ backend/service/test_*.py
 text.txt
 compose.yaml
 Dockerfile
+eval_results

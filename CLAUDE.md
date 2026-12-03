@@ -29,6 +29,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | One frontend test | `cd frontend && npx vitest run -t "memory card"` |
 | Frontend build | `cd frontend && npm run build` |
 | Regenerate gRPC code | `make proto` |
+| Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>`; grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
 | Logs | `docker compose logs -f app service`; set verbosity with `LOG_LEVEL` |
 
 - No linter or formatter is configured.
@@ -344,7 +345,7 @@ on it, and remove it once fixed.
   that is in progress is dropped silently (`createConversation` returns `null`).
 - A web answer is saved in history, so agents with tools read it on later turns. The router writes
   the search question after seeing the conversation; only its prompt keeps private details out of
-  what is sent to Tavily. Not yet run against the live Tavily and Gemini APIs.
+  what is sent to Tavily. First run against the live Tavily and Gemini APIs: 2026-12-03 (`scripts/evaluate_web_search.py`).
 - Unused by the app: the old `run_turn`, the `SendMessage` echo RPC,
   `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
   the `item_embedding_dedupe` table (written, never read). Check callers and tests before removing

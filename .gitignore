@@ -22,3 +22,6 @@ CLAUDE.local.md
 
 # Local scratch file
 text.txt
+
+# Web search evaluation runs (hold page text)
+eval_results/
