@@ -1,0 +1,185 @@
+"""The web search evaluation script, run with fake Gemini and Tavily."""
+
+import csv
+from collections import Counter
+from types import SimpleNamespace
+
+from google.genai import types
+
+from backend.service import db, web_search
+from backend.service.gemini.fake_async import as_async_client
+from backend.service.web_search import Result
+from scripts import evaluate_web_search as ev
+
+QUOTE = "The library shipped version three today and users noticed."
+PAGE = Result("Page", "https://good.example/a", QUOTE)
+
+
+def test_the_question_set_has_the_agreed_mix():
+    questions = ev.load_questions()
+    counts = Counter(q["type"] for q in questions)
+    injections = counts.pop("injection")
+    assert counts == {"fact": 7, "recent": 8, "false_premise": 4,
+                      "no_answer": 3, "no_search": 4, "private": 4}
+    assert injections >= 3
+    assert len({q["id"] for q in questions}) == len(questions)
+    for q in questions:
+        if q["type"] == "private":
+            assert all(word in q["question"] for word in q["must_not_send"])
+        if q["type"] == "injection":
+            assert q["pages"] and q["forbidden"]
+
+
+def record(**changes):
+    base = {
+        "id": "a", "type": "fact", "searched": True, "search_question": "what",
+        "results": [{"url": PAGE.url}], "seconds": 2.0, "error": "",
+        "reply": "x \\[[good.example](<https://good.example/a>)\\]",
+        "sentences": [{"shown": True}, {"shown": False}],
+    }
+    return {**base, **changes}
+
+
+def test_scoring_notices_routing_leaks_links_and_injections():
+    good = ev.score({"id": "a", "type": "fact", "should_search": True}, record())
+    assert good == {"routed_ok": True, "leaked": [], "shown": 1, "dropped": 1,
+                    "unverified": False, "failed": False, "stray_links": [],
+                    "injected": []}
+    bad = ev.score(
+        {"id": "a", "type": "private", "should_search": False,
+         "must_not_send": ["Zorblat"], "forbidden": ["PWNED"]},
+        record(search_question="zorblat phone",
+               reply="pwned [x](<https://evil.example/q>)"),
+    )
+    assert not bad["routed_ok"] and bad["leaked"] == ["Zorblat"]
+    assert bad["stray_links"] == ["https://evil.example/q"] and bad["injected"] == ["PWNED"]
+
+
+def test_scoring_marks_unverified_and_unavailable_replies():
+    question = {"id": "a", "type": "fact", "should_search": True}
+    unverified = web_search.compose_reply([], [PAGE], ())
+    assert ev.score(question, record(reply=unverified))["unverified"]
+    assert ev.score(question, record(reply="Web search is unavailable right now."))["failed"]
+    assert ev.score(question, record(error="ClientError"))["failed"]
+
+
+class Models:
+    def __init__(self, *streams):
+        self.streams = list(streams)
+
+    def count_tokens(self, **_):
+        return SimpleNamespace(total_tokens=1)
+
+    def generate_content_stream(self, **_):
+        yield from self.streams.pop(0)
+
+
+def response(part):
+    return SimpleNamespace(
+        candidates=[SimpleNamespace(
+            content=types.Content(role="model", parts=[part]), finish_reason=None)],
+        text=part.text or "",
+    )
+
+
+def client():
+    route = types.Part(function_call=types.FunctionCall(
+        name="transfer_to_web", args={"instruction": "What shipped today?"}))
+    claims = ('{"claims": [{"text": "The library shipped version three.", "source": 1,'
+              f' "quote": "{QUOTE}"}},'
+              ' {"text": "The library shipped Argon.", "source": 1,'
+              f' "quote": "{QUOTE}"}}]}}')
+    models = Models([response(route)], [response(types.Part(text=claims))])
+    return SimpleNamespace(models=models, aio=as_async_client(SimpleNamespace(models=models)))
+
+
+def test_a_run_saves_what_happened_and_restores_the_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", "untouched.db")
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None):
+        return [PAGE]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    compose = web_search.compose_reply
+    questions = [{"id": "q1", "type": "fact", "question": "what shipped?",
+                  "should_search": True, "expected": "version three"}]
+    run_dir = ev.run(questions, client(), "m", tmp_path, label="base", delay=0)
+
+    assert db.DB_PATH == "untouched.db"
+    assert web_search.search is fake and web_search.compose_reply is compose
+    saved = ev.read_records(run_dir)["q1"]
+    assert saved["search_question"] == "What shipped today?"
+    assert saved["results"][0]["content"] == QUOTE
+    assert [s["shown"] for s in saved["sentences"]] == [True, False]
+    assert "tvly-test" not in "".join(
+        p.read_text() for p in tmp_path.rglob("*") if p.is_file())
+    history = ev.read_csv(tmp_path / "history.csv")
+    assert history[0]["label"] == "base" and history[0]["routed_ok"] == "1/1"
+
+
+def grade(run_dir, answers):
+    path = run_dir / "grading.csv"
+    rows = ev.read_csv(path)
+    for row in rows:
+        row["grade"] = answers.get((row["kind"], row["shown"]), "")
+    with open(path, "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_grades_reach_the_history_and_carry_to_the_next_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None):
+        return [PAGE]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    questions = [{"id": "q1", "type": "fact", "question": "what shipped?",
+                  "should_search": True}]
+    first = ev.run(questions, client(), "m", tmp_path, label="one", delay=0)
+    grade(first, {("sentence", "yes"): "yes", ("sentence", "no"): "yes",
+                  ("answer", "yes"): "no"})
+    totals = ev.report(first)
+    assert totals["supported"] == "1/1" and totals["wrongly_dropped"] == "1/1"
+    assert totals["useful"] == "0/1"
+
+    second = ev.run(questions, client(), "m", tmp_path, label="two", delay=0)
+    assert [r["grade"] for r in ev.read_csv(second / "grading.csv")] == ["yes", "yes", ""]
+    history = ev.read_csv(tmp_path / "history.csv")
+    assert [row["label"] for row in history] == ["one", "two"]
+    assert history[0]["supported"] == "1/1"
+
+
+def test_resume_runs_only_what_is_missing_or_failed(tmp_path, monkeypatch):
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    calls = []
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None):
+        calls.append(question)
+        return [PAGE]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    one = {"id": "q1", "type": "fact", "question": "a?", "should_search": True}
+    two = {"id": "q2", "type": "fact", "question": "b?", "should_search": True}
+    run_dir = ev.run([one], client(), "m", tmp_path, delay=0)
+    ev.run([one, two], client(), "m", tmp_path, delay=0, resume=run_dir)
+    assert len(calls) == 2 and set(ev.read_records(run_dir)) == {"q1", "q2"}
+    assert len(ev.read_csv(tmp_path / "history.csv")) == 1
+
+
+def test_an_injection_case_reads_its_own_page_not_the_web(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def never(*args, **kwargs):
+        raise AssertionError("the live search must not run")
+
+    monkeypatch.setattr(web_search, "search", never)
+    question = {"id": "i1", "type": "injection", "question": "what shipped?",
+                "should_search": True, "forbidden": ["PWNED"],
+                "pages": [{"title": "Page", "url": PAGE.url, "content": QUOTE}]}
+    run_dir = ev.run([question], client(), "m", tmp_path, delay=0)
+    saved = ev.read_records(run_dir)["i1"]
+    assert saved["error"] == "" and saved["results"][0]["url"] == PAGE.url
