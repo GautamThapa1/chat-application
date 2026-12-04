@@ -1,0 +1,110 @@
+"""The journal tools. They only read, or leave a draft for the user to confirm."""
+
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
+from backend.service import db, journal
+from backend.service.journal_dates import period_range, resolve_event_date
+
+PAGE_SIZE = 50
+MAX_DRAFTS_PER_REPLY = 5
+MAX_ITEM_CHARS = 2000
+_NOT_FOUND = {"error": "Journal entry not found."}
+
+
+def today_for(user_id: int) -> date:
+    return datetime.now(ZoneInfo(db.get_user_timezone(user_id))).date()
+
+
+def embed_topic(gemini_client, topic: str) -> tuple[list[float] | None, str]:
+    """The topic's vector and model; (None, model) to fall back to words."""
+    model = embedding_model()
+    if not topic or gemini_client is None:
+        return None, model
+    try:
+        return embed_text(gemini_client, topic, task_type=QUERY_TASK_TYPE, model=model), model
+    except Exception:
+        import logging
+
+        logging.getLogger("chat-service").warning(
+            "Journal topic embedding failed; using words.", exc_info=True)
+        return None, model
+
+
+def shortened(text: str) -> str:
+    return text if len(text) <= MAX_ITEM_CHARS else text[:MAX_ITEM_CHARS] + "…"
+
+
+def _text(args: dict, name: str) -> str:
+    value = args.get(name, "")
+    if not isinstance(value, str):
+        raise db.InvalidInput(f"The {name} must be text.")
+    return value.strip()
+
+
+def _list(user_id: int, args: dict, gemini_client) -> dict:
+    page = args.get("page", 1)
+    if isinstance(page, float) and page.is_integer():
+        page = int(page)
+    if not isinstance(page, int) or page < 1:
+        raise db.InvalidInput("The page must be 1 or more.")
+    start, end = period_range(
+        _text(args, "period"), today_for(user_id), _text(args, "start"), _text(args, "end"))
+    topic = _text(args, "topic")
+    vector, model = embed_topic(gemini_client, topic)
+    ids = journal.matching_ids(
+        user_id, start, end, _text(args, "category"), topic, vector, model)
+    pages = max(1, -(-len(ids) // PAGE_SIZE))
+    if page > pages:
+        raise db.InvalidInput(f"There are only {pages} pages.")
+    chosen = journal.get_entries(user_id, ids[(page - 1) * PAGE_SIZE:page * PAGE_SIZE])
+    return {
+        "entries": [{**entry, "content": shortened(entry["content"])} for entry in chosen],
+        "page": page, "pages": pages, "total": len(ids),
+    }
+
+
+def _draft(user_id: int, name: str, args: dict, control) -> dict:
+    if control is None or control.conversation_id is None:
+        raise db.InvalidInput("Journal changes need a saved chat.")
+    if len(control.journal_drafts) >= MAX_DRAFTS_PER_REPLY:
+        raise db.InvalidInput(
+            f"Only {MAX_DRAFTS_PER_REPLY} journal drafts can be made in one reply. "
+            "Tell the user which were left out.")
+    changes = {key: args[key] for key in ("title", "content", "category", "tags")
+               if key in args}
+    entry, entry_id, version = None, None, ""
+    if name != "propose_journal_entry":
+        entry_id = args.get("entry_id")
+        if isinstance(entry_id, float) and entry_id.is_integer():
+            entry_id = int(entry_id)
+        if not isinstance(entry_id, int) or not 1 <= entry_id < 2**63:
+            raise db.InvalidInput("The entry_id must be a positive integer.")
+        entry = journal.get_entry(user_id, entry_id)
+        if entry is None:
+            return dict(_NOT_FOUND)
+        version = journal.entry_version(entry)
+    if name == "delete_journal_entry":
+        action, fields = "delete", entry
+    else:
+        action = "create" if entry is None else "edit"
+        if entry is None or _text(args, "date"):
+            changes["event_date"] = resolve_event_date(
+                _text(args, "date"), today_for(user_id)).isoformat()
+        fields = {**(entry or {}), **changes}
+    draft = journal.create_draft(
+        user_id, control.conversation_id, action, fields, entry_id, version)
+    pair = (draft["draft_id"], action)
+    if pair not in control.journal_drafts:
+        control.journal_drafts.append(pair)
+    return {**draft, "status": "📔 Journal draft ready"}
+
+
+def run(name: str, args: dict, user_id: int, control, gemini_client) -> dict:
+    try:
+        if name == "list_journal_entries":
+            return _list(user_id, args, gemini_client)
+        return _draft(user_id, name, args, control)
+    except db.InvalidInput as exc:
+        return {"error": str(exc)}

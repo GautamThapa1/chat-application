@@ -59,7 +59,7 @@ def test_system_prompt_is_organized_in_sections():
     headings = [line for line in gemini_chat.SYSTEM_INSTRUCTION.splitlines() if line.startswith("# ")]
     assert headings == [
         "# Role", "# Formatting", "# Dates and time", "# Using tools",
-        "# Notes", "# Memories", "# Tasks", "# Attachments",
+        "# Notes", "# Memories", "# Journal", "# Tasks", "# Attachments",
         "# Health, legal, and money questions",
         "# Wellbeing", "# Safety",
     ]

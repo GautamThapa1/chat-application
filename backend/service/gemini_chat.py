@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from google.genai import types
 
 from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.service import db, memory_store
+from backend.service import db, journal_tools, memory_store
 from backend.service.turn_control import TurnControl
 
 logger = logging.getLogger(__name__)
@@ -338,6 +338,73 @@ FUNCTION_DECLARATIONS = [
     ),
 ]
 
+_JOURNAL_FIELDS = {
+    "title": _schema("STRING", description="A short title."),
+    "content": _schema("STRING", description="What happened, in the user's words."),
+    "date": _schema(
+        "STRING",
+        description="today, yesterday, 'last <weekday>' or YYYY-MM-DD. Omit for today.",
+    ),
+    "category": _schema("STRING", description="work or personal."),
+    "tags": types.Schema(
+        type="ARRAY", description="Up to 5 short tags.", items=_schema("STRING")
+    ),
+}
+_ENTRY_ID = _schema("INTEGER", description="The journal entry's numeric ID.", minimum=1)
+
+FUNCTION_DECLARATIONS += [
+    types.FunctionDeclaration(
+        name="propose_journal_entry",
+        description=(
+            "Draft a journal entry about something that happened to the user. "
+            "Nothing is saved until the user confirms the draft."
+        ),
+        parameters=_object_schema(
+            _JOURNAL_FIELDS, required=["title", "content", "category"]
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="list_journal_entries",
+        description="List the user's journal entries, 50 per page.",
+        parameters=_object_schema({
+            "period": _schema(
+                "STRING",
+                description=(
+                    "today, yesterday, this_week, last_week, this_month, "
+                    "last_month, this_year, all or custom."
+                ),
+            ),
+            "start": _schema("STRING", description="YYYY-MM-DD, for custom."),
+            "end": _schema("STRING", description="YYYY-MM-DD, for custom."),
+            "topic": _schema("STRING", description="Words or a subject to look for."),
+            "category": _schema("STRING", description="work or personal."),
+            "page": _schema("INTEGER", description="Page number, from 1.", minimum=1),
+        }),
+    ),
+    types.FunctionDeclaration(
+        name="update_journal_entry",
+        description=(
+            "Draft a change to a journal entry. It applies only after the user "
+            "confirms. Use list_journal_entries first to find the ID."
+        ),
+        parameters=_object_schema(
+            {"entry_id": _ENTRY_ID, **_JOURNAL_FIELDS}, required=["entry_id"]
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="delete_journal_entry",
+        description=(
+            "Ask to delete a journal entry. It is deleted only after the user "
+            "confirms. Use list_journal_entries first to find the ID."
+        ),
+        parameters=_object_schema({"entry_id": _ENTRY_ID}, required=["entry_id"]),
+    ),
+]
+JOURNAL_TOOLS = frozenset({
+    "propose_journal_entry", "list_journal_entries", "update_journal_entry",
+    "delete_journal_entry",
+})
+
 TOOLS = [types.Tool(function_declarations=FUNCTION_DECLARATIONS)]
 TOOL_CONFIG = types.GenerateContentConfig(
     system_instruction=SYSTEM_INSTRUCTION,
@@ -375,6 +442,15 @@ _TOOL_FIELDS = {
     "complete_task": ({"task_id"}, {"task_id"}),
     "delete_task": ({"task_id"}, {"task_id"}),
     "clear_tasks": (set(), set()),
+    "propose_journal_entry": (
+        {"title", "content", "category"},
+        {"title", "content", "category", "date", "tags"},
+    ),
+    "list_journal_entries": (
+        set(), {"period", "start", "end", "topic", "category", "page"}),
+    "update_journal_entry": (
+        {"entry_id"}, {"entry_id", "title", "content", "category", "date", "tags"}),
+    "delete_journal_entry": ({"entry_id"}, {"entry_id"}),
 }
 
 
@@ -386,7 +462,8 @@ WRITE_TOOLS = frozenset({
     "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
     "delete_note",
     "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
-    "delete_task", "clear_tasks",
+    "delete_task", "clear_tasks", "propose_journal_entry",
+    "update_journal_entry", "delete_journal_entry",
 })
 # Regenerate re-answers a message the original reply already handled, so any
 # change it asked for was made then; the new answer must not undo or redo it.
@@ -842,6 +919,17 @@ def dispatch_tool_call(
 
     if name in CREATE_TOOLS and control is not None and control.turn_anchor is not None:
         idempotency_key = _create_key(name, args, control)
+
+    if (name == "save_memory" and control is not None
+            and control.journal_turn.get("block_memory")):
+        return ToolExecutionResult({"error": (
+            "Not saved to memory: this is a journal request and the user did not "
+            "ask you to remember anything. The journal draft covers it."
+        )})
+
+    if name in JOURNAL_TOOLS:
+        return ToolExecutionResult(
+            journal_tools.run(name, args, user_id, control, gemini_client))
 
     if name == "save_note":
         note = db.save_note_idempotent(

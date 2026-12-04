@@ -13,6 +13,18 @@ class TurnTimedOut(Exception):
     """The turn ran past its time limit."""
 
 
+_OFFERS = {
+    "create": 'to save it or "no" to dismiss it.',
+    "edit": 'to apply the change or "no" to keep the entry as it is.',
+    "delete": 'to delete the entry or "no" to keep it.',
+}
+
+
+def journal_offer(draft_id: int, action: str) -> str:
+    """The line that lets a typed "yes" or "no" answer one draft."""
+    return f'Journal draft #{draft_id} is waiting: reply "yes" {_OFFERS[action]}'
+
+
 @dataclass(frozen=True)
 class TurnControl:
     allow_writes: bool = True
@@ -34,6 +46,11 @@ class TurnControl:
     # Tool calls refused for being over a limit and not run since.
     not_run: set = field(default_factory=set)
 
+    # (draft_id, action) of the journal drafts this reply made.
+    journal_drafts: list = field(default_factory=list)
+    # {"block_memory": True} in a journal turn that did not ask to remember.
+    journal_turn: dict = field(default_factory=dict)
+
     def closing_text(self) -> str:
         """What the application itself adds at the very end of the reply."""
         parts = [
@@ -46,6 +63,9 @@ class TurnControl:
                 "Some actions were not run because there were too many at once. "
                 "Check what was saved and ask me again for anything missing."
             ))
+        if len(self.journal_drafts) == 1:
+            draft_id, action = self.journal_drafts[0]
+            parts.append(journal_offer(draft_id, action))
         # Last: the next turn only accepts a phrase asked for at the end.
         parts.append(self.clear_request.get("prompt", ""))
         return "\n\n".join(part for part in parts if part)

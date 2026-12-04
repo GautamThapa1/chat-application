@@ -7,6 +7,7 @@ query filters by `user_id`.
 
 import hashlib
 import json
+import time
 from datetime import date
 
 from backend.service import db, search_text, text_items, vectors
@@ -18,6 +19,7 @@ MAX_TAGS = 5
 MAX_TAG_CHARS = 40
 MAX_TITLE_CHARS = 200
 MAX_CONTENT_CHARS = 10_000
+DRAFT_TTL_SECONDS = 24 * 3600
 EDITABLE = ("title", "content", "event_date", "category", "tags")
 
 
@@ -29,6 +31,28 @@ def create_tables(conn) -> None:
             event_date TEXT NOT NULL,
             category   TEXT NOT NULL CHECK (category IN ('work', 'personal')),
             tags       TEXT NOT NULL DEFAULT '[]'
+        )
+    """)
+    # A change waiting for the user. A dismissed proposal is kept (without its
+    # text) so the same event is not offered again in that chat.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS journal_drafts (
+            draft_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL,
+            conversation_id INTEGER NOT NULL,
+            action          TEXT NOT NULL CHECK (action IN ('create', 'edit', 'delete')),
+            entry_id        INTEGER,
+            base_version    TEXT NOT NULL DEFAULT '',
+            title           TEXT NOT NULL,
+            content         TEXT NOT NULL,
+            event_date      TEXT NOT NULL,
+            category        TEXT NOT NULL,
+            tags            TEXT NOT NULL DEFAULT '[]',
+            status          TEXT NOT NULL DEFAULT 'pending'
+                            CHECK (status IN ('pending', 'dismissed')),
+            expires_at      INTEGER NOT NULL,
+            FOREIGN KEY (conversation_id, user_id)
+                REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
         )
     """)
 
@@ -144,8 +168,117 @@ def update_entry(user_id: int, entry_id: int, changes: dict) -> dict | None:
     return _write(lambda conn: update_in_transaction(conn, user_id, entry_id, changes))
 
 
+def _delete(conn, user_id: int, entry_id: int) -> bool:
+    if not text_items.delete_in_transaction(conn, JOURNAL, user_id, entry_id)["success"]:
+        return False
+    # Drafts about the entry hold copies of its text.
+    conn.execute(
+        "DELETE FROM journal_drafts WHERE user_id = ? AND entry_id = ?",
+        (user_id, entry_id),
+    )
+    return True
+
+
 def delete_entry(user_id: int, entry_id: int) -> bool:
-    return text_items.delete(JOURNAL, user_id, entry_id)
+    return _write(lambda conn: _delete(conn, user_id, entry_id))
+
+
+# --------------------------------------------------------------------------- #
+# Drafts
+# --------------------------------------------------------------------------- #
+_DRAFT = """SELECT * FROM journal_drafts
+             WHERE user_id = ? AND status = 'pending' AND expires_at > ?"""
+
+
+def _draft(conn, row) -> dict:
+    draft = {name: row[name] for name in (
+        "draft_id", "conversation_id", "action", "entry_id", "title", "content",
+        "event_date", "category")}
+    draft["tags"] = json.loads(row["tags"])
+    if row["action"] == "edit":
+        entry = _get(conn, row["user_id"], row["entry_id"])
+        draft["before"] = entry and {name: entry[name] for name in EDITABLE}
+    return draft
+
+
+def create_draft(
+    user_id: int,
+    conversation_id: int,
+    action: str,
+    fields: dict,
+    entry_id: int | None = None,
+    base_version: str = "",
+) -> dict:
+    clean = validate_fields(fields)
+    tags = json.dumps(clean["tags"])
+    values = (clean["title"], clean["content"], clean["event_date"], clean["category"], tags)
+
+    def work(conn):
+        now = int(time.time())
+        conn.execute("DELETE FROM journal_drafts WHERE expires_at <= ?", (now,))
+        if action == "create":
+            rows = conn.execute(
+                """SELECT * FROM journal_drafts
+                    WHERE user_id = ? AND conversation_id = ? AND action = 'create'
+                      AND event_date = ?""",
+                (user_id, conversation_id, clean["event_date"]),
+            ).fetchall()
+            for row in rows:
+                if row["title"].casefold() != clean["title"].casefold():
+                    continue
+                if row["status"] == "dismissed":
+                    raise db.InvalidInput(
+                        "The user already dismissed this entry. Do not offer it again."
+                    )
+                return _draft(conn, row)
+        draft_id = conn.execute(
+            """INSERT INTO journal_drafts (user_id, conversation_id, action, entry_id,
+                   base_version, title, content, event_date, category, tags, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, conversation_id, action, entry_id, base_version, *values,
+             now + DRAFT_TTL_SECONDS),
+        ).lastrowid
+        row = conn.execute(
+            "SELECT * FROM journal_drafts WHERE draft_id = ?", (draft_id,)
+        ).fetchone()
+        return _draft(conn, row)
+
+    return _write(work)
+
+
+def list_drafts(user_id: int, conversation_id: int) -> list[dict]:
+    def work(conn):
+        rows = conn.execute(
+            _DRAFT + " AND conversation_id = ? ORDER BY draft_id",
+            (user_id, int(time.time()), conversation_id),
+        ).fetchall()
+        return [_draft(conn, row) for row in rows]
+
+    return _read(work)
+
+
+def _pending(conn, user_id: int, draft_id: int):
+    return conn.execute(
+        _DRAFT + " AND draft_id = ?", (user_id, int(time.time()), draft_id)
+    ).fetchone()
+
+
+def dismiss_draft(user_id: int, draft_id: int) -> bool:
+    def work(conn):
+        row = _pending(conn, user_id, draft_id)
+        if row is None:
+            return False
+        if row["action"] == "create":
+            conn.execute(
+                """UPDATE journal_drafts SET status = 'dismissed', content = '',
+                       tags = '[]' WHERE draft_id = ?""",
+                (draft_id,),
+            )
+        else:
+            conn.execute("DELETE FROM journal_drafts WHERE draft_id = ?", (draft_id,))
+        return True
+
+    return _write(work)
 
 
 def matching_ids(

@@ -9,6 +9,7 @@ Gemini -> tools loop with only its own tools, starting from the conversation
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -54,11 +55,17 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("search_notes", "search_memories", "list_memories", "save_memory",
          "update_memory", "delete_memory"),
     ),
+    "journal": (
+        COMMON + ("Using tools", "Journal") + CARE,
+        ("propose_journal_entry", "list_journal_entries", "update_journal_entry",
+         "delete_journal_entry"),
+    ),
     # Not a tool loop (see web.py): one reading call that can call nothing.
     "web": (("Formatting",) + CARE, ()),
 }
-SPECIALISTS = ("notes", "tasks", "search")  # the agents that run tools
+SPECIALISTS = ("notes", "tasks", "search", "journal")  # the agents that run tools
 WEB = "web"
+JOURNAL_AGENTS = ("journal",)
 ROUTABLE = SPECIALISTS + (WEB,)
 
 
@@ -107,6 +114,7 @@ TRANSFERS = [
     _transfer("notes", "create, edit, delete, list, or clear notes"),
     _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
     _transfer("search", "search notes and memories and manage memories"),
+    _transfer("journal", "draft, list, edit, or delete the user's journal entries"),
     _transfer(WEB, "look up current information on the web; the instruction is "
                    "one self-contained search question with no private details"),
 ]
@@ -163,6 +171,11 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
             route.append({"agent": agent, "instruction": instruction})
     if calls and not route:
         raise ValueError("The router asked for an unknown specialist.")
+
+    asked_to_remember = re.search(
+        r"remember|memory", app_context["user_message"], re.IGNORECASE)
+    if any(step["agent"] in JOURNAL_AGENTS for step in route) and not asked_to_remember:
+        control.journal_turn["block_memory"] = True
 
     if not route:  # a direct answer
         note = _incomplete_note(finish_reason)
