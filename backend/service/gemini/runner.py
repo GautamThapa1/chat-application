@@ -130,6 +130,7 @@ def turn_input(contents, request_id: str) -> dict[str, Any]:
         "route": [],
         "active_agent": "",
         "handoff_note": "",
+        "journal_query": {},
     }
 
 

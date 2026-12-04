@@ -86,7 +86,7 @@ def _tools_node(spec: AgentSpec):
 
 def build_graph(checkpointer=None):
     """Compile the agent graph."""
-    from backend.service.gemini.agent import supervisor, web
+    from backend.service.gemini.agent import journal_question, supervisor, web
 
     builder = StateGraph(AgentState)
     builder.add_node("router", supervisor.router_node)
@@ -102,6 +102,11 @@ def build_graph(checkpointer=None):
     builder.add_node(supervisor.WEB, web.web_node)
     builder.add_conditional_edges(
         supervisor.WEB, supervisor.after_specialist,
+        {"handoff": "handoff", END: END},
+    )
+    builder.add_node(supervisor.QUESTION, journal_question.journal_question_node)
+    builder.add_conditional_edges(
+        supervisor.QUESTION, supervisor.after_specialist,
         {"handoff": "handoff", END: END},
     )
     for name, spec in supervisor.SPECIALIST_SPECS.items():

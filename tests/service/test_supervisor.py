@@ -93,7 +93,7 @@ def test_small_talk_is_answered_by_the_router_alone(user):
     assert [e[0] for e in events] == ["chunk", "chunk"]
     assert len(models.stream_configs) == 1 and not models.reply_configs
     assert tool_names(models.stream_configs[0]) == [
-        "transfer_to_journal", "transfer_to_notes", "transfer_to_search",
+        "transfer_to_journal", "transfer_to_journal_question", "transfer_to_notes", "transfer_to_search",
         "transfer_to_tasks", "transfer_to_web"]
 
 
@@ -104,7 +104,7 @@ def test_every_turn_goes_through_the_router_whatever_agent_mode_says(user, monke
     turn(user, models, "hello")
 
     assert tool_names(models.stream_configs[0]) == [
-        "transfer_to_journal", "transfer_to_notes", "transfer_to_search",
+        "transfer_to_journal", "transfer_to_journal_question", "transfer_to_notes", "transfer_to_search",
         "transfer_to_tasks", "transfer_to_web"]
 
 

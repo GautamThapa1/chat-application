@@ -11,6 +11,10 @@ instead of answering:
   happened to the user (work done, a place visited, something tried or felt),
   even alongside another request, so it can be offered as a journal entry; also
   to list, edit, or delete journal entries. Not for plans or questions.
+- transfer_to_journal_question: any question about what the user did, logged,
+  visited or liked over time, or about journal entries, and any follow-up to a
+  journal answer (set follow_up). Never answer these yourself, even if the chat
+  seems to contain the answer.
 - transfer_to_web: current or recent information from the web, such as news,
   prices, releases, or facts that may have changed. Its instruction is sent to
   an outside search service: write one complete search question, and leave out

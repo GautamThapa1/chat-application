@@ -44,6 +44,8 @@ class AgentState(TypedDict, total=False):
     route: list[dict[str, str]]
     active_agent: str
     handoff_note: str
+    # The journal question node's period, topic and so on, from the router.
+    journal_query: dict[str, Any]
 
 
 __all__ = ["AgentState"]

@@ -9,6 +9,7 @@ Gemini -> tools loop with only its own tools, starting from the conversation
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from langgraph.graph import END
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.prebuilt import tools_condition
 
+from backend.service import journal
 from backend.service.gemini.agent.nodes import (
     AgentSpec,
     _content_from_stream,
@@ -60,13 +62,19 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("propose_journal_entry", "list_journal_entries", "update_journal_entry",
          "delete_journal_entry"),
     ),
+    # Not a tool loop (see journal_question.py).
+    "journal_question": (("Formatting",) + CARE, ()),
     # Not a tool loop (see web.py): one reading call that can call nothing.
     "web": (("Formatting",) + CARE, ()),
 }
 SPECIALISTS = ("notes", "tasks", "search", "journal")  # the agents that run tools
 WEB = "web"
-JOURNAL_AGENTS = ("journal",)
-ROUTABLE = SPECIALISTS + (WEB,)
+QUESTION = "journal_question"
+JOURNAL_AGENTS = ("journal", QUESTION)
+ROUTABLE = SPECIALISTS + (WEB, QUESTION)
+ONCE_PER_TURN = (WEB, QUESTION)
+_PAGE_WORDS = {"more", "show more", "next page"}
+_QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 
 
 def prompt_sections(prompt: str) -> dict[str, str]:
@@ -115,6 +123,29 @@ TRANSFERS = [
     _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
     _transfer("search", "search notes and memories and manage memories"),
     _transfer("journal", "draft, list, edit, or delete the user's journal entries"),
+    types.FunctionDeclaration(
+        name=f"transfer_to_{QUESTION}",
+        description=(
+            "Answer a question from the user's journal entries, including a "
+            "follow-up to the last journal answer."
+        ),
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "instruction": types.Schema(type="STRING"),
+                "period": types.Schema(type="STRING", description=(
+                    "today, yesterday, this_week, last_week, this_month, last_month, "
+                    "this_year, all or custom. Omit in a follow-up that keeps it.")),
+                "start": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "end": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "category": types.Schema(type="STRING", description="work or personal."),
+                "topic": types.Schema(type="STRING", description="The subject asked about."),
+                "follow_up": types.Schema(type="BOOLEAN", description=(
+                    "True if it builds on the previous journal question.")),
+            },
+            required=["instruction"],
+        ),
+    ),
     _transfer(WEB, "look up current information on the web; the instruction is "
                    "one self-contained search question with no private details"),
 ]
@@ -154,6 +185,12 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     control = app_context["control"]
     control.checkpoint()  # no new model call after Stop
 
+    word = app_context["user_message"].strip().rstrip(".!").strip().lower()
+    if word in _PAGE_WORDS and control.conversation_id is not None:
+        if await asyncio.to_thread(
+                journal.load_question, app_context["user_id"], control.conversation_id):
+            return {"route": [{"agent": QUESTION, "instruction": "", "query": {"page": True}}]}
+
     stream = await app_context["gemini_aio"].models.generate_content_stream(
         model=app_context["model"],
         contents=list(state.get("contents", [])),
@@ -164,11 +201,15 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     route = []
     for call in calls:
         agent = (call.name or "").removeprefix("transfer_to_")
-        if agent == WEB and any(step["agent"] == WEB for step in route):
-            continue  # one web search per turn
+        if agent in ONCE_PER_TURN and any(step["agent"] == agent for step in route):
+            continue  # one web search and one journal question per turn
         if agent in ROUTABLE and len(route) < MAX_HANDOFFS:
             instruction = str((call.args or {}).get("instruction", "")).strip()
-            route.append({"agent": agent, "instruction": instruction})
+            step = {"agent": agent, "instruction": instruction}
+            if agent == QUESTION:
+                args = call.args or {}
+                step["query"] = {name: args[name] for name in _QUERY_FIELDS if name in args}
+            route.append(step)
     if calls and not route:
         raise ValueError("The router asked for an unknown specialist.")
 
@@ -199,6 +240,7 @@ def handoff_node(state: AgentState) -> dict[str, Any]:
         "route": route,
         "active_agent": step["agent"],
         "handoff_note": step["instruction"],
+        "journal_query": step.get("query", {}),
         "agent_contents": list(state.get("contents", [])),
         "agent_calls": 0,
         "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)],

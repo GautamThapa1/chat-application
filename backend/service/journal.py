@@ -55,6 +55,17 @@ def create_tables(conn) -> None:
                 REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
         )
     """)
+    # The chat's latest journal question, for "more" and follow-ups. IDs and
+    # the user's own questions only; entry text is re-read from the entries.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS journal_questions (
+            conversation_id INTEGER PRIMARY KEY,
+            user_id         INTEGER NOT NULL,
+            state           TEXT NOT NULL,
+            FOREIGN KEY (conversation_id, user_id)
+                REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
+        )
+    """)
 
 
 def validate_fields(raw: dict) -> dict:
@@ -369,3 +380,24 @@ def matching_ids(
         ranked.append((0.7 * meaning + 0.3 * word, row["id"]))
     ranked.sort(key=lambda pair: -pair[0])
     return [entry_id for _, entry_id in ranked]
+
+
+# --------------------------------------------------------------------------- #
+# The chat's latest question
+# --------------------------------------------------------------------------- #
+def save_question(user_id: int, conversation_id: int, state: dict) -> None:
+    _write(lambda conn: conn.execute(
+        """INSERT INTO journal_questions (conversation_id, user_id, state)
+           VALUES (?, ?, ?)
+           ON CONFLICT(conversation_id) DO UPDATE SET state = excluded.state
+            WHERE user_id = excluded.user_id""",
+        (conversation_id, user_id, json.dumps(state)),
+    ))
+
+
+def load_question(user_id: int, conversation_id: int) -> dict | None:
+    row = _read(lambda conn: conn.execute(
+        "SELECT state FROM journal_questions WHERE conversation_id = ? AND user_id = ?",
+        (conversation_id, user_id),
+    ).fetchone())
+    return None if row is None else json.loads(row["state"])
