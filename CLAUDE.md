@@ -126,6 +126,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   entries with no current embedding, after the ranked ones), and code keeps only given
   IDs and adds sources, 50-entry pages and fixed replies. `more` / `next page` skips the router.
   `journal_questions` holds IDs and the user's questions per chat for pages and follow-ups.
+  A regenerated reply may re-offer a draft (even a dismissed one), never edit or delete.
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
 - **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):

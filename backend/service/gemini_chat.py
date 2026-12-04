@@ -914,7 +914,9 @@ def dispatch_tool_call(
     except ValueError as exc:
         return ToolExecutionResult({"error": str(exc)})
 
-    if control is not None and not control.allow_writes and name in WRITE_TOOLS:
+    # A journal proposal saves nothing, so a regenerated reply may offer it again.
+    if (control is not None and not control.allow_writes and name in WRITE_TOOLS
+            and name != "propose_journal_entry"):
         return ToolExecutionResult({"error": _WRITES_BLOCKED_MESSAGE})
 
     if name in CREATE_TOOLS and control is not None and control.turn_anchor is not None:

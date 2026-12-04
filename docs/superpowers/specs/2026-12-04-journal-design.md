@@ -65,7 +65,8 @@ saved as a memory with no journal route remains possible; check it in the live r
 **Edit and delete:** by chat, and nothing changes until confirmed. Either makes a card (or
 "yes"): an edit shows old and new values, a delete shows the entry. A confirmation is refused
 if the entry changed or was deleted after the card was made. Dismissing leaves it as it was.
-Regenerate changes nothing.
+Regenerate changes no entry; it may offer a draft
+again, including a dismissed one.
 
 **Privacy:** every query filters by `user_id`; entry text goes to Gemini (reading and
 embeddings), never to web search or logs. Deleting an entry removes it, its vector, drafts and

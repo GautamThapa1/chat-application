@@ -220,7 +220,10 @@ def create_draft(
     fields: dict,
     entry_id: int | None = None,
     base_version: str = "",
+    regenerating: bool = False,
 ) -> dict:
+    """A pending draft. `regenerating` re-offers a dismissed event, and refuses
+    one that is already an entry."""
     clean = validate_fields(fields)
     tags = json.dumps(clean["tags"])
     values = (clean["title"], clean["content"], clean["event_date"], clean["category"], tags)
@@ -228,6 +231,12 @@ def create_draft(
     def work(conn):
         now = int(time.time())
         conn.execute("DELETE FROM journal_drafts WHERE expires_at <= ?", (now,))
+        if action == "create" and regenerating:
+            saved = conn.execute(
+                _SELECT + " AND d.event_date = ?", (user_id, clean["event_date"])
+            ).fetchall()
+            if any(r["title"].casefold() == clean["title"].casefold() for r in saved):
+                raise db.InvalidInput("This entry is already saved. Say so.")
         if action == "create":
             rows = conn.execute(
                 """SELECT * FROM journal_drafts
@@ -239,6 +248,11 @@ def create_draft(
                 if row["title"].casefold() != clean["title"].casefold():
                     continue
                 if row["status"] == "dismissed":
+                    if regenerating:
+                        conn.execute(
+                            "DELETE FROM journal_drafts WHERE draft_id = ?",
+                            (row["draft_id"],))
+                        continue
                     raise db.InvalidInput(
                         "The user already dismissed this entry. Do not offer it again."
                     )

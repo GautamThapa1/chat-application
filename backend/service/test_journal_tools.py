@@ -97,7 +97,6 @@ def test_bad_proposals_go_back_to_the_model(user, chat, change):
 
 
 @pytest.mark.parametrize("name, args", [
-    ("propose_journal_entry", ENTRY),
     ("delete_journal_entry", {"entry_id": 1}),
     ("update_journal_entry", {"entry_id": 1, "title": "x"}),
 ])
@@ -183,3 +182,31 @@ def test_prompt_offers_drafts_for_english_messages_only():
     prompt = " ".join(agent_prompt("journal").split())
     assert "in English" in prompt and "propose_journal_entry" in prompt
     assert "transfer_to_journal" in agent_prompt("router")
+
+
+def regenerating(chat):
+    return TurnControl(conversation_id=chat, allow_writes=False)
+
+
+def test_regenerating_after_dismiss_offers_the_draft_again(user, chat):
+    first = call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))
+    journal.dismiss_draft(user, first["draft_id"])
+    control = regenerating(chat)
+    again = call(user, "propose_journal_entry", ENTRY, control)
+    assert [d["draft_id"] for d in journal.list_drafts(user, chat)] == [again["draft_id"]]
+    assert 'reply "yes"' in control.closing_text()
+    assert entries(user) == []
+
+
+def test_regenerating_keeps_the_pending_draft_offered(user, chat):
+    first = call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))
+    control = regenerating(chat)
+    again = call(user, "propose_journal_entry", ENTRY, control)
+    assert again["draft_id"] == first["draft_id"] and control.closing_text()
+
+
+def test_regenerating_after_save_offers_no_second_copy(user, chat):
+    first = call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))
+    journal.confirm_draft(user, first["draft_id"])
+    again = call(user, "propose_journal_entry", ENTRY, regenerating(chat))
+    assert "already saved" in again["error"] and journal.list_drafts(user, chat) == []

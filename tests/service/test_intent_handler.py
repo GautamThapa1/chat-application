@@ -488,7 +488,8 @@ def test_every_tool_that_changes_data_is_blocked_without_write_permission():
         "note_id": 1, "memory_id": 1, "task_id": 1, "tasks": [{"title": "t"}],
         "entry_id": 1, "category": "work", "date": "", "tags": [],
     }
-    for name in sorted(gemini_chat.WRITE_TOOLS):
+    # A proposal only makes a draft, so regenerate may offer it again.
+    for name in sorted(gemini_chat.WRITE_TOOLS - {"propose_journal_entry"}):
         allowed = gemini_chat._TOOL_FIELDS[name][1]
         result = gemini_chat.dispatch_tool_call(
             name, {key: arguments[key] for key in allowed}, user_id=1,

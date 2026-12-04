@@ -94,7 +94,8 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
                 _text(args, "date"), today_for(user_id)).isoformat()
         fields = {**(entry or {}), **changes}
     draft = journal.create_draft(
-        user_id, control.conversation_id, action, fields, entry_id, version)
+        user_id, control.conversation_id, action, fields, entry_id, version,
+        regenerating=not control.allow_writes)
     pair = (draft["draft_id"], action)
     if pair not in control.journal_drafts:
         control.journal_drafts.append(pair)
