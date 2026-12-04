@@ -216,3 +216,11 @@ def test_router_keeps_questions_about_others_out_of_the_journal():
     prompt = " ".join(agent_prompt("router").split())
     assert "Only about the user's own life" in prompt
     assert "another person" in prompt and "transfer_to_web" in prompt
+
+
+def test_prompts_offer_drafts_only_for_the_users_own_experiences():
+    for name in ("router", "journal"):
+        prompt = " ".join(agent_prompt(name).split())
+        assert "the user is the one who did or experienced it" in prompt, name
+        assert "a reaction or comment" in prompt, name
+        assert "just before his wedding lol" in prompt, name
