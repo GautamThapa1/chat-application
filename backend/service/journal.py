@@ -8,7 +8,8 @@ query filters by `user_id`.
 import hashlib
 import json
 import time
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from backend.service import db, search_text, text_items, vectors
 from backend.embeddings import note_content_hash, validate_embedding_vector
@@ -274,8 +275,19 @@ def _pending(conn, user_id: int, draft_id: int):
     ).fetchone()
 
 
+def _refuse_future(user_id: int, event_date: str) -> None:
+    """The user's edits obey the same date rule as the model's drafts."""
+    from backend.service.journal_dates import resolve_event_date
+
+    today = datetime.now(ZoneInfo(db.get_user_timezone(user_id))).date()
+    resolve_event_date(event_date, today)
+
+
 def confirm_draft(user_id: int, draft_id: int, edits: dict | None = None) -> dict | None:
     """Apply a pending draft exactly once; None if there is no such draft."""
+    if edits:
+        _refuse_future(user_id, str(edits.get("event_date", "")))
+
     def work(conn):
         row = _pending(conn, user_id, draft_id)
         if row is None:

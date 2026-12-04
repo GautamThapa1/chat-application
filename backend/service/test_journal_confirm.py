@@ -193,3 +193,10 @@ def test_rpcs_list_confirm_and_dismiss(grpc_runtime):
     with pytest.raises(grpc.RpcError) as error:
         stub.ListJournalDrafts(chat_pb2.ListJournalDraftsRequest(conversation_id=chat))
     assert error.value.code() == grpc.StatusCode.UNAUTHENTICATED
+
+
+def test_card_edits_cannot_set_a_future_date(user, chat):
+    draft = create(user, chat)
+    with pytest.raises(db.InvalidInput, match="future"):
+        journal.confirm_draft(user, draft["draft_id"], {**FIELDS, "event_date": "2999-01-01"})
+    assert entries(user) == [] and journal.list_drafts(user, chat)
