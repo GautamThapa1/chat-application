@@ -22,7 +22,7 @@ from langgraph.graph import END
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.prebuilt import tools_condition
 
-from backend.service import journal
+from backend.service import journal, journal_tools
 from backend.service.gemini.agent.nodes import (
     AgentSpec,
     _content_from_stream,
@@ -215,7 +215,11 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     control.checkpoint()  # no new model call after Stop
 
     word = app_context["user_message"].strip().rstrip(".!").strip().lower()
-    if word in _PAGE_WORDS and control.conversation_id is not None:
+    history = app_context["history"]
+    # Only right after a journal reply offered it: "more" can mean anything else.
+    offered = bool(history) and history[-1]["role"] == "assistant" and (
+        journal_tools.MORE_OFFER in history[-1]["content"])
+    if word in _PAGE_WORDS and offered and control.conversation_id is not None:
         if await asyncio.to_thread(
                 journal.load_question, app_context["user_id"], control.conversation_id):
             return {"route": [{"agent": QUESTION, "instruction": "", "query": {"page": True}}]}

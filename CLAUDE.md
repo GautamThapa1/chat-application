@@ -124,7 +124,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   is not a tool loop: code selects entries (`journal.matching_ids`, periods in `journal_dates.py`),
   one reading call with no tools, history or memories answers in JSON (a topic search keeps
   entries with no current embedding, after the ranked ones), and code keeps only given
-  IDs and adds sources, 50-entry pages and fixed replies. `more` / `next page` skips the router.
+  IDs and adds sources, 50-entry pages and fixed replies. `more` / `next page` skips the router, only right after a reply offering it.
   `journal_questions` holds IDs and the user's questions per chat for pages and follow-ups.
   A journal question whose message has no word about the user or journal (`about_the_user`) is
   sent to web search instead, unless it follows an earlier journal question. A follow-up reads

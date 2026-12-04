@@ -113,7 +113,7 @@ def _paging_note(start: int, total: int) -> str:
     if total <= PAGE_SIZE:
         return ""
     end = min(start + PAGE_SIZE, total)
-    more = ' Reply "more" for the next page.' if end < total else ""
+    more = f" {journal_tools.MORE_OFFER}" if end < total else ""
     return f"Read entries {start + 1}–{end} of {total}.{more}"
 
 
@@ -161,7 +161,7 @@ async def _answer(query: dict, app_context) -> str:
         if total <= PAGE_SIZE:
             return no_match
         end = min(start + PAGE_SIZE, total)
-        more = ' Reply "more" for the next page.' if end < total else ""
+        more = f" {journal_tools.MORE_OFFER}" if end < total else ""
         return f"Nothing relevant in entries {start + 1}–{end} of {total}.{more}"
     by_id = {entry["id"]: entry for entry in entries}
     sources = "; ".join(

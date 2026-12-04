@@ -147,13 +147,11 @@ def test_pages_past_50(user, chat):
     assert first.endswith('Read entries 1–50 of 120. Reply "more" for the next page.')
     add(user, "NEWCOMER")
     journal.delete_entry(user, ids[60])
-    second = ask(user, chat, models, "more")
+    second = ask(user, chat, models, "more", history=offered())
     assert "Read entries 51–100 of 120" in second
     assert "NEWCOMER" not in models.read_text() and models.read_text().count("[id ") == 49
-    third = ask(user, chat, models, "Next page.")
+    third = ask(user, chat, models, "Next page.", history=offered())
     assert third.startswith("Nothing relevant in entries 101–120 of 120.")
-    assert ask(user, chat, models, "show more") == (
-        "There are no more entries for that question.")
     assert models.router_calls == 1
 
 
@@ -163,10 +161,10 @@ def test_regenerating_a_page_does_not_advance(user, chat):
                     [cite_first([ids[0]]), cite_first([ids[50]]), cite_first([ids[50]]),
                      cite_first([ids[100]])])
     ask(user, chat, models)
-    ask(user, chat, models, "more")
-    again = ask(user, chat, models, "more", can_confirm=False)
+    ask(user, chat, models, "more", history=offered())
+    again = ask(user, chat, models, "more", can_confirm=False, history=offered())
     assert "51–100" in again
-    assert "101–120" in ask(user, chat, models, "more")
+    assert "101–120" in ask(user, chat, models, "more", history=offered())
 
 
 def test_more_without_a_question_goes_to_the_router(user, chat):
@@ -224,7 +222,7 @@ def test_a_follow_up_keeps_the_page_so_more_still_works(user, chat):
                     [cite_first([ids[0]]), cite_first([ids[0]]), cite_first([ids[50]])])
     ask(user, chat, models)
     assert "1–50 of 120" in ask(user, chat, models, "tell me more about that")
-    assert "51–100 of 120" in ask(user, chat, models, "more")
+    assert "51–100 of 120" in ask(user, chat, models, "more", history=offered())
 
 
 # --- follow-ups never read outside the new selection -------------------------
@@ -306,3 +304,15 @@ def test_rerouting_never_adds_a_second_web_search(user, chat, web_searches):
 
     ask(user, chat, Both(), "did sudan gurung get married?")
     assert web_searches == ["first"]
+
+
+def offered(text='Read entries 1–50 of 120. Reply "more" for the next page.'):
+    return [{"role": "user", "content": "q"}, {"role": "assistant", "content": text}]
+
+
+def test_more_goes_to_the_journal_only_right_after_it_was_offered(user, chat):
+    entry = add(user, "Alpha")
+    models = Models([{"period": "all"}, None], [cite_first([entry])])
+    ask(user, chat, models, "what did I do?")
+    assert ask(user, chat, models, "more", history=offered("Light bends. Want more?")) == (
+        "Router reply.")

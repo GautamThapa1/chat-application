@@ -8,6 +8,7 @@ from backend.service import db, journal
 from backend.service.journal_dates import period_range, resolve_event_date
 
 PAGE_SIZE = 50
+MORE_OFFER = 'Reply "more" for the next page.'
 MAX_DRAFTS_PER_REPLY = 5
 MAX_ITEM_CHARS = 2000
 _NOT_FOUND = {"error": "Journal entry not found."}
