@@ -2330,3 +2330,94 @@ test("a chat that already has messages is never deleted by a failed upload or a 
   assert.ok(!page.db.calls.some((c) => c.startsWith("DELETE /api/conversations/")));
   assert.ok(page.sidebarItem("Chat A"));
 });
+
+const bulkResult = (titles, failed = []) => ({
+  added: titles.map((title, n) => ({ task_id: n + 1, title, due_at_local_display: "" })),
+  failed,
+  repeated: [],
+  added_count: titles.length,
+  failed_count: failed.length,
+  status: failed.length ? "⚠️ Some tasks were not added" : "📌 Tasks added",
+});
+
+const bulkEvent = (request_id, index, result) => ({
+  type: "tool_result", conversation_id: 1, request_id, index, tool: "create_tasks", result,
+});
+
+async function bulkPage(...results) {
+  const page = await boot();
+  const request_id = await sendInChatA(page);
+  results.forEach((result, index) => page.socket.serverSend(bulkEvent(request_id, index, result)));
+  await tick(20);
+  return { page, request_id };
+}
+
+test("the task summary lists added, failed and repeated tasks", async () => {
+  const result = bulkResult(["Buy milk", "Call Sam"], [
+    { position: 3, title: "Bad one", reason: "Deadline must use ISO 8601." },
+    { position: 4, title: "", reason: "The title must be a non-empty string." },
+  ]);
+  result.added[0].due_at_local_display = "Jan 1, 2099 at 9:00 AM";
+  result.added[1].warning = "This deadline is in the past, so no reminder will be sent.";
+  result.repeated = [{ position: 5, title: "Water plants" }];
+  const { page } = await bulkPage(result);
+
+  const text = page.$(".task-summary").textContent;
+  for (const part of ["2 tasks added, 2 not added", "Buy milk", "Jan 1, 2099 at 9:00 AM",
+    "Call Sam", "in the past", "Bad one", "Deadline must use ISO 8601.", "Task 4",
+    "Listed twice, saved once", "Water plants"]) {
+    assert.ok(text.includes(part), part);
+  }
+});
+
+test("a long task list is shown in full", async () => {
+  const { page } = await bulkPage(bulkResult(Array.from({ length: 50 }, (_, n) => `Task ${n}`)));
+  assert.equal(page.$$(".task-summary li").length, 50);
+});
+
+test("two task calls make one summary", async () => {
+  const { page } = await bulkPage(bulkResult(["A"]), bulkResult(["B", "C"]));
+  assert.equal(page.$$(".task-summary").length, 1);
+  assert.match(page.$(".task-summary").textContent, /3 tasks added/);
+});
+
+test("a refused long list says nothing was saved", async () => {
+  const { page } = await bulkPage({
+    error: "Too many tasks: at most 50 can be added at once. Nothing was saved.",
+    not_added_count: 60,
+  });
+  const text = page.$(".task-summary").textContent;
+  assert.match(text, /No tasks added, 60 not added/);
+  assert.match(text, /Nothing was saved/);
+});
+
+test("a blocked task call shows no summary", async () => {
+  const { page } = await bulkPage({ error: "Changes are blocked while regenerating an answer." });
+  assert.equal(page.$(".task-summary"), null);
+});
+
+test("task titles are shown as plain text", async () => {
+  const { page } = await bulkPage(bulkResult(["<img src=x>"]));
+  assert.equal(page.$(".task-summary img"), null);
+  assert.ok(page.$(".task-summary").textContent.includes("<img src=x>"));
+});
+
+test("the task summary stays below the reply after it finishes", async () => {
+  const { page, request_id } = await bulkPage(bulkResult(["A"]));
+  page.db.messages[1].push(
+    { message_id: 13, conversation_id: 1, role: "user", content: "hello" },
+    { message_id: 14, conversation_id: 1, role: "assistant", content: "Added" },
+  );
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+  assert.ok(comesAfter(page.$(".task-summary"), page.$$(".message.assistant").at(-1)));
+});
+
+test("describeChanges counts bulk tasks and skips an empty result", () => {
+  const describe = (result) => describeChanges([{ tool: "create_tasks", result }]);
+  const failed = [{ position: 4, title: "x", reason: "no" }];
+  assert.deepEqual(describe(bulkResult(["A", "B", "C"], failed)),
+    ["⚠️ Some tasks were not added: 3 added, 1 not added"]);
+  assert.deepEqual(describe(bulkResult(["A", "B", "C"])), ["📌 Tasks added: 3 added"]);
+  assert.deepEqual(describe(bulkResult([], failed)), []);
+});

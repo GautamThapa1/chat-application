@@ -119,8 +119,8 @@ export function isVisibleMemoryResult(item) {
 const WRITE_TOOLS = new Set([
   "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
   "delete_note",
-  "clear_notes", "create_task", "update_task", "complete_task", "delete_task",
-  "clear_tasks",
+  "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
+  "delete_task", "clear_tasks",
 ]);
 
 /** One short line for each reported tool result that changed something. */
@@ -129,8 +129,30 @@ export function describeChanges(toolResults) {
     .filter((item) => item && WRITE_TOOLS.has(item.tool))
     .map((item) => item.result)
     .filter((result) => result?.status && !result.error && result.success !== false
-      && result.deleted_count !== 0)
-    .map((result) => (result.title ? `${result.status}: ${result.title}` : result.status));
+      && result.deleted_count !== 0 && result.added_count !== 0)
+    .map((result) => {
+      if (result.added_count > 0) {
+        const missed = result.failed_count ? `, ${result.failed_count} not added` : "";
+        return `${result.status}: ${result.added_count} added${missed}`;
+      }
+      return result.title ? `${result.status}: ${result.title}` : result.status;
+    });
+}
+
+/** One summary of every create_tasks result of a reply, or null if there is none. */
+export function summarizeBulkTasks(toolResults) {
+  const results = toolResults
+    .filter((item) => item?.tool === "create_tasks")
+    .map((item) => item.result)
+    .filter((result) => Array.isArray(result?.added) || result?.not_added_count > 0);
+  if (!results.length) return null;
+  return {
+    added: results.flatMap((result) => result.added || []),
+    failed: results.flatMap((result) => result.failed || []),
+    repeated: results.flatMap((result) => result.repeated || []),
+    refused: results.reduce((total, result) => total + (result.not_added_count || 0), 0),
+    refusal: results.find((result) => result.not_added_count > 0)?.error || "",
+  };
 }
 
 /** The line shown after Stop. `returned`: the message went back into the box. */

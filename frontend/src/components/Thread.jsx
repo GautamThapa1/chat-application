@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PROMPT_HINTS, attachmentUrl, isPdf, isVisibleMemoryResult, pagesLabel } from "../chatStore.js";
+import { PROMPT_HINTS, attachmentUrl, isPdf, isVisibleMemoryResult, pagesLabel, summarizeBulkTasks } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import Markdown from "./Markdown.jsx";
@@ -226,6 +226,41 @@ function ToolResults({ chat }) {
   );
 }
 
+// What create_tasks saved and what it did not, from its result, not the reply text.
+function TaskSummary({ summary }) {
+  const { added, failed, repeated, refused, refusal } = summary;
+  const missed = failed.length + refused;
+  const count = added.length
+    ? `${added.length} task${added.length === 1 ? "" : "s"} added`
+    : "No tasks added";
+  const section = (title, items, detail) => items.length > 0 && (
+    <>
+      <strong>{title}</strong>
+      <ul>
+        {items.map((item, index) => (
+          <li key={index}>
+            {item.title || `Task ${item.position}`}
+            {detail(item).filter(Boolean).map((line) => <small key={line}>{line}</small>)}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+  return (
+    <div className="tool-results" aria-label="Task summary">
+      <div className="tool-result task-summary">
+        <div className="tool-result-title">{missed ? `${count}, ${missed} not added` : count}</div>
+        <div className="tool-result-content">
+          {refusal && <div>{refusal}</div>}
+          {section("Not added", failed, (item) => [item.reason])}
+          {section("Added", added, (item) => [item.due_at_local_display, item.warning])}
+          {section("Listed twice, saved once", repeated, () => [])}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // The partial reply of a stopped edit or regeneration. Not part of the chat.
 function Draft({ chat, draft }) {
   const { actions } = useStore();
@@ -289,6 +324,7 @@ function ThreadContent() {
   }
 
   const gen = chat.generation;
+  const bulkTasks = summarizeBulkTasks(chat.toolResults);
   let visible = chat.messages;
   // While regenerating, the old answer (and everything after it) is hidden:
   // the new answer streams into its place. If it fails, it comes back.
@@ -331,6 +367,7 @@ function ThreadContent() {
       {gen && <StreamingMessage gen={gen} />}
       {/* Always after the reply, so it does not move when the reply is saved. */}
       {chat.toolResults.some(isVisibleMemoryResult) && <ToolResults chat={chat} />}
+      {bulkTasks && <TaskSummary summary={bulkTasks} />}
       {chat.loadError && <LoadError chat={chat} />}
       {chat.notice && <Notice error={chat.noticeIsError}>{chat.notice}</Notice>}
     </>
