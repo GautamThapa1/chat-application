@@ -74,6 +74,8 @@ JOURNAL_AGENTS = ("journal", QUESTION)
 ROUTABLE = SPECIALISTS + (WEB, QUESTION)
 ONCE_PER_TURN = (WEB, QUESTION)
 _PAGE_WORDS = {"more", "show more", "next page"}
+# How a part that did not fit is named to the user.
+_LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question"}
 _SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 
@@ -236,7 +238,11 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         agent = (call.name or "").removeprefix("transfer_to_")
         if agent in ONCE_PER_TURN and any(step["agent"] == agent for step in route):
             continue  # one web search and one journal question per turn
-        if agent in ROUTABLE and len(route) < MAX_HANDOFFS:
+        if agent in ROUTABLE and len(route) >= MAX_HANDOFFS:
+            label = _LABELS.get(agent, agent)
+            if label not in control.skipped:
+                control.skipped.append(label)
+        elif agent in ROUTABLE:
             instruction = str((call.args or {}).get("instruction", "")).strip()
             step = {"agent": agent, "instruction": instruction}
             if agent == QUESTION:

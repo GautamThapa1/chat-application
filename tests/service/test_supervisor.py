@@ -166,7 +166,8 @@ def test_at_most_three_handoffs_run(user):
     reply, _ = turn(user, models)
 
     assert len(models.stream_configs) == 4  # router + 3 specialists
-    assert reply == "ok\n\nok\n\nok"
+    assert reply.startswith("ok\n\nok\n\nok\n\nI can only handle 3 parts")
+    assert "so I did not do: notes." in reply
 
 
 def test_unknown_handoff_fails_the_turn(user):

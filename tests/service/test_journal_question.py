@@ -316,3 +316,22 @@ def test_more_goes_to_the_journal_only_right_after_it_was_offered(user, chat):
     ask(user, chat, models, "what did I do?")
     assert ask(user, chat, models, "more", history=offered("Light bends. Want more?")) == (
         "Router reply.")
+
+
+def test_a_fourth_part_is_reported_not_silently_dropped(user, chat):
+    models = sup.Models(streams=[[sup.response(*[
+        sup.call(f"transfer_to_{name}", instruction="x")
+        for name in ("notes", "tasks", "journal", "search")])]]
+        + [[sup.response(sup.text("ok"))]] * 3)
+    reply, _ = sup.turn(user, models, "my four things", conversation_id=chat)
+    assert reply == (
+        "ok\n\nok\n\nok\n\nI can only handle 3 parts of a message at once, so I did "
+        "not do: search and memory. Please ask for that again.")
+
+
+def test_three_parts_get_no_warning(user, chat):
+    models = sup.Models(streams=[[sup.response(*[
+        sup.call(f"transfer_to_{name}", instruction="x")
+        for name in ("notes", "tasks", "journal")])]]
+        + [[sup.response(sup.text("ok"))]] * 3)
+    assert sup.turn(user, models, "my things", conversation_id=chat)[0] == "ok\n\nok\n\nok"

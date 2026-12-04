@@ -52,6 +52,9 @@ class TurnControl:
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
 
+    # Parts of the message the router had no room for.
+    skipped: list = field(default_factory=list)
+
     def closing_text(self) -> str:
         """What the application itself adds at the very end of the reply."""
         parts = [
@@ -59,6 +62,11 @@ class TurnControl:
             f"confirming this one, ask me to delete all {action.removeprefix('clear_')}."
             for action in self.clear_request.get("refused", [])
         ]
+        if self.skipped:
+            parts.insert(0, (
+                "I can only handle 3 parts of a message at once, so I did not do: "
+                f"{', '.join(self.skipped)}. Please ask for that again."
+            ))
         if self.not_run:
             parts.insert(0, (
                 "Some actions were not run because there were too many at once. "
