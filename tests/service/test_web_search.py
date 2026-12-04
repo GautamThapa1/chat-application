@@ -492,3 +492,32 @@ def test_a_number_outside_the_chosen_passages_is_still_dropped():
     quote = web_search.quote_for(PAGED, [2])
     assert not web_search._supported("The app costs 20 dollars.", quote, PAGED)
 
+
+# --- dates and ranges --------------------------------------------------------
+
+DATED = web_search.Result(
+    "Terra ends", "https://a.example",
+    "The satellite stopped collecting data. Adults aged 18–64 should move more.",
+    "Wed, 02 Dec 2026 10:00:00 GMT")
+
+
+@pytest.mark.parametrize("claim, passage, expected", [
+    ("The satellite stopped collecting data on December 2, 2026.", 1, True),
+    ("The satellite stopped collecting data on December 3.", 1, False),
+    ("The satellite stopped collecting data in November.", 1, False),
+    ("Adults aged 18 to 64 should move more.", 2, True),
+    ("Adults aged 18-64 should move more.", 2, True),
+    ("Adults aged 18 to 65 should move more.", 2, False),
+])
+def test_publication_dates_and_ranges(claim, passage, expected):
+    quote = web_search.quote_for(DATED, [passage])
+    assert web_search._supported(claim, quote, DATED) is expected
+
+
+def test_an_unreadable_publication_date_supports_nothing():
+    result = web_search.Result("T", "https://a.example",
+                               "The satellite stopped collecting data.", "soon")
+    assert not web_search._supported(
+        "The satellite stopped collecting data in December.",
+        result.content, result)
+

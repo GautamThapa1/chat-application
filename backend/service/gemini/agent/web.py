@@ -12,9 +12,10 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from google.genai import types
 from langchain_core.messages import AIMessage
@@ -69,10 +70,16 @@ def _trusted_domains() -> tuple[str, ...]:
     return domains or web_search.DEFAULT_TRUSTED_DOMAINS
 
 
-def _reader_input(question: str, results: list[web_search.Result]) -> types.Content:
+def _user_today(user_id: int) -> date:
+    return datetime.now(ZoneInfo(db.get_user_timezone(user_id))).date()
+
+
+def _reader_input(
+    question: str, results: list[web_search.Result], today: date
+) -> types.Content:
     payload = {
         "question": question,
-        "today": datetime.now(timezone.utc).date().isoformat(),
+        "today": today.isoformat(),
         "results": [
             {"n": n, "title": r.title[:web_search.MAX_TITLE_CHARS], "url": r.url,
              "published": r.published,
@@ -128,7 +135,8 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
 
     control.checkpoint()  # no search after Stop
     trusted = _trusted_domains()
-    time_range = web_search.time_range_for(question, datetime.now(timezone.utc).date())
+    today = await asyncio.to_thread(_user_today, app_context["user_id"])
+    time_range = web_search.time_range_for(question, today)
     try:
         results = await web_search.search(
             question, api_key, max(1, min(10, _setting("WEB_SEARCH_MAX_RESULTS", 5))),
@@ -151,7 +159,7 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
     try:
         stream = await app_context["gemini_aio"].models.generate_content_stream(
             model=app_context["model"],
-            contents=[_reader_input(question, results)],
+            contents=[_reader_input(question, results, today)],
             config=READER_CONFIG,
         )
         # Collected, never streamed to the user.

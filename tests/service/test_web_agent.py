@@ -1,5 +1,6 @@
 """The web specialist: one tool-less reading call, a reply the backend builds."""
 
+import datetime
 import json
 import logging
 from types import SimpleNamespace
@@ -309,3 +310,20 @@ def test_two_news_items_asked_for_means_two_bullets(user, searches):
                   message="give me 2 latest news")
     assert text.count("- the library shipped") == 2 and text.startswith("- ")
     assert "could only verify" not in text
+
+
+def test_today_and_the_time_range_use_the_users_date(user, searches, monkeypatch):
+    from backend.service.gemini.agent import web
+
+    seen = {}
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None, time_range=""):
+        seen["range"] = time_range
+        return [Result("Page", "https://good.example/a", POISON)]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    monkeypatch.setattr(web, "_user_today", lambda _user: datetime.date(2031, 5, 6))
+    models = Models(to_web("latest news in May 2031"), reading())
+    run(user, models)
+    assert json.loads(models.calls[1][0][0].parts[0].text)["today"] == "2031-05-06"
+    assert seen["range"] == "month"

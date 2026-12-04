@@ -259,7 +259,7 @@ def is_trusted(url: str, trusted) -> bool:
 
 def _normal(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).translate(
-        str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
+        str.maketrans("\u2018\u2019\u201c\u201d\u2013", "''\"\"-")
     )
     text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)  # 1,299 is 1299
     return " ".join(text.casefold().split())
@@ -339,6 +339,14 @@ def _supported(claim: str, quote: str, result: Result) -> bool:
     if near is None:
         return False
     known = set(_WORD.findall(_normal(f"{quote} {result.title}")))
+    for word in list(known):
+        span = re.fullmatch(r"(\d+)-(\d+)", word)  # "18-64" also says 18 and 64
+        if span:
+            known.update(span.groups())
+    published = _published(result.published)
+    if published:
+        known.update(
+            (str(published.year), _MONTHS[published.month - 1], str(published.day)))
     for year, month, day in _ISO_DATE.findall(quote):
         known.update((year, _MONTHS[int(month) - 1], str(int(day))))
     nearby = set(near.split())
@@ -366,15 +374,22 @@ def _link(result: Result) -> str:
     return f"[{name}](<{url}>)"
 
 
-def _date(published: str) -> str:
-    """The publication date in our own words, or "" if it cannot be read."""
+def _published(text: str) -> date | None:
+    """The publication date the search reported, if it can be read."""
     try:
-        when = parsedate_to_datetime(published).date()
+        return parsedate_to_datetime(text).date()
     except (TypeError, ValueError):
         try:
-            when = date.fromisoformat(published[:10])
+            return date.fromisoformat(text[:10])
         except ValueError:
-            return ""
+            return None
+
+
+def _date(published: str) -> str:
+    """The publication date in our own words, or "" if it cannot be read."""
+    when = _published(published)
+    if when is None:
+        return ""
     return f"{when.day} {_MONTHS[when.month - 1][:3].title()} {when.year}"
 
 
