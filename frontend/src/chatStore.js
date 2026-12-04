@@ -120,7 +120,8 @@ const WRITE_TOOLS = new Set([
   "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
   "delete_note",
   "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
-  "delete_task", "clear_tasks",
+  "delete_task", "clear_tasks", "propose_journal_entry", "update_journal_entry",
+  "delete_journal_entry",
 ]);
 
 /** One short line for each reported tool result that changed something. */
@@ -306,6 +307,8 @@ export function createChatStore() {
       chat = {
         messages: [],
         drafts: [], // stopped edits/regenerations, kept apart from messages
+        journalDrafts: [], // journal changes waiting for confirmation
+        journalSeq: 0,
         generation: null,
         toolResults: [],
         loaded: false,
@@ -1044,6 +1047,7 @@ export function createChatStore() {
     if (result?.ok) {
       chat.messages = result.data.messages;
       chat.drafts = result.data.drafts || [];
+      void loadJournalDrafts(conversationId);
       chat.loaded = true;
       chat.loadError = "";
       chat.conversation = result.data.conversation;
@@ -1769,6 +1773,50 @@ export function createChatStore() {
   }
 
   // ---------- Stopped drafts ----------
+  async function loadJournalDrafts(conversationId) {
+    const chat = chatState(conversationId);
+    const seq = ++chat.journalSeq;
+    const generation = userStateGeneration;
+    try {
+      const response = await api(`/api/conversations/${conversationId}/journal-drafts`);
+      if (generation !== userStateGeneration || seq !== chat.journalSeq || !response.ok) return;
+      chat.journalDrafts = response.data.drafts;
+      emit();
+    } catch {
+      // The cards come back with the next load.
+    }
+  }
+
+  async function answerJournalDraft(chat, draft, confirm, edits) {
+    if (draft.busy || draft.done) return;
+    const generation = userStateGeneration;
+    draft.busy = true;
+    draft.error = "";
+    emit();
+    try {
+      const response = confirm
+        ? await api(`/api/journal-drafts/${draft.draft_id}/confirm`, "POST", edits ? { edits } : {})
+        : await api(`/api/journal-drafts/${draft.draft_id}`, "DELETE");
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      chat.journalSeq += 1; // a list requested earlier is out of date
+      if (confirm) {
+        draft.done = { create: "Saved to journal", edit: "Entry updated", delete: "Entry deleted" }[draft.action];
+      } else {
+        chat.journalDrafts = chat.journalDrafts.filter((item) => item.draft_id !== draft.draft_id);
+      }
+    } catch (error) {
+      draft.error = error instanceof Error ? error.message : "The request failed.";
+    } finally {
+      draft.busy = false;
+      emit();
+    }
+  }
+
   async function discardDraft(chat, draft) {
     if (draft.discarding) return;
     const generation = userStateGeneration;
@@ -1958,6 +2006,7 @@ export function createChatStore() {
       regenerate,
       undoMemory,
       discardDraft,
+      answerJournalDraft,
       answerConfirm,
       reloadConversation,
     },

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PROMPT_HINTS, attachmentUrl, isPdf, isVisibleMemoryResult, pagesLabel, summarizeBulkTasks } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
+import JournalCard from "./JournalCard.jsx";
 import Markdown from "./Markdown.jsx";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
@@ -368,6 +369,11 @@ function ThreadContent() {
       {/* Always after the reply, so it does not move when the reply is saved. */}
       {chat.toolResults.some(isVisibleMemoryResult) && <ToolResults chat={chat} />}
       {bulkTasks && <TaskSummary summary={bulkTasks} />}
+      {chat.journalDrafts.length > 0 && (
+        <div className="tool-results" aria-label="Journal drafts">
+          {chat.journalDrafts.map((draft) => <JournalCard key={draft.draft_id} chat={chat} draft={draft} />)}
+        </div>
+      )}
       {chat.loadError && <LoadError chat={chat} />}
       {chat.notice && <Notice error={chat.noticeIsError}>{chat.notice}</Notice>}
     </>

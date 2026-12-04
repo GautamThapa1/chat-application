@@ -158,6 +158,18 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.drafts[id] = db.drafts[id].filter((d) => d.draft_id !== Number(draftMatch[2]));
       return json({ ok: true });
     }
+    const journalList = path.match(/^\/api\/conversations\/(\d+)\/journal-drafts$/);
+    if (journalList) {
+      return json({ drafts: structuredClone(db.journalDrafts?.[journalList[1]] || []) });
+    }
+    const journalOne = path.match(/^\/api\/journal-drafts\/(\d+)(\/confirm)?$/);
+    if (journalOne) {
+      if (db.journalError) return json({ detail: db.journalError }, 400);
+      db.journalSent ??= [];
+      db.journalSent.push({ method, id: Number(journalOne[1]), body: options.body && JSON.parse(options.body) });
+      db.journalDrafts = {};
+      return json({ ok: true });
+    }
     const uploadMatch = path.match(/^\/api\/conversations\/(\d+)\/attachments$/);
     if (uploadMatch && method === "POST") {
       const file = options.body.get("file");
@@ -2420,4 +2432,91 @@ test("describeChanges counts bulk tasks and skips an empty result", () => {
     ["⚠️ Some tasks were not added: 3 added, 1 not added"]);
   assert.deepEqual(describe(bulkResult(["A", "B", "C"])), ["📌 Tasks added: 3 added"]);
   assert.deepEqual(describe(bulkResult([], failed)), []);
+});
+
+const journalDraft = (changes = {}) => ({
+  draft_id: 7, action: "create", entry_id: 0, title: "Proposal done",
+  content: "Felt good.", event_date: "2026-12-04", category: "work", tags: ["client"],
+  before: null, ...changes,
+});
+
+async function journalPage(...drafts) {
+  const page = await boot();
+  page.db.journalDrafts = { 1: drafts };
+  await page.open("Chat A");
+  await tick(20);
+  return page;
+}
+
+const cardButton = (page, label) =>
+  page.$$(".journal-card button").find((b) => b.textContent === label);
+
+test("a journal draft card shows its fields after a reload", async () => {
+  const page = await journalPage(journalDraft());
+  const text = page.$(".journal-card").textContent;
+  for (const part of ["Journal entry", "Proposal done", "2026-12-04", "work", "client", "Felt good."]) {
+    assert.ok(text.includes(part), part);
+  }
+});
+
+test("saving a journal draft confirms it once", async () => {
+  const page = await journalPage(journalDraft());
+  const save = cardButton(page, "Save");
+  page.click(save);
+  page.click(save);
+  await tick(20);
+  assert.equal(page.db.journalSent.length, 1);
+  assert.deepEqual(page.db.journalSent[0], { method: "POST", id: 7, body: {} });
+  assert.match(page.$(".journal-card").textContent, /Saved to journal/);
+});
+
+test("dismissing a journal draft removes the card", async () => {
+  const page = await journalPage(journalDraft());
+  page.click(cardButton(page, "Dismiss"));
+  await tick(20);
+  assert.equal(page.db.journalSent[0].method, "DELETE");
+  assert.equal(page.$(".journal-card"), null);
+});
+
+test("editing a journal draft sends the changed fields", async () => {
+  const page = await journalPage(journalDraft());
+  page.click(cardButton(page, "Edit"));
+  fireEvent.change(page.$(".journal-card input[name=title]"), { target: { value: "New title" } });
+  fireEvent.change(page.$(".journal-card input[name=tags]"), { target: { value: "a, b" } });
+  page.click(cardButton(page, "Save"));
+  await tick(20);
+  assert.deepEqual(page.db.journalSent[0].body.edits, {
+    title: "New title", content: "Felt good.", event_date: "2026-12-04",
+    category: "work", tags: ["a", "b"],
+  });
+});
+
+test("a refused journal draft shows why and keeps the card", async () => {
+  const page = await journalPage(journalDraft());
+  page.db.journalError = "This entry changed after the card was made. Ask again.";
+  page.click(cardButton(page, "Save"));
+  await tick(20);
+  assert.match(page.$(".journal-card").textContent, /changed after the card/);
+  assert.ok(cardButton(page, "Save"));
+});
+
+test("edit and delete drafts show their own buttons and old values", async () => {
+  const page = await journalPage(
+    journalDraft({ action: "edit", content: "New text", before: journalDraft({ content: "Old text" }) }),
+    journalDraft({ draft_id: 8, action: "delete" }),
+  );
+  const [edit, remove] = page.$$(".journal-card");
+  assert.ok(edit.textContent.includes("Old text") && edit.textContent.includes("New text"));
+  assert.ok(edit.textContent.includes("Apply") && edit.textContent.includes("Keep as is"));
+  assert.ok(remove.textContent.includes("Delete entry") && remove.textContent.includes("Keep"));
+});
+
+test("journal drafts appear when a reply finishes, as plain text", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page);
+  page.db.journalDrafts = { 1: [journalDraft({ title: "<img src=x>" })] };
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+  assert.ok(page.$(".journal-card").textContent.includes("<img src=x>"));
+  assert.equal(page.$(".journal-card img"), null);
 });
