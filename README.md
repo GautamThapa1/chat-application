@@ -13,6 +13,7 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Long-Term Memory** — Save user context when you ask Luma to remember it (separately from notes), retrieve it when relevant, and undo a newly saved memory.
 - **Attachments** — Attach PNG or JPEG images, or short PDFs, to a message and ask Gemini about them (see [Attachments](#-attachments)).
 - **Task Management** — Create, list, reschedule, complete, and delete tasks; clearing all tasks requires explicit confirmation.
+- **Add Many Tasks at Once** — List several tasks in one message (up to 50) and get one summary of what was added and what was not.
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
 - **gRPC Communication** — Separate application logic from the backend service.

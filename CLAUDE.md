@@ -172,6 +172,10 @@ chosen by `AGENT_MODE`:
   many match.
 - The system prompt includes the user's current date and timezone.
 - List and search tools return at most 50 items, with content cut to 2,000 characters.
+- `create_tasks` adds up to 50 tasks (`MAX_BULK_TASKS`) in one call; a longer list saves
+  nothing. Each task is its own transaction with the same retry key as a single
+  `create_task`, so it is deliberately not in `CREATE_TOOLS`. Its result lists `added`,
+  `failed` and `repeated`; the browser builds the summary card from it.
 - Sidebar conversation search matches **titles only** (`search_conversation_titles`, case-insensitive
   substring, at least 4 characters). The browser searches as the user types, after a 300 ms pause,
   and keeps the 5 most recent searches per user in `localStorage`.
@@ -279,7 +283,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
-| Tool result shown in UI | Only saved memories render; `isVisibleMemoryResult` matches the exact status `🧠 Memory saved` |
+| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`) and `create_tasks` results (`summarizeBulkTasks`) render |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
