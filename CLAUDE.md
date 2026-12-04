@@ -145,7 +145,9 @@ chosen by `AGENT_MODE`:
   `agent_calls == 0`, not "no messages".
 
 - Google GenAI is called directly. LangChain messages exist only for `ToolNode` ([adapter.py](backend/service/gemini/adapter.py)).
-- Limits: 5 tool rounds, 8 calls per round, run one after another. Gemini requests have a 60 s
+- Limits: 5 tool rounds, 8 calls per round, run one after another. Calls over either limit get
+  an error result instead of running (`graph.py`); once the rounds run out the next call has no
+  tools. If a refused call never runs, the reply ends with a fixed warning (`closing_text`). Gemini requests have a 60 s
   timeout and 2 attempts.
 - Every model call streams, on the async client (`app_context["gemini_aio"]`) via `run_turn_async`
   in [runner.py](backend/service/gemini/runner.py). Text after tool rounds is separated from earlier

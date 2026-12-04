@@ -31,6 +31,9 @@ class TurnControl:
     # plus "refused", the other actions asked for in the same reply.
     clear_request: dict = field(default_factory=dict)
 
+    # Tool calls refused for being over a limit and not run since.
+    not_run: set = field(default_factory=set)
+
     def closing_text(self) -> str:
         """What the application itself adds at the very end of the reply."""
         parts = [
@@ -38,6 +41,11 @@ class TurnControl:
             f"confirming this one, ask me to delete all {action.removeprefix('clear_')}."
             for action in self.clear_request.get("refused", [])
         ]
+        if self.not_run:
+            parts.insert(0, (
+                "Some actions were not run because there were too many at once. "
+                "Check what was saved and ask me again for anything missing."
+            ))
         # Last: the next turn only accepts a phrase asked for at the end.
         parts.append(self.clear_request.get("prompt", ""))
         return "\n\n".join(part for part in parts if part)

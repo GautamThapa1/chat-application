@@ -212,10 +212,11 @@ def test_tool_rounds_are_limited_across_the_whole_turn(user):
     rounds = [response(call("list_tasks"))] * 6
     models = Models(
         streams=[[response(call("transfer_to_tasks", instruction="x"))], [rounds[0]]],
-        replies=rounds[1:],
+        replies=[*rounds[1:], response(text("Listed."))],
     )
-    with pytest.raises(ValueError, match="maximum tool-call rounds"):
-        turn(user, models)
+    reply, events = turn(user, models)
+    assert len([e for e in events if e[0] == "tool_result"]) == 5  # not the sixth
+    assert reply.startswith("Listed.\n\nSome actions were not run")
 
 
 def test_saved_state_shows_the_route(user, monkeypatch):

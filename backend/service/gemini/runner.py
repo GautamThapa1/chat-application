@@ -80,8 +80,9 @@ async def run_turn_async(
             "app_context": app_context,
         },
         # Every tool round is two steps; the supervisor adds a router step
-        # and up to two steps (hand-off + final answer) per specialist.
-        "recursion_limit": (MAX_TOOL_ROUNDS * 2) + 3 + (MAX_HANDOFFS * 2) + 1,
+        # and up to two steps (hand-off + final answer) per specialist, plus
+        # two for one refused round each once the rounds have run out.
+        "recursion_limit": (MAX_TOOL_ROUNDS * 2) + 3 + (MAX_HANDOFFS * 4) + 1,
     }
 
     stream = graph.astream(

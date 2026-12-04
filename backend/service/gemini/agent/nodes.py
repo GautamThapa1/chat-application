@@ -18,7 +18,6 @@ from backend.service.gemini.adapter import (
 from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.config import (
     FINAL_RESPONSE_CONFIG,
-    MAX_TOOL_CALLS_PER_ROUND,
     MAX_TOOL_ROUNDS,
     TOOL_CONFIG,
 )
@@ -231,9 +230,9 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
 
         # A confirmation request is returned without tools enabled, matching
         # the existing clear_notes/clear_tasks confirmation flow.
-        generation_config = (
-            spec.final_config if confirmation_prompt else spec.tool_config
-        )
+        # So is one made after the tool rounds ran out.
+        no_tools = bool(confirmation_prompt) or round_index > MAX_TOOL_ROUNDS
+        generation_config = spec.final_config if no_tools else spec.tool_config
         stream = await gemini_aio.models.generate_content_stream(
             model=model,
             contents=contents,
@@ -271,15 +270,10 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                 "emitted_text": emitted_text or bool(streamed_text),
             }
 
-        if confirmation_prompt:
-            raise ValueError("Gemini attempted another tool call during a confirmation response.")
+        if no_tools:
+            raise ValueError("Gemini attempted a tool call when no tools were offered.")
         # Text sent alongside a later tool call was streamed above.
         emitted_text = emitted_text or bool(streamed_text)
-
-    if len(calls) > MAX_TOOL_CALLS_PER_ROUND:
-        raise ValueError("Gemini requested too many tools at once.")
-    if round_index >= MAX_TOOL_ROUNDS:
-        raise ValueError("Gemini exceeded the maximum tool-call rounds.")
 
     contents.append(content)
     ai_message = gemini_content_to_ai_message(

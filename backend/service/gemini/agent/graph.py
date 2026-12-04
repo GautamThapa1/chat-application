@@ -12,19 +12,34 @@ the graph state is saved per conversation.
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from typing import Any
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from backend.service.gemini.agent.nodes import ASSISTANT, AgentSpec, make_agent_node
+from backend.service.gemini.agent.nodes import (
+    ASSISTANT,
+    AgentSpec,
+    app_context_from,
+    make_agent_node,
+)
 from backend.service.gemini.agent.routing import route_after_gemini
 from backend.service.gemini.agent.state import AgentState
+from backend.service.gemini.config import MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS
 from backend.service.gemini.tools import build_tools
+
+_OVER_ROUND_LIMIT = (
+    f"Not run: only {MAX_TOOL_CALLS_PER_ROUND} tool calls run per step. Send "
+    "this call again in your next step if it is still needed."
+)
+_NO_ROUNDS_LEFT = (
+    "Not run: no tool steps are left in this reply. Tell the user what was not done."
+)
 
 
 async def _run_tools_sequentially(
@@ -32,14 +47,30 @@ async def _run_tools_sequentially(
     config: RunnableConfig,
     tool_node: ToolNode,
 ) -> dict[str, Any]:
-    """Run the requested tools one after another: A, then B, then C."""
+    """Run the requested tools one after another: A, then B, then C.
+
+    Calls over a limit get an error result instead of running.
+    """
     messages = state.get("messages", [])
     if not messages or not isinstance(messages[-1], AIMessage):
         raise ValueError("Gemini graph expected a tool-call message.")
 
     tool_request = messages[-1]
+    control = app_context_from(config)["control"]
+    no_rounds_left = state.get("round_index", 0) > MAX_TOOL_ROUNDS
     results = []
-    for call in tool_request.tool_calls:
+    for index, call in enumerate(tool_request.tool_calls):
+        signature = json.dumps([call["name"], call["args"]], sort_keys=True, default=str)
+        if no_rounds_left or index >= MAX_TOOL_CALLS_PER_ROUND:
+            control.not_run.add(signature)
+            reason = _NO_ROUNDS_LEFT if no_rounds_left else _OVER_ROUND_LIMIT
+            results.append(ToolMessage(
+                content=json.dumps({"error": reason}),
+                name=call["name"],
+                tool_call_id=call["id"],
+            ))
+            continue
+        control.not_run.discard(signature)
         single_call = AIMessage(
             content=tool_request.content,
             tool_calls=[call],
