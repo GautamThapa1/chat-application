@@ -54,6 +54,8 @@ class TurnControl:
 
     # Parts of the message the router had no room for.
     skipped: list = field(default_factory=list)
+    # True while an edited message is being answered.
+    editing: bool = False
 
     def closing_text(self) -> str:
         """What the application itself adds at the very end of the reply."""

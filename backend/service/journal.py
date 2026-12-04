@@ -52,10 +52,15 @@ def create_tables(conn) -> None:
             status          TEXT NOT NULL DEFAULT 'pending'
                             CHECK (status IN ('pending', 'dismissed')),
             expires_at      INTEGER NOT NULL,
+            anchor          INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (conversation_id, user_id)
                 REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
         )
     """)
+    # The last message before the turn that made the draft.
+    if "anchor" not in db._table_columns(conn, "journal_drafts"):
+        conn.execute(
+            "ALTER TABLE journal_drafts ADD COLUMN anchor INTEGER NOT NULL DEFAULT 0")
     # The chat's latest journal question, for "more" and follow-ups. IDs and
     # the user's own questions only; entry text is re-read from the entries.
     conn.execute("""
@@ -221,9 +226,12 @@ def create_draft(
     entry_id: int | None = None,
     base_version: str = "",
     regenerating: bool = False,
+    anchor: int = 0,
+    reusable: list[int] | None = None,
 ) -> dict:
     """A pending draft. `regenerating` re-offers a dismissed event, and refuses
-    one that is already an entry."""
+    one that is already an entry. `reusable` limits which earlier drafts a
+    proposal may change (an edit leaves the old ones until it succeeds)."""
     clean = validate_fields(fields)
     tags = json.dumps(clean["tags"])
     values = (clean["title"], clean["content"], clean["event_date"], clean["category"], tags)
@@ -246,6 +254,8 @@ def create_draft(
             ).fetchall()
             for row in rows:
                 if row["title"].casefold() != clean["title"].casefold():
+                    continue
+                if reusable is not None and row["draft_id"] not in reusable:
                     continue
                 if row["status"] == "dismissed":
                     if regenerating:
@@ -271,10 +281,11 @@ def create_draft(
                 ).fetchone())
         draft_id = conn.execute(
             """INSERT INTO journal_drafts (user_id, conversation_id, action, entry_id,
-                   base_version, title, content, event_date, category, tags, expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   base_version, title, content, event_date, category, tags, expires_at,
+                   anchor)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (user_id, conversation_id, action, entry_id, base_version, *values,
-             now + DRAFT_TTL_SECONDS),
+             now + DRAFT_TTL_SECONDS, anchor),
         ).lastrowid
         row = conn.execute(
             "SELECT * FROM journal_drafts WHERE draft_id = ?", (draft_id,)
@@ -282,6 +293,20 @@ def create_draft(
         return _draft(conn, row)
 
     return _write(work)
+
+
+def drop_drafts_from(
+    conn, user_id: int, conversation_id: int, anchor: int, keep: list[int] | None = None
+) -> None:
+    """Drop drafts of turns built on message `anchor` or later: history lost them."""
+    kept = list(keep or [])
+    marks = ",".join("?" for _ in kept)
+    conn.execute(
+        f"""DELETE FROM journal_drafts
+             WHERE user_id = ? AND conversation_id = ? AND anchor >= ?
+               {f'AND draft_id NOT IN ({marks})' if kept else ''}""",
+        (user_id, conversation_id, anchor, *kept),
+    )
 
 
 def list_drafts(user_id: int, conversation_id: int) -> list[dict]:

@@ -129,6 +129,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   A journal question whose message has no word about the user or journal (`about_the_user`) is
   sent to web search instead, unless it follows an earlier journal question. A follow-up reads
   no cited entry outside its new selection. Proposing the same title and date updates the draft.
+  Drafts carry the turn's `anchor`: a saved edit or regeneration drops drafts of replaced turns.
   Hand-offs past 3 are named in a fixed closing line.
   A regenerated reply may re-offer a draft (even a dismissed one), never edit or delete.
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".

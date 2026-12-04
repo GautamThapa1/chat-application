@@ -100,7 +100,9 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
                 "is not saved yet, tell them to use its Edit button.")
     draft = journal.create_draft(
         user_id, control.conversation_id, action, fields, entry_id, version,
-        regenerating=not control.allow_writes)
+        regenerating=not control.allow_writes,
+        anchor=control.turn_anchor or 0,
+        reusable=[made[0] for made in control.journal_drafts] if control.editing else None)
     made = (draft["draft_id"], action, draft["title"])
     if made not in control.journal_drafts:
         control.journal_drafts.append(made)
