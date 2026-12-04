@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from backend.service import db, journal, text_items
+from backend.service import db, journal, text_items, vectors
 
 
 @pytest.fixture
@@ -149,3 +149,31 @@ def test_another_user_sees_nothing(user):
     assert journal.delete_entry(other, entry) is False
     assert db.search_notes(user, "") == []  # an entry is not a note
     assert text_items.KINDS["journal"] is journal.JOURNAL
+
+
+def test_topic_search_keeps_entries_that_have_no_current_embedding(user):
+    from backend.embeddings import note_content_hash
+
+    def embed(entry_id, vector):
+        entry = journal.get_entry(user, entry_id)
+        query(
+            "INSERT INTO item_vectors VALUES (?, 'm', ?, ?, ?)", entry_id, len(vector),
+            note_content_hash(entry["title"], entry["content"]), vectors.pack(vector))
+
+    far = save(user, title="Taxes", content="Filed them", day="2026-12-04")
+    new = save(user, title="Espresso bar", content="Lovely", day="2026-01-01")
+    newer = save(user, title="Walk", content="Park", day="2026-02-01")
+    stale = save(user, title="Old text", content="x", day="2025-01-01")
+    size = 768
+    embed(far, [1.0] + [0.0] * (size - 1))
+    embed(stale, [1.0] + [0.0] * (size - 1))
+    query("UPDATE item_vectors SET content_hash = 'old' WHERE item_id = ?", stale)
+
+    found = journal.matching_ids(
+        user, None, None, topic="coffee shops",
+        query_vector=[1.0] + [0.0] * (size - 1), model="m")
+
+    assert found == [far, newer, new, stale]  # ranked first, then the rest by date
+    assert journal.matching_ids(
+        user, date(2026, 1, 1), date(2026, 1, 31), topic="coffee",
+        query_vector=[1.0] * size, model="m") == [new]  # filters still apply

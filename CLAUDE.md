@@ -122,7 +122,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   or a typed `yes`/`no` right after a reply ending with the offer line, `journal_replies.py`).
   `transfer_to_journal_question` ([journal_question.py](backend/service/gemini/agent/journal_question.py))
   is not a tool loop: code selects entries (`journal.matching_ids`, periods in `journal_dates.py`),
-  one reading call with no tools, history or memories answers in JSON, and code keeps only given
+  one reading call with no tools, history or memories answers in JSON (a topic search keeps
+  entries with no current embedding, after the ranked ones), and code keeps only given
   IDs and adds sources, 50-entry pages and fixed replies. `more` / `next page` skips the router.
   `journal_questions` holds IDs and the user's questions per chat for pages and follow-ups.
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".

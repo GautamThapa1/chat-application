@@ -341,7 +341,11 @@ def matching_ids(
     query_vector: list[float] | None = None,
     model: str = "",
 ) -> list[int]:
-    """Every matching entry id: best topic match first, else newest first."""
+    """Every matching entry id: best topic match first, else newest first.
+
+    With a topic vector, entries that have no current embedding yet (just saved,
+    or failing to index) follow the ranked ones, so they are still read.
+    """
     sql, args = _SELECT, [user_id]
     for clause, value in (
         ("d.event_date >= ?", start and start.isoformat()),
@@ -382,16 +386,18 @@ def matching_ids(
     words = search_text.keyword_scores(
         [{**r, "content": f"{r['content']}\n{' '.join(r['tags'])}"} for r in rows], topic
     )
-    ranked = []
+    ranked, unindexed = [], []
     for row in rows:  # already newest first, which breaks ties
         similarity = similarities.get(row["id"])
         word = words.get(row["id"], 0)
         if not search_text.is_relevant(similarity, word):
+            if query_vector and similarity is None:
+                unindexed.append(row["id"])
             continue
         meaning = (similarity + 1) / 2 if similarity is not None else 0
         ranked.append((0.7 * meaning + 0.3 * word, row["id"]))
     ranked.sort(key=lambda pair: -pair[0])
-    return [entry_id for _, entry_id in ranked]
+    return [entry_id for _, entry_id in ranked] + unindexed
 
 
 # --------------------------------------------------------------------------- #
