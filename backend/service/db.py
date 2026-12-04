@@ -202,9 +202,62 @@ def _preserve_unowned_table(conn, table: str, ownership_columns: set[str]) -> No
 
 
 
+_ITEMS_TABLE = """
+    CREATE TABLE IF NOT EXISTS {name} (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind       TEXT NOT NULL CHECK (kind IN ('note', 'memory', 'journal')),
+        title      TEXT NOT NULL,
+        content    TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+"""
+
+
+def _allow_journal_items(conn) -> None:
+    """Rebuild an `items` table made before journals: its CHECK cannot be altered.
+
+    Foreign keys are off during the swap, so dropping the old table does not
+    cascade to vectors and jobs; rows, ids and the id counter are kept.
+    """
+    def outdated() -> bool:
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'"
+        ).fetchone()
+        return row is not None and "'journal'" not in row[0]
+
+    if not outdated():
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")  # no effect inside a transaction
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not outdated():  # another process got here first
+                return
+            seq = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'items'"
+            ).fetchone()
+            conn.execute(_ITEMS_TABLE.format(name="items_new"))
+            conn.execute(
+                """INSERT INTO items_new (id, user_id, kind, title, content, created_at)
+                   SELECT id, user_id, kind, title, content, created_at FROM items"""
+            )
+            conn.execute("DROP TABLE items")
+            conn.execute("ALTER TABLE items_new RENAME TO items")
+            if seq is not None:
+                conn.execute("DELETE FROM sqlite_sequence WHERE name = 'items'")
+                conn.execute(
+                    "INSERT INTO sqlite_sequence (name, seq) VALUES ('items', ?)",
+                    (seq[0],),
+                )
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db():
     conn = get_connection()
     try:
+        _allow_journal_items(conn)
         conn.execute("BEGIN IMMEDIATE")
         with conn:
             # Idempotency records survive crashes and provide the original
@@ -380,17 +433,9 @@ def init_db():
             # Chat messages are no longer embedded (search is by title only).
             conn.execute("DROP TABLE IF EXISTS conversation_embedding_index")
             conn.execute("DROP TABLE IF EXISTS conversation_embedding_jobs")
-            # Notes and memories share one table, told apart by `kind`.
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS items (
-                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    kind       TEXT NOT NULL CHECK (kind IN ('note', 'memory')),
-                    title      TEXT NOT NULL,
-                    content    TEXT NOT NULL,
-                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+            # Notes, memories and journal entries share one table, told apart
+            # by `kind`.
+            conn.execute(_ITEMS_TABLE.format(name="items"))
             # Replaced by item_vectors; vectors are re-made from the items.
             conn.execute("DROP TABLE IF EXISTS item_embedding_index")
             conn.execute("""
@@ -494,9 +539,10 @@ def init_db():
                 "CREATE INDEX IF NOT EXISTS idx_tasks_user_status "
                 "ON tasks(user_id, completed, id)"
             )
-            from backend.service import attachments, text_items
+            from backend.service import attachments, journal, text_items
 
             attachments.create_tables(conn)
+            journal.create_tables(conn)
             # One row per web search attempt, for the daily and monthly caps.
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS web_searches (

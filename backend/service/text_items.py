@@ -39,7 +39,15 @@ MEMORY = ItemKind(
     blank_search_lists_all=False,
 )
 
-KINDS = {kind.name: kind for kind in (NOTE, MEMORY)}
+# Journal entries; their date, category and tags live in journal.py's tables.
+JOURNAL = ItemKind(
+    name="journal",
+    id_field="entry_id",
+    write_ops=("save_journal", "update_journal"),
+    blank_search_lists_all=False,
+)
+
+KINDS = {kind.name: kind for kind in (NOTE, MEMORY, JOURNAL)}
 
 
 def _result(item_id: int, title: str, content: str) -> dict:
