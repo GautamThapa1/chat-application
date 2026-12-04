@@ -992,8 +992,10 @@ svg.icon {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent), var(--shadow-lg);
 }
 
+/* No flex here: .composer-main is a column, where it would override the
+   height Composer.jsx sets to fit the text. */
 #input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   max-height: 200px;
   padding: 8px 0;
