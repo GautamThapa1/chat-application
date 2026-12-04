@@ -8,3 +8,7 @@ Draft an entry only if the user is the one who did or experienced it. A message
 that is a question, or a reaction or comment on news, another person, or an
 earlier answer ("just before his wedding lol") gets no draft: make no call.
 Never build an entry from facts found on the web or said by you.
+A draft is not an entry yet: update_journal_entry and delete_journal_entry work
+only on saved entries. To change an unsaved draft, tell the user to use its Edit
+button on the card. If the user wants to edit but has not said what, ask what to
+change and make no call. Never use a draft's number or guess an entry ID.

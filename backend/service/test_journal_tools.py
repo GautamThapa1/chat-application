@@ -54,7 +54,7 @@ def test_propose_saves_no_entry(user, chat):
     assert entries(user) == []
     assert [d["draft_id"] for d in journal.list_drafts(user, chat)] == [result["draft_id"]]
     assert control.closing_text() == (
-        f'Journal draft #{result["draft_id"]} is waiting: reply "yes" to save it '
+        'Journal draft "Proposal done" is waiting: reply "yes" to save it '
         'or "no" to dismiss it.')
 
 
@@ -224,3 +224,25 @@ def test_prompts_offer_drafts_only_for_the_users_own_experiences():
         assert "the user is the one who did or experienced it" in prompt, name
         assert "a reaction or comment" in prompt, name
         assert "just before his wedding lol" in prompt, name
+
+
+def test_the_offer_line_names_the_entry_not_a_number(user, chat):
+    control = TurnControl(conversation_id=chat)
+    call(user, "propose_journal_entry", {**ENTRY, "title": "5km run"}, control)
+    assert control.closing_text() == (
+        'Journal draft "5km run" is waiting: reply "yes" to save it or "no" to dismiss it.')
+
+
+@pytest.mark.parametrize("changes", [{}, {"title": "Proposal done"}, {"content": "Felt good."}])
+def test_an_edit_that_changes_nothing_makes_no_card(user, chat, changes):
+    entry = add(user)
+    result = call(user, "update_journal_entry", {"entry_id": entry, **changes},
+                  TurnControl(conversation_id=chat))
+    assert "Nothing to change" in result["error"]
+    assert journal.list_drafts(user, chat) == []
+
+
+def test_journal_prompt_explains_unsaved_drafts():
+    prompt = " ".join(agent_prompt("journal").split())
+    assert "A draft is not an entry yet" in prompt and "Edit button" in prompt
+    assert "ask what to change" in prompt

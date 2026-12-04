@@ -112,7 +112,7 @@ def offer(user_id, chat, action="create"):
     draft = create(user_id, chat)
     db.save_conversation(
         user_id, chat, "I finished it",
-        "Nice.\n\n" + journal_offer(draft["draft_id"], action), "seed")
+        "Nice.\n\n" + journal_offer(draft["title"], action), "seed")
     return draft
 
 

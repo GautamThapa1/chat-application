@@ -20,9 +20,10 @@ _OFFERS = {
 }
 
 
-def journal_offer(draft_id: int, action: str) -> str:
+def journal_offer(title: str, action: str) -> str:
     """The line that lets a typed "yes" or "no" answer one draft."""
-    return f'Journal draft #{draft_id} is waiting: reply "yes" {_OFFERS[action]}'
+    name = " ".join(title.split())
+    return f'Journal draft "{name}" is waiting: reply "yes" {_OFFERS[action]}'
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,7 @@ class TurnControl:
     # Tool calls refused for being over a limit and not run since.
     not_run: set = field(default_factory=set)
 
-    # (draft_id, action) of the journal drafts this reply made.
+    # (draft_id, action, title) of the journal drafts this reply made.
     journal_drafts: list = field(default_factory=list)
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
@@ -64,8 +65,8 @@ class TurnControl:
                 "Check what was saved and ask me again for anything missing."
             ))
         if len(self.journal_drafts) == 1:
-            draft_id, action = self.journal_drafts[0]
-            parts.append(journal_offer(draft_id, action))
+            _, action, title = self.journal_drafts[0]
+            parts.append(journal_offer(title, action))
         # Last: the next turn only accepts a phrase asked for at the end.
         parts.append(self.clear_request.get("prompt", ""))
         return "\n\n".join(part for part in parts if part)

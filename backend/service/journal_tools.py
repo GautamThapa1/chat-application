@@ -93,12 +93,16 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
             changes["event_date"] = resolve_event_date(
                 _text(args, "date"), today_for(user_id)).isoformat()
         fields = {**(entry or {}), **changes}
+        if action == "edit" and journal.validate_fields(fields) == journal.validate_fields(entry):
+            raise db.InvalidInput(
+                "Nothing to change: ask the user what to change. For a draft that "
+                "is not saved yet, tell them to use its Edit button.")
     draft = journal.create_draft(
         user_id, control.conversation_id, action, fields, entry_id, version,
         regenerating=not control.allow_writes)
-    pair = (draft["draft_id"], action)
-    if pair not in control.journal_drafts:
-        control.journal_drafts.append(pair)
+    made = (draft["draft_id"], action, draft["title"])
+    if made not in control.journal_drafts:
+        control.journal_drafts.append(made)
     return {**draft, "status": "📔 Journal draft ready"}
 
 

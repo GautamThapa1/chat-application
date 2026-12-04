@@ -1,6 +1,5 @@
 """Typed "yes" and "no" answers to the one draft the last reply offered."""
 
-import re
 from datetime import date
 
 from backend.service import db, journal
@@ -9,7 +8,6 @@ from backend.service.turn_control import journal_offer
 
 _YES = {"yes", "yes please"}
 _NO = {"no"}
-_OFFER = re.compile(r'Journal draft #(\d+) is waiting: reply "yes" [^\n]*$')
 _DONE = {
     "create": "📔 Saved to your journal",
     "edit": "📔 Journal entry updated",
@@ -24,15 +22,14 @@ def typed_answer(
     word = message.strip().rstrip(".!").strip().lower()
     if word not in _YES | _NO or not history or history[-1]["role"] != "assistant":
         return None
-    match = _OFFER.search(history[-1]["content"])
-    if match is None:
-        return None
-    draft_id = int(match[1])
+    # The newest pending draft whose offer line ends the last reply.
     draft = next(
-        (d for d in journal.list_drafts(user_id, conversation_id)
-         if d["draft_id"] == draft_id), None)
-    if draft is None or match[0] != journal_offer(draft_id, draft["action"]):
+        (d for d in reversed(journal.list_drafts(user_id, conversation_id))
+         if history[-1]["content"].endswith(journal_offer(d["title"], d["action"]))),
+        None)
+    if draft is None:
         return None
+    draft_id = draft["draft_id"]
     if word in _NO:
         if not journal.dismiss_draft(user_id, draft_id):
             return None
