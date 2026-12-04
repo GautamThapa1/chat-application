@@ -46,9 +46,10 @@ READER_CONFIG = types.GenerateContentConfig(
             properties={
                 "text": types.Schema(type="STRING"),
                 "source": types.Schema(type="INTEGER"),
-                "quote": types.Schema(type="STRING"),
+                "passages": types.Schema(
+                    type="ARRAY", items=types.Schema(type="INTEGER")),
             },
-            required=["text", "source", "quote"],
+            required=["text", "source", "passages"],
         ))},
         required=["claims"],
     ),
@@ -74,7 +75,9 @@ def _reader_input(question: str, results: list[web_search.Result]) -> types.Cont
         "today": datetime.now(timezone.utc).date().isoformat(),
         "results": [
             {"n": n, "title": r.title[:web_search.MAX_TITLE_CHARS], "url": r.url,
-             "published": r.published, "content": r.content}
+             "published": r.published,
+             "passages": [{"p": p, "text": text}
+                          for p, text in enumerate(web_search.passages(r))]}
             for n, r in enumerate(results, 1)
         ],
     }
@@ -84,7 +87,8 @@ def _reader_input(question: str, results: list[web_search.Result]) -> types.Cont
     )
 
 
-def _parse(raw: str) -> list[tuple[str, int, str]] | None:
+def _parse(raw: str, results: list[web_search.Result]) -> list[tuple[str, int, str]] | None:
+    """(sentence, source number, quote), the quote looked up from the cited passages."""
     try:
         data = json.loads(raw)
     except ValueError:
@@ -93,9 +97,12 @@ def _parse(raw: str) -> list[tuple[str, int, str]] | None:
     if not isinstance(claims, list):
         return None
     return [
-        (c["text"], c["source"], c["quote"]) for c in claims
+        (c["text"], c["source"],
+         web_search.quote_for(results[c["source"] - 1], c.get("passages"))
+         if 1 <= c["source"] <= len(results) else "")
+        for c in claims
         if isinstance(c, dict) and isinstance(c.get("text"), str)
-        and type(c.get("source")) is int and isinstance(c.get("quote"), str)
+        and type(c.get("source")) is int
     ]
 
 
@@ -152,7 +159,7 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
     except Exception as exc:  # the rest of the turn must not fail with it
         logger.warning("Reading web results failed: %s", type(exc).__name__)
         return UNAVAILABLE
-    claims = None if _incomplete_note(finish_reason) else _parse(raw)
+    claims = None if _incomplete_note(finish_reason) else _parse(raw, results)
     if claims is None:  # the model's text is untrusted, so it is not logged
         logger.warning(
             "Web search unavailable: the reading call gave no usable answer (finish: %s).",

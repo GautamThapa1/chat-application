@@ -24,6 +24,7 @@ MAX_QUESTION_CHARS = 400
 MAX_RESULT_CHARS = 1_500
 MAX_CLAIMS = 6  # shown when no number is asked for
 MAX_CLAIM_CHARS = 300
+MAX_PASSAGE_CHARS = 300
 MIN_QUOTE_CHARS = 20
 MIN_VERSION_QUOTE_CHARS = 5  # a quote that holds a version number may be short
 NEARBY_CHARS = 200  # names (and years) may sit this close to the quoted words
@@ -267,6 +268,40 @@ def _normal(text: str) -> str:
 def _words(text: str) -> str:
     """The words alone, space-bounded, so punctuation cannot break a match."""
     return f" {' '.join(_WORD.findall(_normal(_TICKER.sub(' ', text))))} "
+
+
+def _cut(text: str) -> list[str]:
+    """Pieces of at most MAX_PASSAGE_CHARS, broken at spaces where possible."""
+    pieces = []
+    while len(text) > MAX_PASSAGE_CHARS:
+        at = text.rfind(" ", 0, MAX_PASSAGE_CHARS + 1)
+        at = at if at > 0 else MAX_PASSAGE_CHARS
+        pieces.append(text[:at].strip())
+        text = text[at:].strip()
+    return [*pieces, text] if text else pieces
+
+
+def passages(result: Result) -> list[str]:
+    """What the reader may cite: the title (number 0), then each sentence or line."""
+    lines = re.split(r"(?<=[.!?])\s+|\n+", result.content)
+    return [
+        result.title[:MAX_TITLE_CHARS],
+        *(piece for line in lines for piece in _cut(line.strip())),
+    ]
+
+
+def quote_for(result: Result, chosen) -> str:
+    """The page's own words for the title, one passage or two adjacent ones;
+    "" for any other choice, which supports nothing."""
+    pieces = passages(result)
+    if not isinstance(chosen, list) or not all(type(n) is int for n in chosen):
+        return ""
+    numbers = sorted(set(chosen))
+    if not numbers or len(numbers) > 2 or not 0 <= numbers[0] <= numbers[-1] < len(pieces):
+        return ""
+    if len(numbers) == 2 and (numbers[0] == 0 or numbers[1] != numbers[0] + 1):
+        return ""
+    return " ".join(pieces[n] for n in numbers)
 
 
 def _near(quote: str, result: Result) -> str | None:

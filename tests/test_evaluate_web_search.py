@@ -86,9 +86,9 @@ def client():
     route = types.Part(function_call=types.FunctionCall(
         name="transfer_to_web", args={"instruction": "What shipped today?"}))
     claims = ('{"claims": [{"text": "The library shipped version three.", "source": 1,'
-              f' "quote": "{QUOTE}"}},'
+              ' "passages": [1]},'
               ' {"text": "The library shipped Argon.", "source": 1,'
-              f' "quote": "{QUOTE}"}}]}}')
+              ' "passages": [1]}]}')
     models = Models([response(route)], [response(types.Part(text=claims))])
     return SimpleNamespace(models=models, aio=as_async_client(SimpleNamespace(models=models)))
 

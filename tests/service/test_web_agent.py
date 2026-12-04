@@ -71,8 +71,13 @@ def response(*parts, finish=None):
     )
 
 
-def claims_json(text="the library shipped version three", source=1, quote=QUOTE):
-    return json.dumps({"claims": [{"text": text, "source": source, "quote": quote}]})
+def passage_of(content=POISON, sentence=QUOTE):
+    return web_search.passages(Result("Page", "https://good.example/a", content)).index(sentence)
+
+
+def claims_json(text="the library shipped version three", source=1):
+    return json.dumps({"claims": [
+        {"text": text, "source": source, "passages": [passage_of()]}]})
 
 
 def reading(**kwargs):
@@ -134,7 +139,8 @@ def test_the_reading_call_has_no_tools_and_no_private_context(user, searches):
     sent = contents[0].parts[0].text
     data = json.loads(sent)
     assert data["question"] == "What shipped today?"
-    assert data["results"][0]["n"] == 1 and "RAW-RESULT-MARKER" in data["results"][0]["content"]
+    assert data["results"][0]["n"] == 1
+    assert "RAW-RESULT-MARKER" in json.dumps(data["results"][0]["passages"])
     assert "PRIVATE-DETAIL" not in sent + str(config.system_instruction)
     assert "SECRET-MESSAGE" not in sent + str(config.system_instruction)
 
@@ -296,7 +302,8 @@ def test_a_news_question_filters_by_date_and_dates_its_sources(user, searches, m
 
 
 def test_two_news_items_asked_for_means_two_bullets(user, searches):
-    claim = {"text": "the library shipped version three.", "source": 1, "quote": QUOTE}
+    claim = {"text": "the library shipped version three.", "source": 1,
+             "passages": [passage_of()]}
     answer = [response(part(json.dumps({"claims": [claim] * 5})))]
     text, _ = run(user, Models(to_web("latest library news"), answer),
                   message="give me 2 latest news")

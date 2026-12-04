@@ -456,3 +456,39 @@ def test_too_few_verified_items_are_owned_up_to():
 def test_a_factual_answer_is_one_paragraph():
     reply = web_search.compose_reply(PAIR, SOURCES, TRUSTED)
     assert "\n" not in reply and not reply.startswith("- ")
+
+
+# --- passages ----------------------------------------------------------------
+
+def test_passages_start_with_the_title_then_sentences_and_lines():
+    result = web_search.Result("A title", "https://a.example", "One here. Two here!\nThree")
+    assert web_search.passages(result) == ["A title", "One here.", "Two here!", "Three"]
+
+
+def test_long_lines_are_cut_at_spaces():
+    result = web_search.Result("T", "https://a.example", "word " * 300)
+    pieces = web_search.passages(result)[1:]
+    assert len(pieces) > 1 and all(len(p) <= web_search.MAX_PASSAGE_CHARS for p in pieces)
+    assert " ".join(pieces).split() == ["word"] * 300
+
+
+PAGED = web_search.Result("Release news", "https://a.example",
+                          "First sentence here. The app was released. It costs 20 dollars. End.")
+
+
+@pytest.mark.parametrize("chosen, expected", [
+    ([0], "Release news"),
+    ([2], "The app was released."),
+    ([2, 3], "The app was released. It costs 20 dollars."),
+    ([3, 2], "The app was released. It costs 20 dollars."),
+    ([1, 3], ""), ([0, 1], ""), ([9], ""), ([], ""), ([1, 2, 3], ""),
+    (["2"], ""), ([True], ""), ("2", ""),
+])
+def test_quote_for_looks_up_one_or_two_adjacent_passages(chosen, expected):
+    assert web_search.quote_for(PAGED, chosen) == expected
+
+
+def test_a_number_outside_the_chosen_passages_is_still_dropped():
+    quote = web_search.quote_for(PAGED, [2])
+    assert not web_search._supported("The app costs 20 dollars.", quote, PAGED)
+
