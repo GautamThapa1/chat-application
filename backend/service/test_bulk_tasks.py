@@ -168,3 +168,10 @@ def test_long_list_through_the_agent(user, monkeypatch):
     assert len(results) == 1 and results[0][2]["added_count"] == 30
     assert saved == "Added 30 tasks."
     assert len(titles(user)) == 30
+
+
+def test_prompt_keeps_the_reply_short_because_the_card_lists_the_tasks():
+    prompt = " ".join(agent_prompt("tasks").split())
+    assert "do not list the added tasks" in prompt
+    assert "how many were added" in prompt
+    assert "each task that was not added with its reason" in prompt
