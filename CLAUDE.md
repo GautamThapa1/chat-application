@@ -109,7 +109,7 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/service/gemini/agent/graph.py)
 → [supervisor.py](backend/service/gemini/agent/supervisor.py) → [nodes.py](backend/service/gemini/agent/nodes.py).
 There is one graph shape. A **router** makes one streamed call and either answers directly or calls
-`transfer_to_notes` / `_tasks` / `_search` (at most 3, run in order; it never gets control back).
+`transfer_to_notes` / `_tasks` / `_search` / `_journal` (at most 3, run in order; it never gets control back).
 Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
 conversation, never another agent's tool calls; the router's instruction is added to its prompt.
 Replies are joined with a blank line. Agent prompts are sections of `system_prompt.txt` plus
@@ -117,6 +117,15 @@ Replies are joined with a blank line. Agent prompts are sections of `system_prom
 specialist (tested). Fake Gemini clients in older tests answer the router with `router_handoff`
 (`fake_async.py`).
 
+- **Journal** (English only): `transfer_to_journal` is a tool specialist that only reads or leaves
+  a draft; entries are created, edited or deleted solely by `journal.confirm_draft` (card routes,
+  or a typed `yes`/`no` right after a reply ending with the offer line, `journal_replies.py`).
+  `transfer_to_journal_question` ([journal_question.py](backend/service/gemini/agent/journal_question.py))
+  is not a tool loop: code selects entries (`journal.matching_ids`, periods in `journal_dates.py`),
+  one reading call with no tools, history or memories answers in JSON, and code keeps only given
+  IDs and adds sources, 50-entry pages and fixed replies. `more` / `next page` skips the router.
+  `journal_questions` holds IDs and the user's questions per chat for pages and follow-ups.
+  In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
 - **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
@@ -184,6 +193,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 ### Persistence and background work
 
 - Schema and migrations live in `init_db()`. There is no version table.
+- Journal entries are `items` rows of kind `journal` plus `journal_details`; pending changes are
+  `journal_drafts` (24 h). `init_db` rebuilds an `items` table made before journals.
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
   vector table, `item_vectors` (deleted with its item by cascade). Search compares the query with
   every one of the user's vectors in memory (NumPy); there is no vector index. Chat messages are
@@ -286,7 +297,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
-| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`) and `create_tasks` results (`summarizeBulkTasks`) render |
+| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`) and `create_tasks` results (`summarizeBulkTasks`) render. Journal cards come from `journal-drafts`, not tool results |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
