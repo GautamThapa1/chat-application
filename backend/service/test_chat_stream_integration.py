@@ -482,3 +482,33 @@ def test_real_grpc_confirmed_clear_deletes_once_and_does_not_ask_again(grpc_runt
 
     assert events[-1].completed.full_text == "Cleared."
     assert db.search_notes(user_id, "") == []
+
+
+@pytest.mark.parametrize("echo", [
+    "To confirm clearing all of your tasks, please reply exactly confirm clear tasks {token}.",
+    "To confirm deleting all tasks, reply exactly `confirm clear tasks {token}`.",
+])
+def test_real_grpc_confirmation_request_is_shown_once(grpc_runtime, echo):
+    user_id, _, conversation_id, metadata, start_server = grpc_runtime
+
+    client = _Client([_tool_call("clear_tasks", {})])
+
+    def reply_after_tools(*, model, contents, config):
+        response = contents[-1].parts[-1].function_response
+        if response is None:
+            return iter(client.models.chunks)
+        token = response.response["message"].split("`")[1].split()[-1]
+        return iter([_text_response("Your note stays.\n" + echo.format(token=token))])
+
+    client.models.generate_content_stream = reply_after_tools
+    events = list(start_server(client).StreamMessage(
+        _request(conversation_id, request_id="ask", message="remove all tasks"),
+        metadata=metadata,
+    ))
+
+    text = events[-1].completed.full_text
+    assert text.count("confirm clear tasks") == 1
+    assert text.startswith("Your note stays.")
+    assert text.endswith("`.")
+    streamed = "".join(e.chunk.content for e in events if e.WhichOneof("payload") == "chunk")
+    assert streamed == text

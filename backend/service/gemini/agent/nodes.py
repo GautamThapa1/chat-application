@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -148,6 +149,17 @@ async def _content_from_stream(
     return content, function_calls, "".join(text_chunks), finish_reason
 
 
+def _without_confirmation_request(text: str) -> str:
+    """The reply minus any sentence in which the model asks for the phrase itself."""
+    pieces = re.split(r"((?<=[.!?])[ \t]+|\n+)", text)  # sentences and separators
+    kept = [
+        sentence + separator
+        for sentence, separator in zip(pieces[::2], [*pieces[1::2], ""])
+        if "confirm clear " not in sentence.lower()
+    ]
+    return "".join(kept).strip()
+
+
 def make_agent_node(spec: AgentSpec):
     """A Gemini node for one agent: stream its first call, then loop with tools."""
 
@@ -227,19 +239,26 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
             contents=contents,
             config=configured(generation_config),
         )
+        # A confirmation reply is held back until the model's own wording of
+        # the request is removed, so the user sees the phrase only once.
         content, calls, streamed_text, finish_reason = await _content_from_stream(
-            stream, writer, "\n\n" if emitted_text else ""
+            stream,
+            (lambda _: None) if confirmation_prompt else writer,
+            "\n\n" if emitted_text and not confirmation_prompt else "",
         )
 
         if not calls:
             if not streamed_text.strip():
                 raise ValueError("Gemini returned an empty tool response.")
-            if confirmation_prompt and confirmation_prompt not in streamed_text:
-                extra = f"\n\n{confirmation_prompt}"
-                writer({"kind": "chunk", "text": extra})
-                streamed_text += extra
             note = _incomplete_note(finish_reason)
-            if note:
+            if confirmation_prompt:
+                # The prompt goes last: the next turn matches it at the end.
+                parts = [_without_confirmation_request(streamed_text), note, confirmation_prompt]
+                streamed_text = "\n\n".join(part for part in parts if part)
+                if emitted_text:
+                    streamed_text = f"\n\n{streamed_text}"
+                writer({"kind": "chunk", "text": streamed_text})
+            elif note:
                 extra = f"\n\n{note}"
                 writer({"kind": "chunk", "text": extra})
                 streamed_text += extra

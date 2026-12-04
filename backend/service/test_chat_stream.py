@@ -534,9 +534,10 @@ def test_after_tools_stream_appends_confirmation_prompt(chat_setup):
         ],
     )
 
-    assert chunks[0] == "Sure."
-    assert chunks[-1].startswith("\n\n") and len(chunks) == 2
-    assert events[-1].completed.full_text.endswith(chunks[-1])
+    # Held back and sent whole, with the prompt last.
+    assert len(chunks) == 1
+    assert chunks[0].startswith("Sure.\n\nTo confirm deleting all notes")
+    assert events[-1].completed.full_text == chunks[0]
 
 
 def test_after_tools_stream_keeps_incomplete_note(chat_setup):
