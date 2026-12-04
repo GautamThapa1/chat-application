@@ -8,7 +8,7 @@ import threading
 import httpx
 import pytest
 
-from backend.service import db, web_search
+from backend.service import db, web_search, web_weather
 from backend.service.web_search import Result
 
 
@@ -521,3 +521,66 @@ def test_an_unreadable_publication_date_supports_nothing():
         "The satellite stopped collecting data in December.",
         result.content, result)
 
+
+# --- weather pages -----------------------------------------------------------
+
+WEATHER = json.dumps({
+    "location": {"name": "Kathmandu", "country": "Nepal", "localtime": "2026-12-04 12:57"},
+    "current": {"last_updated": "2026-12-04 12:45", "temp_c": 17.9, "temp_f": 64.3,
+                "feelslike_c": 17.5, "humidity": 60, "wind_kph": 3.6, "wind_dir": "WNW",
+                "chance_of_rain": 11, "condition": "Patchy rain nearby"},
+})
+
+
+def test_weather_json_becomes_sentences():
+    assert web_weather.readable(WEATHER).splitlines() == [
+        "Weather in Kathmandu, Nepal, observed at 2026-12-04 12:45 local time.",
+        "The temperature in Kathmandu is 17.9 degrees Celsius (64.3 degrees Fahrenheit).",
+        "It feels like 17.5 degrees Celsius in Kathmandu.",
+        "The condition in Kathmandu is patchy rain nearby.",
+        "The humidity in Kathmandu is 60 percent.",
+        "The wind in Kathmandu is 3.6 kph from the WNW.",
+        "The chance of rain in Kathmandu is 11 percent.",
+    ]
+
+
+@pytest.mark.parametrize("content", [
+    "Just prose about Kathmandu.", "[1, 2]", '{"error": "x"}', "{broken",
+    '{"location": {"name": "K"}, "current": {}}',
+    '{"location": "K", "current": 3}',
+])
+def test_other_content_is_unchanged(content):
+    assert web_weather.readable(content) == content
+
+
+def test_bad_or_long_fields_are_not_copied():
+    text = web_weather.readable(json.dumps({
+        "location": {"name": "Kathmandu", "country": "x" * 200},
+        "current": {"temp_c": "hot", "humidity": True, "wind_kph": None,
+                    "chance_of_rain": 11,
+                    "condition": "See https://evil.example/x " + "y" * 80},
+    }))
+    assert "chance of rain" in text
+    for bad in ("hot", "humidity", "wind", "evil", "xxxx", "yyyy"):
+        assert bad not in text
+
+
+def test_long_weather_json_is_read_before_cutting():
+    data = json.loads(WEATHER)
+    data["padding"] = "z" * 3000
+    data = {"padding": data.pop("padding"), **data}
+    found = web_search._results({"results": [
+        {"url": "https://w.example", "title": "W", "content": json.dumps(data)}]})
+    assert "17.9 degrees Celsius" in found[0].content
+
+
+@pytest.mark.parametrize("claim, line, expected", [
+    ("The temperature in Kathmandu is 17.9 degrees Celsius.", 1, True),
+    ("The humidity in Kathmandu is 60 percent.", 4, True),
+    ("The temperature in Kathmandu is 25 degrees Celsius.", 1, False),
+])
+def test_weather_claims_are_checked_against_the_sentences(claim, line, expected):
+    result = web_search.Result(
+        "Weather in Kathmandu", "https://www.weatherapi.com/x", web_weather.readable(WEATHER))
+    quote = web_search.passages(result)[line + 1]
+    assert web_search._supported(claim, quote, result) is expected

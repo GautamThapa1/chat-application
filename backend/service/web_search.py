@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from backend.service import web_weather
+
 SEARCH_URL = "https://api.tavily.com/search"
 TIMEOUT_SECONDS = 10
 ATTEMPTS = 2
@@ -140,7 +142,7 @@ def _results(payload) -> list[Result]:
         found.append(Result(
             title if isinstance(title, str) else "",
             item["url"],
-            content[:MAX_RESULT_CHARS],
+            web_weather.readable(content)[:MAX_RESULT_CHARS],
             published if isinstance(published, str) else "",
         ))
     return found
