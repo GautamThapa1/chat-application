@@ -12,6 +12,8 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
+from google.genai import types
+
 
 _DONE = object()
 
@@ -84,4 +86,38 @@ def collect_turn(message, sync_client, model, history, user_id, request_id, **kw
     return asyncio.run(collect())
 
 
-__all__ = ["AsyncModelsAdapter", "as_async_client", "collect_turn"]
+def router_handoff(config: Any, upcoming: Any) -> Any:
+    """The router's answer for a fake whose next scripted responses call tools.
+
+    Returns None unless `config` is the router's and `upcoming` calls a tool;
+    otherwise a hand-off to each specialist that owns one of those tools.
+    """
+    from backend.service.gemini.agent.supervisor import AGENTS, SPECIALISTS
+
+    declared = [d.name for t in config.tools or [] for d in t.function_declarations]
+    if not any(name.startswith("transfer_to_") for name in declared):
+        return None
+    owners = dict.fromkeys(
+        agent
+        for response in upcoming
+        for part in response.candidates[0].content.parts or []
+        if part.function_call is not None
+        for agent in SPECIALISTS
+        if part.function_call.name in AGENTS[agent][1]
+    )
+    if not owners:
+        return None
+    parts = [
+        types.Part(function_call=types.FunctionCall(
+            name=f"transfer_to_{agent}", args={"instruction": "Do it."}))
+        for agent in owners
+    ]
+    return SimpleNamespace(
+        candidates=[SimpleNamespace(
+            content=types.Content(role="model", parts=parts), finish_reason=None)],
+        text="",
+    )
+
+
+__all__ = [
+    "router_handoff","AsyncModelsAdapter", "as_async_client", "collect_turn"]

@@ -107,18 +107,17 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 ### Agent
 
 Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/service/gemini/agent/graph.py)
-→ [nodes.py](backend/service/gemini/agent/nodes.py). `get_agent_graph()` builds one of two shapes,
-chosen by `AGENT_MODE`:
+→ [supervisor.py](backend/service/gemini/agent/supervisor.py) → [nodes.py](backend/service/gemini/agent/nodes.py).
+There is one graph shape. A **router** makes one streamed call and either answers directly or calls
+`transfer_to_notes` / `_tasks` / `_search` (at most 3, run in order; it never gets control back).
+Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
+conversation, never another agent's tool calls; the router's instruction is added to its prompt.
+Replies are joined with a blank line. Agent prompts are sections of `system_prompt.txt` plus
+`prompts/agents/<name>.txt`, so shared rules live once. Every tool must belong to exactly one
+specialist (tested). Fake Gemini clients in older tests answer the router with `router_handoff`
+(`fake_async.py`).
 
-- `single` (default): `assistant → tools → assistant` with every tool.
-- `supervisor` ([supervisor.py](backend/service/gemini/agent/supervisor.py)): a **router** makes one
-  streamed call and either answers directly or calls `transfer_to_notes` / `_tasks` / `_search`
-  (at most 3, run in order; it never gets control back). Each specialist runs the same agent loop
-  with only its tools (`AGENTS` map), starting from the conversation, never another agent's tool
-  calls; the router's instruction is added to its prompt. Replies are joined with a blank line.
-  Agent prompts are sections of `system_prompt.txt` plus `prompts/agents/<name>.txt`, so shared
-  rules live once. Every tool must belong to exactly one specialist (tested).
-- **Web search** (supervisor only, `transfer_to_web`, at most once per turn;
+- **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
   with **no tools and no history** reads the router's question and the results and returns JSON;
@@ -296,7 +295,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 ## Configuration
 
 - **Service (required):** `DATABASE_KEY`, `GEMINI_API_KEY`.
-- **Agent:** `AGENT_MODE` (`single` default, or `supervisor`), `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
+- **Agent:** `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
 - **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),

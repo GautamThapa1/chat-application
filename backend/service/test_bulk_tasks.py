@@ -8,7 +8,6 @@ import pytest
 from backend.service import db, gemini_chat
 from backend.service.gemini.agent.supervisor import agent_prompt
 from backend.service.gemini_chat import dispatch_tool_call
-from tests.service.test_defect_fixes import part_call, part_text, response, run
 from backend.service.turn_control import TurnControl
 
 
@@ -154,20 +153,6 @@ def test_users_are_separate(user):
 def test_prompt_directs_lists_to_create_tasks():
     assert "create_tasks" in agent_prompt("tasks")
     assert "create_tasks" in gemini_chat.SYSTEM_INSTRUCTION
-
-
-def test_long_list_through_the_agent(user, monkeypatch):
-    monkeypatch.setenv("AGENT_MODE", "single")
-    wanted = [{"title": f"Task {n:02}"} for n in range(30)]
-    events, saved, _ = run(
-        [response(part_call("create_tasks", tasks=wanted))],
-        [response(part_text("Added 30 tasks."))],
-        user_id=user,
-    )
-    results = [event for event in events if event[0] == "tool_result"]
-    assert len(results) == 1 and results[0][2]["added_count"] == 30
-    assert saved == "Added 30 tasks."
-    assert len(titles(user)) == 30
 
 
 def test_prompt_keeps_the_reply_short_because_the_card_lists_the_tasks():

@@ -14,6 +14,7 @@ from backend.service import auth_interceptor, db, gemini_chat, memory_store
 from backend.service.chat_service import ChatServicer
 from backend.service.grpc_test_support import call_async
 from backend.service.gemini.fake_async import collect_turn
+from backend.service.gemini.fake_async import router_handoff
 from backend.service.main import build_http_options
 from backend.service.turn_control import TurnControl
 
@@ -62,6 +63,11 @@ class Models:
         return SimpleNamespace(total_tokens=1)
 
     def generate_content_stream(self, *, model, contents, config):
+        handoff = router_handoff(config, self.first)
+        if handoff is not None:
+            self.configs.append(config)
+            yield handoff
+            return
         self.configs.append(config)
         yield from [self.replies.pop(0)] if _after_tools(contents) else self.first
 
@@ -315,12 +321,12 @@ def test_conversation_search_needs_four_characters(user):
 def test_text_around_tool_calls_is_kept_and_separated(user):
     events, saved, _ = run(
         [response(part_text("Looking."), part_call("list_notes"))],
-        [response(part_text("Checking tasks."), part_call("list_tasks")),
+        [response(part_text("Checking again."), part_call("list_notes")),
          response(part_text("Done."))],
         user_id=user,
     )
 
-    assert saved == "Looking.\n\nChecking tasks.\n\nDone."
+    assert saved == "Looking.\n\nChecking again.\n\nDone."
 
 
 @pytest.mark.parametrize(("finish", "note"), [

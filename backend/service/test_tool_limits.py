@@ -14,7 +14,6 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "limit.db"))
     monkeypatch.setenv("DATABASE_KEY", "limit-test-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
-    monkeypatch.setenv("AGENT_MODE", "single")
     db.init_db()
     return db.register_user("limit_user", "correct-horse")
 
@@ -63,7 +62,6 @@ def test_running_out_of_rounds_ends_the_reply(user):
 
 
 def test_a_later_specialist_without_rounds_left_still_answers(user, monkeypatch):
-    monkeypatch.setenv("AGENT_MODE", "supervisor")
 
     def one(n):
         return sup.response(sup.call("save_note", title=f"N{n}", content="c"))

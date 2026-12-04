@@ -17,11 +17,8 @@ from backend.service.gemini.adapter import (
 )
 from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.config import (
-    FINAL_RESPONSE_CONFIG,
     MAX_TOOL_ROUNDS,
-    TOOL_CONFIG,
 )
-from backend.service.gemini.tools.registry import ALL_TOOL_NAMES
 
 
 @dataclass(frozen=True)
@@ -291,13 +288,4 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
     }
 
 
-# The single agent used when AGENT_MODE is not "supervisor": every tool.
-ASSISTANT = AgentSpec(
-    name="assistant",
-    tool_names=tuple(ALL_TOOL_NAMES),
-    tool_config=TOOL_CONFIG,
-    final_config=FINAL_RESPONSE_CONFIG,
-)
-
-
-__all__ = ["ASSISTANT", "AgentSpec", "app_context_from", "make_agent_node"]
+__all__ = ["AgentSpec", "app_context_from", "make_agent_node"]

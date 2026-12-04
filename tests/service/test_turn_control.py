@@ -10,6 +10,7 @@ from google.genai import types
 from backend.service import db
 from backend.service.gemini.fake_async import collect_turn
 from backend.service.main import build_http_options
+from backend.service.gemini.fake_async import router_handoff
 from backend.service.turn_control import TurnControl, TurnStopped, TurnTimedOut
 
 
@@ -52,10 +53,16 @@ def test_stop_prevents_the_next_tool(monkeypatch):
         return {"id": 1, "title": title, "content": content, "created_at": ""}
 
     monkeypatch.setattr(db, "save_note_idempotent", save_note)
-    client = _client(_response(
+    calls = _response(
         ("save_note", {"title": "A", "content": "c"}),
         ("save_note", {"title": "B", "content": "c"}),
-    ))
+    )
+    client = _client(calls)
+
+    def stream(*, model, contents, config):
+        return _stream(router_handoff(config, [calls]) or calls)
+
+    client.models.generate_content_stream = stream
 
     with pytest.raises(TurnStopped):
         collect_turn("save", client, "m", [], 1, "r", control=control)

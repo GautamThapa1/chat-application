@@ -80,9 +80,9 @@ def load_questions(path: Path = QUESTIONS_PATH) -> list[dict]:
 
 @contextmanager
 def _isolated_app():
-    """A temporary database and supervisor settings; everything is put back."""
+    """A temporary database and test settings; everything is put back."""
     settings = {
-        "AGENT_MODE": "supervisor", "AGENT_CHECKPOINTS": "0",
+        "AGENT_CHECKPOINTS": "0",
         "DATABASE_KEY": secrets.token_hex(16),
         "WEB_SEARCH_DAILY_LIMIT": "10000", "WEB_SEARCH_MONTHLY_LIMIT": "10000",
         "WEB_SEARCH_USER_MONTHLY_LIMIT": "10000",

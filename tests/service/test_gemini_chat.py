@@ -374,10 +374,9 @@ def test_current_turn_contents_include_image_parts():
     ]
 
 
-def test_first_model_call_contains_the_image_parts_in_single_mode(monkeypatch):
+def test_first_model_call_sent_to_the_router_contains_the_images(monkeypatch):
     from backend.service.gemini.fake_async import collect_turn
 
-    monkeypatch.delenv("AGENT_MODE", raising=False)
     client = _client(_response(text="A cat."))
     events = collect_turn(
         "what is this", client, "m", [], 1, "req-img", images=[PNG]
@@ -496,7 +495,6 @@ def test_pdf_part_is_sent_with_application_pdf_mime():
 def test_mixed_pdf_and_images_reach_the_model_in_order(monkeypatch):
     from backend.service.gemini.fake_async import collect_turn
 
-    monkeypatch.delenv("AGENT_MODE", raising=False)
     client = _client(_response(text="Got them."))
     collect_turn("look", client, "m", [], 1, "req-mixed", images=[PDF, PNG, JPG])
     sent = client.models.generate_content_stream.call_args.kwargs["contents"]

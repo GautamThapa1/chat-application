@@ -13,6 +13,7 @@ from backend.service import db
 from backend.service.auth_interceptor import SESSION_METADATA_KEY
 from backend.service.gemini.fake_async import as_async_client
 from backend.service.chat_service import create_server
+from backend.service.gemini.fake_async import router_handoff
 from backend.service.grpc_test_support import ThreadedServer
 
 
@@ -86,8 +87,14 @@ class _Models:
     def generate_content_stream(self, *, model, contents, config):
         after_tools = any(p.function_response for p in contents[-1].parts or [])
 
+        # Only a fixed list can be looked at without consuming it.
+        upcoming = self.chunks if isinstance(self.chunks, (list, tuple)) else ()
+        handoff = router_handoff(config, upcoming)
+
         def stream():
-            if after_tools:
+            if handoff is not None:
+                yield handoff
+            elif after_tools:
                 yield next(self.generated)
             else:
                 yield from self.chunks
@@ -494,6 +501,9 @@ def test_real_grpc_confirmation_request_is_shown_once(grpc_runtime, echo):
     client = _Client([_tool_call("clear_tasks", {})])
 
     def reply_after_tools(*, model, contents, config):
+        handoff = router_handoff(config, client.models.chunks)
+        if handoff is not None:
+            return iter([handoff])
         response = contents[-1].parts[-1].function_response
         if response is None:
             return iter(client.models.chunks)

@@ -4,7 +4,6 @@ import pytest
 
 from backend.service import db, gemini_chat
 from tests.service import test_supervisor as sup
-from tests.service.test_defect_fixes import part_call, part_text, response, run
 
 PATTERNS = {
     "notes": gemini_chat._CLEAR_CONFIRMATION_PATTERN,
@@ -30,20 +29,7 @@ def check_one_request(reply, first, other):
 
 
 @pytest.mark.parametrize("first, other", ORDERS)
-def test_single_agent_asks_for_one_delete_all(user, monkeypatch, first, other):
-    monkeypatch.setenv("AGENT_MODE", "single")
-    _, reply, _ = run(
-        [response(part_call(f"clear_{first}"), part_call(f"clear_{other}"))],
-        [response(part_text("This cannot be undone."))],
-        user_id=user,
-    )
-    assert reply.startswith("This cannot be undone.")
-    check_one_request(reply, first, other)
-
-
-@pytest.mark.parametrize("first, other", ORDERS)
 def test_two_specialists_ask_for_one_delete_all(user, monkeypatch, first, other):
-    monkeypatch.setenv("AGENT_MODE", "supervisor")
     models = sup.Models(
         streams=[
             [sup.response(sup.call(f"transfer_to_{first}", instruction="clear"),
@@ -64,7 +50,6 @@ def test_two_specialists_ask_for_one_delete_all(user, monkeypatch, first, other)
 @pytest.mark.parametrize("kind, other", ORDERS)
 def test_the_prompt_stays_last_when_another_specialist_follows(
         user, monkeypatch, kind, other):
-    monkeypatch.setenv("AGENT_MODE", "supervisor")
     work = (sup.call("create_task", title="x") if other == "tasks"
             else sup.call("save_note", title="x", content="y"))
     models = sup.Models(
@@ -83,12 +68,17 @@ def test_the_prompt_stays_last_when_another_specialist_follows(
 
 
 def test_no_pending_record_for_the_refused_delete_all(user, monkeypatch):
-    monkeypatch.setenv("AGENT_MODE", "single")
     recorded = []
     monkeypatch.setattr(db, "create_pending_confirmation",
                         lambda _u, _c, action, _t: recorded.append(action))
-    from backend.service.turn_control import TurnControl
-    run([response(part_call("clear_notes"), part_call("clear_tasks"))],
-        [response(part_text("Sure."))], user_id=user,
-        control=TurnControl(conversation_id=1))
+    models = sup.Models(
+        streams=[
+            [sup.response(sup.call("transfer_to_notes", instruction="clear"),
+                          sup.call("transfer_to_tasks", instruction="clear"))],
+            [sup.response(sup.call("clear_notes"))],
+            [sup.response(sup.call("clear_tasks"))],
+        ],
+        replies=[sup.response(sup.text("One.")), sup.response(sup.text("Two."))],
+    )
+    sup.turn(user, models, conversation_id=1)
     assert recorded == ["clear_notes"]

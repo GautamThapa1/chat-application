@@ -28,7 +28,6 @@ QUOTE = "The library shipped version three today."
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "web.db"))
     monkeypatch.setenv("DATABASE_KEY", "web-agent-key")
-    monkeypatch.setenv("AGENT_MODE", "supervisor")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
     for name in ("WEB_SEARCH_DAILY_LIMIT", "WEB_SEARCH_MONTHLY_LIMIT", "WEB_SEARCH_MAX_RESULTS",
@@ -249,8 +248,7 @@ def test_the_tripwire_logs_without_blocking_or_logging_page_text(user, searches,
 
 
 def test_only_supervisor_mode_offers_web_search():
-    assert "web" not in build_graph("single").get_graph().nodes
-    assert "web" in build_graph("supervisor").get_graph().nodes
+    assert "web" in build_graph().get_graph().nodes
     assert "transfer_to_web" in [d.name for d in supervisor.TRANSFERS]
     prompt = supervisor.agent_prompt("web")
     assert "# Safety" in prompt and "untrusted" in prompt

@@ -10,8 +10,6 @@ from backend.service.gemini_chat import (
     MAX_TOOL_CALLS_PER_ROUND,
     MAX_TOOL_ROUNDS,
     SYSTEM_INSTRUCTION,
-    TOOL_CONFIG,
-    FINAL_RESPONSE_CONFIG,
 )
 
 __all__ = [
@@ -20,6 +18,4 @@ __all__ = [
     "MAX_TOOL_CALLS_PER_ROUND",
     "MAX_TOOL_ROUNDS",
     "SYSTEM_INSTRUCTION",
-    "TOOL_CONFIG",
-    "FINAL_RESPONSE_CONFIG",
 ]

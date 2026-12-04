@@ -14,6 +14,7 @@ from backend.service import db
 from backend.service.checkpoint_store import SqlCipherSaver, thread_id_for
 from backend.service.gemini.fake_async import collect_turn
 from backend.service.gemini.agent.graph import get_agent_graph
+from backend.service.gemini.fake_async import router_handoff
 from backend.service.turn_control import TurnControl
 
 
@@ -58,6 +59,11 @@ class Models:
         return SimpleNamespace(total_tokens=1)
 
     def generate_content_stream(self, *, model, contents, config):
+        if not _after_tools(contents):
+            handoff = router_handoff(config, self.streams[0])
+            if handoff is not None:
+                yield handoff
+                return
         self.contents.append(list(contents))
         yield from [self.replies.pop(0)] if _after_tools(contents) else self.streams.pop(0)
 

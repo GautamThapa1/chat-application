@@ -72,8 +72,6 @@ GEMINI_API_KEY=your_gemini_api_key
 GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001
 GEMINI_MAX_INPUT_TOKENS=24000
-# Optional: single (default) or supervisor (router + notes/tasks/search agents)
-AGENT_MODE=single
 # Optional: 1 saves the agent graph state per conversation (default 0)
 AGENT_CHECKPOINTS=0
 DATABASE_KEY=your_long_random_database_key
@@ -163,9 +161,8 @@ Open [http://localhost:8000](http://localhost:8000).
 
 ## 🔎 Web search
 
-In supervisor mode (`AGENT_MODE=supervisor`) Luma can answer from the web with
-inline citations, using [Tavily](https://tavily.com). It is not available in
-single mode.
+Luma can answer from the web with inline citations, using
+[Tavily](https://tavily.com).
 
 Web pages are untrusted: one Gemini call with no tools and no chat history reads
 the results, and the server writes the reply itself, with links only to the URLs

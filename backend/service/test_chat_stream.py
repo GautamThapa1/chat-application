@@ -14,7 +14,7 @@ from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.service import chat_service, db, gemini_chat
 from backend.service.auth_interceptor import AuthInterceptor, SESSION_METADATA_KEY
 from backend.service.chat_service import ChatServicer
-from backend.service.gemini.fake_async import as_async_client
+from backend.service.gemini.fake_async import router_handoff, as_async_client
 from backend.service.grpc_test_support import iterate_async
 from backend.service.turn_control import TurnControl
 
@@ -66,6 +66,10 @@ class _Models:
         return SimpleNamespace(total_tokens=1)
 
     def generate_content_stream(self, *, model, contents, config):
+        upcoming = self.calls[0] if self.calls else self.responses
+        handoff = router_handoff(config, upcoming)
+        if handoff is not None:
+            return iter([handoff])
         self.stream_calls.append((model, contents, config))
 
         responses = self.calls.pop(0) if self.calls is not None else self.responses
@@ -691,6 +695,7 @@ async def test_stop_aborts_in_flight_gemini_call(aio_chat):
 @pytest.mark.asyncio
 async def test_stop_during_tool_keeps_write_and_starts_nothing(aio_chat, monkeypatch):
     aio_chat.models.scripts = [
+        ([_tool_call_chunk("transfer_to_notes", instruction="save")], False),
         ([_tool_call_chunk("save_note", title="Kept", content="Body")], False),
         ([_chunk("Saved it.")], False),
     ]
@@ -714,7 +719,7 @@ async def test_stop_during_tool_keeps_write_and_starts_nothing(aio_chat, monkeyp
     await asyncio.sleep(0.6)  # the tool thread finishes its write
 
     assert [note["title"] for note in db.search_notes(aio_chat.user_id, "Kept")] == ["Kept"]
-    assert aio_chat.models.calls == 1
+    assert aio_chat.models.calls == 2  # the router and the specialist
     assert db.get_conversation_messages(
         aio_chat.user_id, aio_chat.conversation_id) == []
 

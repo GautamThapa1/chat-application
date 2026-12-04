@@ -1,4 +1,4 @@
-"""Supervisor mode (AGENT_MODE=supervisor): a router hands off to specialists.
+"""The supervisor: a router hands off to specialists.
 
 The router makes one streamed Gemini call. It either answers directly, or
 calls one or more ``transfer_to_*`` functions, which become an ordered route
