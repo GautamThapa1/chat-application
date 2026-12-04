@@ -117,6 +117,22 @@ def test_router_hands_a_task_request_to_the_tasks_agent(user):
     assert [t["title"] for t in db.get_tasks(user)] == ["buy milk"]
 
 
+def test_the_tasks_agent_adds_a_whole_list(user):
+    wanted = [{"title": f"Task {n:02}"} for n in range(12)]
+    models = Models(
+        streams=[
+            [response(call("transfer_to_tasks", instruction="Add these 12 tasks"))],
+            [response(call("create_tasks", tasks=wanted))],
+        ],
+        replies=[response(text("Added 12 tasks."))],
+    )
+
+    reply, _ = turn(user, models, "add these tasks")
+
+    assert reply == "Added 12 tasks."
+    assert len(db.get_tasks(user)) == 12
+
+
 def test_two_specialists_run_in_order_and_replies_are_joined(user):
     models = Models(streams=[
         [response(call("transfer_to_notes", instruction="save note"),
