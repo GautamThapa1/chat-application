@@ -335,3 +335,9 @@ def test_three_parts_get_no_warning(user, chat):
         for name in ("notes", "tasks", "journal")])]]
         + [[sup.response(sup.text("ok"))]] * 3)
     assert sup.turn(user, models, "my things", conversation_id=chat)[0] == "ok\n\nok\n\nok"
+
+
+def test_topic_search_without_an_embedding_still_reads_every_entry(user, chat):
+    cafe = add(user, "Espresso bar", content="Lovely")
+    models = Models([{"period": "all", "topic": "coffee shops"}], [cite_first([cafe])])
+    assert "Sources: Espresso bar" in ask(user, chat, models, "which coffee shops did I like?")

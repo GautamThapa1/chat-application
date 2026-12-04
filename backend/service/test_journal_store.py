@@ -121,7 +121,7 @@ def test_topic_ranks_matching_entry_first(user):
 def test_tags_count_for_topic(user):
     tagged = save(user, tags=["gym"], day="2026-01-01")
     save(user)
-    assert journal.matching_ids(user, None, None, topic="gym") == [tagged]
+    assert journal.matching_ids(user, None, None, topic="gym")[0] == tagged
 
 
 def test_edit_requeues_embedding_and_changes_version(user):

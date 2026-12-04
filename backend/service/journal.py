@@ -394,8 +394,9 @@ def matching_ids(
 ) -> list[int]:
     """Every matching entry id: best topic match first, else newest first.
 
-    With a topic vector, entries that have no current embedding yet (just saved,
-    or failing to index) follow the ranked ones, so they are still read.
+    With a topic, entries that cannot be compared by meaning (no current
+    embedding, or the topic could not be embedded) follow the ranked ones, so
+    they are still read.
     """
     sql, args = _SELECT, [user_id]
     for clause, value in (
@@ -442,7 +443,7 @@ def matching_ids(
         similarity = similarities.get(row["id"])
         word = words.get(row["id"], 0)
         if not search_text.is_relevant(similarity, word):
-            if query_vector and similarity is None:
+            if similarity is None:
                 unindexed.append(row["id"])
             continue
         meaning = (similarity + 1) / 2 if similarity is not None else 0
