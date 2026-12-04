@@ -224,3 +224,30 @@ def test_a_follow_up_keeps_the_page_so_more_still_works(user, chat):
     ask(user, chat, models)
     assert "1–50 of 120" in ask(user, chat, models, "tell me more about that")
     assert "51–100 of 120" in ask(user, chat, models, "more")
+
+
+# --- follow-ups never read outside the new selection -------------------------
+
+@pytest.mark.parametrize("narrow", [
+    {"period": "last_week"},
+    {"period": "custom", "start": "2020-01-01", "end": "2020-01-31"},
+    {"category": "personal"},
+])
+def test_a_narrowed_follow_up_drops_cited_entries_outside_it(user, chat, narrow):
+    outside = add(user, "THISWEEK", "2026-12-02")
+    models = Models([{"period": "this_week"}, {"follow_up": True, **narrow}],
+                    [cite_first([outside]), cite_first([outside])])
+    ask(user, chat, models)
+    reply = ask(user, chat, models, "and what about those?")
+    assert reply.startswith("I found no journal entries about that")
+    assert len(models.reads) == 1  # nothing left to read
+
+
+def test_a_narrowed_follow_up_keeps_cited_entries_inside_it(user, chat):
+    first = add(user, "Alpha", "2026-11-02")
+    models = Models([{"period": "last_month"}, {"follow_up": True, "period": "last_month"}],
+                    [cite_first([first]), cite_first([first])])
+    ask(user, chat, models)
+    reply = ask(user, chat, models, "tell me more about the first one")
+    assert f"1. id {first}" in models.read_text() and "Sources: Alpha" in reply
+

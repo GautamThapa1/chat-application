@@ -66,6 +66,8 @@ def _selection(user_id: int, query: dict, question: str, stored: dict | None,
         ids = journal.matching_ids(
             user_id, start, end, str(query.get("category") or ""), topic, vector, model)
         span = describe_range(start, end)
+        # "The second one" still works, but nothing outside the new selection is read.
+        cited = [entry_id for entry_id in cited if entry_id in ids]
     return {"ids": ids, "range": span, "page_start": page_start, "cited_ids": cited,
             "questions": [*earlier, question]}
 
