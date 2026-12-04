@@ -163,6 +163,51 @@ message DeleteStoppedDraftResponse {
   bool success = 1;
 }
 
+// A journal change waiting for the user's confirmation.
+message JournalFields {
+  string title            = 1;
+  string content          = 2;
+  string event_date       = 3;  // YYYY-MM-DD
+  string category         = 4;  // "work" or "personal"
+  repeated string tags    = 5;
+}
+
+message JournalDraft {
+  int64 draft_id       = 1;
+  string action        = 2;  // "create", "edit" or "delete"
+  int64 entry_id       = 3;  // 0 for "create"
+  JournalFields fields = 4;
+  JournalFields before = 5;  // "edit" only
+}
+
+message ListJournalDraftsRequest {
+  int64 conversation_id = 1;
+}
+
+message ListJournalDraftsResponse {
+  repeated JournalDraft drafts = 1;
+}
+
+message ConfirmJournalDraftRequest {
+  int64 draft_id               = 1;
+  optional JournalFields edits = 2;
+}
+
+message ConfirmJournalDraftResponse {
+  string action     = 1;
+  int64 entry_id    = 2;
+  string title      = 3;
+  string event_date = 4;
+}
+
+message DismissJournalDraftRequest {
+  int64 draft_id = 1;
+}
+
+message DismissJournalDraftResponse {
+  bool success = 1;
+}
+
 message DeleteConversationRequest {
   int64 conversation_id = 1;
 }
@@ -559,6 +604,9 @@ service ChatService {
   rpc SaveConversation(SaveConversationRequest) returns (SaveConversationResponse);
   rpc SaveStoppedDraft(SaveStoppedDraftRequest) returns (SaveStoppedDraftResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
+  rpc ListJournalDrafts(ListJournalDraftsRequest) returns (ListJournalDraftsResponse);
+  rpc ConfirmJournalDraft(ConfirmJournalDraftRequest) returns (ConfirmJournalDraftResponse);
+  rpc DismissJournalDraft(DismissJournalDraftRequest) returns (DismissJournalDraftResponse);
 
   rpc SaveNote(SaveNoteRequest)         returns (SaveNoteResponse);
   rpc UpdateNote(UpdateNoteRequest)     returns (UpdateNoteResponse);

@@ -263,6 +263,34 @@ def _pending(conn, user_id: int, draft_id: int):
     ).fetchone()
 
 
+def confirm_draft(user_id: int, draft_id: int, edits: dict | None = None) -> dict | None:
+    """Apply a pending draft exactly once; None if there is no such draft."""
+    def work(conn):
+        row = _pending(conn, user_id, draft_id)
+        if row is None:
+            return None
+        action, entry_id = row["action"], row["entry_id"]
+        fields = {**_draft(conn, row), **(edits or {} if action != "delete" else {})}
+        if action != "create":
+            entry = _get(conn, user_id, entry_id)
+            if entry is None or entry_version(entry) != row["base_version"]:
+                raise db.InvalidInput(
+                    "This entry changed after the card was made. Ask again.")
+        if action == "create":
+            entry_id = save_entry(conn, user_id, fields)
+        elif action == "edit":
+            update_in_transaction(
+                conn, user_id, entry_id, {name: fields[name] for name in EDITABLE})
+        shown = _get(conn, user_id, entry_id)
+        if action == "delete":
+            _delete(conn, user_id, entry_id)
+        conn.execute("DELETE FROM journal_drafts WHERE draft_id = ?", (draft_id,))
+        return {"action": action, "entry_id": entry_id, "title": shown["title"],
+                "event_date": shown["event_date"]}
+
+    return _write(work)
+
+
 def dismiss_draft(user_id: int, draft_id: int) -> bool:
     def work(conn):
         row = _pending(conn, user_id, draft_id)

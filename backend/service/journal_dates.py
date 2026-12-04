@@ -70,7 +70,7 @@ def period_range(
     raise db.InvalidInput(f"Unknown period: {period}.")
 
 
-def _day(value: date) -> str:
+def format_day(value: date) -> str:
     return f"{value.day} {value:%B %Y}"
 
 
@@ -78,7 +78,7 @@ def describe_range(start: date | None, end: date | None) -> str:
     if start is None or end is None:
         return "all dates"
     if start == end:
-        return _day(start)
+        return format_day(start)
     if (start.year, start.month) == (end.year, end.month):
-        return f"{start.day}–{_day(end)}"
-    return f"{_day(start)} – {_day(end)}"
+        return f"{start.day}–{format_day(end)}"
+    return f"{format_day(start)} – {format_day(end)}"

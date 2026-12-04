@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import grpc
 
 from backend.generated import chat_pb2, chat_pb2_grpc
+from backend.service import journal, journal_replies
 from backend.service import attachments, db, memory_store
 from backend.service.gemini import runner as gemini_chat
 from backend.service.auth_interceptor import AuthInterceptor, current_user_id
@@ -121,6 +122,25 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
         )
 
 
+async def _fixed_turn(reply: str):
+    """A reply the application wrote itself, with no model call."""
+    yield ("chunk", reply)
+
+
+def _journal_fields(values: dict) -> chat_pb2.JournalFields:
+    return chat_pb2.JournalFields(**{name: values[name] for name in journal.EDITABLE})
+
+
+def _journal_draft(draft: dict) -> chat_pb2.JournalDraft:
+    before = draft.get("before")
+    return chat_pb2.JournalDraft(
+        draft_id=draft["draft_id"], action=draft["action"],
+        entry_id=draft["entry_id"] or 0, fields=_journal_fields(draft),
+        before=_journal_fields(before) if before else None,
+    )
+
+
+_NO_DRAFT = "Journal draft not found."
 _EMPTY_MESSAGE = "Message content must not be empty."
 
 
@@ -301,7 +321,13 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             if cancelled.is_set():
                 return  # Stop: end quietly, nothing saved
             time_context = await asyncio.to_thread(_time_context, user_id)
-            turn = gemini_chat.run_turn_async(
+            answered = None
+            if mode == "message" and not request.attachment_ids:
+                answered = await asyncio.to_thread(
+                    journal_replies.typed_answer,
+                    user_id, request.conversation_id, message, history,
+                )
+            turn = _fixed_turn(answered) if answered else gemini_chat.run_turn_async(
                 message,
                 self._gemini_client,
                 self._gemini_aio,
@@ -507,6 +533,32 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         ):
             await context.abort(grpc.StatusCode.NOT_FOUND, "Draft not found.")
         return chat_pb2.DeleteStoppedDraftResponse(success=True)
+
+    async def ListJournalDrafts(self, request, context):
+        drafts = await asyncio.to_thread(
+            journal.list_drafts, current_user_id(), request.conversation_id)
+        return chat_pb2.ListJournalDraftsResponse(
+            drafts=[_journal_draft(draft) for draft in drafts])
+
+    async def ConfirmJournalDraft(self, request, context):
+        edits = None
+        if request.HasField("edits"):
+            edits = {name: getattr(request.edits, name) for name in journal.EDITABLE}
+            edits["tags"] = list(edits["tags"])
+        try:
+            done = await asyncio.to_thread(
+                journal.confirm_draft, current_user_id(), request.draft_id, edits)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        if done is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_DRAFT)
+        return chat_pb2.ConfirmJournalDraftResponse(**done)
+
+    async def DismissJournalDraft(self, request, context):
+        if not await asyncio.to_thread(
+                journal.dismiss_draft, current_user_id(), request.draft_id):
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_DRAFT)
+        return chat_pb2.DismissJournalDraftResponse(success=True)
 
     async def CreateConversation(self, request, context):
         conversation = await asyncio.to_thread(db.create_conversation, current_user_id(), request.title)

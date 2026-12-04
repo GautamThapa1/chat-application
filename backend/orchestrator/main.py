@@ -18,7 +18,9 @@ from slowapi.errors import RateLimitExceeded
 load_dotenv(Path(__file__).resolve().parents[2] / ".env") # parents move upto 3 levels above
 
 from backend.generated import chat_pb2_grpc
-from backend.orchestrator import attachments, auth, conversations, memories, notes, reminders
+from backend.orchestrator import (
+    attachments, auth, conversations, journal, memories, notes, reminders,
+)
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rate_limit import (
     client_address,
@@ -111,6 +113,7 @@ async def health():
 app.include_router(auth.router)  # must come BEFORE the "/" static mount
 app.include_router(attachments.router)
 app.include_router(conversations.router)
+app.include_router(journal.router)
 app.include_router(memories.router)
 app.include_router(notes.router)
 app.include_router(reminders.router)
