@@ -2,6 +2,7 @@
 
 TASK_TOOL_NAMES = (
     "create_task",
+    "create_tasks",
     "update_task",
     "list_tasks",
     "complete_task",

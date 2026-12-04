@@ -55,6 +55,7 @@ def test_native_tools_declare_all_supported_operations():
         "list_memories",
         "clear_notes",
         "create_task",
+        "create_tasks",
         "update_task",
         "list_tasks",
         "complete_task",
@@ -479,7 +480,7 @@ def test_every_tool_that_changes_data_is_blocked_without_write_permission():
     assert gemini_chat.WRITE_TOOLS == declared - READ_TOOLS
     arguments = {
         "title": "t", "content": "c", "keyword": "k", "due_at_local": "",
-        "note_id": 1, "memory_id": 1, "task_id": 1,
+        "note_id": 1, "memory_id": 1, "task_id": 1, "tasks": [{"title": "t"}],
     }
     for name in sorted(gemini_chat.WRITE_TOOLS):
         allowed = gemini_chat._TOOL_FIELDS[name][1]

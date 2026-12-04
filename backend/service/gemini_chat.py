@@ -54,6 +54,7 @@ _CLEAR_CONFIRMATION_PATTERN = re.compile(
     r"To confirm deleting all notes, reply exactly "
     r"`confirm clear notes ([A-Za-z0-9_-]+)`\.$"
 )
+MAX_BULK_TASKS = 50
 CLEAR_TASKS_CONFIRMATION_PROMPT = (
     "To confirm deleting all tasks, reply exactly "
     "`confirm clear tasks {token}`."
@@ -240,6 +241,39 @@ FUNCTION_DECLARATIONS = [
         ),
     ),
     types.FunctionDeclaration(
+        name="create_tasks",
+        description=(
+            "Create several tasks for the signed-in user. Use it for two or "
+            "more tasks and put the whole list in one call, at most 50. Each "
+            "title and deadline follows the same rules as create_task."
+        ),
+        parameters=_object_schema(
+            {
+                "tasks": types.Schema(
+                    type="ARRAY",
+                    description="The tasks to create, in the user's order.",
+                    items=_object_schema(
+                        {
+                            "title": _schema(
+                                "STRING", description="The task title.", min_length=1
+                            ),
+                            "due_at_local": _schema(
+                                "STRING",
+                                description=(
+                                    "Optional local ISO date/datetime, or literal "
+                                    "today/tomorrow optionally followed by a time "
+                                    "such as ' at 3 PM' or ' at 15:00'."
+                                ),
+                            ),
+                        },
+                        required=["title"],
+                    ),
+                ),
+            },
+            required=["tasks"],
+        ),
+    ),
+    types.FunctionDeclaration(
         name="update_task",
         description=(
             "Change or clear a task deadline. Use list_tasks first if the "
@@ -335,6 +369,7 @@ _TOOL_FIELDS = {
     "list_memories": (set(), set()),
     "clear_notes": (set(), set()),
     "create_task": ({"title"}, {"title", "due_at_local"}),
+    "create_tasks": ({"tasks"}, {"tasks"}),
     "update_task": ({"task_id", "due_at_local"}, {"task_id", "due_at_local"}),
     "list_tasks": (set(), set()),
     "complete_task": ({"task_id"}, {"task_id"}),
@@ -345,12 +380,13 @@ _TOOL_FIELDS = {
 
 # Every tool that creates, changes, or deletes stored data.
 # Repeating one of these makes a second item; the others are safe to repeat.
+# create_tasks is not listed: it keys each task separately (_create_tasks).
 CREATE_TOOLS = frozenset({"save_note", "save_memory", "create_task"})
 WRITE_TOOLS = frozenset({
     "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
     "delete_note",
-    "clear_notes", "create_task", "update_task", "complete_task", "delete_task",
-    "clear_tasks",
+    "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
+    "delete_task", "clear_tasks",
 })
 # Regenerate re-answers a message the original reply already handled, so any
 # change it asked for was made then; the new answer must not undo or redo it.
@@ -552,6 +588,11 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
         if not isinstance(keyword, str) or not keyword.strip():
             raise ValueError("The keyword must be a non-empty string.")
         arguments = {**arguments, "keyword": keyword.strip()}
+    elif name == "create_tasks":
+        # Each task is validated on its own later, so one bad entry is reported.
+        tasks = arguments.get("tasks")
+        if not isinstance(tasks, list) or not tasks:
+            raise ValueError("The tasks must be a non-empty list.")
     elif name in {"create_task", "update_task"}:
         due_at_local = arguments.get("due_at_local", "")
         if not isinstance(due_at_local, str):
@@ -678,6 +719,85 @@ def _past_warning(due_at_utc: str) -> dict:
 
 def _shortened(text: str) -> str:
     return text if len(text) <= MAX_ITEM_CHARS else text[:MAX_ITEM_CHARS] + "…"
+
+
+def _create_tasks(
+    user_id: int,
+    items: list,
+    idempotency_key: str | None,
+    control: TurnControl | None,
+) -> ToolExecutionResult:
+    """Save each task of a list on its own and report what happened to each."""
+    if len(items) > MAX_BULK_TASKS:
+        return ToolExecutionResult({
+            "error": (
+                f"Too many tasks: at most {MAX_BULK_TASKS} can be added at once. "
+                "Nothing was saved. Ask the user to send a shorter list."
+            ),
+            "not_added_count": len(items),
+        })
+
+    added, failed, repeated, seen = [], [], [], set()
+    for position, item in enumerate(items, start=1):
+        title = item.get("title") if isinstance(item, dict) else None
+        title = title.strip() if isinstance(title, str) else ""
+        try:
+            args = _validate_arguments("create_task", item)
+            entry = (args["title"], args["due_at_local"])
+            if entry in seen:
+                repeated.append({"position": position, "title": title})
+                continue
+            seen.add(entry)
+            if control is not None and control.turn_anchor is not None:
+                # The same key as a single create_task, so neither repeats the other.
+                key = _create_key("create_task", args, control)
+            elif idempotency_key:
+                key = hashlib.sha256(
+                    f"{idempotency_key}:{position}".encode()
+                ).hexdigest()
+            else:
+                key = _with_idempotency_key(None)
+            task = db.create_task_idempotent(
+                user_id, args["title"], args["due_at_local"], key
+            )
+        except ValueError as exc:  # a bad entry or an unreadable deadline
+            failed.append({"position": position, "title": title, "reason": str(exc)})
+        except Exception:
+            # Earlier tasks are already saved, so the user must still hear of them.
+            logger.exception("Could not save task %d of a list.", position)
+            failed.append(
+                {"position": position, "title": title, "reason": "Could not be saved."}
+            )
+        else:
+            added.append(_task_fields(task))
+
+    if not failed:
+        status = "📌 Tasks added"
+    elif added:
+        status = "⚠️ Some tasks were not added"
+    else:
+        status = "⚠️ No tasks were added"
+    return ToolExecutionResult({
+        "added": added,
+        "failed": failed,
+        "repeated": repeated,
+        "added_count": len(added),
+        "failed_count": len(failed),
+        "status": status,
+    })
+
+
+def _task_fields(task: dict) -> dict:
+    """What a tool result says about a task that was just written."""
+    due_at_utc = task["due_at_utc"] or task.get("legacy_due_date", "")
+    return {
+        "task_id": task["id"],
+        "title": task["title"],
+        "due_at_utc": due_at_utc,
+        **_deadline_fields(due_at_utc, task["timezone"]),
+        **_past_warning(due_at_utc),
+        "timezone": task["timezone"],
+    }
 
 
 def dispatch_tool_call(
@@ -881,6 +1001,9 @@ def dispatch_tool_call(
             ),
         })
 
+    if name == "create_tasks":
+        return _create_tasks(user_id, args["tasks"], idempotency_key, control)
+
     if name in {"create_task", "update_task"}:
         write, first = (
             (db.create_task_idempotent, args["title"])
@@ -900,14 +1023,8 @@ def dispatch_tool_call(
             return ToolExecutionResult({"error": str(exc)})
         if name == "update_task" and not task.get("found"):
             return ToolExecutionResult({"error": "Task not found."})
-        due_at_utc = task["due_at_utc"] or task.get("legacy_due_date", "")
         return ToolExecutionResult({
-            "task_id": task["id"],
-            "title": task["title"],
-            "due_at_utc": due_at_utc,
-            **_deadline_fields(due_at_utc, task["timezone"]),
-            **_past_warning(due_at_utc),
-            "timezone": task["timezone"],
+            **_task_fields(task),
             "status": (
                 "📌 Task added" if name == "create_task"
                 else "📅 Task deadline updated"

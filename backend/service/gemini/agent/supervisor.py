@@ -46,8 +46,8 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
     "tasks": (
         COMMON + ("Using tools", "Tasks") + CARE,
-        ("create_task", "update_task", "complete_task", "delete_task",
-         "list_tasks", "clear_tasks"),
+        ("create_task", "create_tasks", "update_task", "complete_task",
+         "delete_task", "list_tasks", "clear_tasks"),
     ),
     "search": (
         COMMON + ("Using tools", "Notes", "Memories") + CARE,
