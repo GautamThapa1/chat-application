@@ -74,6 +74,7 @@ JOURNAL_AGENTS = ("journal", QUESTION)
 ROUTABLE = SPECIALISTS + (WEB, QUESTION)
 ONCE_PER_TURN = (WEB, QUESTION)
 _PAGE_WORDS = {"more", "show more", "next page"}
+_SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 
 
@@ -178,6 +179,34 @@ ROUTER_CONFIG = types.GenerateContentConfig(
 )
 
 
+def about_the_user(message: str) -> bool:
+    """Whether a message speaks of the user or their journal."""
+    return _SELF.search(re.sub(r"\bU\.?S\b\.?", " ", message)) is not None
+
+
+async def _keep_to_the_user(route: list[dict], app_context) -> list[dict]:
+    """A journal question about someone else becomes a web search.
+
+    The router's judgement alone let "did <name> get married?" answer "no
+    journal entries". A follow-up counts only after a real journal question.
+    """
+    if about_the_user(app_context["user_message"]):
+        return route
+    chat = app_context["control"].conversation_id
+    kept = []
+    for step in route:
+        if step["agent"] == QUESTION:
+            if step["query"].get("follow_up") and chat is not None and (
+                    await asyncio.to_thread(
+                        journal.load_question, app_context["user_id"], chat)):
+                kept.append(step)
+            elif not any(other["agent"] == WEB for other in route):
+                kept.append({"agent": WEB, "instruction": step["instruction"]})
+        else:
+            kept.append(step)
+    return kept
+
+
 async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Answer directly (streamed), or plan the hand-offs for this turn."""
     writer = get_stream_writer()
@@ -212,6 +241,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
             route.append(step)
     if calls and not route:
         raise ValueError("The router asked for an unknown specialist.")
+    route = await _keep_to_the_user(route, app_context)
 
     asked_to_remember = re.search(
         r"remember|memory", app_context["user_message"], re.IGNORECASE)

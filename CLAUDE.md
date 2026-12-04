@@ -126,6 +126,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   entries with no current embedding, after the ranked ones), and code keeps only given
   IDs and adds sources, 50-entry pages and fixed replies. `more` / `next page` skips the router.
   `journal_questions` holds IDs and the user's questions per chat for pages and follow-ups.
+  A journal question whose message has no word about the user or journal (`about_the_user`) is
+  sent to web search instead, unless it follows an earlier journal question. A follow-up reads
+  no cited entry outside its new selection. Proposing the same title and date updates the draft.
   A regenerated reply may re-offer a draft (even a dismissed one), never edit or delete.
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
 - **Web search** (`transfer_to_web`, at most once per turn;

@@ -5,7 +5,8 @@ import json
 import pytest
 
 from backend.service import db, journal, memory_store
-from backend.service import journal_tools
+from backend.service import journal_tools, web_search
+from backend.service.gemini.agent import supervisor
 from backend.service.gemini.fake_async import collect_turn
 from backend.service.turn_control import TurnControl
 from tests.service import test_supervisor as sup
@@ -203,10 +204,10 @@ def test_state_is_per_chat_reset_and_deleted(user, chat):
     entry = add(user, "Alpha")
     other_chat = db.create_conversation(user, "B")["id"]
     models = Models([{"period": "all"}], [cite_first([entry])])
-    ask(user, chat, models, "first question")
+    ask(user, chat, models, "my first question")
     assert journal.load_question(user, other_chat) is None
     assert journal.load_question(db.register_user("stranger", "correct-horse"), chat) is None
-    assert journal.load_question(user, chat)["questions"] == ["first question"]
+    assert journal.load_question(user, chat)["questions"] == ["my first question"]
     db.delete_conversation(user, chat)
     assert journal.load_question(user, chat) is None
 
@@ -251,3 +252,57 @@ def test_a_narrowed_follow_up_keeps_cited_entries_inside_it(user, chat):
     reply = ask(user, chat, models, "tell me more about the first one")
     assert f"1. id {first}" in models.read_text() and "Sources: Alpha" in reply
 
+
+# --- questions about others stay out of the journal --------------------------
+
+@pytest.mark.parametrize("message, expected", [
+    ("what did I get done this week?", True), ("which cafés have I liked?", True),
+    ("show my entries about work", True), ("What did we log yesterday?", True),
+    ("I've been where?", True), ("tell us about the journal", True),
+    ("did sudan gurng got bitten by a dog", False), ("is Meera in Iceland?", False),
+    ("did the US president visit?", False),
+])
+def test_about_the_user(message, expected):
+    assert supervisor.about_the_user(message) is expected
+
+
+@pytest.fixture
+def web_searches(monkeypatch):
+    seen = []
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
+        seen.append(question)
+        return []
+
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    monkeypatch.setattr(web_search, "search", fake)
+    return seen
+
+
+@pytest.mark.parametrize("args", [{"period": "all"}, {"follow_up": True}])
+def test_a_question_about_someone_else_is_searched_instead(user, chat, web_searches, args):
+    add(user, "Dog", content="bitten by a dog")
+    models = Models([args])
+    reply = ask(user, chat, models, "did sudan gurng got bitten by a dog")
+    assert web_searches == ["x"]  # the router's search question
+    assert "journal" not in reply and models.reads == []
+
+
+def test_a_follow_up_without_self_words_stays_in_the_journal(user, chat, web_searches):
+    entry = add(user, "Alpha", "2026-11-02")
+    models = Models([{"period": "last_month"}, {"follow_up": True}],
+                    [cite_first([entry]), cite_first([entry])])
+    ask(user, chat, models)
+    assert "Sources: Alpha" in ask(user, chat, models, "and the second one?")
+    assert web_searches == []
+
+
+def test_rerouting_never_adds_a_second_web_search(user, chat, web_searches):
+    class Both(Models):
+        def generate_content_stream(self, *, model, contents, config):
+            yield sup.response(
+                sup.call("transfer_to_web", instruction="first"),
+                sup.call("transfer_to_journal_question", instruction="second"))
+
+    ask(user, chat, Both(), "did sudan gurung get married?")
+    assert web_searches == ["first"]
