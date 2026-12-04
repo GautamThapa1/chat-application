@@ -252,12 +252,13 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                 raise ValueError("Gemini returned an empty tool response.")
             note = _incomplete_note(finish_reason)
             if confirmation_prompt:
-                # The prompt goes last: the next turn matches it at the end.
-                parts = [_without_confirmation_request(streamed_text), note, confirmation_prompt]
+                # The runner adds the prompt itself, after every agent is done.
+                parts = [_without_confirmation_request(streamed_text), note]
                 streamed_text = "\n\n".join(part for part in parts if part)
-                if emitted_text:
-                    streamed_text = f"\n\n{streamed_text}"
-                writer({"kind": "chunk", "text": streamed_text})
+                if streamed_text:
+                    if emitted_text:
+                        streamed_text = f"\n\n{streamed_text}"
+                    writer({"kind": "chunk", "text": streamed_text})
             elif note:
                 extra = f"\n\n{note}"
                 writer({"kind": "chunk", "text": extra})
@@ -267,7 +268,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                 "agent_contents": contents,
                 "agent_calls": agent_calls + 1,
                 "round_index": round_index,
-                "emitted_text": True,
+                "emitted_text": emitted_text or bool(streamed_text),
             }
 
         if confirmation_prompt:

@@ -89,17 +89,22 @@ async def run_turn_async(
         config=graph_config,
         stream_mode="custom",
     )
+    replied = False
     try:
         async for event in stream:
             if not isinstance(event, dict):
                 continue
             kind = event.get("kind")
             if kind == "chunk":
+                replied = replied or bool(event["text"])
                 yield ("chunk", event["text"])
             elif kind == "tool_result":
                 yield ("tool_result", event["tool"], event["result"])
             elif kind == "final":
                 yield ("final", event["text"])
+        closing = control.closing_text()
+        if closing:
+            yield ("chunk", f"\n\n{closing}" if replied else closing)
     finally:
         await stream.aclose()
         if saver_thread is not None:

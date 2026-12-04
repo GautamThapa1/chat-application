@@ -233,6 +233,8 @@ Preserve these when changing code:
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
 - Clearing all notes or tasks requires the exact confirmation phrase with its token, typed as the
   next message. The token is single-use and expires after 10 minutes (`pending_confirmations`).
+  A reply asks for at most one delete-all, and the runner adds the prompt after every agent has
+  finished (`TurnControl.closing_text`), because only a prompt at the end of a reply is accepted.
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
   regenerate changes no data, and no model or tool call starts after Stop or after the 180 s
   turn limit. The limit is a fixed

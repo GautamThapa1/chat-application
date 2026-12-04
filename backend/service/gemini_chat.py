@@ -687,12 +687,28 @@ def _confirmation_request(
     token: str,
     control: TurnControl | None,
 ) -> ToolExecutionResult:
-    """Ask the user to type the phrase, and record that this token is pending."""
+    """Ask the user to type the phrase, and record that this token is pending.
+
+    A reply can ask for only one: just the phrase at its end can be accepted.
+    """
+    if control is not None and control.clear_request.get("action", action) != action:
+        refused = control.clear_request.setdefault("refused", [])
+        if action not in refused:
+            refused.append(action)
+        return ToolExecutionResult({
+            "confirmation_required": True,
+            "message": (
+                "Not requested: only one delete-all can be confirmed at a time. "
+                "Nothing was deleted."
+            ),
+        })
     if control is not None and control.conversation_id is not None:
         db.create_pending_confirmation(
             user_id, control.conversation_id, action, token
         )
     prompt = prompt_template.format(token=token)
+    if control is not None:
+        control.clear_request.update(action=action, prompt=prompt)
     return ToolExecutionResult(
         {"confirmation_required": True, "message": prompt},
         confirmation_prompt=prompt,
