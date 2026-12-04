@@ -800,6 +800,8 @@ svg.icon {
 .button.primary:hover:not(:disabled) { background: var(--accent-strong-hover); transform: translateY(-1px); }
 .button.secondary { border-color: var(--line-strong); background: var(--surface); }
 .button.secondary:hover:not(:disabled) { background: var(--surface-2); }
+.button.danger { background: var(--danger); color: var(--surface); }
+.button.danger:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
 .button.ghost { color: var(--muted); }
 .button.ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 

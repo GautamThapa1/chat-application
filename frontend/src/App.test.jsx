@@ -2520,3 +2520,14 @@ test("journal drafts appear when a reply finishes, as plain text", async () => {
   assert.ok(page.$(".journal-card").textContent.includes("<img src=x>"));
   assert.equal(page.$(".journal-card img"), null);
 });
+
+test("journal card buttons have a visible background", async () => {
+  const page = await journalPage(journalDraft(), journalDraft({ draft_id: 8, action: "delete" }));
+  const [create, remove] = page.$$(".journal-card");
+  const classes = (card, label) => [...card.querySelectorAll("button")]
+    .find((b) => b.textContent === label).className;
+  assert.equal(classes(create, "Save"), "button primary");
+  assert.equal(classes(create, "Dismiss"), "button secondary");
+  assert.equal(classes(remove, "Delete entry"), "button danger");
+  assert.equal(classes(remove, "Keep"), "button secondary");
+});

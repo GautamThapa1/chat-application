@@ -74,7 +74,8 @@ export default function JournalCard({ chat, draft }) {
       {draft.error && <div role="alert">{draft.error}</div>}
       {!draft.done && (
         <div className="actions">
-          <button type="button" className="button" disabled={draft.busy} onClick={confirm}>
+          <button type="button" className={`button ${draft.action === "delete" ? "danger" : "primary"}`}
+            disabled={draft.busy} onClick={confirm}>
             {YES[draft.action]}
           </button>
           {draft.action !== "delete" && !form && (
