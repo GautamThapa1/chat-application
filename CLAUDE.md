@@ -130,11 +130,13 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
-  with **no tools and no history** reads the router's question and the results and returns JSON;
+  with **no tools and no history** reads the router's question and the results and returns JSON
+  naming passages (`passages`/`quote_for`; weather JSON is first written as sentences,
+  `web_weather.py`);
   `compose_reply` builds a paragraph, or a bulleted list for news (`wants_list`) cut to the number
   asked for (`requested_count`, read from the user message), with inline citations, strips
-  every other link and adds only the search's own URLs. A sentence is shown only if its hidden
-  quote's words are in the cited result or its title, its numbers are in the quote or title (a year
+  every other link and adds only the search's own URLs. A sentence is shown only if the cited
+  passages (looked up by code) hold it: its numbers are in them, the title or the publication date (a year
   may be nearby) and its names are there, near the quote or in the site name (`_supported`); this
   does not check meaning (a dropped "not" can pass). Questions about recent events get a Tavily
   `time_range` (`time_range_for`; retried without it if empty) and dated citations. Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
