@@ -328,6 +328,19 @@ def _spelled_out(claim: str, quote: str) -> set[str]:
     return found
 
 
+def _without_date(claim: str, when: date) -> str:
+    """`claim` with mentions of the publication date blanked, so they need no
+    other proof. The day and year count only next to the month: alone, the same
+    digits could be any count."""
+    month, day, year = _MONTHS[when.month - 1], when.day, when.year
+    forms = (
+        rf"{month}\s+{day}(?:,?\s+{year})?",
+        rf"{day}\s+{month}(?:,?\s+{year})?",
+        rf"{month}(?:,?\s+{year})?(?!,?\s*\d)",
+    )
+    return re.sub(rf"(?i)\b(?:{'|'.join(forms)})\b", "on that date", claim)
+
+
 def _supported(claim: str, quote: str, result: Result) -> bool:
     """The quote is in the page or its title; every number in the claim is in
     the quote or title, and every name there, near the quote, or in the site
@@ -345,16 +358,15 @@ def _supported(claim: str, quote: str, result: Result) -> bool:
         span = re.fullmatch(r"(\d+)-(\d+)", word)  # "18-64" also says 18 and 64
         if span:
             known.update(span.groups())
-    published = _published(result.published)
-    if published:
-        known.update(
-            (str(published.year), _MONTHS[published.month - 1], str(published.day)))
     for year, month, day in _ISO_DATE.findall(quote):
         known.update((year, _MONTHS[int(month) - 1], str(int(day))))
     nearby = set(near.split())
     names = known | nearby | set(re.split(r"[.\-]", _host(result.url)))
     names |= _spelled_out(claim, quote)
     claim = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", claim)
+    published = _published(result.published)
+    if published:
+        claim = _without_date(claim, published)
     for index, word in enumerate(_WORD.findall(claim)):
         plain = _normal(word)
         if any(c.isdigit() for c in word):

@@ -584,3 +584,17 @@ def test_weather_claims_are_checked_against_the_sentences(claim, line, expected)
         "Weather in Kathmandu", "https://www.weatherapi.com/x", web_weather.readable(WEATHER))
     quote = web_search.passages(result)[line + 1]
     assert web_search._supported(claim, quote, result) is expected
+
+
+@pytest.mark.parametrize("claim, expected", [
+    ("The satellite stopped collecting data for 2 reasons.", False),
+    ("2 people said the satellite stopped collecting data.", False),
+    ("The satellite stopped collecting data on 2 December.", True),
+    ("The satellite stopped collecting data on 2 December 2026.", True),
+    ("The satellite stopped collecting data on December 2.", True),
+    ("The satellite stopped collecting data in December 2026.", True),
+    ("The satellite stopped collecting data on December 20.", False),
+])
+def test_the_publication_day_counts_only_as_part_of_the_date(claim, expected):
+    quote = web_search.quote_for(DATED, [1])
+    assert web_search._supported(claim, quote, DATED) is expected

@@ -136,7 +136,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `compose_reply` builds a paragraph, or a bulleted list for news (`wants_list`) cut to the number
   asked for (`requested_count`, read from the user message), with inline citations, strips
   every other link and adds only the search's own URLs. A sentence is shown only if the cited
-  passages (looked up by code) hold it: its numbers are in them, the title or the publication date (a year
+  passages (looked up by code) hold it: its numbers are in them or the title, or form the publication date (a year
   may be nearby) and its names are there, near the quote or in the site name (`_supported`); this
   does not check meaning (a dropped "not" can pass). Questions about recent events get a Tavily
   `time_range` (`time_range_for`; retried without it if empty) and dated citations. Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
