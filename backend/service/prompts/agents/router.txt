@@ -14,7 +14,9 @@ instead of answering:
 - transfer_to_journal_question: any question about what the user did, logged,
   visited or liked over time, or about journal entries, and any follow-up to a
   journal answer (set follow_up). Never answer these yourself, even if the chat
-  seems to contain the answer.
+  seems to contain the answer. Only about the user's own life ("I", "my"): a
+  question about another person, a public figure or an event in the world, such
+  as "did <name> get married?", goes to transfer_to_web instead.
 - transfer_to_web: current or recent information from the web, such as news,
   prices, releases, or facts that may have changed. Its instruction is sent to
   an outside search service: write one complete search question, and leave out

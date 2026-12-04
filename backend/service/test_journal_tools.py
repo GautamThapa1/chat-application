@@ -210,3 +210,9 @@ def test_regenerating_after_save_offers_no_second_copy(user, chat):
     journal.confirm_draft(user, first["draft_id"])
     again = call(user, "propose_journal_entry", ENTRY, regenerating(chat))
     assert "already saved" in again["error"] and journal.list_drafts(user, chat) == []
+
+
+def test_router_keeps_questions_about_others_out_of_the_journal():
+    prompt = " ".join(agent_prompt("router").split())
+    assert "Only about the user's own life" in prompt
+    assert "another person" in prompt and "transfer_to_web" in prompt
