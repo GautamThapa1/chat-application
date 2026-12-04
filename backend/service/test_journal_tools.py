@@ -246,3 +246,19 @@ def test_journal_prompt_explains_unsaved_drafts():
     prompt = " ".join(agent_prompt("journal").split())
     assert "A draft is not an entry yet" in prompt and "Edit button" in prompt
     assert "ask what to change" in prompt
+
+
+def test_correcting_an_unsaved_draft_updates_it(user, chat):
+    base = {"title": "5km run", "category": "personal"}
+    first = call(user, "propose_journal_entry",
+                 {**base, "content": "Ran 5km.", "tags": ["run"]},
+                 TurnControl(conversation_id=chat))
+    again = call(user, "propose_journal_entry",
+                 {**base, "title": "5KM Run", "content": "Ran 5km in 25 minutes."},
+                 TurnControl(conversation_id=chat))
+    assert again["draft_id"] == first["draft_id"]
+    [draft] = journal.list_drafts(user, chat)
+    assert (draft["title"], draft["content"]) == ("5KM Run", "Ran 5km in 25 minutes.")
+    assert draft["tags"] == ["run"]  # kept when the correction names none
+    journal.confirm_draft(user, draft["draft_id"])
+    assert [e["content"] for e in entries(user)] == ["Ran 5km in 25 minutes."]

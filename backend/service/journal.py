@@ -256,7 +256,19 @@ def create_draft(
                     raise db.InvalidInput(
                         "The user already dismissed this entry. Do not offer it again."
                     )
-                return _draft(conn, row)
+                # A correction of the same event: the draft takes the new words.
+                conn.execute(
+                    """UPDATE journal_drafts SET title = ?, content = ?,
+                           category = ?, tags = ?, expires_at = ?
+                        WHERE draft_id = ?""",
+                    (clean["title"], clean["content"], clean["category"],
+                     tags if clean["tags"] else row["tags"],
+                     now + DRAFT_TTL_SECONDS, row["draft_id"]),
+                )
+                return _draft(conn, conn.execute(
+                    "SELECT * FROM journal_drafts WHERE draft_id = ?",
+                    (row["draft_id"],),
+                ).fetchone())
         draft_id = conn.execute(
             """INSERT INTO journal_drafts (user_id, conversation_id, action, entry_id,
                    base_version, title, content, event_date, category, tags, expires_at)
