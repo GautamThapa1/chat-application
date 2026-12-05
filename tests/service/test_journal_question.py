@@ -295,6 +295,29 @@ def test_a_follow_up_without_self_words_stays_in_the_journal(user, chat, web_sea
     assert web_searches == []
 
 
+def test_a_rerouted_journal_question_is_logged(user, chat, web_searches, caplog):
+    caplog.set_level("INFO", logger="chat-service")
+
+    class Question(Models):
+        def generate_content_stream(self, *, model, contents, config):
+            yield sup.response(sup.call("transfer_to_journal_question", instruction="q"))
+
+    ask(user, chat, Question(), "did sudan gurung get married?")
+    [route] = [r.route for r in caplog.records if hasattr(r, "route")]
+    assert route["agents"] == ["web"] and route["rerouted"] == ["journal_question->web"]
+
+
+def test_paging_is_logged(user, chat, caplog):
+    entry = add(user, "Alpha")
+    models = Models([{"period": "all"}], [cite_first([entry])])
+    ask(user, chat, models, "what did I do?")
+    caplog.set_level("INFO", logger="chat-service")
+    caplog.clear()  # only the "more" turn
+    ask(user, chat, models, "more", history=offered())
+    [route] = [r.route for r in caplog.records if hasattr(r, "route")]
+    assert route["page"] and route["agents"] == ["journal_question"]
+
+
 def test_rerouting_never_adds_a_second_web_search(user, chat, web_searches):
     class Both(Models):
         def generate_content_stream(self, *, model, contents, config):

@@ -10,6 +10,7 @@ Gemini -> tools loop with only its own tools, starting from the conversation
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,8 @@ from backend.service.gemini.agent.nodes import (
 from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.config import SYSTEM_INSTRUCTION
 from backend.service.gemini.tools.registry import declarations_for
+
+logger = logging.getLogger("chat-service")
 
 MAX_HANDOFFS = 3
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts" / "agents"
@@ -181,6 +184,27 @@ ROUTER_CONFIG = types.GenerateContentConfig(
 )
 
 
+def log_route(route: list[dict], *, skipped=(), rerouted=(), unknown=(),
+              page: bool = False) -> dict:
+    """Log which agents a turn went to: names only, never text the model wrote."""
+    summary = {"agents": [step["agent"] for step in route], "skipped": list(skipped),
+               "rerouted": list(rerouted), "unknown": list(unknown), "page": page}
+    logger.info(
+        "Route agents=%s skipped=%s rerouted=%s unknown=%s page=%s",
+        *(",".join(summary[k]) or "-" for k in ("agents", "skipped", "rerouted", "unknown")),
+        page, extra={"route": summary},
+    )
+    return summary
+
+
+def _reroutes(before: list[dict], after: list[dict]) -> list[str]:
+    """Journal questions that the code check turned into a web search or dropped."""
+    kept = sum(step["agent"] == QUESTION for step in after)
+    changed = sum(step["agent"] == QUESTION for step in before) - kept
+    target = WEB if any(step["agent"] == WEB for step in after) else "dropped"
+    return [f"{QUESTION}->{target}"] * changed
+
+
 def about_the_user(message: str) -> bool:
     """Whether a message speaks of the user or their journal."""
     return _SELF.search(re.sub(r"\bU\.?S\b\.?", " ", message)) is not None
@@ -224,7 +248,9 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     if word in _PAGE_WORDS and offered and control.conversation_id is not None:
         if await asyncio.to_thread(
                 journal.load_question, app_context["user_id"], control.conversation_id):
-            return {"route": [{"agent": QUESTION, "instruction": "", "query": {"page": True}}]}
+            route = [{"agent": QUESTION, "instruction": "", "query": {"page": True}}]
+            log_route(route, page=True)
+            return {"route": route}
 
     stream = await app_context["gemini_aio"].models.generate_content_stream(
         model=app_context["model"],
@@ -233,9 +259,11 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     )
     _, calls, streamed_text, finish_reason = await _content_from_stream(stream, writer)
 
-    route = []
+    route, unknown = [], []
     for call in calls:
         agent = (call.name or "").removeprefix("transfer_to_")
+        if agent not in ROUTABLE:
+            unknown.append(call.name or "")
         if agent in ONCE_PER_TURN and any(step["agent"] == agent for step in route):
             continue  # one web search and one journal question per turn
         if agent in ROUTABLE and len(route) >= MAX_HANDOFFS:
@@ -250,8 +278,12 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
                 step["query"] = {name: args[name] for name in _QUERY_FIELDS if name in args}
             route.append(step)
     if calls and not route:
+        log_route(route, skipped=control.skipped, unknown=unknown)
         raise ValueError("The router asked for an unknown specialist.")
+    asked = route
     route = await _keep_to_the_user(route, app_context)
+    log_route(route, skipped=control.skipped, rerouted=_reroutes(asked, route),
+              unknown=unknown)
 
     asked_to_remember = re.search(
         r"remember|memory", app_context["user_message"], re.IGNORECASE)

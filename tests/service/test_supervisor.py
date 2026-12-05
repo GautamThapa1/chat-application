@@ -176,6 +176,38 @@ def test_unknown_handoff_fails_the_turn(user):
         turn(user, models)
 
 
+def routes(caplog):
+    return [r.route for r in caplog.records if hasattr(r, "route")]
+
+
+def test_a_direct_answer_logs_an_empty_route(user, caplog):
+    caplog.set_level("INFO", logger="chat-service")
+    turn(user, Models(streams=[[response(text("Hi"))]]), "hello")
+    assert routes(caplog) == [{"agents": [], "skipped": [], "rerouted": [],
+                               "unknown": [], "page": False}]
+
+
+def test_the_route_log_names_agents_and_skipped_parts_only(user, caplog):
+    caplog.set_level("INFO", logger="chat-service")
+    transfers = [call(f"transfer_to_{name}", instruction="secret plan")
+                 for name in ("notes", "tasks", "search", "web")]
+    turn(user, Models(streams=[[response(*transfers)]] + [[response(text("ok"))]] * 3),
+         "my secret plan")
+    assert routes(caplog) == [{"agents": ["notes", "tasks", "search"],
+                               "skipped": ["web search"], "rerouted": [],
+                               "unknown": [], "page": False}]
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "agents=notes,tasks,search" in logged and "secret" not in logged
+
+
+def test_an_unknown_handoff_is_logged_before_the_turn_fails(user, caplog):
+    caplog.set_level("INFO", logger="chat-service")
+    models = Models(streams=[[response(call("transfer_to_billing", instruction="x"))]])
+    with pytest.raises(ValueError):
+        turn(user, models)
+    assert routes(caplog)[0]["unknown"] == ["transfer_to_billing"]
+
+
 def test_a_specialist_cannot_use_another_agents_tool(user):
     models = Models(
         streams=[
