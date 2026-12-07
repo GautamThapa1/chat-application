@@ -539,10 +539,11 @@ def init_db():
                 "CREATE INDEX IF NOT EXISTS idx_tasks_user_status "
                 "ON tasks(user_id, completed, id)"
             )
-            from backend.service import attachments, journal, text_items
+            from backend.service import attachments, journal, text_items, trackers
 
             attachments.create_tables(conn)
             journal.create_tables(conn)
+            trackers.create_tables(conn)
             # One row per web search attempt, for the daily and monthly caps.
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS web_searches (
