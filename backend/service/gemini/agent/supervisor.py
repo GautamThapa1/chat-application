@@ -79,13 +79,16 @@ SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers")  # the agents 
 WEB = "web"
 QUESTION = "journal_question"
 JOURNAL_AGENTS = ("journal", QUESTION)
-ROUTABLE = SPECIALISTS + (WEB, QUESTION)
-ONCE_PER_TURN = (WEB, QUESTION)
+TRACKER_QUESTION = "tracker_question"  # code only: no model call (tracker_question.py)
+ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION)
+ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION)
 _PAGE_WORDS = {"more", "show more", "next page"}
 # How a part that did not fit is named to the user.
-_LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question"}
+_LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question",
+           TRACKER_QUESTION: "totals question"}
 _SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
+_TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
 
 
 def prompt_sections(prompt: str) -> dict[str, str]:
@@ -155,6 +158,30 @@ TRANSFERS = [
                 "topic": types.Schema(type="STRING", description="The subject asked about."),
                 "follow_up": types.Schema(type="BOOLEAN", description=(
                     "True if it builds on the previous journal question.")),
+            },
+            required=["instruction"],
+        ),
+    ),
+    types.FunctionDeclaration(
+        name=f"transfer_to_{TRACKER_QUESTION}",
+        description=(
+            "Answer a question about totals or lists of amounts the user logged "
+            "(money spent, distance, time, pages, counts). Code adds them up."
+        ),
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "instruction": types.Schema(type="STRING"),
+                "period": types.Schema(type="STRING", description=(
+                    "today, yesterday, this_week, last_week, this_month, last_month, "
+                    "this_year, all or custom.")),
+                "start": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "end": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "category": types.Schema(type="STRING", description=(
+                    "food, transport, shopping, bills, health, entertainment, workout, "
+                    "reading or other. Omit for every category.")),
+                "unit": types.Schema(type="STRING", description=(
+                    "money, km, min, pages or count. Omit for every unit.")),
             },
             required=["instruction"],
         ),
@@ -281,9 +308,10 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         elif agent in ROUTABLE:
             instruction = str((call.args or {}).get("instruction", "")).strip()
             step = {"agent": agent, "instruction": instruction}
-            if agent == QUESTION:
+            if agent in (QUESTION, TRACKER_QUESTION):
                 args = call.args or {}
-                step["query"] = {name: args[name] for name in _QUERY_FIELDS if name in args}
+                fields = _QUERY_FIELDS if agent == QUESTION else _TRACKER_QUERY_FIELDS
+                step["query"] = {name: args[name] for name in fields if name in args}
             route.append(step)
     if calls and not route:
         log_route(route, skipped=control.skipped, unknown=unknown)

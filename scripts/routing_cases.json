@@ -62,5 +62,7 @@
  {"id": "tracker-spend", "message": "Spent 450 on lunch", "expect": ["trackers"]},
  {"id": "tracker-run", "message": "Ran 5 km in 28 min", "expect": ["trackers"]},
  {"id": "tracker-two", "message": "Ran 5 km and spent 300 on coffee", "expect": ["trackers"]},
- {"id": "tracker-missing", "message": "spent 450", "expect": ["trackers"], "accept": [[]]}
+ {"id": "tracker-missing", "message": "spent 450", "expect": ["trackers"], "accept": [[]]},
+ {"id": "tracker-total", "message": "How much did I spend on food this week?", "expect": ["tracker_question"]},
+ {"id": "tracker-distance", "message": "How far did I run this month?", "expect": ["tracker_question"]}
 ]

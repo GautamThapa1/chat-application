@@ -1,0 +1,100 @@
+"""Totals of tracker records are summed and written by code: the only model call
+is the router's."""
+
+from datetime import timedelta
+
+import pytest
+
+from backend.service import db, trackers
+from backend.service.journal_tools import today_for
+from tests.service.test_supervisor import Models, call, response, turn
+
+
+@pytest.fixture
+def user(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "tq.db"))
+    monkeypatch.setenv("DATABASE_KEY", "tracker-question-key")
+    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
+    db.init_db()
+    return db.register_user("tq_user", "correct-horse")
+
+
+def log(user_id, category, *amounts, days_ago=0, note=""):
+    chat = db.create_conversation(user_id, "log")["id"]
+    day = (today_for(user_id) - timedelta(days=days_ago)).isoformat()
+    draft = trackers.create_draft(user_id, chat, "create", {
+        "category": category, "event_date": day, "note": note,
+        "amounts": [{"unit": unit, "amount_x100": x100} for unit, x100 in amounts]})
+    trackers.confirm_draft(user_id, draft["draft_id"])
+
+
+def ask(user_id, message, **query):
+    models = Models(streams=[[response(call(
+        "transfer_to_tracker_question", instruction=message, **query))]])
+    reply, _ = turn(user_id, models, message)
+    return reply, models
+
+
+def test_a_total_is_summed_by_code_with_no_model_call(user):
+    log(user, "food", ("money", 45000), note="lunch")
+    log(user, "food", ("money", 80000), note="dinner")
+    log(user, "transport", ("money", 20000))
+
+    reply, models = ask(user, "how much did I spend on food this week?",
+                        period="this_week", category="food")
+
+    assert reply.startswith("Food, this week: 1,250 (2 records).")
+    assert "lunch" in reply and "dinner" in reply
+    assert len(models.stream_configs) == 1  # the router only
+
+
+def test_mixed_units_are_totalled_separately(user):
+    log(user, "food", ("money", 30000))
+    log(user, "workout", ("km", 500), ("min", 2800))
+
+    reply, _ = ask(user, "what did I log this week?", period="this_week")
+
+    assert reply.startswith("This week: 300 and 5 km and 28 min (2 records).")
+
+
+def test_a_unit_question_counts_only_that_unit(user):
+    log(user, "workout", ("km", 500), ("min", 2800))
+    log(user, "workout", ("km", 300))
+
+    reply, _ = ask(user, "how far did I run?", period="all", unit="km")
+
+    assert reply.startswith("So far: 8 km (2 records).")
+
+
+def test_older_records_are_outside_the_period(user):
+    log(user, "food", ("money", 10000), days_ago=40)
+
+    reply, _ = ask(user, "food this week?", period="this_week", category="food")
+
+    assert reply == "No records for food this week."
+
+
+def test_records_are_listed_newest_first_and_at_most_ten(user):
+    for day in range(12):
+        log(user, "reading", ("pages", 1000), days_ago=day)
+
+    reply, _ = ask(user, "pages this month?", period="all", category="reading")
+
+    lines = [line for line in reply.splitlines() if line.startswith("- ")]
+    assert len(lines) == 10
+    assert lines[0].startswith(f"- {today_for(user).isoformat()}")
+    assert "Showing the newest 10 of 12." in reply
+
+
+def test_bad_dates_give_the_fixed_reply(user):
+    reply, _ = ask(user, "spend between?", period="custom", start="2026-12-05", end="2026-12-01")
+    assert reply == "I couldn't tell which dates you mean. Please give a period or dates."
+
+
+def test_another_users_records_are_never_counted(user):
+    other = db.register_user("tq_other", "correct-horse")
+    log(other, "food", ("money", 99900))
+
+    reply, _ = ask(user, "food so far?", period="all", category="food")
+
+    assert reply == "No records for food so far."
