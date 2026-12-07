@@ -31,6 +31,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Regenerate gRPC code | `make proto` |
 | Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>`; grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
 | Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks |
+| Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`. Run before and after changing any prompt |
 | Logs | `docker compose logs -f app service`; set verbosity with `LOG_LEVEL` |
 
 - No linter or formatter is configured.

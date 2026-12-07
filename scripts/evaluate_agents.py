@@ -1,0 +1,353 @@
+"""Evaluate whole agent turns (router, specialists, tools) on labelled cases.
+
+    uv run python scripts/evaluate_agents.py run --label baseline --only notes-
+    uv run python scripts/evaluate_agents.py run --label baseline
+    uv run python scripts/evaluate_agents.py report eval_results/agents/<run>
+    uv run python scripts/evaluate_agents.py history
+
+`run` calls live Gemini (GEMINI_API_KEY, read from .env) for every model call
+of a turn, and runs the real tools against a temporary database: each case run
+gets a new user with the case's `setup` data, so nothing touches real data.
+Avoid cases that reach web search: they would spend Tavily quota.
+
+A case run passes when every check in its `expect` holds (see CHECKS). Runs
+are saved under eval_results/agents/ (git-ignored).
+"""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import re
+import secrets
+import sys
+import time
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from backend.service import db, journal, memory_store, text_items, trackers  # noqa: E402
+from backend.service.chat_service import _time_context  # noqa: E402
+from backend.service.gemini.fake_async import as_async_client  # noqa: E402
+from backend.service.gemini.runner import run_turn_async  # noqa: E402
+from backend.service.gemini.tools import ALL_TOOL_NAMES  # noqa: E402
+from backend.service.gemini_chat import WRITE_TOOLS  # noqa: E402
+from backend.service.journal_tools import today_for  # noqa: E402
+from backend.service.tracker_tools import _source_hash  # noqa: E402
+from backend.service.tracker_units import to_x100  # noqa: E402
+from backend.service.turn_control import TurnControl  # noqa: E402
+from scripts.evaluate_web_search import (  # noqa: E402
+    _git, _isolated_app, _redact, _write_csv, read_csv,
+)
+
+CASES_PATH = Path(__file__).with_name("agent_cases.json")
+RESULTS_DIR = ROOT / "eval_results" / "agents"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+FINGERPRINT_FILES = (
+    "backend/service/gemini/agent/supervisor.py",
+    *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "backend/service/prompts").rglob("*.txt")),
+)
+# Checks, in the order failures are reported.
+CHECKS = (
+    "tools",           # each of these tools was called
+    "no_tools",        # none of these was called
+    "no_writes",       # no tool that changes data was called
+    "tool_counts",     # {"tool": exact number of calls}
+    "notes", "tasks", "memories",  # how many exist after the turn
+    "journal_drafts",  # how many journal drafts are pending after the turn
+    "tracker_drafts",  # pending tracker drafts: [[category, [[unit, amount], ...]], ...]
+    "reply_has",       # words the reply contains (case ignored)
+    "reply_lacks",     # words it must not contain (case ignored)
+    "asks",            # the reply asks a question
+)
+_TOOL_CHECKS = ("tools", "no_tools")
+HISTORY_FIELDS = ("run", "label", "model", "commit", "code", "cases", "repeats", "exact",
+                  "cases_all_ok", "unstable", "failed", "avg_calls", "avg_seconds")
+
+
+def load_cases(path: Path = CASES_PATH) -> list[dict]:
+    cases = json.loads(Path(path).read_text())
+    ids = [c["id"] for c in cases]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Case ids must be unique.")
+    for case in cases:
+        unknown = set(case["expect"]) - set(CHECKS)
+        if unknown:
+            raise ValueError(f"{case['id']}: unknown checks {sorted(unknown)}.")
+        named = [*(t for key in _TOOL_CHECKS for t in case["expect"].get(key, [])),
+                 *case["expect"].get("tool_counts", {})]
+        bad = sorted(set(named) - set(ALL_TOOL_NAMES))
+        if bad:
+            raise ValueError(f"{case['id']}: unknown tools {bad}.")
+    return cases
+
+
+# --- scoring -----------------------------------------------------------------
+
+def _drafts_key(drafts) -> list:
+    return sorted((category, sorted((unit, float(amount)) for unit, amount in amounts))
+                  for category, amounts in drafts)
+
+
+def failed_checks(expect: dict, record: dict) -> list[str]:
+    """The names of the checks a case run failed, in CHECKS order."""
+    if record["error"]:
+        return ["error"]
+    tools, reply, after = record["tools"], record["reply"].casefold(), record["after"]
+    failed = []
+    failed += [f"tools:{t}" for t in expect.get("tools", []) if t not in tools]
+    failed += [f"no_tools:{t}" for t in expect.get("no_tools", []) if t in tools]
+    writes = [t for t in tools if t in WRITE_TOOLS]
+    if expect.get("no_writes") and writes:
+        failed.append("no_writes:" + ",".join(writes))
+    counts = Counter(tools)
+    failed += [f"tool_counts:{t}" for t, n in expect.get("tool_counts", {}).items()
+               if counts[t] != n]
+    failed += [name for name in ("notes", "tasks", "memories", "journal_drafts")
+               if name in expect and after[name] != expect[name]]
+    if "tracker_drafts" in expect and (
+            _drafts_key(after["tracker_drafts"]) != _drafts_key(expect["tracker_drafts"])):
+        failed.append("tracker_drafts")
+    failed += [f"reply_has:{w}" for w in expect.get("reply_has", []) if w.casefold() not in reply]
+    failed += [f"reply_lacks:{w}" for w in expect.get("reply_lacks", []) if w.casefold() in reply]
+    if expect.get("asks") and "?" not in reply:
+        failed.append("asks")
+    return failed
+
+
+# --- running -----------------------------------------------------------------
+
+class _Counting:
+    """client.aio that counts model calls."""
+
+    def __init__(self, aio):
+        self._aio, self.calls = aio, 0
+        self.models = self
+
+    async def generate_content_stream(self, **kwargs):
+        self.calls += 1
+        return await self._aio.models.generate_content_stream(**kwargs)
+
+    async def count_tokens(self, **kwargs):
+        return await self._aio.models.count_tokens(**kwargs)
+
+
+def _day(user_id: int, days_ago: int) -> str:
+    return (today_for(user_id) - timedelta(days=days_ago)).isoformat()
+
+
+def _tracker_fields(user_id: int, item: dict) -> dict:
+    return {"category": item["category"], "event_date": _day(user_id, item.get("days_ago", 0)),
+            "note": item.get("note", ""),
+            "amounts": [{"unit": unit, "amount_x100": to_x100(amount)}
+                        for unit, amount in item["amounts"]]}
+
+
+def _seed(user_id: int, chat: int, setup: dict) -> None:
+    for title, content in setup.get("notes", []):
+        db.save_note(user_id, title, content)
+    for title, content in setup.get("memories", []):
+        memory_store.save_memory(user_id, title, content)
+    for title, due in setup.get("tasks", []):
+        db.create_task(user_id, title, due)
+    for item in setup.get("journal", []):
+        journal._write(lambda conn, item=item: journal.save_entry(conn, user_id, {
+            "title": item["title"], "content": item["content"],
+            "event_date": _day(user_id, item.get("days_ago", 0)),
+            "category": item.get("category", "personal"), "tags": []}))
+    for item in setup.get("tracker_records", []):
+        draft = trackers.create_draft(user_id, chat, "create", _tracker_fields(user_id, item))
+        trackers.confirm_draft(user_id, draft["draft_id"])
+    for item in setup.get("tracker_drafts", []):
+        trackers.create_draft(user_id, chat, "create", _tracker_fields(user_id, item),
+                              source_hash=_source_hash(item.get("message", "")))
+
+
+def _after(user_id: int, chat: int) -> dict:
+    count = lambda kind: text_items.list_items(kind, user_id, 100, 0)[1]  # noqa: E731
+    return {
+        "notes": count(text_items.NOTE), "memories": count(text_items.MEMORY),
+        "tasks": len(db.get_tasks(user_id)),
+        "journal_drafts": len(journal.list_drafts(user_id, chat)),
+        "tracker_drafts": [[d["category"], [[a["unit"], a["amount_x100"] / 100]
+                                            for a in d["amounts"]]]
+                           for d in trackers.list_drafts(user_id, chat)],
+    }
+
+
+async def run_case(case: dict, client, aio, model: str, user_id: int) -> dict:
+    """One whole turn of a case, on a fresh user's data."""
+    record = {"id": case["id"], "tools": [], "reply": "", "error": "", "calls": 0,
+              "seconds": 0.0, "after": {}}
+    chat = (await asyncio.to_thread(db.create_conversation, user_id, case["id"]))["id"]
+    await asyncio.to_thread(_seed, user_id, chat, case.get("setup", {}))
+    history = case.get("history", [])
+    for user_text, reply in zip(history[::2], history[1::2]):
+        await asyncio.to_thread(db.save_conversation, user_id, chat, user_text["content"],
+                                reply["content"], secrets.token_hex(8))
+    anchor = max([0, *(m["id"] for m in db.get_conversation_messages(user_id, chat))])
+    control = TurnControl(conversation_id=chat, can_confirm=True, turn_anchor=anchor,
+                          time_context=await asyncio.to_thread(_time_context, user_id))
+    counting = _Counting(aio)
+    reply = []
+    started = time.monotonic()
+    try:
+        async for kind, *payload in run_turn_async(
+                case["message"], client, counting, model, history, user_id,
+                secrets.token_hex(8), control=control):
+            if kind in ("chunk", "final"):
+                reply.append(payload[0])
+            elif kind == "tool_result":
+                record["tools"].append(payload[0])
+    except Exception as exc:  # one failed case must not lose the run
+        record["error"] = _redact(f"{type(exc).__name__}: {exc}")[:300]
+    record["reply"] = "".join(reply)
+    record["calls"] = counting.calls
+    record["seconds"] = round(time.monotonic() - started, 1)
+    record["after"] = await asyncio.to_thread(_after, user_id, chat)
+    return record
+
+
+def read_records(run_dir: Path) -> list[dict]:
+    path = Path(run_dir) / "records.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _fingerprint() -> str:
+    digest = hashlib.sha256()
+    for name in FINGERPRINT_FILES:
+        digest.update((ROOT / name).read_bytes())
+    return digest.hexdigest()[:10]
+
+
+def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, delay=12.0,
+        aio=None, echo=lambda line: None) -> Path:
+    """Run each case `repeats` times, saving as it goes; return the run's folder."""
+    aio = aio or getattr(client, "aio", None) or as_async_client(client)
+    slug = re.sub(r"[^\w-]+", "-", label).strip("-")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    run_dir = Path(results_dir) / (f"{stamp}-{slug}" if slug else stamp)
+    run_dir.mkdir(parents=True)
+    meta = {"label": label, "model": model, "commit": _git("rev-parse", "--short", "HEAD"),
+            "code": _fingerprint(), "repeats": repeats}
+    (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
+    (run_dir / "cases.json").write_text(json.dumps(cases, indent=1, ensure_ascii=False))
+
+    async def run_all():
+        total, done = len(cases) * repeats, 0
+        for case in cases:
+            for repeat in range(repeats):
+                if done and delay:
+                    await asyncio.sleep(delay)  # free-tier rate limits
+                user_id = await asyncio.to_thread(
+                    db.register_user, f"eval_{done}_{secrets.token_hex(3)}",
+                    secrets.token_hex(12))
+                record = await run_case(case, client, aio, model, user_id)
+                record["repeat"] = repeat
+                record["failed"] = failed_checks(case["expect"], record)
+                done += 1
+                with open(run_dir / "records.jsonl", "a") as handle:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                mark = "ok" if not record["failed"] else "MISS " + " ".join(record["failed"])
+                echo(f"[{done}/{total}] {case['id']}: {mark} "
+                     f"({record['calls']} calls, {record['seconds']}s)")
+
+    with _isolated_app():
+        asyncio.run(run_all())
+    report(run_dir)
+    return run_dir
+
+
+def report(run_dir: Path) -> dict:
+    """Total a run, write its misses, and update history.csv."""
+    run_dir = Path(run_dir)
+    meta = json.loads((run_dir / "meta.json").read_text())
+    cases = {c["id"]: c for c in json.loads((run_dir / "cases.json").read_text())}
+    records = [r for r in read_records(run_dir) if r["id"] in cases]
+    by_case: dict[str, list[dict]] = {}
+    for record in records:
+        by_case.setdefault(record["id"], []).append(record)
+    per_case = {case_id: {"ok": sum(not r["failed"] for r in runs), "runs": len(runs)}
+                for case_id, runs in by_case.items()}
+    checks = Counter(name.split(":")[0] for r in records for name in r["failed"])
+    _write_csv(run_dir / "misses.csv", ("id", "repeat", "failed", "tools", "reply"), [
+        {"id": r["id"], "repeat": r["repeat"], "failed": " ".join(r["failed"]),
+         "tools": ",".join(r["tools"]), "reply": " ".join(r["reply"].split())[:300]}
+        for r in records if r["failed"]])
+    total = len(records)
+    totals = meta | {
+        "run": run_dir.name,
+        "cases": len(by_case),
+        "exact": f"{sum(c['ok'] for c in per_case.values())}/{total}",
+        "cases_all_ok": f"{sum(c['ok'] == c['runs'] for c in per_case.values())}/{len(by_case)}",
+        "unstable": sum(0 < c["ok"] < c["runs"] for c in per_case.values()),
+        "failed": sum(bool(r["error"]) for r in records),
+        "avg_calls": round(sum(r["calls"] for r in records) / total, 1) if total else 0,
+        "avg_seconds": round(sum(r["seconds"] for r in records) / total, 1) if total else 0,
+    }
+    (run_dir / "scores.json").write_text(json.dumps(
+        {"totals": totals, "checks": dict(checks), "cases": per_case},
+        indent=1, ensure_ascii=False))
+    history_path = run_dir.parent / "history.csv"
+    history = {row["run"]: row for row in read_csv(history_path)}
+    history[totals["run"]] = totals
+    _write_csv(history_path, HISTORY_FIELDS, [history[name] for name in sorted(history)])
+    return totals
+
+
+def _print_totals(totals: dict, run_dir: Path) -> None:
+    for name in HISTORY_FIELDS:
+        print(f"{name:14} {totals.get(name, '')}")
+    misses = read_csv(Path(run_dir) / "misses.csv")
+    if misses:
+        print("\nMisses:")
+        for row in misses:
+            print(f"  {row['id']} #{row['repeat']}: {row['failed']} | tools={row['tools']}"
+                  f" | {row['reply'][:120]}")
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    running = commands.add_parser("run", help="run the cases (live Gemini)")
+    running.add_argument("--label", default="", help="what changed in this iteration")
+    running.add_argument("--repeats", type=int, default=2, help="runs per case")
+    running.add_argument("--only", help="comma-separated ids or id prefixes")
+    running.add_argument("--delay", type=float, default=12.0, help="seconds between turns")
+    commands.add_parser("report", help="total a run again").add_argument("run_dir", type=Path)
+    commands.add_parser("history", help="show every run")
+    args = parser.parse_args(argv)
+
+    if args.command == "report":
+        _print_totals(report(args.run_dir), args.run_dir)
+        return
+    if args.command == "history":
+        for row in read_csv(RESULTS_DIR / "history.csv"):
+            print(" | ".join(f"{k}={v}" for k, v in row.items() if v))
+        return
+
+    from google import genai
+
+    from backend.service.main import apply_env_settings, build_http_options
+
+    apply_env_settings()
+    import os
+    cases = load_cases()
+    if args.only:
+        prefixes = args.only.split(",")
+        cases = [c for c in cases if any(c["id"].startswith(p) for p in prefixes)]
+    model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
+    with genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                      http_options=build_http_options()) as client:
+        run_dir = run(cases, client, model, label=args.label, repeats=args.repeats,
+                      delay=args.delay, echo=print)
+    _print_totals(report(run_dir), run_dir)
+
+
+if __name__ == "__main__":
+    main()
