@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, and tasks
-with Web Push reminders, and PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
+Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, tasks
+with Web Push reminders, a journal, number trackers, and PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
 service that runs a LangGraph agent on Gemini and owns the SQLCipher database.
 
 [README.md](README.md) covers features and deployment but is stale in places. When this file
@@ -110,7 +110,7 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/service/gemini/agent/graph.py)
 → [supervisor.py](backend/service/gemini/agent/supervisor.py) → [nodes.py](backend/service/gemini/agent/nodes.py).
 There is one graph shape. A **router** makes one streamed call and either answers directly or calls
-`transfer_to_notes` / `_tasks` / `_search` / `_journal` (at most 3, run in order; it never gets control back).
+`transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` (at most 3, run in order; it never gets control back).
 Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
 conversation, never another agent's tool calls; the router's instruction is added to its prompt.
 Replies are joined with a blank line. Each turn logs its route (`log_route`: agent names, skipped
@@ -139,6 +139,20 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   Hand-offs past 3 are named in a fixed closing line.
   A regenerated reply may re-offer a draft (even a dismissed one), never edit or delete.
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
+- **Trackers** (records with numbers): `transfer_to_trackers` is a tool specialist that only
+  drafts. `propose_tracker_record` (one per record; "5 km in 28 min" is one record with two
+  amounts) and `correct_tracker_record` (changes the single pending draft in the chat, else makes
+  an edit draft of the newest record saved from it; several matches go back to the model to ask)
+  ([tracker_tools.py](backend/service/tracker_tools.py)). Every amount must be a number written
+  in the user's message (`numbers_in`), so values are never filled in. Units and categories are
+  fixed ([tracker_units.py](backend/service/tracker_units.py): money, km, min, pages, count; hours
+  become minutes and metres km). The same message in the same chat within 10 minutes returns the
+  existing draft or record. Records change only when a card is confirmed (`trackers.confirm_draft`).
+  No typed yes/no. Totals: `transfer_to_tracker_question`
+  ([tracker_question.py](backend/service/gemini/agent/tracker_question.py)) has **no model
+  call**: the router's period, category and unit pick records, SQL sums them per unit (units are
+  never added together) and code writes the reply. Its query travels in the `journal_query`
+  state field. Logs with an amount go to trackers, not the journal (router prompt).
 - **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
@@ -215,6 +229,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - Schema and migrations live in `init_db()`. There is no version table.
 - Journal entries are `items` rows of kind `journal` plus `journal_details`; pending changes are
   `journal_drafts` (24 h). `init_db` rebuilds an `items` table made before journals.
+- Tracker records are `tracker_records` plus 1–3 `tracker_amounts` (one per unit, exact hundredths
+  in `amount_x100`); pending ones are `tracker_drafts` (24 h, amounts as JSON, never summed).
+  A record keeps its chat id without a foreign key, so deleting a chat keeps its records and drops
+  its drafts. Edit and regenerate drop tracker drafts of replaced turns, like journal drafts.
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
   vector table, `item_vectors` (deleted with its item by cascade). Search compares the query with
   every one of the user's vectors in memory (NumPy); there is no vector index. Chat messages are
@@ -317,7 +335,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
-| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`) and `create_tasks` results (`summarizeBulkTasks`) render. Journal cards come from `journal-drafts`, not tool results |
+| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`) and `create_tasks` results (`summarizeBulkTasks`) render. Journal and tracker cards come from `journal-drafts` / `tracker-drafts`, not tool results |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
@@ -373,6 +391,9 @@ on it, and remove it once fixed.
   [search_text.py](backend/service/search_text.py) is unset until measured with
   `scripts/measure_memory_search.py --live`.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
+- Tracker amounts must be written in digits: "four fifty" is not matched, so the agent asks.
+  Saved records cannot be deleted yet, and a correction cannot change a record's category (the
+  card's Edit can).
 - Rejected uploads still count toward the 20 per 15 minutes upload limit.
 - Not checked: that a 4 MB upload passes the Vercel `/api` proxy (Vercel may cap proxied bodies).
 - The unsent-image and retention purges scan the whole `attachments` table (no `created_at` index).

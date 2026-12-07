@@ -15,6 +15,7 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Task Management** — Create, list, reschedule, complete, and delete tasks; clearing all tasks requires explicit confirmation.
 - **Add Many Tasks at Once** — List several tasks in one message (up to 50) and get one summary of what was added and what was not.
 - **Journal** — Mention something that happened and confirm the draft to log it; find entries by date or topic and ask questions answered only from them, with sources (English).
+- **Trackers** — Log amounts like "Spent 450 on lunch" or "Ran 5 km in 28 min", confirm each record on its card, fix one with "sorry, it was 350", and ask totals such as "how much did I spend on food this week?", added up from saved records, never by the AI.
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
 - **gRPC Communication** — Separate application logic from the backend service.
