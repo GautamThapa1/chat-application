@@ -2511,6 +2511,32 @@ test("edit and delete drafts show their own buttons and old values", async () =>
   assert.ok(remove.textContent.includes("Delete entry") && remove.textContent.includes("Keep"));
 });
 
+test("an entry opened to edit by hand starts in the editor and shows it once", async () => {
+  const page = await journalPage(
+    journalDraft({ action: "edit", unchanged: true, before: journalDraft() }),
+  );
+  const card = page.$(".journal-card");
+  assert.match(card.textContent, /Edit journal entry/);
+  assert.doesNotMatch(card.textContent, /After the change/);
+  assert.equal(card.querySelector("input[name=title]").value, "Proposal done");
+  assert.equal(cardButton(page, "Edit"), undefined);
+
+  fireEvent.change(card.querySelector("textarea[name=content]"), { target: { value: "Felt great." } });
+  page.click(cardButton(page, "Save changes"));
+  await tick(20);
+  assert.equal(page.db.journalSent[0].body.edits.content, "Felt great.");
+});
+
+test("cancelling an entry opened to edit removes its card", async () => {
+  const page = await journalPage(
+    journalDraft({ action: "edit", unchanged: true, before: journalDraft() }),
+  );
+  page.click(cardButton(page, "Cancel"));
+  await tick(20);
+  assert.equal(page.db.journalSent[0].method, "DELETE");
+  assert.equal(page.$(".journal-card"), null);
+});
+
 test("journal drafts appear when a reply finishes, as plain text", async () => {
   const page = await boot();
   const request_id = await sendInChatA(page);

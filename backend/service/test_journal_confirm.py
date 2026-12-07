@@ -98,6 +98,17 @@ def test_edit_applies_on_confirm_and_stale_ones_are_refused(user, chat):
     assert entries(user)[0]["content"] == "First"
 
 
+def test_saving_an_unchanged_edit_is_refused_and_keeps_the_card(user, chat):
+    entry = saved(user, chat)
+    draft = change(user, chat, entry, "edit")
+    with pytest.raises(db.InvalidInput, match="Nothing was changed"):
+        journal.confirm_draft(user, draft["draft_id"])
+    assert [d["draft_id"] for d in journal.list_drafts(user, chat)] == [draft["draft_id"]]
+
+    journal.confirm_draft(user, draft["draft_id"], {"content": "Edited by hand."})
+    assert entries(user)[0]["content"] == "Edited by hand."
+
+
 def test_delete_confirm_removes_the_entry_and_dismiss_keeps_it(user, chat):
     entry = saved(user, chat)
     keep = change(user, chat, entry, "delete")

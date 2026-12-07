@@ -9,6 +9,9 @@ const fieldsOf = (draft) => ({
   title: draft.title, content: draft.content, event_date: draft.event_date,
   category: draft.category, tags: draft.tags,
 });
+const formOf = (draft) => ({ ...fieldsOf(draft), tags: draft.tags.join(", ") });
+// An entry opened for the user to edit by hand changes nothing yet.
+const OPENED = { heading: "Edit journal entry", yes: "Save changes", no: "Cancel" };
 
 function Entry({ fields }) {
   return (
@@ -53,7 +56,8 @@ function Editor({ form, setForm }) {
 /** A journal change that happens only when the user confirms it. */
 export default function JournalCard({ chat, draft }) {
   const { actions } = useStore();
-  const [form, setForm] = useState(null); // set while editing
+  const opened = draft.action === "edit" && draft.unchanged;
+  const [form, setForm] = useState(() => (opened ? formOf(draft) : null)); // set while editing
   const confirm = () => {
     const edits = form && {
       ...form, tags: form.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
@@ -62,8 +66,8 @@ export default function JournalCard({ chat, draft }) {
   };
   return (
     <div className="tool-result journal-card">
-      <div className="tool-result-title">{draft.done || HEADINGS[draft.action]}</div>
-      {draft.action === "edit" && draft.before && (
+      <div className="tool-result-title">{draft.done || (opened ? OPENED.heading : HEADINGS[draft.action])}</div>
+      {draft.action === "edit" && draft.before && !opened && (
         <>
           <small>Now</small>
           <Entry fields={draft.before} />
@@ -76,17 +80,17 @@ export default function JournalCard({ chat, draft }) {
         <div className="actions">
           <button type="button" className={`button ${draft.action === "delete" ? "danger" : "primary"}`}
             disabled={draft.busy} onClick={confirm}>
-            {YES[draft.action]}
+            {opened ? OPENED.yes : YES[draft.action]}
           </button>
           {draft.action !== "delete" && !form && (
             <button type="button" className="button secondary" disabled={draft.busy}
-              onClick={() => setForm({ ...fieldsOf(draft), tags: draft.tags.join(", ") })}>
+              onClick={() => setForm(formOf(draft))}>
               Edit
             </button>
           )}
           <button type="button" className="button secondary" disabled={draft.busy}
             onClick={() => void actions.answerJournalDraft(chat, draft, false)}>
-            {NO[draft.action]}
+            {opened ? OPENED.no : NO[draft.action]}
           </button>
         </div>
       )}

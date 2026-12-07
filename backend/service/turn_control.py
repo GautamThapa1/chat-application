@@ -74,7 +74,7 @@ class TurnControl:
                 "Some actions were not run because there were too many at once. "
                 "Check what was saved and ask me again for anything missing."
             ))
-        if len(self.journal_drafts) == 1:
+        if len(self.journal_drafts) == 1 and self.journal_drafts[0][1] in _OFFERS:
             _, action, title = self.journal_drafts[0]
             parts.append(journal_offer(title, action))
         # Last: the next turn only accepts a phrase asked for at the end.

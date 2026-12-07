@@ -215,6 +215,8 @@ def _draft(conn, row) -> dict:
     if row["action"] == "edit":
         entry = _get(conn, row["user_id"], row["entry_id"])
         draft["before"] = entry and {name: entry[name] for name in EDITABLE}
+        # Opened for the user to edit by hand: the card starts in its editor.
+        draft["unchanged"] = draft["before"] == {name: draft[name] for name in EDITABLE}
     return draft
 
 
@@ -350,6 +352,8 @@ def confirm_draft(user_id: int, draft_id: int, edits: dict | None = None) -> dic
             if entry is None or entry_version(entry) != row["base_version"]:
                 raise db.InvalidInput(
                     "This entry changed after the card was made. Ask again.")
+            if action == "edit" and validate_fields(fields) == validate_fields(entry):
+                raise db.InvalidInput("Nothing was changed. Edit the entry, then save.")
         if action == "create":
             entry_id = save_entry(conn, user_id, fields)
         elif action == "edit":

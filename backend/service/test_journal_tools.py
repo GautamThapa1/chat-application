@@ -233,13 +233,44 @@ def test_the_offer_line_names_the_entry_not_a_number(user, chat):
         'Journal draft "5km run" is waiting: reply "yes" to save it or "no" to dismiss it.')
 
 
-@pytest.mark.parametrize("changes", [{}, {"title": "Proposal done"}, {"content": "Felt good."}])
+@pytest.mark.parametrize("changes", [{"title": "Proposal done"}, {"content": "Felt good."}])
 def test_an_edit_that_changes_nothing_makes_no_card(user, chat, changes):
     entry = add(user)
     result = call(user, "update_journal_entry", {"entry_id": entry, **changes},
                   TurnControl(conversation_id=chat))
     assert "Nothing to change" in result["error"]
     assert journal.list_drafts(user, chat) == []
+
+
+def test_an_entry_id_alone_opens_the_entry_for_the_user_to_edit(user, chat):
+    entry = add(user)
+    control = TurnControl(conversation_id=chat)
+    result = call(user, "update_journal_entry", {"entry_id": entry}, control)
+
+    assert "error" not in result and result["unchanged"] is True
+    [draft] = journal.list_drafts(user, chat)
+    assert draft["action"] == "edit" and draft["unchanged"] is True
+    assert draft["content"] == "Felt good."
+    assert control.closing_text() == ""  # nothing to apply, so no "reply yes" line
+
+
+def test_a_proposed_change_is_not_marked_unchanged(user, chat):
+    entry = add(user)
+    call(user, "update_journal_entry", {"entry_id": entry, "content": "Felt great."},
+         TurnControl(conversation_id=chat))
+    [draft] = journal.list_drafts(user, chat)
+    assert draft["unchanged"] is False
+
+
+def test_journal_prompt_lets_the_user_edit_an_entry_themselves():
+    prompt = " ".join(agent_prompt("journal").split())
+    assert "edit it themselves" in prompt and "only its entry_id" in prompt
+
+
+def test_journal_prompt_lists_entries_when_the_user_has_not_said_which():
+    prompt = " ".join(agent_prompt("journal").split())
+    assert "has not said which entry" in prompt
+    assert "cannot see tool results" in prompt and "numbered list" in prompt
 
 
 def test_journal_prompt_explains_unsaved_drafts():

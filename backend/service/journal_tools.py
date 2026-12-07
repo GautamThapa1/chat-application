@@ -75,7 +75,7 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
             "Tell the user which were left out.")
     changes = {key: args[key] for key in ("title", "content", "category", "tags")
                if key in args}
-    entry, entry_id, version = None, None, ""
+    entry, entry_id, version, opened = None, None, "", False
     if name != "propose_journal_entry":
         entry_id = args.get("entry_id")
         if isinstance(entry_id, float) and entry_id.is_integer():
@@ -94,7 +94,9 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
             changes["event_date"] = resolve_event_date(
                 _text(args, "date"), today_for(user_id)).isoformat()
         fields = {**(entry or {}), **changes}
-        if action == "edit" and journal.validate_fields(fields) == journal.validate_fields(entry):
+        opened = action == "edit" and not changes  # the user edits it on the card
+        if (action == "edit" and not opened
+                and journal.validate_fields(fields) == journal.validate_fields(entry)):
             raise db.InvalidInput(
                 "Nothing to change: ask the user what to change. For a draft that "
                 "is not saved yet, tell them to use its Edit button.")
@@ -103,7 +105,11 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
         regenerating=not control.allow_writes,
         anchor=control.turn_anchor or 0,
         reusable=[made[0] for made in control.journal_drafts] if control.editing else None)
-    made = (draft["draft_id"], action, draft["title"])
+    if opened:
+        draft["note"] = ("Nothing is changed yet: tell the user the entry is open on "
+                         "its card to edit and save.")
+    # An opened entry has nothing to apply, so it gets no "reply yes" line.
+    made = (draft["draft_id"], "open" if opened else action, draft["title"])
     if made not in control.journal_drafts:
         control.journal_drafts.append(made)
     return {**draft, "status": "📔 Journal draft ready"}
