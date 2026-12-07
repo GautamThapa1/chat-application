@@ -266,6 +266,21 @@ def test_stream_message_reports_generation_errors_in_band(chat_setup, caplog):
     assert "model unavailable" in caplog.text
 
 
+def test_a_gemini_rate_limit_ends_the_stream_as_resource_exhausted(chat_setup):
+    from google.genai import errors
+
+    user_id, token, conversation_id, handler_for = chat_setup
+    limit = {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}
+    handler = handler_for(_GeminiClient([], failure=errors.ClientError(429, limit)))
+
+    with pytest.raises(_Abort) as aborted:
+        list(handler.unary_stream(_request(conversation_id, mode="message"), _Context(token)))
+
+    # The orchestrator shows this status as "The assistant is busy right now."
+    assert aborted.value.code == grpc.StatusCode.RESOURCE_EXHAUSTED
+    assert db.get_conversation_messages(user_id, conversation_id) == []
+
+
 def test_stream_message_serializes_tool_results_with_sequential_indexes(
     chat_setup, monkeypatch
 ):

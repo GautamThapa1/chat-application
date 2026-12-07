@@ -11,6 +11,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import grpc
+from google.genai import errors as genai_errors
 
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.service import journal, journal_replies
@@ -27,6 +28,8 @@ class _ConversationMessageNotFound(LookupError):
 
 
 _CHAT_STREAM_ERROR_MESSAGE = "Something went wrong. Please try again."
+# Gemini's answer when the project's quota (requests per minute) is used up.
+_GEMINI_RATE_LIMITED = 429
 _INVALID_REQUEST_MESSAGE = "Invalid request."
 # Checked before each model and tool call, so a turn can overrun by one call.
 TURN_TIMEOUT_SECONDS = 180
@@ -430,7 +433,14 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             # SaveStoppedDraft) before it tells the browser.
             cancelled.set()
             return
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, genai_errors.APIError) and exc.code == _GEMINI_RATE_LIMITED:
+                # Its own status, which the orchestrator shows as "busy":
+                # waiting helps, unlike after other failures. Nothing is saved.
+                logger.warning("StreamMessage stopped: Gemini rate limit reached.")
+                await context.abort(
+                    grpc.StatusCode.RESOURCE_EXHAUSTED, "The model's rate limit was reached."
+                )
             logging.exception("StreamMessage failed")
             yield chat_pb2.ChatEvent(
                 request_id=request.request_id,

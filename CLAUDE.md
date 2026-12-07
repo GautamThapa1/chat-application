@@ -285,7 +285,7 @@ Preserve these when changing code:
   generic messages. Routers pass `INVALID_ARGUMENT` and `NOT_FOUND` details to the browser, so
   service handlers reject input with `_abort_invalid`: only `db.InvalidInput` messages are sent,
   and any other `ValueError` becomes "Invalid request.". Raise `InvalidInput` for errors the user
-  should read. Chat stream errors reach the browser as a fixed generic message, except the fixed attachment messages (`AttachmentUnavailable`, sent as `FAILED_PRECONDITION`).
+  should read. Chat stream errors reach the browser as a fixed generic message, except the fixed attachment messages (`AttachmentUnavailable`, sent as `FAILED_PRECONDITION`) and a Gemini rate limit (HTTP 429, sent as `RESOURCE_EXHAUSTED`, shown as "The assistant is busy right now"). The free tier allows 15 model calls a minute, and a journal edit uses about 5.
 - **Never block the event loop:** wrap sync work (database, tools) in `asyncio.to_thread`.
 - **Database writes** use `*_idempotent` / `*_in_transaction` pairs. Job claims use `BEGIN IMMEDIATE`.
 - **Frontend store** mutates state, then calls `emit()`. `userStateGeneration` drops late responses.
