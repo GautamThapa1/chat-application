@@ -1,6 +1,7 @@
 """Units, categories and exact amounts for tracker records. Pure functions."""
 
 import re
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from backend.service import db
@@ -62,6 +63,11 @@ def format_amount(x100: int, unit: str) -> str:
     return text + _SUFFIX.get(unit, "")
 
 
+def number_counts(text: str) -> Counter:
+    """How many times the text writes each number in digits ("1,250.50" -> 1250.50)."""
+    return Counter(Decimal(match.replace(",", "")) for match in _NUMBER.findall(text or ""))
+
+
 def numbers_in(text: str) -> set[Decimal]:
-    """Every number the text writes in digits ("1,250.50" -> 1250.50)."""
-    return {Decimal(match.replace(",", "")) for match in _NUMBER.findall(text or "")}
+    """Every number the text writes in digits."""
+    return set(number_counts(text))

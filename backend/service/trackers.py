@@ -139,6 +139,7 @@ def _record(conn, user_id: int, record_id: int) -> dict | None:
         "record_id": row["record_id"], "category": row["category"],
         "event_date": row["event_date"], "note": row["note"],
         "conversation_id": row["conversation_id"], "source_hash": row["source_hash"],
+        "created_at": row["created_at"],
         "amounts": sorted(({"unit": a["unit"], "amount_x100": a["amount_x100"]}
                            for a in amounts), key=lambda a: order[a["unit"]]),
     }
@@ -155,7 +156,7 @@ def _version(record: dict) -> str:
 def _draft(conn, row) -> dict:
     draft = {name: row[name] for name in (
         "draft_id", "conversation_id", "action", "record_id", "category", "event_date",
-        "note")}
+        "note", "source_hash", "created_at")}
     draft["amounts"] = json.loads(row["amounts"])
     if row["action"] == "edit":
         record = _record(conn, row["user_id"], row["record_id"])
@@ -310,14 +311,14 @@ def drop_drafts_from(
 def recent_drafts_and_records(
     user_id: int, conversation_id: int, source_hash: str, since: int
 ) -> list[dict]:
-    """Drafts and records made from the same message in this chat since `since`."""
+    """Pending drafts made from the same message in this chat (any age: they are
+    still waiting), and records saved from it since `since`."""
     def work(conn):
         found = [
             {"kind": "draft", **_draft(conn, row)}
             for row in conn.execute(
-                _PENDING + """ AND conversation_id = ? AND source_hash = ?
-                               AND created_at >= ?""",
-                (user_id, int(time.time()), conversation_id, source_hash, since),
+                _PENDING + " AND conversation_id = ? AND source_hash = ?",
+                (user_id, int(time.time()), conversation_id, source_hash),
             ).fetchall()
         ]
         for row in conn.execute(

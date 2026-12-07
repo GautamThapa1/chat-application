@@ -141,13 +141,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
 - **Trackers** (records with numbers): `transfer_to_trackers` is a tool specialist that only
   drafts. `propose_tracker_record` (one per record; "5 km in 28 min" is one record with two
-  amounts) and `correct_tracker_record` (changes the single pending draft in the chat, else makes
-  an edit draft of the newest record saved from it; several matches go back to the model to ask)
+  amounts) and `correct_tracker_record` (changes what was logged last in the chat: the drafts of the newest
+  message that made one, or a record saved after them as an edit draft; several matches go back
+  to the model to ask)
   ([tracker_tools.py](backend/service/tracker_tools.py)). Every amount must be a number written
   in the user's message (`numbers_in`), so values are never filled in. Units and categories are
   fixed ([tracker_units.py](backend/service/tracker_units.py): money, km, min, pages, count; hours
-  become minutes and metres km). The same message in the same chat within 10 minutes returns the
-  existing draft or record. Records change only when a card is confirmed (`trackers.confirm_draft`).
+  become minutes and metres km). The same message in the same chat returns its still-pending draft
+  (any age) or a record saved from it within 10 minutes; within one reply, identical records are
+  kept apart only as often as the message writes the amount (a split hand-off may draft twice).
+  Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is confirmed (`trackers.confirm_draft`).
   No typed yes/no. Totals: `transfer_to_tracker_question`
   ([tracker_question.py](backend/service/gemini/agent/tracker_question.py)) has **no model
   call**: the router's period, category and unit pick records, SQL sums them per unit (units are

@@ -98,3 +98,20 @@ def test_another_users_records_are_never_counted(user):
     reply, _ = ask(user, "food so far?", period="all", category="food")
 
     assert reply == "No records for food so far."
+
+
+@pytest.mark.parametrize("query, reply", [
+    ({"category": "coffee"}, "I can only total these categories: food, transport, shopping, "
+                             "bills, health, entertainment, workout, reading, other."),
+    ({"unit": "litres"}, "I can only total these units: money, km, min, pages, count."),
+])
+def test_an_unknown_category_or_unit_is_not_answered_with_everything(user, query, reply):
+    log(user, "food", ("money", 30000), note="coffee")
+    answer, _ = ask(user, "how much on coffee?", period="this_week", **query)
+    assert answer == reply
+
+
+def test_a_unit_alias_from_the_router_is_understood(user):
+    log(user, "food", ("money", 30000))
+    answer, _ = ask(user, "how many rupees this week?", period="this_week", unit="rupees")
+    assert answer.startswith("This week: 300 (1 record).")

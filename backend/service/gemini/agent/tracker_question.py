@@ -18,7 +18,7 @@ from backend.service.gemini.agent.nodes import app_context_from
 from backend.service.gemini.agent.state import AgentState
 from backend.service.journal_dates import describe_range, period_range
 from backend.service.journal_tools import today_for
-from backend.service.tracker_units import CATEGORIES, UNITS, format_amount
+from backend.service.tracker_units import CATEGORIES, UNITS, format_amount, normalize_unit
 
 BAD_PERIOD = "I couldn't tell which dates you mean. Please give a period or dates."
 _PERIOD_WORDS = {
@@ -39,8 +39,13 @@ def answer(user_id: int, query: dict) -> str:
     period = str(query.get("period") or "")
     category = str(query.get("category") or "").strip().lower()
     unit = str(query.get("unit") or "").strip().lower()
-    category = category if category in CATEGORIES else ""
-    unit = unit if unit in UNITS else ""
+    if category and category not in CATEGORIES:
+        return f"I can only total these categories: {', '.join(CATEGORIES)}."
+    if unit:
+        try:
+            unit, _ = normalize_unit(unit)  # "rupees" -> money
+        except db.InvalidInput:
+            return f"I can only total these units: {', '.join(UNITS)}."
     try:
         start, end = period_range(period, today_for(user_id),
                                   str(query.get("start") or ""), str(query.get("end") or ""))

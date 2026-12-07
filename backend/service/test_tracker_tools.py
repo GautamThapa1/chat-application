@@ -174,6 +174,47 @@ def test_two_like_records_repeated_match_two_items(user, chat):
     assert len(ids) == 2 and len(trackers.list_drafts(user, chat)) == 2
 
 
+def test_a_second_specialist_repeating_a_record_makes_no_duplicate(user, chat):
+    # The router split "Ran 5 km and spent 300 on coffee" into two hand-offs and the
+    # first specialist drafted both records; the second drafts the coffee again.
+    control = control_for(chat)
+    message = "Ran 5 km and spent 300 on coffee"
+    call(user, "propose_tracker_record",
+         {"category": "workout", "amounts": [{"amount": 5, "unit": "km"}]}, control, message)
+    first = call(user, "propose_tracker_record", COFFEE, control, message)
+    again = call(user, "propose_tracker_record", COFFEE, control, message)
+    assert again["status"] == "Already drafted" and again["draft_id"] == first["draft_id"]
+    assert len(trackers.list_drafts(user, chat)) == 2
+
+
+def test_a_correction_fixes_what_was_logged_last_not_an_older_draft(user, chat, monkeypatch):
+    clock = [1_000_000]
+    monkeypatch.setattr(trackers.time, "time", lambda: clock[0])
+    monkeypatch.setattr("backend.service.tracker_tools.time.time", lambda: clock[0])
+    call(user, "propose_tracker_record",
+         {"category": "food", "note": "lunch", "amounts": [{"amount": 450, "unit": "rs"}]},
+         control_for(chat), "spent 450 on lunch")  # left unsaved
+    clock[0] += 60
+    coffee = call(user, "propose_tracker_record", COFFEE, control_for(chat), "spent 300 on coffee")
+    trackers.confirm_draft(user, coffee["draft_id"])
+    clock[0] += 60
+    call(user, "correct_tracker_record", {"amounts": [{"amount": 350, "unit": "rs"}]},
+         control_for(chat), "sorry, it was 350")
+    drafts = {d["note"]: d for d in trackers.list_drafts(user, chat)}
+    assert amounts(drafts["lunch"]) == [("money", 45000)]  # untouched
+    assert [d["action"] for d in drafts.values()].count("edit") == 1
+
+
+def test_a_pending_draft_is_a_repeat_whatever_its_age(user, chat, monkeypatch):
+    clock = [1_000_000]
+    monkeypatch.setattr(trackers.time, "time", lambda: clock[0])
+    monkeypatch.setattr("backend.service.tracker_tools.time.time", lambda: clock[0])
+    first = call(user, "propose_tracker_record", COFFEE, control_for(chat), "spent 300 on coffee")
+    clock[0] += 3600
+    again = call(user, "propose_tracker_record", COFFEE, control_for(chat), "spent 300 on coffee")
+    assert again["status"] == "Already drafted" and again["draft_id"] == first["draft_id"]
+
+
 def test_a_draft_needs_a_saved_chat(user):
     result = call(user, "propose_tracker_record", COFFEE, TurnControl(), "spent 300 on coffee")
     assert "saved chat" in result["error"]

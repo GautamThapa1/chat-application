@@ -13,7 +13,9 @@ from decimal import Decimal, InvalidOperation
 from backend.service import db, trackers
 from backend.service.journal_dates import resolve_event_date
 from backend.service.journal_tools import today_for
-from backend.service.tracker_units import ALIASES, normalize_unit, numbers_in, to_x100
+from backend.service.tracker_units import (
+    ALIASES, normalize_unit, number_counts, numbers_in, to_x100,
+)
 
 MAX_DRAFTS_PER_REPLY = 5
 REPEAT_WINDOW_SECONDS = 600
@@ -101,6 +103,16 @@ def _propose(user_id: int, args: dict, control, message: str) -> dict:
         "note": args.get("note", ""),
         "amounts": _amounts(args.get("amounts"), message),
     })
+    # Another specialist of this reply may draft the same record again (a split
+    # hand-off). Identical records are kept apart only as often as the message
+    # writes their amount ("300 and 300 on coffee").
+    made = [d for d in trackers.list_drafts(user_id, control.conversation_id)
+            if d["draft_id"] in control.tracker_drafts and _same(d, fields)
+            and d["note"] == fields["note"]]
+    counts = number_counts(message)
+    times_said = min(counts[Decimal(str(item["amount"]))] for item in args["amounts"])
+    if made and len(made) >= times_said:
+        return {**made[0], "status": "Already drafted"}
     source = _source_hash(message)
     since = int(time.time()) - REPEAT_WINDOW_SECONDS
     found = _repeat_of(
@@ -129,12 +141,22 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
     category = str(args.get("category") or "").strip().lower()
     pending = [d for d in trackers.list_drafts(user_id, control.conversation_id)
                if not category or d["category"] == category]
-    if len(pending) > 1:
-        return {"error": "Several records match: "
-                + "; ".join(_describe(d) for d in pending) + ". Ask which one."}
-    target = pending[0] if pending else trackers.newest_record_from(
-        user_id, control.conversation_id)
-    if target is None or (category and target["category"] != category):
+    record = trackers.newest_record_from(user_id, control.conversation_id)
+    if record is not None and category and record["category"] != category:
+        record = None
+    # What was logged last: a record saved after every pending draft, else the
+    # drafts of the newest message that made one.
+    if pending and (record is None or max(d["created_at"] for d in pending)
+                    >= record["created_at"]):
+        newest = max(pending, key=lambda d: (d["created_at"], d["draft_id"]))
+        pending = [d for d in pending if d["source_hash"] == newest["source_hash"]]
+        if len(pending) > 1:
+            return {"error": "Several records match: "
+                    + "; ".join(_describe(d) for d in pending) + ". Ask which one."}
+        target = pending[0]
+    else:
+        pending, target = [], record
+    if target is None:
         return {"error": "No record from this chat to correct. Ask the user what to log."}
     fields = {
         "category": target["category"], "event_date": target["event_date"],
