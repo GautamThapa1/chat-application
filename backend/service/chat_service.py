@@ -15,7 +15,8 @@ from google.genai import errors as genai_errors
 
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.service import journal, journal_replies
-from backend.service import attachments, db, memory_store
+from backend.service import attachments, db, memory_store, trackers
+from backend.service.tracker_units import to_x100
 from backend.service.gemini import runner as gemini_chat
 from backend.service.auth_interceptor import AuthInterceptor, current_user_id
 from backend.service.turn_control import TurnControl, TurnStopped
@@ -146,7 +147,33 @@ def _journal_draft(draft: dict) -> chat_pb2.JournalDraft:
     )
 
 
+def _tracker_fields(values: dict) -> chat_pb2.TrackerFields:
+    return chat_pb2.TrackerFields(
+        category=values["category"], event_date=values["event_date"], note=values["note"],
+        amounts=[chat_pb2.TrackerAmount(unit=a["unit"], amount=a["amount_x100"] / 100)
+                 for a in values["amounts"]])
+
+
+def _tracker_draft(draft: dict) -> chat_pb2.TrackerDraft:
+    before = draft.get("before")
+    return chat_pb2.TrackerDraft(
+        draft_id=draft["draft_id"], action=draft["action"],
+        record_id=draft["record_id"] or 0, fields=_tracker_fields(draft),
+        before=_tracker_fields(before) if before else None,
+    )
+
+
+def _tracker_edits(fields: chat_pb2.TrackerFields) -> dict:
+    """Card edits as stored values; to_x100 refuses a bad amount (InvalidInput)."""
+    return {
+        "category": fields.category, "event_date": fields.event_date, "note": fields.note,
+        "amounts": [{"unit": a.unit, "amount_x100": to_x100(a.amount)}
+                    for a in fields.amounts],
+    }
+
+
 _NO_DRAFT = "Journal draft not found."
+_NO_TRACKER_DRAFT = "Record draft not found."
 _EMPTY_MESSAGE = "Message content must not be empty."
 
 
@@ -575,6 +602,30 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 journal.dismiss_draft, current_user_id(), request.draft_id):
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_DRAFT)
         return chat_pb2.DismissJournalDraftResponse(success=True)
+
+    async def ListTrackerDrafts(self, request, context):
+        drafts = await asyncio.to_thread(
+            trackers.list_drafts, current_user_id(), request.conversation_id)
+        return chat_pb2.ListTrackerDraftsResponse(
+            drafts=[_tracker_draft(draft) for draft in drafts])
+
+    async def ConfirmTrackerDraft(self, request, context):
+        try:
+            edits = _tracker_edits(request.edits) if request.HasField("edits") else None
+            done = await asyncio.to_thread(
+                trackers.confirm_draft, current_user_id(), request.draft_id, edits)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        if done is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_TRACKER_DRAFT)
+        return chat_pb2.ConfirmTrackerDraftResponse(
+            action=done["action"], record_id=done["record_id"])
+
+    async def DismissTrackerDraft(self, request, context):
+        if not await asyncio.to_thread(
+                trackers.dismiss_draft, current_user_id(), request.draft_id):
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_TRACKER_DRAFT)
+        return chat_pb2.DismissTrackerDraftResponse(success=True)
 
     async def CreateConversation(self, request, context):
         conversation = await asyncio.to_thread(db.create_conversation, current_user_id(), request.title)

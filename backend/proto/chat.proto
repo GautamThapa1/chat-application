@@ -208,6 +208,54 @@ message DismissJournalDraftResponse {
   bool success = 1;
 }
 
+// A tracker record waiting for the user's confirmation. Amounts are display
+// values (450.5); the service stores them as exact hundredths.
+message TrackerAmount {
+  string unit   = 1;  // "money", "km", "min", "pages" or "count"
+  double amount = 2;
+}
+
+message TrackerFields {
+  string category                = 1;
+  string event_date              = 2;  // YYYY-MM-DD
+  string note                    = 3;
+  repeated TrackerAmount amounts = 4;
+}
+
+message TrackerDraft {
+  int64 draft_id       = 1;
+  string action        = 2;  // "create" or "edit"
+  int64 record_id      = 3;  // 0 for "create"
+  TrackerFields fields = 4;
+  TrackerFields before = 5;  // "edit" only
+}
+
+message ListTrackerDraftsRequest {
+  int64 conversation_id = 1;
+}
+
+message ListTrackerDraftsResponse {
+  repeated TrackerDraft drafts = 1;
+}
+
+message ConfirmTrackerDraftRequest {
+  int64 draft_id               = 1;
+  optional TrackerFields edits = 2;
+}
+
+message ConfirmTrackerDraftResponse {
+  string action   = 1;
+  int64 record_id = 2;
+}
+
+message DismissTrackerDraftRequest {
+  int64 draft_id = 1;
+}
+
+message DismissTrackerDraftResponse {
+  bool success = 1;
+}
+
 message DeleteConversationRequest {
   int64 conversation_id = 1;
 }
@@ -607,6 +655,9 @@ service ChatService {
   rpc ListJournalDrafts(ListJournalDraftsRequest) returns (ListJournalDraftsResponse);
   rpc ConfirmJournalDraft(ConfirmJournalDraftRequest) returns (ConfirmJournalDraftResponse);
   rpc DismissJournalDraft(DismissJournalDraftRequest) returns (DismissJournalDraftResponse);
+  rpc ListTrackerDrafts(ListTrackerDraftsRequest) returns (ListTrackerDraftsResponse);
+  rpc ConfirmTrackerDraft(ConfirmTrackerDraftRequest) returns (ConfirmTrackerDraftResponse);
+  rpc DismissTrackerDraft(DismissTrackerDraftRequest) returns (DismissTrackerDraftResponse);
 
   rpc SaveNote(SaveNoteRequest)         returns (SaveNoteResponse);
   rpc UpdateNote(UpdateNoteRequest)     returns (UpdateNoteResponse);
