@@ -121,7 +121,7 @@ const WRITE_TOOLS = new Set([
   "delete_note",
   "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
   "delete_task", "clear_tasks", "propose_journal_entry", "update_journal_entry",
-  "delete_journal_entry",
+  "delete_journal_entry", "propose_tracker_record", "correct_tracker_record",
 ]);
 
 /** One short line for each reported tool result that changed something. */

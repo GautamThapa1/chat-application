@@ -7,10 +7,12 @@ from backend.service.gemini.tools.journal import JOURNAL_TOOL_NAMES
 from backend.service.gemini.tools.memories import MEMORY_TOOL_NAMES
 from backend.service.gemini.tools.notes import NOTE_TOOL_NAMES
 from backend.service.gemini.tools.tasks import TASK_TOOL_NAMES
+from backend.service.gemini.tools.trackers import TRACKER_TOOL_NAMES
 from backend.service.gemini.tools.wrappers import make_dispatch_tool
 
 ALL_TOOL_NAMES = (
     NOTE_TOOL_NAMES + MEMORY_TOOL_NAMES + TASK_TOOL_NAMES + JOURNAL_TOOL_NAMES
+    + TRACKER_TOOL_NAMES
 )
 
 

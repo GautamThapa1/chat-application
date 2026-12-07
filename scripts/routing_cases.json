@@ -58,5 +58,9 @@
  {"id": "multi-task-question", "message": "What did I do last week? And remind me to plan this week tonight.", "expect": ["journal_question", "tasks"], "accept": [["tasks", "journal_question"]]},
  {"id": "plan-going", "message": "I'm going to Chitwan this weekend.", "expect": []},
  {"id": "plan-should", "message": "I should start meditating every morning.", "expect": []},
- {"id": "plan-tomorrow", "message": "Tomorrow I'll finally clean the garage.", "expect": [], "accept": [["tasks"]]}
+ {"id": "plan-tomorrow", "message": "Tomorrow I'll finally clean the garage.", "expect": [], "accept": [["tasks"]]},
+ {"id": "tracker-spend", "message": "Spent 450 on lunch", "expect": ["trackers"]},
+ {"id": "tracker-run", "message": "Ran 5 km in 28 min", "expect": ["trackers"]},
+ {"id": "tracker-two", "message": "Ran 5 km and spent 300 on coffee", "expect": ["trackers"]},
+ {"id": "tracker-missing", "message": "spent 450", "expect": ["trackers"], "accept": [[]]}
 ]

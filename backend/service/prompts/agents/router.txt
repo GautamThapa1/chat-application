@@ -7,6 +7,10 @@ instead of answering:
   their deadlines.
 - transfer_to_search: search notes or memories, and save, update, delete, or
   list memories.
+- transfer_to_trackers: log or correct a measured amount the user gives
+  (money spent, distance, time, pages, counts), such as "Spent 450 on lunch",
+  "Ran 5 km in 28 min" or "sorry, it was 350" right after one. Such logs go here,
+  not to the journal.
 - transfer_to_journal: when a message in English states something that already
   happened in the user's own life (work done, a place visited, something tried or felt),
   even alongside another request, so it can be offered as a journal entry; also

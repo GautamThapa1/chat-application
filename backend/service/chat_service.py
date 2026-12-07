@@ -92,7 +92,8 @@ def _prepare_turn(request, user_id: int, mode: str):
 
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
-               replace_assistant_id: int | None, drafts: list[int]) -> None:
+               replace_assistant_id: int | None, drafts: list[int],
+               tracker_drafts: list[int] = ()) -> None:
     """Commit a finished reply (one complete sync unit, run in a thread)."""
     if mode == "edit":
         if not db.replace_edited_turn(
@@ -103,6 +104,7 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             full_text,
             request.request_id,
             keep_drafts=drafts,
+            keep_tracker_drafts=list(tracker_drafts),
         ):
             raise ValueError("Could not save the edited message.")
     elif replace_assistant_id is not None:
@@ -406,6 +408,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             save = asyncio.ensure_future(asyncio.to_thread(
                 _save_turn, request, user_id, mode, message, full_text,
                 replace_assistant_id, [made[0] for made in control.journal_drafts],
+                list(control.tracker_drafts),
             ))
             try:
                 await asyncio.shield(save)

@@ -963,6 +963,7 @@ def replace_edited_turn(
     response: str,
     request_id: str = "",
     keep_drafts: list[int] | None = None,
+    keep_tracker_drafts: list[int] | None = None,
 ) -> bool:
     """Save a finished edit: new text, new reply, later messages removed.
 
@@ -1001,7 +1002,7 @@ def replace_edited_turn(
                 (content, message_id, conversation_id, user_id),
             )
             _drop_drafts_for(conn, message_id)
-            from backend.service import journal
+            from backend.service import journal, trackers
 
             before = conn.execute(
                 """SELECT MAX(message_id) AS anchor FROM messages
@@ -1009,6 +1010,8 @@ def replace_edited_turn(
                 (conversation_id, user_id, message_id),
             ).fetchone()["anchor"] or 0
             journal.drop_drafts_from(conn, user_id, conversation_id, before, keep_drafts)
+            trackers.drop_drafts_from(
+                conn, user_id, conversation_id, before, keep_tracker_drafts)
             conn.execute(
                 """INSERT INTO messages
                    (conversation_id, user_id, role, content)
@@ -1076,10 +1079,11 @@ def replace_assistant_response(
                 (response, assistant_message_id, conversation_id, user_id),
             )
             _drop_drafts_for(conn, assistant_message_id)
-            from backend.service import journal
+            from backend.service import journal, trackers
 
             # Later turns are gone; this prompt's own drafts still fit it.
             journal.drop_drafts_from(conn, user_id, conversation_id, assistant_message_id)
+            trackers.drop_drafts_from(conn, user_id, conversation_id, assistant_message_id)
             if request_id:
                 conn.execute(
                     """INSERT INTO conversation_response_requests

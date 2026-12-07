@@ -66,12 +66,16 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("propose_journal_entry", "list_journal_entries", "update_journal_entry",
          "delete_journal_entry"),
     ),
+    "trackers": (
+        COMMON + ("Using tools",) + CARE,
+        ("propose_tracker_record", "correct_tracker_record"),
+    ),
     # Not a tool loop (see journal_question.py).
     "journal_question": (("Formatting",) + CARE, ()),
     # Not a tool loop (see web.py): one reading call that can call nothing.
     "web": (("Formatting",) + CARE, ()),
 }
-SPECIALISTS = ("notes", "tasks", "search", "journal")  # the agents that run tools
+SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers")  # the agents that run tools
 WEB = "web"
 QUESTION = "journal_question"
 JOURNAL_AGENTS = ("journal", QUESTION)
@@ -130,6 +134,8 @@ TRANSFERS = [
     _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
     _transfer("search", "search notes and memories and manage memories"),
     _transfer("journal", "draft, list, edit, or delete the user's journal entries"),
+    _transfer("trackers", "log or correct a measured amount: money spent, distance, "
+                          "time, pages or counts"),
     types.FunctionDeclaration(
         name=f"transfer_to_{QUESTION}",
         description=(

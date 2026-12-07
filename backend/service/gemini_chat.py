@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from google.genai import types
 
 from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.service import db, journal_tools, memory_store
+from backend.service import db, journal_tools, memory_store, tracker_tools
 from backend.service.turn_control import TurnControl
 
 logger = logging.getLogger(__name__)
@@ -400,6 +400,45 @@ FUNCTION_DECLARATIONS += [
         parameters=_object_schema({"entry_id": _ENTRY_ID}, required=["entry_id"]),
     ),
 ]
+_TRACKER_FIELDS = {
+    "category": _schema("STRING", description=(
+        "food, transport, shopping, bills, health, entertainment, workout, reading "
+        "or other.")),
+    "amounts": types.Schema(
+        type="ARRAY",
+        description="Each number the user wrote, with its unit (1 to 3, units differ).",
+        items=types.Schema(type="OBJECT", properties={
+            "amount": _schema("NUMBER", description="Exactly as the user wrote it."),
+            "unit": _schema("STRING", description=(
+                "The user's unit: rs, $, km, m, min, hours, pages, times...")),
+        }, required=["amount", "unit"]),
+    ),
+    "date": _schema(
+        "STRING",
+        description="today, yesterday, 'last <weekday>' or YYYY-MM-DD. Omit for today.",
+    ),
+    "note": _schema("STRING", description="A word or two the user used, e.g. lunch."),
+}
+FUNCTION_DECLARATIONS += [
+    types.FunctionDeclaration(
+        name="propose_tracker_record",
+        description=(
+            "Draft one record of something measured (money spent, distance, time, "
+            "pages, counts). It is saved only after the user confirms its card."
+        ),
+        parameters=_object_schema(_TRACKER_FIELDS, required=["category", "amounts"]),
+    ),
+    types.FunctionDeclaration(
+        name="correct_tracker_record",
+        description=(
+            "Correct the record the user just logged in this chat (\"sorry, it was "
+            "350\"). Give only what changes; category only picks which record."
+        ),
+        parameters=_object_schema(_TRACKER_FIELDS, required=[]),
+    ),
+]
+TRACKER_TOOLS = frozenset({"propose_tracker_record", "correct_tracker_record"})
+
 JOURNAL_TOOLS = frozenset({
     "propose_journal_entry", "list_journal_entries", "update_journal_entry",
     "delete_journal_entry",
@@ -451,6 +490,9 @@ _TOOL_FIELDS = {
     "update_journal_entry": (
         {"entry_id"}, {"entry_id", "title", "content", "category", "date", "tags"}),
     "delete_journal_entry": ({"entry_id"}, {"entry_id"}),
+    "propose_tracker_record": (
+        {"category", "amounts"}, {"category", "amounts", "date", "note"}),
+    "correct_tracker_record": (set(), {"category", "amounts", "date", "note"}),
 }
 
 
@@ -463,7 +505,8 @@ WRITE_TOOLS = frozenset({
     "delete_note",
     "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
     "delete_task", "clear_tasks", "propose_journal_entry",
-    "update_journal_entry", "delete_journal_entry",
+    "update_journal_entry", "delete_journal_entry", "propose_tracker_record",
+    "correct_tracker_record",
 })
 # Regenerate re-answers a message the original reply already handled, so any
 # change it asked for was made then; the new answer must not undo or redo it.
@@ -914,9 +957,9 @@ def dispatch_tool_call(
     except ValueError as exc:
         return ToolExecutionResult({"error": str(exc)})
 
-    # A journal proposal saves nothing, so a regenerated reply may offer it again.
+    # A proposal saves nothing, so a regenerated reply may offer it again.
     if (control is not None and not control.allow_writes and name in WRITE_TOOLS
-            and name != "propose_journal_entry"):
+            and name not in {"propose_journal_entry", "propose_tracker_record"}):
         return ToolExecutionResult({"error": _WRITES_BLOCKED_MESSAGE})
 
     if name in CREATE_TOOLS and control is not None and control.turn_anchor is not None:
@@ -932,6 +975,10 @@ def dispatch_tool_call(
     if name in JOURNAL_TOOLS:
         return ToolExecutionResult(
             journal_tools.run(name, args, user_id, control, gemini_client))
+
+    if name in TRACKER_TOOLS:
+        return ToolExecutionResult(
+            tracker_tools.run(name, args, user_id, control, user_message))
 
     if name == "save_note":
         note = db.save_note_idempotent(

@@ -49,6 +49,8 @@ class TurnControl:
 
     # (draft_id, action, title) of the journal drafts this reply made.
     journal_drafts: list = field(default_factory=list)
+    # Ids of the tracker drafts this reply made or corrected.
+    tracker_drafts: list = field(default_factory=list)
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
 

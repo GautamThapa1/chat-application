@@ -1,0 +1,3 @@
+"""Tool names for tracker records, backed by the dispatcher."""
+
+TRACKER_TOOL_NAMES = ("propose_tracker_record", "correct_tracker_record")

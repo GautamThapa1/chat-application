@@ -1,0 +1,145 @@
+"""The trackers specialist's tools: draft a record, or correct one.
+
+Nothing here saves a record: a draft waits for its card. Amounts must be
+numbers the user wrote, a repeated message makes nothing new, and a
+correction picks the obvious record or asks.
+"""
+
+import hashlib
+import time
+from decimal import Decimal, InvalidOperation
+
+from backend.service import db, trackers
+from backend.service.journal_dates import resolve_event_date
+from backend.service.journal_tools import today_for
+from backend.service.tracker_units import normalize_unit, numbers_in, to_x100
+
+MAX_DRAFTS_PER_REPLY = 5
+REPEAT_WINDOW_SECONDS = 600
+DRAFT_READY = "🔢 Record draft ready"
+
+
+def _source_hash(message: str) -> str:
+    return hashlib.sha256(" ".join(message.lower().split()).encode()).hexdigest()
+
+
+def _amounts(items, message: str) -> list[dict]:
+    """[{"amount", "unit"}] as said -> [{"unit", "amount_x100"}], or db.InvalidInput."""
+    if not isinstance(items, list) or not items:
+        raise db.InvalidInput("Give at least one amount with its unit.")
+    said = numbers_in(message)
+    clean = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise db.InvalidInput("Each amount needs an amount and a unit.")
+        try:
+            value = Decimal(str(item.get("amount")))
+        except (InvalidOperation, ValueError):
+            raise db.InvalidInput("Each amount must be a number.") from None
+        if value not in said:
+            raise db.InvalidInput(
+                f"Amount {item.get('amount')} is not in the user's message. "
+                "Ask the user for it.")
+        unit, factor = normalize_unit(str(item.get("unit") or ""))
+        clean.append({"unit": unit, "amount_x100": to_x100(value * factor)})
+    return clean
+
+
+def _date(user_id: int, text) -> str:
+    try:
+        return resolve_event_date(str(text or ""), today_for(user_id)).isoformat()
+    except db.InvalidInput as exc:
+        raise db.InvalidInput(str(exc).replace("A journal date", "A record's date")) from None
+
+
+def _merge(old: list[dict], new: list[dict]) -> list[dict]:
+    """Replace the amounts in the units given; keep the others."""
+    given = {a["unit"]: a for a in new}
+    return [given.pop(a["unit"], a) for a in old] + list(given.values())
+
+
+def _same(draft_or_record: dict, fields: dict) -> bool:
+    return all(draft_or_record[name] == fields[name]
+               for name in ("category", "event_date", "amounts"))
+
+
+def _remember(control, draft: dict) -> dict:
+    if draft["draft_id"] not in control.tracker_drafts:
+        control.tracker_drafts.append(draft["draft_id"])
+    return {**draft, "status": DRAFT_READY}
+
+
+def _propose(user_id: int, args: dict, control, message: str) -> dict:
+    fields = trackers.validate({
+        "category": args.get("category"),
+        "event_date": _date(user_id, args.get("date")),
+        "note": args.get("note", ""),
+        "amounts": _amounts(args.get("amounts"), message),
+    })
+    source = _source_hash(message)
+    since = int(time.time()) - REPEAT_WINDOW_SECONDS
+    for found in trackers.recent_drafts_and_records(
+            user_id, control.conversation_id, source, since):
+        if _same(found, fields):
+            if found["kind"] == "draft":
+                return {**found, "status": "Already drafted"}
+            return {**found, "status": "Already saved",
+                    "note_for_you": "This message was already saved. Make nothing new."}
+    draft = trackers.create_draft(
+        user_id, control.conversation_id, "create", fields, source_hash=source,
+        anchor=control.turn_anchor or 0)
+    return _remember(control, draft)
+
+
+def _describe(item: dict) -> str:
+    amounts = ", ".join(f"{a['amount_x100'] / 100:g} {a['unit']}" for a in item["amounts"])
+    return f"{item['category']} {amounts} ({item['event_date']})"
+
+
+def _correct(user_id: int, args: dict, control, message: str) -> dict:
+    category = str(args.get("category") or "").strip().lower()
+    pending = [d for d in trackers.list_drafts(user_id, control.conversation_id)
+               if not category or d["category"] == category]
+    if len(pending) > 1:
+        return {"error": "Several records match: "
+                + "; ".join(_describe(d) for d in pending) + ". Ask which one."}
+    target = pending[0] if pending else trackers.newest_record_from(
+        user_id, control.conversation_id)
+    if target is None or (category and target["category"] != category):
+        return {"error": "No record from this chat to correct. Ask the user what to log."}
+    fields = {
+        "category": target["category"], "event_date": target["event_date"],
+        "note": target["note"], "amounts": target["amounts"],
+    }
+    if "amounts" in args:
+        fields["amounts"] = _merge(target["amounts"], _amounts(args["amounts"], message))
+    if args.get("date"):
+        fields["event_date"] = _date(user_id, args["date"])
+    if "note" in args:
+        fields["note"] = args["note"]
+    fields = trackers.validate(fields)
+    if _same(target, fields) and fields["note"] == target["note"]:
+        return {"error": "Nothing to change. Ask the user what to correct."}
+    if pending:
+        draft = trackers.update_draft(user_id, target["draft_id"], fields)
+    else:
+        draft = trackers.create_draft(
+            user_id, control.conversation_id, "edit", fields,
+            record_id=target["record_id"], source_hash=_source_hash(message),
+            anchor=control.turn_anchor or 0)
+    return _remember(control, draft)
+
+
+def run(name: str, args: dict, user_id: int, control, user_message: str) -> dict:
+    try:
+        if control is None or control.conversation_id is None:
+            raise db.InvalidInput("Records need a saved chat.")
+        if len(control.tracker_drafts) >= MAX_DRAFTS_PER_REPLY:
+            raise db.InvalidInput(
+                f"Only {MAX_DRAFTS_PER_REPLY} records can be drafted in one reply. "
+                "Tell the user which were left out.")
+        if name == "propose_tracker_record":
+            return _propose(user_id, args, control, user_message)
+        return _correct(user_id, args, control, user_message)
+    except db.InvalidInput as exc:
+        return {"error": str(exc)}
