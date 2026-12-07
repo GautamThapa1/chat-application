@@ -139,6 +139,41 @@ def test_a_repeated_message_after_saving_makes_no_draft(user, chat):
     assert trackers.list_drafts(user, chat) == []
 
 
+@pytest.mark.parametrize("message", ["Spent 450", "spent 450 rs", "I paid 450 today"])
+def test_a_message_that_does_not_say_what_for_is_refused(user, chat, message):
+    result = call(user, "propose_tracker_record",
+                  {"category": "other", "amounts": [{"amount": 450, "unit": "rs"}]},
+                  control_for(chat), message)
+    assert "what it was for" in result["error"]
+    assert trackers.list_drafts(user, chat) == []
+
+
+def test_a_repeat_after_a_correction_makes_nothing_new(user, chat):
+    message = "Ran 5 km and spent 300 on coffee"
+    run = {"category": "workout", "amounts": [{"amount": 5, "unit": "km"}], "note": "run"}
+    first = control_for(chat)
+    call(user, "propose_tracker_record", run, first, message)
+    call(user, "propose_tracker_record", COFFEE, first, message)
+    call(user, "correct_tracker_record", {"category": "food", "amounts": [{"amount": 350, "unit": "rs"}]},
+         control_for(chat), "sorry, the coffee was 350")
+    again = control_for(chat)
+    results = [call(user, "propose_tracker_record", args, again, message) for args in (run, COFFEE)]
+    assert [r["status"] for r in results] == ["Already drafted", "Already drafted"]
+    assert sorted(amounts(d)[0] for d in trackers.list_drafts(user, chat)) == [
+        ("km", 500), ("money", 35000)]
+
+
+def test_two_like_records_repeated_match_two_items(user, chat):
+    message = "spent 300 and 300 on coffee"
+    first = control_for(chat)
+    call(user, "propose_tracker_record", COFFEE, first, message)
+    call(user, "propose_tracker_record", COFFEE, first, message)
+    assert len(trackers.list_drafts(user, chat)) == 2  # two records in one message
+    again = control_for(chat)
+    ids = {call(user, "propose_tracker_record", COFFEE, again, message)["draft_id"] for _ in range(2)}
+    assert len(ids) == 2 and len(trackers.list_drafts(user, chat)) == 2
+
+
 def test_a_draft_needs_a_saved_chat(user):
     result = call(user, "propose_tracker_record", COFFEE, TurnControl(), "spent 300 on coffee")
     assert "saved chat" in result["error"]
@@ -157,6 +192,7 @@ def test_the_trackers_agent_owns_the_tracker_tools():
 def test_trackers_prompt_asks_instead_of_guessing():
     prompt = " ".join(agent_prompt("trackers").split())
     assert "ask one short question" in prompt and "never guess" in prompt
+    assert "Already drafted" in prompt and "already logged" in prompt
 
 
 def test_router_sends_logs_to_trackers_not_the_journal():

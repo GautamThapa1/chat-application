@@ -51,6 +51,8 @@ class TurnControl:
     journal_drafts: list = field(default_factory=list)
     # Ids of the tracker drafts this reply made or corrected.
     tracker_drafts: list = field(default_factory=list)
+    # ("draft" | "record", id) this reply already made or matched as a repeat.
+    tracker_seen: set = field(default_factory=set)
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
 

@@ -6,18 +6,25 @@ correction picks the obvious record or asks.
 """
 
 import hashlib
+import re
 import time
 from decimal import Decimal, InvalidOperation
 
 from backend.service import db, trackers
 from backend.service.journal_dates import resolve_event_date
 from backend.service.journal_tools import today_for
-from backend.service.tracker_units import normalize_unit, numbers_in, to_x100
+from backend.service.tracker_units import ALIASES, normalize_unit, numbers_in, to_x100
 
 MAX_DRAFTS_PER_REPLY = 5
 REPEAT_WINDOW_SECONDS = 600
 DRAFT_READY = "🔢 Record draft ready"
-
+# Words that say nothing about what an amount was for.
+_FILLER = frozenset("""
+    i we my me our it its was is were be been just about around roughly total
+    spent spend spending paid pay paying cost costs costing used today yesterday
+    on for of in at and a an the this that some
+""".split()) | {word for alias in ALIASES for word in alias.split()}
+_WORD = re.compile(r"[a-z]+")
 
 def _source_hash(message: str) -> str:
     return hashlib.sha256(" ".join(message.lower().split()).encode()).hexdigest()
@@ -63,6 +70,21 @@ def _same(draft_or_record: dict, fields: dict) -> bool:
                for name in ("category", "event_date", "amounts"))
 
 
+def _says_what_for(message: str) -> bool:
+    """True if the message has a word beyond amounts, units and filler."""
+    return any(word not in _FILLER for word in _WORD.findall(message.lower()))
+
+
+def _repeat_of(found: list[dict], fields: dict, seen: set) -> dict | None:
+    """The earlier item this proposal repeats: the same values, else the same
+    category and note (a corrected draft). Each item is matched once per reply."""
+    fresh = [item for item in found
+             if (item["kind"], item.get("draft_id") or item.get("record_id")) not in seen]
+    return (next((item for item in fresh if _same(item, fields)), None)
+            or next((item for item in fresh if item["category"] == fields["category"]
+                     and item["note"] == fields["note"]), None))
+
+
 def _remember(control, draft: dict) -> dict:
     if draft["draft_id"] not in control.tracker_drafts:
         control.tracker_drafts.append(draft["draft_id"])
@@ -70,6 +92,9 @@ def _remember(control, draft: dict) -> dict:
 
 
 def _propose(user_id: int, args: dict, control, message: str) -> dict:
+    if not _says_what_for(message):
+        raise db.InvalidInput(
+            "The message does not say what it was for. Ask the user what it was for.")
     fields = trackers.validate({
         "category": args.get("category"),
         "event_date": _date(user_id, args.get("date")),
@@ -78,16 +103,20 @@ def _propose(user_id: int, args: dict, control, message: str) -> dict:
     })
     source = _source_hash(message)
     since = int(time.time()) - REPEAT_WINDOW_SECONDS
-    for found in trackers.recent_drafts_and_records(
-            user_id, control.conversation_id, source, since):
-        if _same(found, fields):
-            if found["kind"] == "draft":
-                return {**found, "status": "Already drafted"}
-            return {**found, "status": "Already saved",
-                    "note_for_you": "This message was already saved. Make nothing new."}
+    found = _repeat_of(
+        trackers.recent_drafts_and_records(user_id, control.conversation_id, source, since),
+        fields, control.tracker_seen)
+    if found is not None:
+        if found["kind"] == "draft":
+            control.tracker_seen.add(("draft", found["draft_id"]))
+            return {**found, "status": "Already drafted"}
+        control.tracker_seen.add(("record", found["record_id"]))
+        return {**found, "status": "Already saved",
+                "note_for_you": "This message was already saved. Make nothing new."}
     draft = trackers.create_draft(
         user_id, control.conversation_id, "create", fields, source_hash=source,
         anchor=control.turn_anchor or 0)
+    control.tracker_seen.add(("draft", draft["draft_id"]))
     return _remember(control, draft)
 
 

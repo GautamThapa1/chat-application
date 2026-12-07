@@ -15,7 +15,7 @@ MAX_AMOUNT = Decimal(1_000_000_000)
 MAX_NOTE_CHARS = 200
 
 # What the user may write -> (canonical unit, factor to that unit).
-_ALIASES = {
+ALIASES = {
     **{name: ("money", Decimal(1)) for name in (
         "money", "rs", "rs.", "rupee", "rupees", "npr", "inr", "$", "usd", "dollar",
         "dollars", "currency")},
@@ -35,7 +35,7 @@ _SUFFIX = {"km": " km", "min": " min", "pages": " pages", "count": " times"}
 
 def normalize_unit(text: str) -> tuple[str, Decimal]:
     """The canonical unit and the factor that converts an amount into it."""
-    found = _ALIASES.get(" ".join(str(text or "").lower().split()))
+    found = ALIASES.get(" ".join(str(text or "").lower().split()))
     if found is None:
         raise db.InvalidInput(f"Unit must be one of: {', '.join(UNITS)}.")
     return found
