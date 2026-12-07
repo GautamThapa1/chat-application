@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -19,6 +20,12 @@ from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.config import (
     MAX_TOOL_ROUNDS,
 )
+
+logger = logging.getLogger("chat-service")
+
+# Shown when a model call brings no text and no tool call, twice, or once for
+# a blocked prompt. The turn is saved with it rather than failing.
+EMPTY_REPLY = "I couldn't produce an answer to that. Please rephrase it or try again."
 
 
 @dataclass(frozen=True)
@@ -107,13 +114,14 @@ def app_context_from(config: RunnableConfig) -> dict[str, Any]:
 
 
 async def _content_from_stream(
-    stream: Any, writer, separator: str = ""
+    stream: Any, writer, separator: str = "", info: dict | None = None
 ) -> tuple[types.Content, list[Any], str, Any]:
     """Returns everything Gemini sends in streamed response's content part.
 
     `separator` goes before the first text chunk, so a second agent's reply
     starts a new paragraph after the first one's. Thought parts are kept in
-    the content but never streamed as reply text.
+    the content but never streamed as reply text. `info`, if given, receives
+    the prompt's block reason and the number of thought parts.
     """
     parts: list[Any] = []
     function_calls: list[Any] = []
@@ -123,6 +131,11 @@ async def _content_from_stream(
     try:
         async for chunk in stream:
             finish_reason = _finish_reason(chunk) or finish_reason
+            if info is not None:
+                feedback = getattr(chunk, "prompt_feedback", None)
+                blocked = getattr(feedback, "block_reason", None)
+                if blocked:
+                    info["block_reason"] = blocked
             candidates = chunk.candidates or []
             if not candidates or candidates[0].content is None:
                 continue
@@ -142,7 +155,45 @@ async def _content_from_stream(
             await aclose()
 
     content = types.Content(role="model", parts=parts)
+    if info is not None:
+        info["parts"] = len(parts)
+        info["thought_parts"] = sum(1 for part in parts if part.thought)
     return content, function_calls, "".join(text_chunks), finish_reason
+
+
+async def stream_model_call(
+    app_context, *, contents, config, writer, separator: str = ""
+) -> tuple[types.Content, list[Any], str, Any, bool]:
+    """One streamed model call, made once more if it brings nothing.
+
+    Returns what `_content_from_stream` does, plus `empty`: True when no try
+    gave text or a tool call, so the caller answers with EMPTY_REPLY. A blocked
+    prompt is not tried again. An empty try streams nothing, so a retry never
+    repeats text. The log names counts and reasons only, never text.
+    """
+    attempts = 2
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            app_context["control"].checkpoint()  # no new model call after Stop
+        info: dict[str, Any] = {}
+        stream = await app_context["gemini_aio"].models.generate_content_stream(
+            model=app_context["model"], contents=contents, config=config,
+        )
+        content, calls, text, finish_reason = await _content_from_stream(
+            stream, writer, separator, info
+        )
+        if calls or text.strip():
+            return content, calls, text, finish_reason, False
+        blocked = info.get("block_reason")
+        logger.warning(
+            "Gemini returned no text or tool call (attempt %d of %d; finish: %s; "
+            "blocked: %s; parts: %d, thought parts: %d).",
+            attempt, attempts, finish_reason, blocked,
+            info.get("parts", 0), info.get("thought_parts", 0),
+        )
+        if blocked:
+            break
+    return content, calls, text, finish_reason, True
 
 
 def _without_confirmation_request(text: str) -> str:
@@ -178,8 +229,6 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
     control = app_context["control"]
     control.checkpoint()  # no new model call after Stop
 
-    gemini_aio = app_context["gemini_aio"]
-    model = app_context["model"]
     request_id = app_context["request_id"]
     messages = list(state.get("messages", []))
     contents = list(state.get("agent_contents", []))
@@ -193,14 +242,14 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
 
     pending_tools = _pending_tool_messages(messages)
     if agent_calls == 0:  # this agent's first call of the turn streams
-        stream = await gemini_aio.models.generate_content_stream(
-            model=model,
-            contents=contents,
-            config=configured(spec.tool_config),
+        separator = "\n\n" if emitted_text else ""
+        content, calls, streamed_text, finish_reason, empty = await stream_model_call(
+            app_context, contents=contents, config=configured(spec.tool_config),
+            writer=writer, separator=separator,
         )
-        content, calls, streamed_text, finish_reason = await _content_from_stream(
-            stream, writer, "\n\n" if emitted_text else ""
-        )
+        if empty:
+            streamed_text, finish_reason = separator + EMPTY_REPLY, None
+            writer({"kind": "chunk", "text": streamed_text})
         emitted_text = emitted_text or bool(streamed_text)
         if not calls:  # no tool requested: this is the answer
             note = _incomplete_note(finish_reason)
@@ -230,22 +279,20 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         # So is one made after the tool rounds ran out.
         no_tools = bool(confirmation_prompt) or round_index > MAX_TOOL_ROUNDS
         generation_config = spec.final_config if no_tools else spec.tool_config
-        stream = await gemini_aio.models.generate_content_stream(
-            model=model,
-            contents=contents,
-            config=configured(generation_config),
-        )
         # A confirmation reply is held back until the model's own wording of
         # the request is removed, so the user sees the phrase only once.
-        content, calls, streamed_text, finish_reason = await _content_from_stream(
-            stream,
-            (lambda _: None) if confirmation_prompt else writer,
-            "\n\n" if emitted_text and not confirmation_prompt else "",
+        separator = "\n\n" if emitted_text and not confirmation_prompt else ""
+        content, calls, streamed_text, finish_reason, empty = await stream_model_call(
+            app_context, contents=contents, config=configured(generation_config),
+            writer=(lambda _: None) if confirmation_prompt else writer,
+            separator=separator,
         )
+        if empty:
+            streamed_text, finish_reason = separator + EMPTY_REPLY, None
+            if not confirmation_prompt:
+                writer({"kind": "chunk", "text": streamed_text})
 
         if not calls:
-            if not streamed_text.strip():
-                raise ValueError("Gemini returned an empty tool response.")
             note = _incomplete_note(finish_reason)
             if confirmation_prompt:
                 # The runner adds the prompt itself, after every agent is done.

@@ -172,6 +172,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   in [runner.py](backend/service/gemini/runner.py). Text after tool rounds is separated from earlier
   text by a blank line.
 - A reply the model did not finish gets a visible "cut off" or "stopped early" note.
+- A router or agent call that brings no text and no tool call is made once more
+  (`stream_model_call` in `nodes.py`; not for a blocked prompt, not after Stop). If it is still
+  empty, that part answers with the fixed `EMPTY_REPLY`, which is saved like any reply, instead of
+  failing the turn. Each empty try is logged with its finish and block reasons and part counts,
+  never text.
 - The system prompt is [prompts/system_prompt.txt](backend/service/prompts/system_prompt.txt), read
   once at startup into `SYSTEM_INSTRUCTION`; the service will not start if it is missing or empty.
 - [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for tool declarations,

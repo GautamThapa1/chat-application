@@ -25,11 +25,12 @@ from langgraph.prebuilt import tools_condition
 
 from backend.service import journal, journal_tools
 from backend.service.gemini.agent.nodes import (
+    EMPTY_REPLY,
     AgentSpec,
-    _content_from_stream,
     _incomplete_note,
     _with_time,
     app_context_from,
+    stream_model_call,
 )
 from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.config import SYSTEM_INSTRUCTION
@@ -252,12 +253,13 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
             log_route(route, page=True)
             return {"route": route}
 
-    stream = await app_context["gemini_aio"].models.generate_content_stream(
-        model=app_context["model"],
-        contents=list(state.get("contents", [])),
-        config=_with_time(ROUTER_CONFIG, control.time_context),
+    _, calls, streamed_text, finish_reason, empty = await stream_model_call(
+        app_context, contents=list(state.get("contents", [])),
+        config=_with_time(ROUTER_CONFIG, control.time_context), writer=writer,
     )
-    _, calls, streamed_text, finish_reason = await _content_from_stream(stream, writer)
+    if empty:  # answered directly with the fixed reply
+        streamed_text, finish_reason = EMPTY_REPLY, None
+        writer({"kind": "chunk", "text": streamed_text})
 
     route, unknown = [], []
     for call in calls:
