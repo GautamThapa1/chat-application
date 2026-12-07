@@ -3,6 +3,7 @@ import { PROMPT_HINTS, attachmentUrl, isPdf, isVisibleMemoryResult, pagesLabel, 
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import JournalCard from "./JournalCard.jsx";
+import TrackerCard from "./TrackerCard.jsx";
 import Markdown from "./Markdown.jsx";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
@@ -372,6 +373,11 @@ function ThreadContent() {
       {chat.journalDrafts.length > 0 && (
         <div className="tool-results" aria-label="Journal drafts">
           {chat.journalDrafts.map((draft) => <JournalCard key={draft.draft_id} chat={chat} draft={draft} />)}
+        </div>
+      )}
+      {chat.trackerDrafts.length > 0 && (
+        <div className="tool-results" aria-label="Record drafts">
+          {chat.trackerDrafts.map((draft) => <TrackerCard key={draft.draft_id} chat={chat} draft={draft} />)}
         </div>
       )}
       {chat.loadError && <LoadError chat={chat} />}

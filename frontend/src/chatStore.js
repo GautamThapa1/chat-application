@@ -309,6 +309,8 @@ export function createChatStore() {
         drafts: [], // stopped edits/regenerations, kept apart from messages
         journalDrafts: [], // journal changes waiting for confirmation
         journalSeq: 0,
+        trackerDrafts: [], // tracker records waiting for confirmation
+        trackerSeq: 0,
         generation: null,
         toolResults: [],
         loaded: false,
@@ -1048,6 +1050,7 @@ export function createChatStore() {
       chat.messages = result.data.messages;
       chat.drafts = result.data.drafts || [];
       void loadJournalDrafts(conversationId);
+      void loadTrackerDrafts(conversationId);
       chat.loaded = true;
       chat.loadError = "";
       chat.conversation = result.data.conversation;
@@ -1817,6 +1820,50 @@ export function createChatStore() {
     }
   }
 
+  async function loadTrackerDrafts(conversationId) {
+    const chat = chatState(conversationId);
+    const seq = ++chat.trackerSeq;
+    const generation = userStateGeneration;
+    try {
+      const response = await api(`/api/conversations/${conversationId}/tracker-drafts`);
+      if (generation !== userStateGeneration || seq !== chat.trackerSeq || !response.ok) return;
+      chat.trackerDrafts = response.data.drafts;
+      emit();
+    } catch {
+      // The cards come back with the next load.
+    }
+  }
+
+  async function answerTrackerDraft(chat, draft, confirm, edits) {
+    if (draft.busy || draft.done) return;
+    const generation = userStateGeneration;
+    draft.busy = true;
+    draft.error = "";
+    emit();
+    try {
+      const response = confirm
+        ? await api(`/api/tracker-drafts/${draft.draft_id}/confirm`, "POST", edits ? { edits } : {})
+        : await api(`/api/tracker-drafts/${draft.draft_id}`, "DELETE");
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      chat.trackerSeq += 1; // a list requested earlier is out of date
+      if (confirm) {
+        draft.done = draft.action === "edit" ? "Record updated" : "Saved";
+      } else {
+        chat.trackerDrafts = chat.trackerDrafts.filter((item) => item.draft_id !== draft.draft_id);
+      }
+    } catch (error) {
+      draft.error = error instanceof Error ? error.message : "The request failed.";
+    } finally {
+      draft.busy = false;
+      emit();
+    }
+  }
+
   async function discardDraft(chat, draft) {
     if (draft.discarding) return;
     const generation = userStateGeneration;
@@ -2007,6 +2054,7 @@ export function createChatStore() {
       undoMemory,
       discardDraft,
       answerJournalDraft,
+      answerTrackerDraft,
       answerConfirm,
       reloadConversation,
     },

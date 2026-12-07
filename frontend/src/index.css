@@ -701,7 +701,7 @@ svg.icon {
 }
 .tool-result .button { padding: 5px 12px; font-size: 13px; }
 .task-summary .tool-result-content { white-space: normal; }
-.journal-card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.journal-card .actions, .tracker-card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .journal-form { display: grid; gap: 8px; width: 100%; }
 .journal-form label { display: grid; gap: 3px; font-size: 12px; color: var(--text-soft); }
 .journal-form input, .journal-form select, .journal-form textarea { font: inherit; padding: 6px 8px; }

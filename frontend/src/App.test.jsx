@@ -170,6 +170,18 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.journalDrafts = {};
       return json({ ok: true });
     }
+    const trackerList = path.match(/^\/api\/conversations\/(\d+)\/tracker-drafts$/);
+    if (trackerList) {
+      return json({ drafts: structuredClone(db.trackerDrafts?.[trackerList[1]] || []) });
+    }
+    const trackerOne = path.match(/^\/api\/tracker-drafts\/(\d+)(\/confirm)?$/);
+    if (trackerOne) {
+      if (db.trackerError) return json({ detail: db.trackerError }, 400);
+      db.trackerSent ??= [];
+      db.trackerSent.push({ method, id: Number(trackerOne[1]), body: options.body && JSON.parse(options.body) });
+      db.trackerDrafts = {};
+      return json({ ok: true });
+    }
     const uploadMatch = path.match(/^\/api\/conversations\/(\d+)\/attachments$/);
     if (uploadMatch && method === "POST") {
       const file = options.body.get("file");
@@ -2535,6 +2547,90 @@ test("cancelling an entry opened to edit removes its card", async () => {
   await tick(20);
   assert.equal(page.db.journalSent[0].method, "DELETE");
   assert.equal(page.$(".journal-card"), null);
+});
+
+const trackerDraft = (changes = {}) => ({
+  draft_id: 9, action: "create", record_id: 0, category: "workout",
+  event_date: "2026-12-07", note: "run",
+  amounts: [{ unit: "km", amount: 5 }, { unit: "min", amount: 28 }], before: null, ...changes,
+});
+
+async function trackerPage(...drafts) {
+  const page = await boot();
+  page.db.trackerDrafts = { 1: drafts };
+  await page.open("Chat A");
+  await tick(20);
+  return page;
+}
+
+const trackerButton = (page, label) =>
+  page.$$(".tracker-card button").find((b) => b.textContent === label);
+
+test("a tracker card shows exactly what will be saved", async () => {
+  const page = await trackerPage(trackerDraft({ note: "<img src=x>" }));
+  const text = page.$(".tracker-card").textContent;
+  for (const part of ["New record", "workout", "2026-12-07", "5 km", "28 min", "<img src=x>"]) {
+    assert.ok(text.includes(part), part);
+  }
+  assert.equal(page.$(".tracker-card img"), null);
+});
+
+test("money is shown without a unit name", async () => {
+  const page = await trackerPage(trackerDraft({ category: "food", amounts: [{ unit: "money", amount: 1250.5 }] }));
+  assert.ok(page.$(".tracker-card").textContent.includes("1,250.5"));
+  assert.ok(!page.$(".tracker-card").textContent.includes("money"));
+});
+
+test("saving a tracker draft confirms it once", async () => {
+  const page = await trackerPage(trackerDraft());
+  const save = trackerButton(page, "Save");
+  page.click(save);
+  page.click(save);
+  await tick(20);
+  assert.equal(page.db.trackerSent.length, 1);
+  assert.deepEqual(page.db.trackerSent[0], { method: "POST", id: 9, body: {} });
+  assert.match(page.$(".tracker-card").textContent, /Saved/);
+});
+
+test("dismissing a tracker draft removes the card", async () => {
+  const page = await trackerPage(trackerDraft());
+  page.click(trackerButton(page, "Dismiss"));
+  await tick(20);
+  assert.equal(page.db.trackerSent[0].method, "DELETE");
+  assert.equal(page.$(".tracker-card"), null);
+});
+
+test("editing a tracker draft sends the changed amounts", async () => {
+  const page = await trackerPage(trackerDraft());
+  page.click(trackerButton(page, "Edit"));
+  fireEvent.change(page.$(".tracker-card input[name=amount-km]"), { target: { value: "6.5" } });
+  fireEvent.change(page.$(".tracker-card select[name=category]"), { target: { value: "health" } });
+  page.click(trackerButton(page, "Save"));
+  await tick(20);
+  assert.deepEqual(page.db.trackerSent[0].body.edits, {
+    category: "health", event_date: "2026-12-07", note: "run",
+    amounts: [{ unit: "km", amount: 6.5 }, { unit: "min", amount: 28 }],
+  });
+});
+
+test("a refused tracker draft shows why and keeps the card", async () => {
+  const page = await trackerPage(trackerDraft());
+  page.db.trackerError = "A record's date cannot be in the future.";
+  page.click(trackerButton(page, "Save"));
+  await tick(20);
+  assert.match(page.$(".tracker-card").textContent, /cannot be in the future/);
+  assert.ok(trackerButton(page, "Save"));
+});
+
+test("a tracker correction shows the old and new values", async () => {
+  const page = await trackerPage(trackerDraft({
+    action: "edit", record_id: 3, category: "food", note: "coffee",
+    amounts: [{ unit: "money", amount: 350 }],
+    before: { category: "food", event_date: "2026-12-07", note: "coffee", amounts: [{ unit: "money", amount: 300 }] },
+  }));
+  const text = page.$(".tracker-card").textContent;
+  assert.ok(text.includes("Change record") && text.includes("300") && text.includes("350"));
+  assert.ok(trackerButton(page, "Apply"));
 });
 
 test("journal drafts appear when a reply finishes, as plain text", async () => {
