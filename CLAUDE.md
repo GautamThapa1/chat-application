@@ -66,14 +66,14 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 
 | Path | Contents |
 |---|---|
-| [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers, [websocket.py](backend/orchestrator/websocket.py) |
+| [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers (sidebar lists: `notes.py`, `tasks.py`, `journal.py`, `trackers.py`, `memories.py`), [websocket.py](backend/orchestrator/websocket.py) |
 | [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [text_items.py](backend/service/text_items.py) (notes and memories), workers |
 | [backend/service/attachments.py](backend/service/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/service/gemini/](backend/service/gemini/) | Agent graph, Gemini adapter, tool wrappers |
 | [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
 | [backend/embeddings.py](backend/embeddings.py), [vectors.py](backend/service/vectors.py) | Embedding helpers and vector comparison |
 | [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
-| [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it |
+| [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it (`components/library/` is the sidebar library) |
 | [deploy/start.sh](deploy/start.sh), [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [render.yaml](render.yaml) | Deployment |
 
 ### Chat pipeline
@@ -130,8 +130,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 (`fake_async.py`).
 
 - **Journal** (English only): `transfer_to_journal` is a tool specialist that only reads or leaves
-  a draft; entries are created, edited or deleted solely by `journal.confirm_draft` (card routes,
+  a draft; the model changes entries only through `journal.confirm_draft` (card routes,
   or a typed `yes`/`no` right after a reply ending with the offer line, `journal_replies.py`).
+  The user may also edit or delete one from the sidebar (see Sidebar library).
   `transfer_to_journal_question` ([journal_question.py](backend/service/gemini/agent/journal_question.py))
   is not a tool loop: code selects entries (`journal.matching_ids`, periods in `journal_dates.py`),
   one reading call with no tools, history or memories answers in JSON (a topic search keeps
@@ -166,7 +167,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   become minutes and metres km). The same message in the same chat returns its still-pending draft
   (any age) or a record saved from it within 10 minutes; within one reply, identical records are
   kept apart only as often as the message writes the amount (a split hand-off may draft twice).
-  Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is confirmed (`trackers.confirm_draft`).
+  Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is confirmed (`trackers.confirm_draft`) or the user edits or
+  deletes one from the sidebar (see Sidebar library).
   To delete one, the agent lists records (`list_tracker_records`: ids, newest first, at most 50) and
   calls `delete_tracker_record`, which only makes a delete card; confirming deletes the record,
   refused if it changed since (`base_version`). `init_db` rebuilds an older `tracker_drafts` table
@@ -251,6 +253,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   nothing. Each task is its own transaction with the same retry key as a single
   `create_task`, so it is deliberately not in `CREATE_TOOLS`. Its result lists `added`,
   `failed` and `repeated`; the browser builds the summary card from it.
+- **Sidebar library:** a tab row at the top of the sidebar (`components/library/`) lists chats,
+  notes, tasks, journal entries, tracker records (with this month's totals per unit, in the user's
+  timezone) or memories, from `GET /api/notes`, `/api/tasks`, `/api/journal`, `/api/trackers`,
+  `/api/memories` (`state.library` in `chatStore.js`). A section loads when first opened and
+  reloads after a reply whose tools changed it (`SECTION_FOR_TOOL`), after a confirmed card, and
+  after its own writes. Notes, memories and tasks can be deleted, tasks marked done (idempotency key
+  per click). Journal entries and tracker records can be edited or deleted with the `version` they
+  were listed with (`update_entry_checked` / `trackers.update_record`, ...): a stale version is
+  refused, an edit already applied succeeds (safe retry), a missing item is 404. These routes are
+  the user's own action; the model still cannot reach them.
 - Sidebar conversation search matches **titles only** (`search_conversation_titles`, case-insensitive
   substring, at least 4 characters). The browser searches as the user types, after a 300 ms pause,
   and keeps the 5 most recent searches per user in `localStorage`.
@@ -359,7 +371,8 @@ Preserve these when changing code:
 Update `FUNCTION_DECLARATIONS`, `_TOOL_FIELDS`, `_validate_arguments` and `dispatch_tool_call` in
 `gemini_chat.py`, plus the name list in `gemini/tools/` and one specialist's tool set in `AGENTS`
 ([supervisor.py](backend/service/gemini/agent/supervisor.py)). The registry checks names only. A tool that
-changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.js`.
+changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.js`, and in
+`SECTION_FOR_TOOL` (`chatStore.js`) so the sidebar list it changes reloads.
 
 ### Cross-layer changes
 
