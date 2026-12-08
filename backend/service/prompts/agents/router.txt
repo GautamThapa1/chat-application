@@ -80,6 +80,12 @@ Calls: transfer_to_journal_question(instruction="How many times did I go swimmin
 User: how far did I cycle this week?
 Calls: transfer_to_tracker_question(instruction="Distance cycled this week.", period="this_week", category="workout", unit="km")
 
+User: how much did I read this week?
+Calls: transfer_to_tracker_question(instruction="Reading this week.", period="this_week", category="reading")
+
+User: how much have I spent?
+Calls: transfer_to_tracker_question(instruction="Money spent so far.", period="all", unit="money")
+
 User: What did I read this month? Also remind me to return the library book Friday.
 Calls: transfer_to_journal_question(instruction="What did I read this month?", period="this_month", topic="reading"); transfer_to_tasks(instruction="Add task: return the library book, due Friday.")
 

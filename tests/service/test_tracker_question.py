@@ -63,7 +63,7 @@ def test_a_unit_question_counts_only_that_unit(user):
 
     reply, _ = ask(user, "how far did I run?", period="all", unit="km")
 
-    assert reply.startswith("So far: 8 km (2 records).")
+    assert reply.startswith("Workout, so far: 8 km (2 records).")  # "run" names workout
 
 
 def test_older_records_are_outside_the_period(user):
@@ -115,3 +115,39 @@ def test_a_unit_alias_from_the_router_is_understood(user):
     log(user, "food", ("money", 30000))
     answer, _ = ask(user, "how many rupees this week?", period="this_week", unit="rupees")
     assert answer.startswith("This week: 300 (1 record).")
+
+
+# --- the category and unit come from the message when the router leaves them out
+
+def test_a_reading_question_does_not_count_a_walk(user):
+    # Seen live: "how much did i read?" answered with a 20 min walk.
+    log(user, "workout", ("min", 2000), note="walking")
+    reply, _ = ask(user, "how much did i read?", unit="min")
+    assert reply == "No records for reading so far."
+
+
+def test_a_spending_question_counts_only_money(user):
+    log(user, "food", ("money", 30000))
+    log(user, "workout", ("km", 500))
+    reply, _ = ask(user, "how much did I spend?")
+    assert reply.startswith("So far: 300 (1 record).")
+
+
+def test_the_routers_category_wins_over_the_message(user):
+    log(user, "workout", ("min", 2000))
+    reply, _ = ask(user, "how much did i read?", category="workout")
+    assert reply.startswith("Workout, so far: 20 min (1 record).")
+
+
+def test_a_unit_the_message_never_mentions_is_ignored(user):
+    log(user, "food", ("money", 30000))
+    log(user, "workout", ("km", 500))
+    reply, _ = ask(user, "what did I log this week?", period="this_week", unit="km")
+    assert reply.startswith("This week: 300 and 5 km (2 records).")
+
+
+def test_a_message_naming_two_categories_picks_neither(user):
+    log(user, "workout", ("km", 300))
+    log(user, "reading", ("pages", 1000))
+    reply, _ = ask(user, "how much did I read and walk?")
+    assert "2 records" in reply

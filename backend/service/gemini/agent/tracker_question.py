@@ -7,6 +7,7 @@ and unit, SQL sums the amounts, and the reply is fixed text.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage
@@ -28,14 +29,51 @@ _PERIOD_WORDS = {
 }
 
 
+# Words that name a category or a unit, for when the router leaves them out.
+# Seen live: "how much did i read?" came with unit "min" and no category, and
+# was answered with a walk.
+_CATEGORY_WORDS = {
+    "reading": r"read|reading|book|books|pages?",
+    "workout": r"ran|run|runs|running|walk|walks|walked|walking|gym|workouts?|work out|"
+               r"worked out|exercise|exercised|cycle|cycled|cycling|swim|swam|swimming",
+    "food": r"food|lunch|dinner|breakfast|coffee|groceries|snacks?",
+    "transport": r"transport|taxi|bus|fuel|petrol",
+}
+_UNIT_WORDS = {
+    "money": r"spent|spend|spending|paid|pay|cost|costs|money|rupees?|rs|npr|dollars?|expenses?",
+    "km": r"km|kms|kilomet(?:er|re)s?|far|distance",
+    "min": r"mins?|minutes?|hours?|hrs?|long|time",
+    "pages": r"pages?",
+    "count": r"times|count",
+}
+
+
+def _named(words: dict[str, str], message: str) -> list[str]:
+    return [name for name, pattern in words.items()
+            if re.search(rf"\b(?:{pattern})\b", message, re.IGNORECASE)]
+
+
+def _unit_for(router_unit: str, message: str) -> str:
+    """The router's unit if the message speaks of it; else the one unit it names."""
+    named = _named(_UNIT_WORDS, message) + (["money"] if "$" in message else [])
+    if router_unit and router_unit in named:
+        return router_unit
+    return named[0] if len(named) == 1 else ""
+
+
 def _record_line(record: dict) -> str:
     amounts = " and ".join(format_amount(a["amount_x100"], a["unit"]) for a in record["amounts"])
     parts = [record["event_date"], record["category"], amounts, record["note"]]
     return "- " + " · ".join(part for part in parts if part)
 
 
-def answer(user_id: int, query: dict) -> str:
-    """The whole reply for one totals question."""
+def answer(user_id: int, query: dict, message: str = "") -> str:
+    """The whole reply for one totals question.
+
+    A valid router category is used as given; without one, a single category
+    the message names is used. A unit is used only if the message speaks of
+    it (see `_unit_for`), so a guessed unit cannot hide the right records.
+    """
     period = str(query.get("period") or "")
     category = str(query.get("category") or "").strip().lower()
     unit = str(query.get("unit") or "").strip().lower()
@@ -46,6 +84,10 @@ def answer(user_id: int, query: dict) -> str:
             unit, _ = normalize_unit(unit)  # "rupees" -> money
         except db.InvalidInput:
             return f"I can only total these units: {', '.join(UNITS)}."
+    if not category:
+        named = _named(_CATEGORY_WORDS, message)
+        category = named[0] if len(named) == 1 else ""
+    unit = _unit_for(unit, message)
     try:
         start, end = period_range(period, today_for(user_id),
                                   str(query.get("start") or ""), str(query.get("end") or ""))
@@ -72,7 +114,8 @@ async def tracker_question_node(state: AgentState, config: RunnableConfig) -> di
     # The hand-off's query travels in `journal_query`, the state field for a
     # code-only step's router arguments.
     reply = await asyncio.to_thread(
-        answer, app_context["user_id"], dict(state.get("journal_query") or {}))
+        answer, app_context["user_id"], dict(state.get("journal_query") or {}),
+        app_context.get("user_message", ""))
     if state.get("emitted_text"):
         reply = f"\n\n{reply}"
     writer({"kind": "chunk", "text": reply})
