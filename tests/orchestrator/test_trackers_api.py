@@ -87,3 +87,67 @@ def test_errors_are_mapped():
         api.cookies.set("session", "s")
         response = api.post("/api/tracker-drafts/7/confirm", json={})
         assert (response.status_code, response.json()["detail"]) == (status, "why")
+
+
+# --------------------------------------------------------------------------- #
+# The sidebar library: list, edit and delete records
+# --------------------------------------------------------------------------- #
+RECORD = chat_pb2.TrackerRecord(id=3, version="v1", fields=FIELDS)
+
+
+def library_client(**overrides):
+    return client(**{**dict(
+        ListTrackerRecords=AsyncMock(return_value=chat_pb2.ListTrackerRecordsResponse(
+            records=[RECORD], month="2026-12",
+            month_totals=[chat_pb2.TrackerAmount(unit="km", amount=8)])),
+        UpdateTrackerRecord=AsyncMock(return_value=RECORD),
+        DeleteTrackerRecord=AsyncMock(
+            return_value=chat_pb2.DeleteTrackerRecordResponse(success=True))),
+        **overrides})
+
+
+def test_record_routes_require_a_session():
+    api, stub = library_client()
+    assert api.get("/api/trackers").status_code == 401
+    assert api.put("/api/trackers/3", json={"fields": EDITS, "version": "v1"}).status_code == 401
+    assert api.delete("/api/trackers/3?version=v1").status_code == 401
+    stub.ListTrackerRecords.assert_not_awaited()
+
+
+def test_list_records_shape():
+    api, _ = library_client()
+    api.cookies.set("session", "s")
+
+    body = api.get("/api/trackers").json()
+
+    assert body == {
+        "records": [{
+            "record_id": 3, "version": "v1", "category": "workout",
+            "event_date": "2026-12-04", "note": "run",
+            "amounts": [{"unit": "km", "amount": 5.0}, {"unit": "min", "amount": 28.0}],
+        }],
+        "month": "2026-12",
+        "month_totals": [{"unit": "km", "amount": 8.0}],
+    }
+
+
+def test_update_and_delete_record_forward_the_version():
+    api, stub = library_client()
+    api.cookies.set("session", "s")
+
+    updated = api.put("/api/trackers/3", json={"fields": EDITS, "version": "v1"})
+    deleted = api.delete("/api/trackers/3?version=v1")
+
+    assert updated.json()["record_id"] == 3
+    sent = stub.UpdateTrackerRecord.await_args.args[0]
+    assert (sent.record_id, sent.version, sent.fields.category) == (3, "v1", "food")
+    assert [(a.unit, a.amount) for a in sent.fields.amounts] == [("money", 350)]
+    assert deleted.json() == {"ok": True}
+    assert stub.DeleteTrackerRecord.await_args.args[0].version == "v1"
+
+
+def test_record_not_found_is_404():
+    api, _ = library_client(DeleteTrackerRecord=AsyncMock(side_effect=Failure(
+        grpc.StatusCode.NOT_FOUND, "Record not found.")))
+    api.cookies.set("session", "s")
+    assert api.delete("/api/trackers/3?version=v1").status_code == 404

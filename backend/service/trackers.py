@@ -6,6 +6,7 @@ confirmed draft or the user's own edit or delete from the sidebar (never the
 model). Totals are SQL sums. Every query filters by `user_id`.
 """
 
+import hashlib
 import json
 import time
 from datetime import date, datetime
@@ -351,7 +352,7 @@ def update_record(user_id: int, record_id: int, fields: dict, version: str) -> d
             return None
         if _fields(record) == clean:
             return record
-        if _version(record) != version:
+        if version_of(record) != version:
             raise db.InvalidInput(STALE_RECORD)
         _apply_edit(conn, user_id, record_id, clean)
         return _record(conn, user_id, record_id)
@@ -365,7 +366,7 @@ def delete_record(user_id: int, record_id: int, version: str) -> bool:
         record = _record(conn, user_id, record_id)
         if record is None:
             return False
-        if _version(record) != version:
+        if version_of(record) != version:
             raise db.InvalidInput(STALE_RECORD)
         conn.execute("DELETE FROM tracker_records WHERE record_id = ? AND user_id = ?",
                      (record_id, user_id))  # its amounts go with it (cascade)
@@ -376,7 +377,7 @@ def delete_record(user_id: int, record_id: int, version: str) -> bool:
 
 def version_of(record: dict) -> str:
     """The opaque version the browser sends back with an edit or delete."""
-    return _version(record)
+    return hashlib.sha256(_version(record).encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def dismiss_draft(user_id: int, draft_id: int) -> bool:

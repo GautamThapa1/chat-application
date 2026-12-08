@@ -116,11 +116,11 @@ def test_list_rpcs_only_return_own_rows(grpc_runtime):
         (stub.DeleteJournalEntry, chat_pb2.DeleteJournalEntryRequest(
             entry_id=entry_id, version=journal.entry_version(entry))),
         (stub.UpdateTrackerRecord, chat_pb2.UpdateTrackerRecordRequest(
-            record_id=record_id, version=trackers._version(record),
+            record_id=record_id, version=trackers.version_of(record),
             fields=chat_pb2.TrackerFields(category="food", event_date="2026-12-01",
                                           amounts=[chat_pb2.TrackerAmount(unit="km", amount=2)]))),
         (stub.DeleteTrackerRecord, chat_pb2.DeleteTrackerRecordRequest(
-            record_id=record_id, version=trackers._version(record))),
+            record_id=record_id, version=trackers.version_of(record))),
     ]
     for call, request in calls:
         assert _abort_code(call, request, metadata) == grpc.StatusCode.NOT_FOUND
@@ -215,7 +215,7 @@ def test_update_tracker_record_replaces_amounts(grpc_runtime):
     user_id, _, chat, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
     record_id = _record(user_id, chat, "2026-12-01", [("km", 5), ("min", 28)])
-    version = trackers._version(trackers.get_record(user_id, record_id))
+    version = trackers.version_of(trackers.get_record(user_id, record_id))
 
     updated = stub.UpdateTrackerRecord(chat_pb2.UpdateTrackerRecordRequest(
         record_id=record_id, version=version,
@@ -250,7 +250,7 @@ def test_delete_tracker_record(grpc_runtime):
     user_id, _, chat, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
     record_id = _record(user_id, chat, "2026-12-01", [("km", 5)])
-    version = trackers._version(trackers.get_record(user_id, record_id))
+    version = trackers.version_of(trackers.get_record(user_id, record_id))
 
     assert _abort_code(stub.DeleteTrackerRecord, chat_pb2.DeleteTrackerRecordRequest(
         record_id=record_id, version="stale"), metadata) == grpc.StatusCode.INVALID_ARGUMENT

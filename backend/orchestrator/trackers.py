@@ -1,7 +1,10 @@
-"""HTTP API for the tracker record cards."""
+"""HTTP API for the tracker record cards and the sidebar's record list.
+
+Editing or deleting a record here is the user's own action over an
+authenticated route the model cannot reach."""
 
 import grpc
-from fastapi import APIRouter, HTTPException, Path, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.generated import chat_pb2
@@ -25,6 +28,11 @@ class Fields(BaseModel):
 
 class Confirmation(BaseModel):
     edits: Fields | None = None
+
+
+class RecordEdit(BaseModel):
+    fields: Fields
+    version: str = Field(min_length=1, max_length=200)
 
 
 async def _call(request: Request, method: str, message):
@@ -51,6 +59,12 @@ def _fields(fields) -> dict:
     }
 
 
+def _message_fields(fields: Fields) -> chat_pb2.TrackerFields:
+    return chat_pb2.TrackerFields(
+        category=fields.category, event_date=fields.event_date, note=fields.note,
+        amounts=[chat_pb2.TrackerAmount(unit=a.unit, amount=a.amount) for a in fields.amounts])
+
+
 @router.get("/conversations/{conversation_id}/tracker-drafts")
 async def list_drafts(request: Request, conversation_id: int = Path(gt=0)):
     result = await _call(
@@ -70,11 +84,7 @@ async def list_drafts(request: Request, conversation_id: int = Path(gt=0)):
 async def confirm(body: Confirmation, request: Request, draft_id: int = Path(gt=0)):
     message = chat_pb2.ConfirmTrackerDraftRequest(draft_id=draft_id)
     if body.edits is not None:
-        edits = body.edits
-        message.edits.CopyFrom(chat_pb2.TrackerFields(
-            category=edits.category, event_date=edits.event_date, note=edits.note,
-            amounts=[chat_pb2.TrackerAmount(unit=a.unit, amount=a.amount)
-                     for a in edits.amounts]))
+        message.edits.CopyFrom(_message_fields(body.edits))
     done = await _call(request, "ConfirmTrackerDraft", message)
     return {"action": done.action, "record_id": done.record_id}
 
@@ -84,4 +94,39 @@ async def dismiss(request: Request, draft_id: int = Path(gt=0)):
     await _call(
         request, "DismissTrackerDraft",
         chat_pb2.DismissTrackerDraftRequest(draft_id=draft_id))
+    return {"ok": True}
+
+
+def _record(record) -> dict:
+    return {"record_id": record.id, "version": record.version, **_fields(record.fields)}
+
+
+@router.get("/trackers")
+async def list_records(request: Request):
+    result = await _call(request, "ListTrackerRecords", chat_pb2.ListTrackerRecordsRequest())
+    return {
+        "records": [_record(record) for record in result.records],
+        "month": result.month,
+        "month_totals": [{"unit": a.unit, "amount": a.amount} for a in result.month_totals],
+    }
+
+
+@router.put("/trackers/{record_id}")
+async def update_record(body: RecordEdit, request: Request, record_id: int = Path(gt=0)):
+    record = await _call(
+        request, "UpdateTrackerRecord",
+        chat_pb2.UpdateTrackerRecordRequest(
+            record_id=record_id, version=body.version, fields=_message_fields(body.fields)))
+    return _record(record)
+
+
+@router.delete("/trackers/{record_id}")
+async def delete_record(
+    request: Request,
+    record_id: int = Path(gt=0),
+    version: str = Query(min_length=1, max_length=200),
+):
+    await _call(
+        request, "DeleteTrackerRecord",
+        chat_pb2.DeleteTrackerRecordRequest(record_id=record_id, version=version))
     return {"ok": True}
