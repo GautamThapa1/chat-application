@@ -65,5 +65,9 @@
  {"id": "tracker-missing", "message": "spent 450", "expect": ["trackers"], "accept": [[]]},
  {"id": "tracker-total", "core": true, "message": "How much did I spend on food this week?", "expect": ["tracker_question"]},
  {"id": "tracker-distance", "message": "How far did I run this month?", "expect": ["tracker_question"]},
- {"id": "tracker-reading", "message": "how much did i read?", "expect": ["tracker_question"]}
+ {"id": "tracker-reading", "message": "how much did i read?", "expect": ["tracker_question"]},
+ {"id": "tracker-delete", "message": "delete my lunch record", "expect": ["trackers"]},
+ {"id": "tracker-clear", "message": "remove all my tracker records", "expect": ["trackers"]},
+ {"id": "tracker-clear-category", "message": "clear all my food records", "expect": ["trackers"]},
+ {"id": "tracker-clear-confirm", "message": "confirm clear trackers Xy7_k2", "history": [{"role": "user", "content": "delete all my tracker records"}, {"role": "assistant", "content": "This will delete every record.\n\nTo confirm deleting all tracker records, reply exactly `confirm clear trackers Xy7_k2`."}], "expect": ["trackers"]}
 ]

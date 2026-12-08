@@ -138,8 +138,8 @@ TRANSFERS = [
     _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
     _transfer("search", "search notes and memories and manage memories"),
     _transfer("journal", "draft, list, edit, or delete the user's journal entries"),
-    _transfer("trackers", "log or correct a measured amount: money spent, distance, "
-                          "time, pages or counts"),
+    _transfer("trackers", "log, correct or delete records of measured amounts: money "
+                          "spent, distance, time, pages or counts"),
     types.FunctionDeclaration(
         name=f"transfer_to_{QUESTION}",
         description=(
