@@ -79,7 +79,8 @@ def test_one_record_holds_amounts_in_different_units(user, chat):
            "amounts": [{"unit": "km", "amount_x100": 500}, {"unit": "min", "amount_x100": 2800}]}
     saved(user, chat, **run)
     assert trackers.totals(user, None, None) | {"records": []} == {
-        "by_unit": {"km": 500, "min": 2800}, "count": 1, "records": []}
+        "by_unit": {"km": 500, "min": 2800}, "count": 1, "records": [],
+        "by_category": {"workout": {"count": 1, "by_unit": {"km": 500, "min": 2800}}}}
     with pytest.raises(db.InvalidInput):
         trackers.create_draft(user, chat, "create", {**run, "amounts": run["amounts"][:1] * 2})
 

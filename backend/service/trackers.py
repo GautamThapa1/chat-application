@@ -350,7 +350,8 @@ def newest_record_from(user_id: int, conversation_id: int) -> dict | None:
 def totals(
     user_id: int, start: date | None, end: date | None, category: str = "", unit: str = ""
 ) -> dict:
-    """Sums per unit, the number of records, and the newest records (at most 10)."""
+    """Sums per unit and per category, the number of records, and the newest
+    records (at most 10). Amounts of different units are never added."""
     where = ["r.user_id = ?"]
     params: list = [user_id]
     if start is not None:
@@ -382,8 +383,25 @@ def totals(
             params,
         ).fetchall()]
         by_unit = {row["unit"]: row["total"] for row in sums}
+        per_category: dict[str, dict] = {}
+        for row in conn.execute(
+            f"""SELECT r.category, COUNT(*) AS n FROM tracker_records r
+                 WHERE {match} GROUP BY r.category""", params,
+        ).fetchall():
+            per_category[row["category"]] = {"count": row["n"], "by_unit": {}}
+        for row in conn.execute(
+            f"""SELECT r.category, a.unit, SUM(a.amount_x100) AS total
+                  FROM tracker_records r JOIN tracker_amounts a ON a.record_id = r.record_id
+                 WHERE {match} {'AND a.unit = ?' if unit else ''}
+                 GROUP BY r.category, a.unit""",
+            (*params, *([unit] if unit else [])),
+        ).fetchall():
+            per_category[row["category"]]["by_unit"][row["unit"]] = row["total"]
+        for found in per_category.values():
+            found["by_unit"] = {u: found["by_unit"][u] for u in UNITS if u in found["by_unit"]}
         return {
             "by_unit": {u: by_unit[u] for u in UNITS if u in by_unit},
+            "by_category": {c: per_category[c] for c in CATEGORIES if c in per_category},
             "count": len(ids),
             "records": [_record(conn, user_id, record_id)
                         for record_id in ids[:MAX_LISTED_RECORDS]],

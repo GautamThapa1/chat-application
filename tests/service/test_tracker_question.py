@@ -54,7 +54,8 @@ def test_mixed_units_are_totalled_separately(user):
 
     reply, _ = ask(user, "what did I log this week?", period="this_week")
 
-    assert reply.startswith("This week: Rs 300 and 5 km and 28 min (2 records).")
+    assert reply.startswith("This week: 2 records.\n\n- Food: Rs 300 (1 record)\n"
+                            "- Workout: 5 km and 28 min (1 record)\n")
 
 
 def test_a_unit_question_counts_only_that_unit(user):
@@ -63,7 +64,7 @@ def test_a_unit_question_counts_only_that_unit(user):
 
     reply, _ = ask(user, "how far did I run?", period="all", unit="km")
 
-    assert reply.startswith("Workout, so far: 8 km (2 records).")  # "run" names workout
+    assert reply.startswith("Workout, all time: 8 km (2 records).")  # "run" names workout
 
 
 def test_older_records_are_outside_the_period(user):
@@ -97,7 +98,7 @@ def test_another_users_records_are_never_counted(user):
 
     reply, _ = ask(user, "food so far?", period="all", category="food")
 
-    assert reply == "No records for food so far."
+    assert reply == "No records for food yet."
 
 
 @pytest.mark.parametrize("query, reply", [
@@ -123,27 +124,28 @@ def test_a_reading_question_does_not_count_a_walk(user):
     # Seen live: "how much did i read?" answered with a 20 min walk.
     log(user, "workout", ("min", 2000), note="walking")
     reply, _ = ask(user, "how much did i read?", unit="min")
-    assert reply == "No records for reading so far."
+    assert reply == "No records for reading yet."
 
 
 def test_a_spending_question_counts_only_money(user):
     log(user, "food", ("money", 30000))
     log(user, "workout", ("km", 500))
     reply, _ = ask(user, "how much did I spend?")
-    assert reply.startswith("So far: Rs 300 (1 record).")
+    assert reply.startswith("All time: Rs 300 (1 record).")
 
 
 def test_the_routers_category_wins_over_the_message(user):
     log(user, "workout", ("min", 2000))
     reply, _ = ask(user, "how much did i read?", category="workout")
-    assert reply.startswith("Workout, so far: 20 min (1 record).")
+    assert reply.startswith("Workout, all time: 20 min (1 record).")
 
 
 def test_a_unit_the_message_never_mentions_is_ignored(user):
     log(user, "food", ("money", 30000))
     log(user, "workout", ("km", 500))
     reply, _ = ask(user, "what did I log this week?", period="this_week", unit="km")
-    assert reply.startswith("This week: Rs 300 and 5 km (2 records).")
+    assert reply.startswith("This week: 2 records.\n\n- Food: Rs 300 (1 record)\n"
+                            "- Workout: 5 km (1 record)\n")
 
 
 def test_a_message_naming_two_categories_picks_neither(user):
@@ -151,3 +153,33 @@ def test_a_message_naming_two_categories_picks_neither(user):
     log(user, "reading", ("pages", 1000))
     reply, _ = ask(user, "how much did I read and walk?")
     assert "2 records" in reply
+
+
+
+# --- an overview of every category is grouped by category
+
+def test_an_overview_is_grouped_by_category_and_totals_money_once(user):
+    # Seen live: "show my trackers" said "110 and 20 km and 20 min".
+    log(user, "workout", ("min", 2000), note="walking")
+    log(user, "workout", ("km", 1000), note="walking")
+    log(user, "shopping", ("money", 10000), days_ago=1)
+    log(user, "food", ("money", 1000), days_ago=1, note="lunch")
+    log(user, "workout", ("km", 1000), days_ago=2, note="ran")
+
+    reply, _ = ask(user, "show my trackers")
+
+    assert reply.startswith(
+        "All time: 5 records.\n\n"
+        "- Food: Rs 10 (1 record)\n"
+        "- Shopping: Rs 100 (1 record)\n"
+        "- Workout: 20 km and 20 min (3 records)\n\n"
+        "Total spent: Rs 110\n\n"
+        "- ")
+    assert reply.count("\n- 20") == 5  # every record is still listed
+
+
+def test_money_in_one_category_gets_no_separate_total(user):
+    log(user, "food", ("money", 1000))
+    log(user, "workout", ("km", 500))
+    reply, _ = ask(user, "show my trackers")
+    assert "Total spent" not in reply and "- Food: Rs 10 (1 record)" in reply

@@ -164,7 +164,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   No typed yes/no. Totals: `transfer_to_tracker_question`
   ([tracker_question.py](backend/service/gemini/agent/tracker_question.py)) has **no model
   call**: the router's period, category and unit pick records, SQL sums them per unit (units are
-  never added together) and code writes the reply. Its query travels in the `journal_query`
+  never added together) and code writes the reply. Without a router category, the one category the
+  message names is used, and a unit only if the message speaks of it. Records in several
+  categories with none asked for are grouped by category, with "Total spent" across them. Its query travels in the `journal_query`
   state field. Logs with an amount go to trackers, not the journal: the router prompt says so, and
   code drops a journal hand-off made beside trackers unless the message says "journal"
   (`_amounts_not_journal`, logged as `journal->dropped`).

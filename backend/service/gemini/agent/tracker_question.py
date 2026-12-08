@@ -25,7 +25,7 @@ BAD_PERIOD = "I couldn't tell which dates you mean. Please give a period or date
 _PERIOD_WORDS = {
     "today": "today", "yesterday": "yesterday", "this_week": "this week",
     "last_week": "last week", "this_month": "this month", "last_month": "last month",
-    "this_year": "this year", "all": "so far", "": "so far",
+    "this_year": "this year", "all": "all time", "": "all time",
 }
 
 
@@ -67,6 +67,29 @@ def _record_line(record: dict) -> str:
     return "- " + " · ".join(part for part in parts if part)
 
 
+def _records(count: int) -> str:
+    return f"{count} record" if count == 1 else f"{count} records"
+
+
+def _sums(by_unit: dict) -> str:
+    return " and ".join(format_amount(x100, u) for u, x100 in by_unit.items())
+
+
+def _overview(label: str, found: dict) -> list[str]:
+    """Several categories: one line each, then the money they add up to.
+
+    Seen live: "show my trackers" said "110 and 20 km and 20 min", food and
+    shopping money run together with workout distance. Units are never added.
+    """
+    lines = [f"{label}: {_records(found['count'])}.", ""]
+    lines += [f"- {name.capitalize()}: {_sums(part['by_unit'])} ({_records(part['count'])})"
+              for name, part in found["by_category"].items()]
+    spending = [part for part in found["by_category"].values() if "money" in part["by_unit"]]
+    if len(spending) > 1:
+        lines += ["", f"Total spent: {format_amount(found['by_unit']['money'], 'money')}"]
+    return lines + [""]
+
+
 def answer(user_id: int, query: dict, message: str = "") -> str:
     """The whole reply for one totals question.
 
@@ -96,11 +119,14 @@ def answer(user_id: int, query: dict, message: str = "") -> str:
     when = _PERIOD_WORDS.get(period) or describe_range(start, end)
     found = trackers.totals(user_id, start, end, category, unit)
     if not found["count"]:
-        return f"No records{f' for {category}' if category else ''} {when}."
-    sums = " and ".join(format_amount(x100, u) for u, x100 in found["by_unit"].items())
+        return (f"No records{f' for {category}' if category else ''} "
+                f"{'yet' if when == 'all time' else when}.")
     label = f"{category.capitalize()}, {when}" if category else when[0].upper() + when[1:]
-    noun = "record" if found["count"] == 1 else "records"
-    lines = [f"{label}: {sums} ({found['count']} {noun}).", ""]
+    if not category and len(found["by_category"]) > 1:
+        lines = _overview(label, found)
+    else:
+        sums = _sums(found["by_unit"])
+        lines = [f"{label}: {sums} ({_records(found['count'])}).", ""]
     lines += [_record_line(record) for record in found["records"]]
     if found["count"] > len(found["records"]):
         lines += ["", f"Showing the newest {len(found['records'])} of {found['count']}."]
