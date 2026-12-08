@@ -341,19 +341,39 @@ def init_db():
                 )
             """)
             # A delete-all request waiting for the user's typed confirmation.
+            # `scope` narrows it (a tracker category); the token carries it, so
+            # the confirming call cannot widen what is deleted. An older table
+            # lacks both: SQLite cannot alter its CHECK, so it is rebuilt.
+            found = conn.execute(
+                """SELECT sql FROM sqlite_master
+                    WHERE type = 'table' AND name = 'pending_confirmations'"""
+            ).fetchone()
+            rebuild_confirmations = found is not None and "clear_trackers" not in found[0]
+            if rebuild_confirmations:
+                conn.execute(
+                    "ALTER TABLE pending_confirmations RENAME TO pending_confirmations_old")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS pending_confirmations (
                     user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     conversation_id INTEGER NOT NULL,
-                    action          TEXT NOT NULL CHECK (action IN ('clear_notes', 'clear_tasks')),
+                    action          TEXT NOT NULL
+                        CHECK (action IN ('clear_notes', 'clear_tasks', 'clear_trackers')),
                     token_hash      TEXT NOT NULL,
                     expires_at      INTEGER NOT NULL,
+                    scope           TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (user_id, conversation_id, action),
                     FOREIGN KEY (conversation_id, user_id)
                         REFERENCES conversations(conversation_id, user_id)
                         ON DELETE CASCADE
                 )
             """)
+            if rebuild_confirmations:
+                conn.execute(
+                    """INSERT INTO pending_confirmations
+                           (user_id, conversation_id, action, token_hash, expires_at)
+                       SELECT user_id, conversation_id, action, token_hash, expires_at
+                         FROM pending_confirmations_old""")
+                conn.execute("DROP TABLE pending_confirmations_old")
             # 'draft' marks a request that Stop claimed before its reply finished.
             request_columns = {
                 row["name"] for row in conn.execute(
@@ -1601,24 +1621,27 @@ def create_pending_confirmation(
     action: str,
     token: str,
     ttl_seconds: int = CONFIRMATION_TTL_SECONDS,
+    scope: str = "",
 ) -> None:
-    """Remember the one token that may confirm `action` in this conversation."""
+    """Remember the one token that may confirm `action` (narrowed to `scope`)."""
     conn = get_connection()
     try:
         with conn:
             conn.execute(
                 """INSERT INTO pending_confirmations
-                       (user_id, conversation_id, action, token_hash, expires_at)
-                   VALUES (?, ?, ?, ?, ?)
+                       (user_id, conversation_id, action, token_hash, expires_at, scope)
+                   VALUES (?, ?, ?, ?, ?, ?)
                    ON CONFLICT(user_id, conversation_id, action) DO UPDATE SET
                        token_hash = excluded.token_hash,
-                       expires_at = excluded.expires_at""",
+                       expires_at = excluded.expires_at,
+                       scope = excluded.scope""",
                 (
                     user_id,
                     conversation_id,
                     action,
                     _hash_token(token),
                     int(time.time()) + ttl_seconds,
+                    scope,
                 ),
             )
     finally:
@@ -1627,17 +1650,25 @@ def create_pending_confirmation(
 
 def _consume_confirmation(
     conn, user_id: int, action: str, confirmation: tuple[int, str]
-) -> None:
-    """Use up a confirmation inside the transaction that does the delete."""
+) -> str:
+    """Use up a confirmation inside the transaction that does the delete.
+
+    Returns the scope stored with it ("" for everything)."""
     conversation_id, token = confirmation
+    match = (user_id, conversation_id, action, _hash_token(token), int(time.time()))
+    row = conn.execute(
+        """SELECT scope FROM pending_confirmations
+            WHERE user_id = ? AND conversation_id = ? AND action = ?
+              AND token_hash = ? AND expires_at > ?""", match,
+    ).fetchone()
     used = conn.execute(
         """DELETE FROM pending_confirmations
             WHERE user_id = ? AND conversation_id = ? AND action = ?
-              AND token_hash = ? AND expires_at > ?""",
-        (user_id, conversation_id, action, _hash_token(token), int(time.time())),
+              AND token_hash = ? AND expires_at > ?""", match,
     )
-    if used.rowcount != 1:
+    if row is None or used.rowcount != 1:
         raise ConfirmationInvalid("This confirmation is no longer valid.")
+    return row["scope"]
 
 
 def clear_notes_in_transaction(conn, user_id: int) -> dict:

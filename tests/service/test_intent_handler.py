@@ -67,6 +67,7 @@ def test_native_tools_declare_all_supported_operations():
         "correct_tracker_record",
         "list_tracker_records",
         "delete_tracker_record",
+        "clear_tracker_records",
         "update_journal_entry",
         "delete_journal_entry",
     }

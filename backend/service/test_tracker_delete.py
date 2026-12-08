@@ -140,3 +140,92 @@ def test_a_record_list_result_names_no_raw_hashes(user, chat):
     saved(user, chat, WALK)
     listed = call(user, "list_tracker_records", {}, TurnControl(conversation_id=chat))
     assert "source_hash" not in json.dumps(listed)
+
+
+# --- delete all, by a typed phrase --------------------------------------------------
+
+def ask_clear(user, chat, args, token="tok123"):
+    control = TurnControl(conversation_id=chat, can_confirm=True)
+    result = gemini_chat.dispatch_tool_call(
+        "clear_tracker_records", args, user, user_message="delete all my records",
+        history=[], confirmation_token=token, control=control).response
+    return result, control
+
+
+def confirm_clear(user, chat, prompt, typed, args=None, key="clear-1"):
+    history = [{"role": "user", "content": "delete them"},
+               {"role": "assistant", "content": f"Are you sure?\n\n{prompt}"}]
+    return gemini_chat.dispatch_tool_call(
+        "clear_tracker_records", args or {}, user, user_message=typed, history=history,
+        confirmation_token="unused", idempotency_key=key,
+        control=TurnControl(conversation_id=chat, can_confirm=True)).response
+
+
+def test_clearing_asks_for_the_phrase_and_deletes_nothing(user, chat):
+    saved(user, chat, WALK)
+    result, control = ask_clear(user, chat, {})
+    assert result["message"] == ("To confirm deleting all tracker records, reply exactly "
+                                 "`confirm clear trackers tok123`.")
+    assert control.clear_request["prompt"] == result["message"]  # added at the reply's end
+    assert len(record_ids(user)) == 1
+
+
+def test_the_typed_phrase_deletes_every_record(user, chat):
+    saved(user, chat, WALK), saved(user, chat, LUNCH)
+    asked, _ = ask_clear(user, chat, {})
+    done = confirm_clear(user, chat, asked["message"], "confirm clear trackers tok123")
+    assert done["deleted_count"] == 2 and done["status"] == "🗑️ 2 tracker records deleted"
+    assert record_ids(user) == []
+
+
+def test_a_category_clear_deletes_only_that_category(user, chat):
+    walk, _ = saved(user, chat, WALK), saved(user, chat, LUNCH)
+    asked, _ = ask_clear(user, chat, {"category": "food"})
+    assert "deleting all food records" in asked["message"]
+    # The category travels with the token: the confirming call cannot widen it.
+    done = confirm_clear(user, chat, asked["message"], "confirm clear trackers tok123")
+    assert done["deleted_count"] == 1 and record_ids(user) == [walk]
+
+
+def test_a_phrase_works_once(user, chat):
+    saved(user, chat, WALK)
+    asked, _ = ask_clear(user, chat, {})
+    confirm_clear(user, chat, asked["message"], "confirm clear trackers tok123")
+    saved(user, chat, LUNCH)
+    again = confirm_clear(user, chat, asked["message"], "confirm clear trackers tok123",
+                          key="clear-2")
+    assert again.get("confirmation_required") and len(record_ids(user)) == 1
+
+
+def test_a_wrong_phrase_deletes_nothing(user, chat):
+    saved(user, chat, WALK)
+    asked, _ = ask_clear(user, chat, {})
+    result = confirm_clear(user, chat, asked["message"], "yes delete them")
+    assert result.get("confirmation_required") and len(record_ids(user)) == 1
+
+
+def test_an_unknown_category_is_refused(user, chat):
+    result, _ = ask_clear(user, chat, {"category": "snacks"})
+    assert "category" in result["error"]
+
+
+def test_an_older_confirmations_table_is_rebuilt_for_trackers(user, chat):
+    conn = db.get_connection()
+    with conn:
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'pending_confirmations'"
+                           ).fetchone()[0]
+        old = (sql.replace(", 'clear_trackers'", "")
+                  .replace(",\n                    scope           TEXT NOT NULL DEFAULT ''", ""))
+        assert "clear_trackers" not in old and "scope" not in old
+        conn.execute("DROP TABLE pending_confirmations")
+        conn.execute(old)
+    conn.close()
+    db.init_db()
+    asked, _ = ask_clear(user, chat, {"category": "food"})
+    assert asked["confirmation_required"]
+
+
+def test_clearing_belongs_to_the_trackers_specialist():
+    from backend.service.gemini.agent.supervisor import AGENTS
+    assert "clear_tracker_records" in AGENTS["trackers"][1]
+    assert "clear_tracker_records" in gemini_chat.WRITE_TOOLS

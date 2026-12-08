@@ -17,7 +17,9 @@ from zoneinfo import ZoneInfo
 from google.genai import types
 
 from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.service import db, journal_tools, memory_store, text_items, tracker_tools
+from backend.service import (
+    db, journal_tools, memory_store, text_items, tracker_tools, tracker_units, trackers,
+)
 from backend.service.turn_control import TurnControl
 
 logger = logging.getLogger(__name__)
@@ -62,6 +64,15 @@ CLEAR_TASKS_CONFIRMATION_PROMPT = (
 _CLEAR_TASKS_CONFIRMATION_PATTERN = re.compile(
     r"To confirm deleting all tasks, reply exactly "
     r"`confirm clear tasks ([A-Za-z0-9_-]+)`\.$"
+)
+# {what} is "tracker records" or "<category> records"; the category itself is
+# stored with the token (pending_confirmations.scope).
+CLEAR_TRACKERS_CONFIRMATION_PROMPT = (
+    "To confirm deleting all {what}, reply exactly `confirm clear trackers {token}`."
+)
+_CLEAR_TRACKERS_CONFIRMATION_PATTERN = re.compile(
+    r"To confirm deleting all [a-z ]+ records, reply exactly "
+    r"`confirm clear trackers ([A-Za-z0-9_-]+)`\.$"
 )
 def _schema(
     schema_type: str,
@@ -461,6 +472,17 @@ FUNCTION_DECLARATIONS += [
             "INTEGER", description="The record's numeric ID.", minimum=1)},
             required=["record_id"]),
     ),
+    types.FunctionDeclaration(
+        name="clear_tracker_records",
+        description=(
+            "Delete all the user's saved records, or all in one category. Call it "
+            "when asked; the application asks the user to type a confirmation "
+            "phrase before anything is deleted."
+        ),
+        parameters=_object_schema({"category": _schema("STRING", description=(
+            "Only this category: food, transport, shopping, bills, health, "
+            "entertainment, workout, reading or other. Omit for every record."))}),
+    ),
 ]
 TRACKER_TOOLS = frozenset({
     "propose_tracker_record", "correct_tracker_record", "list_tracker_records",
@@ -523,6 +545,7 @@ _TOOL_FIELDS = {
     "correct_tracker_record": (set(), {"category", "amounts", "date", "note"}),
     "list_tracker_records": (set(), {"period", "start", "end", "category"}),
     "delete_tracker_record": ({"record_id"}, {"record_id"}),
+    "clear_tracker_records": (set(), {"category"}),
 }
 
 
@@ -536,7 +559,7 @@ WRITE_TOOLS = frozenset({
     "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
     "delete_task", "clear_tasks", "propose_journal_entry",
     "update_journal_entry", "delete_journal_entry", "propose_tracker_record",
-    "correct_tracker_record", "delete_tracker_record",
+    "correct_tracker_record", "delete_tracker_record", "clear_tracker_records",
 })
 # Regenerate re-answers a message the original reply already handled, so any
 # change it asked for was made then; the new answer must not undo or redo it.
@@ -781,6 +804,16 @@ def _clear_confirmation_is_valid(
     return match is not None and user_message.strip() == f"confirm clear notes {match[1]}"
 
 
+def _clear_trackers_confirmation_is_valid(
+    user_message: str,
+    history: list[dict[str, str]],
+) -> bool:
+    if not history or history[-1]["role"] != "assistant":
+        return False
+    match = _CLEAR_TRACKERS_CONFIRMATION_PATTERN.search(history[-1]["content"])
+    return match is not None and user_message.strip() == f"confirm clear trackers {match[1]}"
+
+
 def _clear_tasks_confirmation_is_valid(
     user_message: str,
     history: list[dict[str, str]],
@@ -836,6 +869,7 @@ def _confirmation_request(
     user_id: int,
     token: str,
     control: TurnControl | None,
+    scope: str = "",
 ) -> ToolExecutionResult:
     """Ask the user to type the phrase, and record that this token is pending.
 
@@ -854,7 +888,7 @@ def _confirmation_request(
         })
     if control is not None and control.conversation_id is not None:
         db.create_pending_confirmation(
-            user_id, control.conversation_id, action, token
+            user_id, control.conversation_id, action, token, scope=scope
         )
     prompt = prompt_template.format(token=token)
     if control is not None:
@@ -1353,6 +1387,34 @@ def _dispatch_tool_call(
                 if result["deleted_count"]
                 else "ℹ️ No tasks to clear"
             ),
+        })
+
+    if name == "clear_tracker_records":
+        result = None
+        if _clear_trackers_confirmation_is_valid(user_message, history):
+            result = _confirmed_clear(
+                trackers.clear_records_idempotent,
+                user_id, user_message, idempotency_key, control,
+            )
+        if result is None:
+            # Checked like the other tracker tools' categories: after the
+            # regenerate block, inside the tool.
+            category = str(args.get("category") or "").strip().lower()
+            if category and category not in tracker_units.CATEGORIES:
+                return ToolExecutionResult({"error": (
+                    f"The category must be one of: {', '.join(tracker_units.CATEGORIES)}.")})
+            what = f"{category} records" if category else "tracker records"
+            return _confirmation_request(
+                "clear_trackers",
+                CLEAR_TRACKERS_CONFIRMATION_PROMPT.format(what=what, token="{token}"),
+                user_id, confirmation_token, control, scope=category,
+            )
+        count = result["deleted_count"]
+        what = f"{result['category']} records" if result["category"] else "tracker records"
+        return ToolExecutionResult({
+            "deleted_count": count,
+            "status": (f"🗑️ {count} {what if count != 1 else what[:-1]} deleted"
+                       if count else f"ℹ️ No {what} to delete"),
         })
 
     if name == "complete_task":

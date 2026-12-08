@@ -369,6 +369,29 @@ def recent_drafts_and_records(
     return _read(work)
 
 
+def clear_records_idempotent(
+    user_id: int, idempotency_key: str, *, confirmation: tuple[int, str] | None = None,
+) -> dict:
+    """Delete all the user's records, or one category's, after the typed phrase.
+
+    The category comes from the confirmation, never from the confirming call.
+    """
+    if confirmation is None or not idempotency_key:
+        raise ValueError("Clearing records needs a confirmation and an idempotency key.")
+
+    def execute(conn) -> dict:
+        category = db._consume_confirmation(conn, user_id, "clear_trackers", confirmation)
+        deleted = conn.execute(
+            f"""DELETE FROM tracker_records WHERE user_id = ?
+                 {'AND category = ?' if category else ''}""",
+            (user_id, *([category] if category else [])),
+        ).rowcount  # amounts and edit or delete drafts go with them (cascade)
+        return {"deleted_count": deleted, "category": category}
+
+    return db.run_idempotent_request(
+        user_id, idempotency_key, "clear_tracker_records", {}, execute)
+
+
 MAX_LISTED = 50
 
 

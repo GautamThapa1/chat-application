@@ -69,7 +69,7 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "trackers": (
         COMMON + ("Using tools",) + CARE,
         ("propose_tracker_record", "correct_tracker_record", "list_tracker_records",
-         "delete_tracker_record"),
+         "delete_tracker_record", "clear_tracker_records"),
     ),
     # Not a tool loop (see journal_question.py).
     "journal_question": (("Formatting",) + CARE, ()),
