@@ -30,11 +30,16 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Frontend build | `cd frontend && npm run build` |
 | Regenerate gRPC code | `make proto` |
 | Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>`; grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
-| Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks |
-| Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`. Run before and after changing any prompt |
+| Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks; on the free tier use `--core --repeats 2` (about 40 calls) |
+| Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing any prompt; on the free tier use `--core --repeats 1` (about 30 calls) |
 | Logs | `docker compose logs -f app service`; set verbosity with `LOG_LEVEL` |
 
 - No linter or formatter is configured.
+- Live evaluations share the Gemini free-tier daily quota with the app: 500 requests per day per
+  **project** and model (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`, seen 2026-12-08),
+  reset at midnight Pacific. Keys in the same project share it, so give evals a key from another
+  project. Both scripts take `--core` (cases marked `"core": true`) and `--max-calls`, and stop
+  at the first 429 without scoring that case (`scripts/eval_budget.py`).
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
 - The Docker stack and `make back` both use port 8000, so run one at a time.
 - Backend tests live in **both** `tests/` and `backend/service/test_*.py`. They use fake Gemini

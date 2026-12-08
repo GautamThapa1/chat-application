@@ -2,6 +2,8 @@
 
     uv run python scripts/evaluate_agents.py run --label baseline --only notes-
     uv run python scripts/evaluate_agents.py run --label baseline
+    uv run python scripts/evaluate_agents.py run --core --repeats 1 --max-calls 40 --label x
+    uv run python scripts/evaluate_agents.py compare eval_results/agents/<before> <after>
     uv run python scripts/evaluate_agents.py report eval_results/agents/<run>
     uv run python scripts/evaluate_agents.py history
 
@@ -9,6 +11,10 @@
 of a turn, and runs the real tools against a temporary database: each case run
 gets a new user with the case's `setup` data, so nothing touches real data.
 Avoid cases that reach web search: they would spend Tavily quota.
+
+Free tier: a turn makes about 2 model calls, and the daily quota is small.
+`--core --repeats 1` runs the marked cases once (about 25 calls); `--max-calls`
+caps a run; a 429 stops the run and that case is not scored (see eval_budget.py).
 
 A case run passes when every check in its `expect` holds (see CHECKS). Runs
 are saved under eval_results/agents/ (git-ignored).
@@ -39,6 +45,7 @@ from backend.service.journal_tools import today_for  # noqa: E402
 from backend.service.tracker_tools import _source_hash  # noqa: E402
 from backend.service.tracker_units import to_x100  # noqa: E402
 from backend.service.turn_control import TurnControl  # noqa: E402
+from scripts.eval_budget import Budget, is_quota_error, pick, print_compare  # noqa: E402
 from scripts.evaluate_web_search import (  # noqa: E402
     _git, _isolated_app, _redact, _write_csv, read_csv,
 )
@@ -226,7 +233,7 @@ def _fingerprint() -> str:
 
 
 def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, delay=12.0,
-        aio=None, echo=lambda line: None) -> Path:
+        aio=None, echo=lambda line: None, max_calls=None) -> Path:
     """Run each case `repeats` times, saving as it goes; return the run's folder."""
     aio = aio or getattr(client, "aio", None) or as_async_client(client)
     slug = re.sub(r"[^\w-]+", "-", label).strip("-")
@@ -238,16 +245,26 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
     (run_dir / "cases.json").write_text(json.dumps(cases, indent=1, ensure_ascii=False))
 
+    budget = Budget(max_calls)
+
     async def run_all():
         total, done = len(cases) * repeats, 0
         for case in cases:
             for repeat in range(repeats):
+                if not budget.allows():
+                    echo(f"Stopped: the budget of {max_calls} model calls is spent.")
+                    return "budget"
                 if done and delay:
                     await asyncio.sleep(delay)  # free-tier rate limits
                 user_id = await asyncio.to_thread(
                     db.register_user, f"eval_{done}_{secrets.token_hex(3)}",
                     secrets.token_hex(12))
                 record = await run_case(case, client, aio, model, user_id)
+                budget.spend(record["calls"])
+                if is_quota_error(record["error"]):
+                    echo(f"Stopped at {case['id']}: Gemini quota used up (429). "
+                         f"{done} runs kept; run the rest after the quota resets.")
+                    return "quota"
                 record["repeat"] = repeat
                 record["failed"] = failed_checks(case["expect"], record)
                 done += 1
@@ -258,7 +275,10 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
                      f"({record['calls']} calls, {record['seconds']}s)")
 
     with _isolated_app():
-        asyncio.run(run_all())
+        stopped = asyncio.run(run_all())
+    if stopped:
+        (run_dir / "meta.json").write_text(json.dumps(meta | {"stopped": stopped}, indent=1))
+    echo(f"Model calls: {budget.used}")
     report(run_dir)
     return run_dir
 
@@ -318,13 +338,21 @@ def main(argv=None) -> None:
     running.add_argument("--label", default="", help="what changed in this iteration")
     running.add_argument("--repeats", type=int, default=2, help="runs per case")
     running.add_argument("--only", help="comma-separated ids or id prefixes")
+    running.add_argument("--core", action="store_true", help="only the cases marked core")
+    running.add_argument("--max-calls", type=int, help="stop after this many model calls")
     running.add_argument("--delay", type=float, default=12.0, help="seconds between turns")
     commands.add_parser("report", help="total a run again").add_argument("run_dir", type=Path)
+    comparing = commands.add_parser("compare", help="two runs, case by case")
+    comparing.add_argument("before", type=Path)
+    comparing.add_argument("after", type=Path)
     commands.add_parser("history", help="show every run")
     args = parser.parse_args(argv)
 
     if args.command == "report":
         _print_totals(report(args.run_dir), args.run_dir)
+        return
+    if args.command == "compare":
+        print_compare(args.before, args.after)
         return
     if args.command == "history":
         for row in read_csv(RESULTS_DIR / "history.csv"):
@@ -337,15 +365,14 @@ def main(argv=None) -> None:
 
     apply_env_settings()
     import os
-    cases = load_cases()
-    if args.only:
-        prefixes = args.only.split(",")
-        cases = [c for c in cases if any(c["id"].startswith(p) for p in prefixes)]
+    cases = pick(load_cases(), core=args.core, only=args.only)
+    print(f"{len(cases)} cases x {args.repeats} = {len(cases) * args.repeats} turns, "
+          f"about {len(cases) * args.repeats * 2} model calls", flush=True)
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
     with genai.Client(api_key=os.environ["GEMINI_API_KEY"],
                       http_options=build_http_options()) as client:
         run_dir = run(cases, client, model, label=args.label, repeats=args.repeats,
-                      delay=args.delay, echo=print)
+                      delay=args.delay, echo=print, max_calls=args.max_calls)
     _print_totals(report(run_dir), run_dir)
 
 

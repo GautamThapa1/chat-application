@@ -105,3 +105,35 @@ def test_a_failing_turn_is_recorded_not_raised(tmp_path):
                      results_dir=tmp_path, repeats=1, delay=0)
     [record] = ev.read_records(run_dir)
     assert record["error"] and record["failed"] == ["error"]
+
+
+def test_a_quota_error_stops_the_run_and_is_not_scored(tmp_path):
+    from google.genai import errors
+
+    class Quota(Script):
+        def generate_content_stream(self, **_):
+            self.calls += 1
+            raise errors.ClientError(429, {"error": {"message": "quota",
+                                                     "status": "RESOURCE_EXHAUSTED"}})
+
+    script = Quota([])
+    run_dir = ev.run([NOTE_CASE, {**NOTE_CASE, "id": "second"}], SimpleNamespace(models=script),
+                     "m", results_dir=tmp_path, repeats=2, delay=0)
+    assert ev.read_records(run_dir) == []
+    assert json.loads((run_dir / "meta.json").read_text())["stopped"] == "quota"
+    assert script.calls <= 2  # one turn, at most one retry, then nothing else
+
+
+def test_the_call_budget_stops_the_run(tmp_path):
+    answers = [response(text("Hi!")) for _ in range(5)]
+    case = {"id": "hi", "message": "hello", "expect": {}}
+    run_dir = ev.run([case], SimpleNamespace(models=Script(answers)), "m",
+                     results_dir=tmp_path, repeats=5, delay=0, max_calls=2)
+    assert len(ev.read_records(run_dir)) == 2
+    assert json.loads((run_dir / "meta.json").read_text())["stopped"] == "budget"
+
+
+def test_the_shipped_core_set_is_small_and_covers_every_specialist():
+    core = [c for c in ev.load_cases() if c.get("core")]
+    assert 8 <= len(core) <= 14
+    assert {"notes", "tasks", "search", "journal", "trackers"} <= {c.get("agent") for c in core}

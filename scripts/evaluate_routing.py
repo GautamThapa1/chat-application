@@ -2,6 +2,8 @@
 
     uv run python scripts/evaluate_routing.py run --label baseline --limit 5
     uv run python scripts/evaluate_routing.py run --label baseline
+    uv run python scripts/evaluate_routing.py run --core --repeats 2 --max-calls 45 --label x
+    uv run python scripts/evaluate_routing.py compare eval_results/routing/<before> <after>
     uv run python scripts/evaluate_routing.py report eval_results/routing/<run>
     uv run python scripts/evaluate_routing.py history
 
@@ -11,6 +13,10 @@ saved and no Tavily quota is used. The code checks after the router
 (questions about others, the "more" shortcut) do run, so a case scores the
 route the turn would really take. Each case runs --repeats times, because
 the router does not answer the same way every time.
+
+Free tier: each case run is one model call. The full set at 3 repeats is
+about 200 calls, close to a whole day's quota; `--core --repeats 2` is about
+40. `--max-calls` caps a run, and a 429 stops it (see eval_budget.py).
 
 A case passes a run when the route equals `expect` (agents in order), or one
 of its `accept` lists. Runs are saved under eval_results/routing/
@@ -43,6 +49,7 @@ from backend.service.gemini.agent.state import AgentState  # noqa: E402
 from backend.service.gemini.client import build_initial_contents_async  # noqa: E402
 from backend.service.gemini.runner import turn_input  # noqa: E402
 from backend.service.turn_control import TurnControl  # noqa: E402
+from scripts.eval_budget import Budget, is_quota_error, pick, print_compare  # noqa: E402
 from scripts.evaluate_web_search import (  # noqa: E402
     _git, _isolated_app, _redact, _write_csv, read_csv,
 )
@@ -159,7 +166,7 @@ def _fingerprint() -> str:
 
 
 def run(cases, aio, model, results_dir=RESULTS_DIR, label="", repeats=3, delay=4.0,
-        echo=lambda line: None) -> Path:
+        echo=lambda line: None, max_calls=None) -> Path:
     """Route each case `repeats` times, saving as it goes; return the run's folder."""
     slug = re.sub(r"[^\w-]+", "-", label).strip("-")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -170,15 +177,25 @@ def run(cases, aio, model, results_dir=RESULTS_DIR, label="", repeats=3, delay=4
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
     (run_dir / "cases.json").write_text(json.dumps(cases, indent=1, ensure_ascii=False))
 
+    budget = Budget(max_calls)
+
     async def route_all(user_id):
         graph = _router_graph()
         total = len(cases) * repeats
         done = 0
         for case in cases:
             for repeat in range(repeats):
+                if not budget.allows():
+                    echo(f"Stopped: the budget of {max_calls} model calls is spent.")
+                    return "budget"
                 if done and delay:
                     await asyncio.sleep(delay)  # free-tier rate limits
                 record = await route_case(case, aio, model, user_id, graph)
+                budget.spend(1)
+                if is_quota_error(record["error"]):
+                    echo(f"Stopped at {case['id']}: Gemini quota used up (429). "
+                         f"{done} runs kept; run the rest after the quota resets.")
+                    return "quota"
                 record["repeat"] = repeat
                 done += 1
                 with open(run_dir / "records.jsonl", "a") as handle:
@@ -188,7 +205,9 @@ def run(cases, aio, model, results_dir=RESULTS_DIR, label="", repeats=3, delay=4
                      f"{record['error'] or _route_text(record['agents'])} ({record['seconds']}s)")
 
     with _isolated_app() as user_id:
-        asyncio.run(route_all(user_id))
+        stopped = asyncio.run(route_all(user_id))
+    if stopped:
+        (run_dir / "meta.json").write_text(json.dumps(meta | {"stopped": stopped}, indent=1))
     report(run_dir)
     return run_dir
 
@@ -283,13 +302,21 @@ def main(argv=None) -> None:
     running.add_argument("--repeats", type=int, default=3, help="runs per case")
     running.add_argument("--limit", type=int, help="only the first N of --only")
     running.add_argument("--only", help="comma-separated ids or id prefixes")
+    running.add_argument("--core", action="store_true", help="only the cases marked core")
+    running.add_argument("--max-calls", type=int, help="stop after this many model calls")
     running.add_argument("--delay", type=float, default=4.0, help="seconds between calls")
     commands.add_parser("report", help="total a run again").add_argument("run_dir", type=Path)
+    comparing = commands.add_parser("compare", help="two runs, case by case")
+    comparing.add_argument("before", type=Path)
+    comparing.add_argument("after", type=Path)
     commands.add_parser("history", help="show every run")
     args = parser.parse_args(argv)
 
     if args.command == "report":
         _print_totals(report(args.run_dir), args.run_dir)
+        return
+    if args.command == "compare":
+        print_compare(args.before, args.after)
         return
     if args.command == "history":
         for row in read_csv(RESULTS_DIR / "history.csv"):
@@ -304,16 +331,16 @@ def main(argv=None) -> None:
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise SystemExit("Set GEMINI_API_KEY before running the evaluation.")
-    cases = load_cases()
-    if args.only:
-        wanted = args.only.split(",")
-        cases = [c for c in cases if any(c["id"].startswith(w) for w in wanted)]
+    cases = pick(load_cases(), core=args.core, only=args.only)
     if args.limit:
         cases = cases[: args.limit]
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
+    print(f"{len(cases)} cases x {args.repeats} = about {len(cases) * args.repeats} "
+          "model calls", flush=True)
     with genai.Client(api_key=key, http_options=build_http_options()) as client:
         run_dir = run(cases, client.aio, model, label=args.label, repeats=args.repeats,
-                      delay=args.delay, echo=lambda line: print(line, flush=True))
+                      delay=args.delay, echo=lambda line: print(line, flush=True),
+                      max_calls=args.max_calls)
     _print_totals(report(run_dir), run_dir)
     print(f"\nSaved in {run_dir}")
 

@@ -124,3 +124,37 @@ def test_an_unknown_transfer_is_a_failed_run_not_a_crash(tmp_path):
     assert record["unknown"] == ["transfer_to_billing"] and record["error"]
     totals = json.loads((run_dir / "scores.json").read_text())["totals"]
     assert totals["failed"] == 1
+
+
+def test_a_quota_error_stops_the_run_and_is_not_scored(tmp_path):
+    from google.genai import errors
+
+    class Quota(Router):
+        def generate_content_stream(self, **_):
+            self.calls += 1
+            raise errors.ClientError(429, {"error": {"message": "quota",
+                                                     "status": "RESOURCE_EXHAUSTED"}})
+
+    client = Quota({})
+    cases = [{"id": "a", "message": "hello", "expect": []},
+             {"id": "b", "message": "hi", "expect": []}]
+    run_dir = ev.run(cases, as_async_client(SimpleNamespace(models=client)), "m",
+                     results_dir=tmp_path, repeats=2, delay=0)
+    assert ev.read_records(run_dir) == []
+    assert json.loads((run_dir / "meta.json").read_text())["stopped"] == "quota"
+    assert client.calls <= 2
+
+
+def test_the_call_budget_stops_the_run(tmp_path):
+    cases = [{"id": "hi", "message": "hello", "expect": []}]
+    client = Router({"hello": [types.Part(text="Hi!")]})
+    run_dir = ev.run(cases, as_async_client(SimpleNamespace(models=client)), "m",
+                     results_dir=tmp_path, repeats=5, delay=0, max_calls=3)
+    assert len(ev.read_records(run_dir)) == 3
+    assert json.loads((run_dir / "meta.json").read_text())["stopped"] == "budget"
+
+
+def test_the_shipped_core_set_is_small_and_covers_every_route():
+    core = [c for c in ev.load_cases() if c.get("core")]
+    assert 15 <= len(core) <= 22
+    assert {a for c in core for a in c["expect"]} == set(supervisor.ROUTABLE)
