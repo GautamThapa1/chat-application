@@ -369,3 +369,30 @@ def test_router_prompt_has_examples_of_direct_answers_and_hand_offs():
     own = (supervisor.PROMPTS_DIR / "router.txt").read_text(encoding="utf-8")
     assert "## Examples" in own and "Calls: none" in own
     assert own.count("Calls: transfer_to_") >= 5
+
+
+@pytest.mark.parametrize("name,agent", [
+    ("transfer_to_tasks_specialist", "tasks"),
+    ("transfer_to_tasks_create_reminder_or_task_if_not_clear_ask", "tasks"),
+    ("transfer_to_journal_question_follow_up", "journal_question"),
+    ("transfer_to_trackers_agent", "trackers"),
+])
+def test_a_transfer_with_extra_words_reaches_the_agent_it_names(name, agent):
+    # Seen live: the router invents names such as transfer_to_tasks_specialist.
+    assert supervisor.known_agent(name) == agent
+
+
+@pytest.mark.parametrize("name", ["transfer_to_billing", "transfer_to_taskslist", ""])
+def test_a_transfer_naming_no_agent_stays_unknown(name):
+    assert supervisor.known_agent(name) is None
+
+
+def test_an_invented_transfer_name_still_runs_its_part(user, caplog):
+    caplog.set_level("INFO", logger="chat-service")
+    models = Models(streams=[
+        [response(call("transfer_to_notes", instruction="list"),
+                  call("transfer_to_tasks_specialist", instruction="list"))],
+        [response(text("notes ok"))], [response(text("tasks ok"))]])
+    turn(user, models, "list my notes and tasks")
+    assert routes(caplog)[0]["agents"] == ["notes", "tasks"]
+    assert routes(caplog)[0]["rerouted"] == ["tasks_specialist->tasks"]

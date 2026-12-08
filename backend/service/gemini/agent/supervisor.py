@@ -218,6 +218,21 @@ ROUTER_CONFIG = types.GenerateContentConfig(
 )
 
 
+def known_agent(name: str) -> str | None:
+    """The agent a transfer names, also when the model adds words to the name.
+
+    The router sometimes invents names such as transfer_to_tasks_specialist;
+    the longest agent name it starts with (then "_") wins.
+    """
+    agent = (name or "").removeprefix("transfer_to_")
+    if agent in ROUTABLE:
+        return agent
+    for known in sorted(ROUTABLE, key=len, reverse=True):
+        if agent.startswith(known + "_"):
+            return known
+    return None
+
+
 def log_route(route: list[dict], *, skipped=(), rerouted=(), unknown=(),
               page: bool = False) -> dict:
     """Log which agents a turn went to: names only, never text the model wrote."""
@@ -294,11 +309,13 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         streamed_text, finish_reason = EMPTY_REPLY, None
         writer({"kind": "chunk", "text": streamed_text})
 
-    route, unknown = [], []
+    route, unknown, renamed = [], [], []
     for call in calls:
-        agent = (call.name or "").removeprefix("transfer_to_")
-        if agent not in ROUTABLE:
+        agent = known_agent(call.name or "")
+        if agent is None:
             unknown.append(call.name or "")
+        elif agent != (call.name or "").removeprefix("transfer_to_"):
+            renamed.append(f"{(call.name or '').removeprefix('transfer_to_')}->{agent}")
         if agent in ONCE_PER_TURN and any(step["agent"] == agent for step in route):
             continue  # one web search and one journal question per turn
         if agent in ROUTABLE and len(route) >= MAX_HANDOFFS:
@@ -318,7 +335,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         raise ValueError("The router asked for an unknown specialist.")
     asked = route
     route = await _keep_to_the_user(route, app_context)
-    log_route(route, skipped=control.skipped, rerouted=_reroutes(asked, route),
+    log_route(route, skipped=control.skipped, rerouted=[*renamed, *_reroutes(asked, route)],
               unknown=unknown)
 
     asked_to_remember = re.search(

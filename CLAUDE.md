@@ -120,7 +120,9 @@ There is one graph shape. A **router** makes one streamed call and either answer
 Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
 conversation, never another agent's tool calls; the router's instruction is added to its prompt.
 Replies are joined with a blank line. Each turn logs its route (`log_route`: agent names, skipped
-parts, code reroutes, unknown transfers, paging; never instructions or message text). Agent prompts are sections of `system_prompt.txt` plus
+parts, code reroutes, unknown transfers, paging; never instructions or message text). A transfer
+name with extra words (`transfer_to_tasks_specialist`, seen live) goes to the longest agent name it
+starts with (`known_agent`) and is logged as a reroute. Agent prompts are sections of `system_prompt.txt` plus
 `prompts/agents/<name>.txt`, so shared rules live once. Agent files follow one layout: Role,
 Scope, Rules, Reply, Examples (calls written as text only to describe them; the
 examples avoid the evaluation cases' messages so the scores stay honest). Every tool must belong to exactly one
