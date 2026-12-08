@@ -1059,3 +1059,41 @@ def test_confirmation_is_scoped_single_use_and_expires(owners_db):
     with pytest.raises(db.ConfirmationInvalid):
         db.clear_notes_idempotent(user_a, "k4", confirmation=(cid, "late"))
     assert len(db.search_notes(user_a, "")) == 1
+
+
+def _due_day(user_id, expression):
+    task_id = db.create_task(user_id, "Watch ufc", due_at_local=expression)
+    task = next(t for t in db.get_tasks(user_id) if t["id"] == task_id)
+    from zoneinfo import ZoneInfo
+    local = datetime.fromisoformat(task["due_at_utc"].replace("Z", "+00:00")).astimezone(
+        ZoneInfo("Asia/Kathmandu"))
+    return local.date(), local.strftime("%-I:%M %p")
+
+
+@pytest.mark.parametrize("expression, weekday, time", [
+    ("sunday", 6, "9:00 AM"),            # seen live: "Watch ufc on sunday" was refused
+    ("Sunday", 6, "9:00 AM"),
+    ("on sunday", 6, "9:00 AM"),
+    ("this Sun", 6, "9:00 AM"),
+    ("friday at 6 PM", 4, "6:00 PM"),
+    ("next tues at 07:30", 1, "7:30 AM"),
+])
+def test_a_weekday_deadline_is_the_next_one_coming(owners_db, expression, weekday, time):
+    from zoneinfo import ZoneInfo
+    user_id, _ = owners_db
+    assert db.set_user_timezone(user_id, "Asia/Kathmandu")
+    today = datetime.now(ZoneInfo("Asia/Kathmandu")).date()
+    day, at = _due_day(user_id, expression)
+    ahead = (day - today).days
+    assert day.weekday() == weekday and at == time
+    if expression.startswith("next"):
+        assert 1 <= ahead <= 7          # never today
+    else:
+        assert 0 <= ahead <= 6          # today counts when it is that day
+
+
+def test_an_unreadable_deadline_names_the_forms_that_work(owners_db):
+    user_id, _ = owners_db
+    with pytest.raises(db.InvalidInput) as refused:
+        db.create_task(user_id, "x", due_at_local="sometime soon")
+    assert "sunday" in str(refused.value) and "tomorrow" in str(refused.value)

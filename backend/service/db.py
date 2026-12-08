@@ -1715,6 +1715,37 @@ def _timezone_info(timezone_name: str) -> ZoneInfo:
         raise InvalidInput("Timezone must be a valid IANA timezone.") from exc
 
 
+_WEEKDAYS = {
+    name: index
+    for index, names in enumerate((
+        ("monday", "mon"), ("tuesday", "tue", "tues"), ("wednesday", "wed"),
+        ("thursday", "thu", "thur", "thurs"), ("friday", "fri"),
+        ("saturday", "sat"), ("sunday", "sun"),
+    ))
+    for name in names
+}
+_DAY_WORD = r"today|tomorrow|(?:(?:on|this|next)\s+)?(?:" + "|".join(_WEEKDAYS) + ")"
+_DEADLINE_HELP = (
+    'Deadline must be "today", "tomorrow" or a weekday ("sunday", "next friday"), '
+    'optionally followed by " at 3 PM", or ISO 8601 such as 2026-12-01 or 2026-12-01T09:00.'
+)
+
+
+def _relative_day(word: str, today: date) -> date:
+    """today, tomorrow, or a weekday: the next one coming (today counts,
+    except after "next")."""
+    word = " ".join(word.lower().split())
+    if word == "today":
+        return today
+    if word == "tomorrow":
+        return today + timedelta(days=1)
+    prefix, _, name = word.rpartition(" ")
+    ahead = (_WEEKDAYS[name] - today.weekday()) % 7
+    if prefix == "next" and ahead == 0:
+        ahead = 7
+    return today + timedelta(days=ahead)
+
+
 def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
     if not isinstance(due_at_local, str) or not due_at_local.strip():
         raise InvalidInput(
@@ -1726,16 +1757,13 @@ def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
 
     try:
         relative = re.fullmatch(
-            r"(today|tomorrow)(?:\s+at\s+(\d{1,2}(?::\d{2})?\s*[AaPp][Mm]|\d{1,2}:\d{2}))?",
+            rf"({_DAY_WORD})(?:\s+at\s+(\d{{1,2}}(?::\d{{2}})?\s*[AaPp][Mm]|\d{{1,2}}:\d{{2}}))?",
             value,
             re.IGNORECASE,
         )
 
         if relative:
-            target_date = datetime.now(zone).date()
-
-            if relative.group(1).lower() == "tomorrow":
-                target_date += timedelta(days=1)
+            target_date = _relative_day(relative.group(1), datetime.now(zone).date())
 
             time_text = relative.group(2)
 
@@ -1779,10 +1807,7 @@ def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
             local = datetime.fromisoformat(value)
 
     except ValueError as exc:
-        raise InvalidInput(
-            "Deadline must use ISO 8601, such as 2026-12-01 or "
-            "2026-12-01T09:00."
-        ) from exc
+        raise InvalidInput(_DEADLINE_HELP) from exc
 
     if local.tzinfo is None:
         localized = local.replace(tzinfo=zone)

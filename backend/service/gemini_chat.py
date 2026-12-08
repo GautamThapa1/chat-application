@@ -206,11 +206,12 @@ FUNCTION_DECLARATIONS = [
         name="create_task",
         description=(
             "Create a task for the signed-in user. Preserve explicit dates and "
-            "times exactly. Pass relative dates literally as 'today' or "
-            "'tomorrow', optionally followed by a time such as ' at 3 PM', "
-            "' at 3:00 PM', or ' at 15:00'; the server resolves them using "
-            "the user's timezone. Pass explicit dates as local ISO "
-            "date/datetime. Date-only values default to 9:00 AM."
+            "times exactly. Pass relative dates literally as 'today', "
+            "'tomorrow' or a weekday ('sunday', 'next friday'), optionally "
+            "followed by a time such as ' at 3 PM', ' at 3:00 PM', or "
+            "' at 15:00'; the server resolves them using the user's timezone. "
+            "Pass explicit dates as local ISO date/datetime. Date-only values "
+            "default to 9:00 AM."
         ),
         parameters=_object_schema(
             {
@@ -219,8 +220,9 @@ FUNCTION_DECLARATIONS = [
                     "STRING",
                     description=(
                         "Optional local ISO date/datetime, or literal "
-                        "today/tomorrow optionally followed by a time such "
-                        "as ' at 3 PM', ' at 3:00 PM', or ' at 15:00'."
+                        "today/tomorrow or a weekday ('sunday', 'next friday'), "
+                        "optionally followed by a time such as ' at 3 PM', "
+                        "' at 3:00 PM', or ' at 15:00'."
                     ),
                 ),
             },
