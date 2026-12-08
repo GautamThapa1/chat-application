@@ -70,7 +70,7 @@ def test_the_prompt_stays_last_when_another_specialist_follows(
 def test_no_pending_record_for_the_refused_delete_all(user, monkeypatch):
     recorded = []
     monkeypatch.setattr(db, "create_pending_confirmation",
-                        lambda _u, _c, action, _t: recorded.append(action))
+                        lambda _u, _c, action, _t, **_: recorded.append(action))
     models = sup.Models(
         streams=[
             [sup.response(sup.call("transfer_to_notes", instruction="clear"),
