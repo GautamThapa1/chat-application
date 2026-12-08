@@ -449,25 +449,6 @@ def test_run_turn_propagates_storage_failures(monkeypatch):
     client.models.generate_content.assert_not_called()
 
 
-def test_notes_confirmation_cannot_confirm_clearing_tasks():
-    prompt = (
-        "To confirm deleting all notes, reply exactly "
-        "`confirm clear notes abc123`."
-    )
-
-    result = gemini_chat.dispatch_tool_call(
-        "clear_tasks",
-        {},
-        user_id=3,
-        user_message="confirm clear notes abc123",
-        history=[{"role": "assistant", "content": prompt}],
-        confirmation_token="fresh-token",
-    )
-
-    assert result.response["confirmation_required"] is True
-    assert "confirm clear tasks fresh-token" in result.response["message"]
-
-
 def test_listed_tool_without_a_handler_completes_nothing(monkeypatch):
     complete = Mock()
     monkeypatch.setattr(db, "complete_task_idempotent", complete)

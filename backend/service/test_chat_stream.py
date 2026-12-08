@@ -544,19 +544,18 @@ def test_call_after_tools_streams_in_chunks(chat_setup):
     assert events[-1].completed.full_text == "ABC"
 
 
-def test_after_tools_stream_appends_confirmation_prompt(chat_setup):
+def test_a_delete_all_reply_streams_with_no_typed_phrase(chat_setup):
     events, chunks = _run_after_tools(
         chat_setup,
         [
             [_tool_call_chunk("clear_notes")],
-            [_chunk("Sure.")],
+            [_chunk("Press Delete all on the card.")],
         ],
     )
 
-    # The model's text is held back and sent whole; the prompt comes last.
-    assert len(chunks) == 2 and chunks[0] == "Sure."
-    assert chunks[1].startswith("\n\nTo confirm deleting all notes")
-    assert events[-1].completed.full_text == "".join(chunks)
+    # A card confirms it: the reply streams as usual and asks for no phrase.
+    assert events[-1].completed.full_text == "".join(chunks) == "Press Delete all on the card."
+
 
 
 def test_after_tools_stream_keeps_incomplete_note(chat_setup):

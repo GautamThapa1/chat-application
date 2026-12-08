@@ -81,9 +81,8 @@ def test_a_later_specialist_without_rounds_left_still_answers(user, monkeypatch)
     assert reply.startswith("Notes saved.\n\nNo room for the task.\n\n" + NOT_ALL_RUN)
 
 
-def test_the_warning_comes_before_a_confirmation_prompt(user):
+def test_a_delete_all_beside_too_many_calls_adds_only_the_warning(user):
     calls = [part_call("clear_notes"), *notes(0, 9)]
     _, reply, _ = run([response(*calls)], [response(part_text("Careful."))], user_id=user)
     assert stored(user) == 7
-    assert reply.index(NOT_ALL_RUN) < reply.index("To confirm deleting all notes")
-    assert reply.endswith("`.")
+    assert reply.split("\n\n")[-1].startswith(NOT_ALL_RUN) and "confirm" not in reply.lower()

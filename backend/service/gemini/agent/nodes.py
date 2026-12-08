@@ -214,17 +214,6 @@ async def stream_model_call(
     return content, calls, text, finish_reason, True
 
 
-def _without_confirmation_request(text: str) -> str:
-    """The reply minus any sentence in which the model asks for the phrase itself."""
-    pieces = re.split(r"((?<=[.!?])[ \t]+|\n+)", text)  # sentences and separators
-    kept = [
-        sentence + separator
-        for sentence, separator in zip(pieces[::2], [*pieces[1::2], ""])
-        if "confirm clear " not in sentence.lower()
-    ]
-    return "".join(kept).strip()
-
-
 def make_agent_node(spec: AgentSpec):
     """A Gemini node for one agent: stream its first call, then loop with tools."""
 
@@ -287,40 +276,24 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         if not pending_tools:
             raise ValueError("Gemini graph expected tool results before the next model call.")
 
-        function_response_content, confirmation_prompt = (
-            tool_messages_to_gemini_content(pending_tools)
-        )
+        function_response_content, _ = tool_messages_to_gemini_content(pending_tools)
         contents.append(function_response_content)
 
-        # A confirmation request is returned without tools enabled, matching
-        # the existing clear_notes/clear_tasks confirmation flow.
-        # So is one made after the tool rounds ran out.
-        no_tools = bool(confirmation_prompt) or round_index > MAX_TOOL_ROUNDS
+        # Once the tool rounds ran out, the next call has no tools.
+        no_tools = round_index > MAX_TOOL_ROUNDS
         generation_config = spec.final_config if no_tools else spec.tool_config
-        # A confirmation reply is held back until the model's own wording of
-        # the request is removed, so the user sees the phrase only once.
-        separator = "\n\n" if emitted_text and not confirmation_prompt else ""
+        separator = "\n\n" if emitted_text else ""
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
             app_context, contents=contents, config=configured(generation_config),
-            writer=(lambda _: None) if confirmation_prompt else writer,
-            separator=separator,
+            writer=writer, separator=separator,
         )
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
-            if not confirmation_prompt:
-                writer({"kind": "chunk", "text": streamed_text})
+            writer({"kind": "chunk", "text": streamed_text})
 
         if not calls:
             note = _incomplete_note(finish_reason)
-            if confirmation_prompt:
-                # The runner adds the prompt itself, after every agent is done.
-                parts = [_without_confirmation_request(streamed_text), note]
-                streamed_text = "\n\n".join(part for part in parts if part)
-                if streamed_text:
-                    if emitted_text:
-                        streamed_text = f"\n\n{streamed_text}"
-                    writer({"kind": "chunk", "text": streamed_text})
-            elif note:
+            if note:
                 extra = f"\n\n{note}"
                 writer({"kind": "chunk", "text": extra})
                 streamed_text += extra

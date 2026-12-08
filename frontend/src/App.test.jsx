@@ -182,6 +182,18 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.trackerDrafts = {};
       return json({ ok: true });
     }
+    const clearList = path.match(/^\/api\/conversations\/(\d+)\/clear-cards$/);
+    if (clearList) {
+      return json({ cards: structuredClone(db.clearCards?.[clearList[1]] || []) });
+    }
+    const clearOne = path.match(/^\/api\/conversations\/(\d+)\/clear-cards\/([a-z_]+)(\/confirm)?$/);
+    if (clearOne) {
+      if (db.clearError) return json({ detail: db.clearError }, 404);
+      db.clearSent ??= [];
+      db.clearSent.push({ method, chat: Number(clearOne[1]), action: clearOne[2] });
+      db.clearCards = {};
+      return json(method === "POST" ? { action: clearOne[2], scope: "", deleted_count: 12 } : { ok: true });
+    }
     const uploadMatch = path.match(/^\/api\/conversations\/(\d+)\/attachments$/);
     if (uploadMatch && method === "POST") {
       const file = options.body.get("file");
@@ -2701,4 +2713,57 @@ test("keeping a record dismisses its delete card", async () => {
   await tick(20);
   assert.equal(page.db.trackerSent[0].method, "DELETE");
   assert.equal(page.$(".tracker-card"), null);
+});
+
+
+async function clearPage(...cards) {
+  const page = await boot();
+  page.db.clearCards = { 1: cards };
+  await page.open("Chat A");
+  await tick(20);
+  return page;
+}
+
+const clearButton = (page, label) =>
+  page.$$(".clear-card button").find((b) => b.textContent === label);
+
+test("a delete-all card says what goes and deletes only on Delete all", async () => {
+  const page = await clearPage({ action: "clear_tasks", scope: "", count: 12 });
+  const card = page.$(".clear-card");
+  assert.match(card.textContent, /Delete all 12 tasks\?/);
+  assert.match(card.textContent, /can't be undone/);
+  assert.doesNotMatch(card.textContent, /confirm clear/);
+  assert.equal(clearButton(page, "Delete all").className, "button danger");
+  page.click(clearButton(page, "Delete all"));
+  await tick(20);
+  assert.deepEqual(page.db.clearSent, [{ method: "POST", chat: 1, action: "clear_tasks" }]);
+  assert.match(page.$(".clear-card").textContent, /Deleted 12 tasks/);
+});
+
+test("a tracker category card names the category", async () => {
+  const page = await clearPage({ action: "clear_trackers", scope: "food", count: 1 });
+  assert.match(page.$(".clear-card").textContent, /Delete all 1 food record\?/);
+});
+
+test("keep dismisses a delete-all card", async () => {
+  const page = await clearPage({ action: "clear_notes", scope: "", count: 3 });
+  page.click(clearButton(page, "Keep"));
+  await tick(20);
+  assert.deepEqual(page.db.clearSent, [{ method: "DELETE", chat: 1, action: "clear_notes" }]);
+  assert.equal(page.$(".clear-card"), null);
+});
+
+test("an expired delete-all card shows why", async () => {
+  const page = await clearPage({ action: "clear_tasks", scope: "", count: 2 });
+  page.db.clearError = "This request has expired or was already answered. Ask again.";
+  page.click(clearButton(page, "Delete all"));
+  await tick(20);
+  assert.match(page.$(".clear-card [role=alert]").textContent, /expired/);
+});
+
+test("sending a new message hides delete-all cards", async () => {
+  const page = await clearPage({ action: "clear_tasks", scope: "", count: 2 });
+  page.db.clearCards = {};
+  await page.send("never mind");
+  assert.equal(page.$(".clear-card"), null);
 });

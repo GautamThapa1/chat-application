@@ -4,6 +4,7 @@ import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import JournalCard from "./JournalCard.jsx";
 import TrackerCard from "./TrackerCard.jsx";
+import ClearCard from "./ClearCard.jsx";
 import Markdown from "./Markdown.jsx";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
@@ -378,6 +379,11 @@ function ThreadContent() {
       {chat.trackerDrafts.length > 0 && (
         <div className="tool-results record-grid" aria-label="Record drafts">
           {chat.trackerDrafts.map((draft) => <TrackerCard key={draft.draft_id} chat={chat} draft={draft} />)}
+        </div>
+      )}
+      {chat.clearCards.length > 0 && (
+        <div className="tool-results" aria-label="Delete-all requests">
+          {chat.clearCards.map((card) => <ClearCard key={card.action} chat={chat} card={card} />)}
         </div>
       )}
       {chat.loadError && <LoadError chat={chat} />}

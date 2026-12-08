@@ -37,12 +37,9 @@ class TurnControl:
     cancelled: threading.Event = field(default_factory=threading.Event)
     deadline: float | None = None  # time.monotonic() value
     time_context: str = ""  # "today is ..." line added to the system prompt
-    # Delete-all results of this turn, so a repeated call does not ask again.
-    completed_clears: dict = field(default_factory=dict)
-
-    # The one delete-all this reply asks to confirm: {"action", "prompt"},
-    # plus "refused", the other actions asked for in the same reply.
-    clear_request: dict = field(default_factory=dict)
+    # Delete-all cards this reply asked for (clear_notes, clear_tasks,
+    # clear_trackers): kept when the reply is saved, older ones dropped.
+    clear_cards: list = field(default_factory=list)
 
     # Tool calls refused for being over a limit and not run since.
     not_run: set = field(default_factory=set)
@@ -67,11 +64,7 @@ class TurnControl:
 
     def closing_text(self) -> str:
         """What the application itself adds at the very end of the reply."""
-        parts = [
-            "I can only ask you to confirm one delete-all at a time. After "
-            f"confirming this one, ask me to delete all {action.removeprefix('clear_')}."
-            for action in self.clear_request.get("refused", [])
-        ]
+        parts = []
         if self.skipped:
             parts.insert(0, (
                 "I can only handle 3 parts of a message at once, so I did not do: "
@@ -85,8 +78,6 @@ class TurnControl:
         if len(self.journal_drafts) == 1 and self.journal_drafts[0][1] in _OFFERS:
             _, action, title = self.journal_drafts[0]
             parts.append(journal_offer(title, action))
-        # Last: the next turn only accepts a phrase asked for at the end.
-        parts.append(self.clear_request.get("prompt", ""))
         return "\n\n".join(part for part in parts if part)
 
     def checkpoint(self) -> None:

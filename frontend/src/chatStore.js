@@ -312,6 +312,9 @@ export function createChatStore() {
         journalSeq: 0,
         trackerDrafts: [], // tracker records waiting for confirmation
         trackerSeq: 0,
+        clearCards: [], // delete-alls waiting for the user's "Delete all"
+        clearSeq: 0,
+        conversationId, // the delete-all routes are per conversation
         generation: null,
         toolResults: [],
         loaded: false,
@@ -1052,6 +1055,7 @@ export function createChatStore() {
       chat.drafts = result.data.drafts || [];
       void loadJournalDrafts(conversationId);
       void loadTrackerDrafts(conversationId);
+      void loadClearCards(conversationId);
       chat.loaded = true;
       chat.loadError = "";
       chat.conversation = result.data.conversation;
@@ -1478,6 +1482,7 @@ export function createChatStore() {
     // (a correction's card, or all of them after a failure).
     chat.journalDrafts = [];
     chat.trackerDrafts = [];
+    chat.clearCards = [];
     startGeneration(chat, { requestId, mode: "message", prompt: text, attachments: images });
     return conversationId;
   }
@@ -1840,6 +1845,51 @@ export function createChatStore() {
     }
   }
 
+  async function loadClearCards(conversationId) {
+    const chat = chatState(conversationId);
+    const seq = ++chat.clearSeq;
+    const generation = userStateGeneration;
+    try {
+      const response = await api(`/api/conversations/${conversationId}/clear-cards`);
+      if (generation !== userStateGeneration || seq !== chat.clearSeq || !response.ok) return;
+      chat.clearCards = response.data.cards;
+      emit();
+    } catch {
+      // The cards come back with the next load.
+    }
+  }
+
+  /** Delete all (confirm) or Keep (dismiss) on a delete-all card. */
+  async function answerClearCard(chat, card, confirm) {
+    if (card.busy || card.done) return;
+    const generation = userStateGeneration;
+    card.busy = true;
+    card.error = "";
+    emit();
+    const path = `/api/conversations/${chat.conversationId}/clear-cards/${card.action}`;
+    try {
+      const response = confirm ? await api(`${path}/confirm`, "POST") : await api(path, "DELETE");
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      chat.clearSeq += 1; // a list requested earlier is out of date
+      if (confirm) {
+        card.deleted = response.data.deleted_count;
+        card.done = true;
+      } else {
+        chat.clearCards = chat.clearCards.filter((item) => item.action !== card.action);
+      }
+    } catch (error) {
+      card.error = error instanceof Error ? error.message : "The request failed.";
+    } finally {
+      card.busy = false;
+      emit();
+    }
+  }
+
   async function answerTrackerDraft(chat, draft, confirm, edits) {
     if (draft.busy || draft.done) return;
     const generation = userStateGeneration;
@@ -2061,6 +2111,7 @@ export function createChatStore() {
       discardDraft,
       answerJournalDraft,
       answerTrackerDraft,
+      answerClearCard,
       answerConfirm,
       reloadConversation,
     },

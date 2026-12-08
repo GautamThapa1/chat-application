@@ -14,7 +14,7 @@ import grpc
 from google.genai import errors as genai_errors
 
 from backend.generated import chat_pb2, chat_pb2_grpc
-from backend.service import journal, journal_replies
+from backend.service import clear_cards, journal, journal_replies
 from backend.service import attachments, db, memory_store, trackers
 from backend.service.tracker_units import to_x100
 from backend.service.gemini import runner as gemini_chat
@@ -95,7 +95,7 @@ def _prepare_turn(request, user_id: int, mode: str):
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
                replace_assistant_id: int | None, drafts: list[int],
-               tracker_drafts: list[int] = ()) -> None:
+               tracker_drafts: list[int] = (), clear_cards_asked: list[str] = ()) -> None:
     """Commit a finished reply (one complete sync unit, run in a thread)."""
     if mode == "edit":
         if not db.replace_edited_turn(
@@ -129,6 +129,7 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             attachment_ids=list(request.attachment_ids),
             keep_drafts=list(drafts),
             keep_tracker_drafts=list(tracker_drafts),
+            keep_clear_cards=list(clear_cards_asked),
         )
 
 
@@ -177,6 +178,7 @@ def _tracker_edits(fields: chat_pb2.TrackerFields) -> dict:
 
 _NO_DRAFT = "Journal draft not found."
 _NO_TRACKER_DRAFT = "Record draft not found."
+_NO_CLEAR_CARD = "This request has expired or was already answered. Ask again."
 _EMPTY_MESSAGE = "Message content must not be empty."
 
 
@@ -438,7 +440,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             save = asyncio.ensure_future(asyncio.to_thread(
                 _save_turn, request, user_id, mode, message, full_text,
                 replace_assistant_id, [made[0] for made in control.journal_drafts],
-                list(control.tracker_drafts),
+                list(control.tracker_drafts), list(control.clear_cards),
             ))
             try:
                 await asyncio.shield(save)
@@ -629,6 +631,29 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 trackers.dismiss_draft, current_user_id(), request.draft_id):
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_TRACKER_DRAFT)
         return chat_pb2.DismissTrackerDraftResponse(success=True)
+
+    async def ListClearCards(self, request, context):
+        cards = await asyncio.to_thread(
+            clear_cards.list_cards, current_user_id(), request.conversation_id)
+        return chat_pb2.ListClearCardsResponse(
+            cards=[chat_pb2.ClearCard(**card) for card in cards])
+
+    async def ConfirmClearCard(self, request, context):
+        if request.action not in clear_cards.ACTIONS:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown delete-all.")
+        try:
+            done = await asyncio.to_thread(
+                clear_cards.confirm, current_user_id(), request.conversation_id, request.action)
+        except db.ConfirmationInvalid:
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_CLEAR_CARD)
+        return chat_pb2.ConfirmClearCardResponse(**done)
+
+    async def DismissClearCard(self, request, context):
+        if not await asyncio.to_thread(
+                clear_cards.dismiss, current_user_id(), request.conversation_id,
+                request.action):
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_CLEAR_CARD)
+        return chat_pb2.DismissClearCardResponse(success=True)
 
     async def CreateConversation(self, request, context):
         conversation = await asyncio.to_thread(db.create_conversation, current_user_id(), request.title)

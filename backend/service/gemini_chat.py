@@ -18,7 +18,8 @@ from google.genai import types
 
 from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
 from backend.service import (
-    db, journal_tools, memory_store, text_items, tracker_tools, tracker_units, trackers,
+    clear_cards, db, journal_tools, memory_store, text_items, tracker_tools,
+    tracker_units, trackers,
 )
 from backend.service.turn_control import TurnControl
 
@@ -48,32 +49,7 @@ SYSTEM_INSTRUCTION = load_system_prompt(
     Path(__file__).parent / "prompts" / "system_prompt.txt"
 )
 
-CLEAR_CONFIRMATION_PROMPT = (
-    "To confirm deleting all notes, reply exactly "
-    "`confirm clear notes {token}`."
-)
-_CLEAR_CONFIRMATION_PATTERN = re.compile(
-    r"To confirm deleting all notes, reply exactly "
-    r"`confirm clear notes ([A-Za-z0-9_-]+)`\.$"
-)
 MAX_BULK_TASKS = 50
-CLEAR_TASKS_CONFIRMATION_PROMPT = (
-    "To confirm deleting all tasks, reply exactly "
-    "`confirm clear tasks {token}`."
-)
-_CLEAR_TASKS_CONFIRMATION_PATTERN = re.compile(
-    r"To confirm deleting all tasks, reply exactly "
-    r"`confirm clear tasks ([A-Za-z0-9_-]+)`\.$"
-)
-# {what} is "tracker records" or "<category> records"; the category itself is
-# stored with the token (pending_confirmations.scope).
-CLEAR_TRACKERS_CONFIRMATION_PROMPT = (
-    "To confirm deleting all {what}, reply exactly `confirm clear trackers {token}`."
-)
-_CLEAR_TRACKERS_CONFIRMATION_PATTERN = re.compile(
-    r"To confirm deleting all [a-z ]+ records, reply exactly "
-    r"`confirm clear trackers ([A-Za-z0-9_-]+)`\.$"
-)
 def _schema(
     schema_type: str,
     *,
@@ -794,36 +770,6 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
     return arguments
 
 
-def _clear_confirmation_is_valid(
-    user_message: str,
-    history: list[dict[str, str]],
-) -> bool:
-    if not history or history[-1]["role"] != "assistant":
-        return False
-    match = _CLEAR_CONFIRMATION_PATTERN.search(history[-1]["content"])
-    return match is not None and user_message.strip() == f"confirm clear notes {match[1]}"
-
-
-def _clear_trackers_confirmation_is_valid(
-    user_message: str,
-    history: list[dict[str, str]],
-) -> bool:
-    if not history or history[-1]["role"] != "assistant":
-        return False
-    match = _CLEAR_TRACKERS_CONFIRMATION_PATTERN.search(history[-1]["content"])
-    return match is not None and user_message.strip() == f"confirm clear trackers {match[1]}"
-
-
-def _clear_tasks_confirmation_is_valid(
-    user_message: str,
-    history: list[dict[str, str]],
-) -> bool:
-    if not history or history[-1]["role"] != "assistant":
-        return False
-    match = _CLEAR_TASKS_CONFIRMATION_PATTERN.search(history[-1]["content"])
-    return match is not None and user_message.strip() == f"confirm clear tasks {match[1]}"
-
-
 def _with_idempotency_key(key: str | None) -> str:
     return key or secrets.token_urlsafe(24)
 
@@ -838,65 +784,24 @@ def _create_key(name: str, args: dict, control: TurnControl) -> str:
     return f"{db.TURN_KEY_PREFIX}{digest}"
 
 
-def _confirmed_clear(
-    clear,
-    user_id: int,
-    user_message: str,
-    idempotency_key: str | None,
-    control: TurnControl | None,
-) -> dict | None:
-    """Run a confirmed delete-all once; None if the stored record refuses it."""
-    if control is None or not control.can_confirm or control.conversation_id is None:
-        return None
-    if clear in control.completed_clears:
-        return control.completed_clears[clear]
-    token = user_message.strip().rsplit(" ", 1)[-1]
-    try:
-        result = clear(
-            user_id,
-            _with_idempotency_key(idempotency_key),
-            confirmation=(control.conversation_id, token),
-        )
-    except db.ConfirmationInvalid:
-        return None
-    control.completed_clears[clear] = result
-    return result
+_CLEAR_WHAT = {"clear_notes": "notes", "clear_tasks": "tasks"}
 
 
-def _confirmation_request(
-    action: str,
-    prompt_template: str,
-    user_id: int,
-    token: str,
-    control: TurnControl | None,
-    scope: str = "",
-) -> ToolExecutionResult:
-    """Ask the user to type the phrase, and record that this token is pending.
-
-    A reply can ask for only one: just the phrase at its end can be accepted.
-    """
-    if control is not None and control.clear_request.get("action", action) != action:
-        refused = control.clear_request.setdefault("refused", [])
-        if action not in refused:
-            refused.append(action)
-        return ToolExecutionResult({
-            "confirmation_required": True,
-            "message": (
-                "Not requested: only one delete-all can be confirmed at a time. "
-                "Nothing was deleted."
-            ),
-        })
-    if control is not None and control.conversation_id is not None:
-        db.create_pending_confirmation(
-            user_id, control.conversation_id, action, token, scope=scope
-        )
-    prompt = prompt_template.format(token=token)
-    if control is not None:
-        control.clear_request.update(action=action, prompt=prompt)
-    return ToolExecutionResult(
-        {"confirmation_required": True, "message": prompt},
-        confirmation_prompt=prompt,
-    )
+def _clear_card(action: str, user_id: int, control: TurnControl | None,
+                scope: str = "") -> ToolExecutionResult:
+    """Ask for a delete-all with a card; nothing is deleted until the user
+    presses Delete all on it (clear_cards.confirm, an HTTP route)."""
+    if control is None or control.conversation_id is None:
+        return ToolExecutionResult({"error": "Deleting everything needs a saved chat."})
+    clear_cards.request(user_id, control.conversation_id, action, scope)
+    if action not in control.clear_cards:
+        control.clear_cards.append(action)
+    what = _CLEAR_WHAT.get(action) or (f"{scope} records" if scope else "tracker records")
+    return ToolExecutionResult({
+        "status": "🗑️ Delete-all card ready",
+        "message": (f"A card asks the user to confirm deleting all {what}. Nothing is "
+                    "deleted until they press Delete all; say so in one short sentence."),
+    })
 
 
 def _deadline_fields(due_at_utc: str, timezone_name: str | None) -> dict:
@@ -1292,25 +1197,7 @@ def _dispatch_tool_call(
         return ToolExecutionResult(response)
 
     if name == "clear_notes":
-        result = None
-        if _clear_confirmation_is_valid(user_message, history):
-            result = _confirmed_clear(
-                db.clear_notes_idempotent,
-                user_id, user_message, idempotency_key, control,
-            )
-        if result is None:
-            return _confirmation_request(
-                "clear_notes", CLEAR_CONFIRMATION_PROMPT,
-                user_id, confirmation_token, control,
-            )
-        return ToolExecutionResult({
-            "deleted_count": result["deleted_count"],
-            "status": (
-                "🗑️ Notes cleared"
-                if result["deleted_count"]
-                else "ℹ️ No notes to clear"
-            ),
-        })
+        return _clear_card("clear_notes", user_id, control)
 
     if name == "create_tasks":
         return _create_tasks(user_id, args["tasks"], idempotency_key, control)
@@ -1369,53 +1256,16 @@ def _dispatch_tool_call(
             _deleted("task_id", task_id, "Task", result["success"], title))
 
     if name == "clear_tasks":
-        result = None
-        if _clear_tasks_confirmation_is_valid(user_message, history):
-            result = _confirmed_clear(
-                db.clear_tasks_idempotent,
-                user_id, user_message, idempotency_key, control,
-            )
-        if result is None:
-            return _confirmation_request(
-                "clear_tasks", CLEAR_TASKS_CONFIRMATION_PROMPT,
-                user_id, confirmation_token, control,
-            )
-        return ToolExecutionResult({
-            "deleted_count": result["deleted_count"],
-            "status": (
-                "🗑️ Tasks cleared"
-                if result["deleted_count"]
-                else "ℹ️ No tasks to clear"
-            ),
-        })
+        return _clear_card("clear_tasks", user_id, control)
 
     if name == "clear_tracker_records":
-        result = None
-        if _clear_trackers_confirmation_is_valid(user_message, history):
-            result = _confirmed_clear(
-                trackers.clear_records_idempotent,
-                user_id, user_message, idempotency_key, control,
-            )
-        if result is None:
-            # Checked like the other tracker tools' categories: after the
-            # regenerate block, inside the tool.
-            category = str(args.get("category") or "").strip().lower()
-            if category and category not in tracker_units.CATEGORIES:
-                return ToolExecutionResult({"error": (
-                    f"The category must be one of: {', '.join(tracker_units.CATEGORIES)}.")})
-            what = f"{category} records" if category else "tracker records"
-            return _confirmation_request(
-                "clear_trackers",
-                CLEAR_TRACKERS_CONFIRMATION_PROMPT.format(what=what, token="{token}"),
-                user_id, confirmation_token, control, scope=category,
-            )
-        count = result["deleted_count"]
-        what = f"{result['category']} records" if result["category"] else "tracker records"
-        return ToolExecutionResult({
-            "deleted_count": count,
-            "status": (f"🗑️ {count} {what if count != 1 else what[:-1]} deleted"
-                       if count else f"ℹ️ No {what} to delete"),
-        })
+        # Checked like the other tracker tools' categories: after the
+        # regenerate block, inside the tool.
+        category = str(args.get("category") or "").strip().lower()
+        if category and category not in tracker_units.CATEGORIES:
+            return ToolExecutionResult({"error": (
+                f"The category must be one of: {', '.join(tracker_units.CATEGORIES)}.")})
+        return _clear_card("clear_trackers", user_id, control, category)
 
     if name == "complete_task":
         task_id = args["task_id"]

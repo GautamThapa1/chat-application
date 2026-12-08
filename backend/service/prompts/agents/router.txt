@@ -17,7 +17,7 @@ Make transfers as real function calls, never as text.
   here, not to the journal: a message that only logs amounts gets no journal
   transfer, even when it says what the user did. Also to delete saved records
   (one, all, or a category: "delete my lunch record", "clear all my food
-  records") and for a typed `confirm clear trackers <code>`.
+  records").
 - transfer_to_tracker_question: totals or lists of amounts the user logged:
   how much, how far, how long, how many pages ("how much did I spend on food
   this week?"). Never add numbers up yourself.

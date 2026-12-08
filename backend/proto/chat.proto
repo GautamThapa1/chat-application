@@ -256,6 +256,36 @@ message DismissTrackerDraftResponse {
   bool success = 1;
 }
 
+// A delete-all waiting for the user's "Delete all" on its card.
+message ClearCard {
+  string action = 1;  // "clear_notes", "clear_tasks" or "clear_trackers"
+  string scope  = 2;  // a tracker category, or "" for everything
+  int64 count   = 3;  // how many would be deleted now
+}
+
+message ListClearCardsRequest {
+  int64 conversation_id = 1;
+}
+
+message ListClearCardsResponse {
+  repeated ClearCard cards = 1;
+}
+
+message ClearCardRequest {
+  int64 conversation_id = 1;
+  string action         = 2;
+}
+
+message ConfirmClearCardResponse {
+  string action        = 1;
+  string scope         = 2;
+  int64 deleted_count  = 3;
+}
+
+message DismissClearCardResponse {
+  bool success = 1;
+}
+
 message DeleteConversationRequest {
   int64 conversation_id = 1;
 }
@@ -658,6 +688,9 @@ service ChatService {
   rpc ListTrackerDrafts(ListTrackerDraftsRequest) returns (ListTrackerDraftsResponse);
   rpc ConfirmTrackerDraft(ConfirmTrackerDraftRequest) returns (ConfirmTrackerDraftResponse);
   rpc DismissTrackerDraft(DismissTrackerDraftRequest) returns (DismissTrackerDraftResponse);
+  rpc ListClearCards(ListClearCardsRequest) returns (ListClearCardsResponse);
+  rpc ConfirmClearCard(ClearCardRequest) returns (ConfirmClearCardResponse);
+  rpc DismissClearCard(ClearCardRequest) returns (DismissClearCardResponse);
 
   rpc SaveNote(SaveNoteRequest)         returns (SaveNoteResponse);
   rpc UpdateNote(UpdateNoteRequest)     returns (UpdateNoteResponse);

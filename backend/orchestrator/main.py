@@ -19,6 +19,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env") # parents move upto 3 
 
 from backend.generated import chat_pb2_grpc
 from backend.orchestrator import (
+    clear_cards,
     attachments, auth, conversations, journal, memories, notes, reminders, trackers,
 )
 from backend.orchestrator.grpc_session import SessionStub
@@ -115,6 +116,7 @@ app.include_router(attachments.router)
 app.include_router(conversations.router)
 app.include_router(journal.router)
 app.include_router(trackers.router)
+app.include_router(clear_cards.router)
 app.include_router(memories.router)
 app.include_router(notes.router)
 app.include_router(reminders.router)

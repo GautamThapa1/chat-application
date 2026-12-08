@@ -195,7 +195,7 @@ def test_bounded_contents_sync_trims_old_conversation_turns(monkeypatch):
         ),
     ],
 )
-def test_clear_tools_require_the_matching_confirmation(
+def test_clear_tools_only_ask_with_a_card(
     monkeypatch, name, store_function, result, confirmation, expected_status
 ):
     calls = []
@@ -217,23 +217,21 @@ def test_clear_tools_require_the_matching_confirmation(
         control=control,
     )
 
-    assert pending.response["confirmation_required"] is True
-    assert calls == []
-    prompt = pending.confirmation_prompt
-    assert prompt is not None
-    confirmed = gemini_chat.dispatch_tool_call(
+    # The tool only shows a card; the user's "Delete all" on it deletes.
+    assert pending.response["status"] == "🗑️ Delete-all card ready"
+    assert calls == [] and control.clear_cards == [name]
+    # Typing the old phrase cannot make the model delete anything either.
+    typed = gemini_chat.dispatch_tool_call(
         name,
         {},
         user_id=9,
         user_message=f"{confirmation} one-time-token",
-        history=[{"role": "assistant", "content": prompt}],
+        history=[{"role": "assistant", "content": f"reply exactly `{confirmation} one-time-token`."}],
         confirmation_token="unused",
         idempotency_key="turn-key",
         control=control,
     )
-
-    assert confirmed.response["status"] == expected_status
-    assert calls == [(9, "turn-key", (5, "one-time-token"))]
+    assert typed.response["status"] == "🗑️ Delete-all card ready" and calls == []
 
 
 def test_search_notes_uses_sync_embedding_and_hybrid_storage(monkeypatch):

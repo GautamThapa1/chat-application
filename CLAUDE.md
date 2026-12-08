@@ -312,11 +312,12 @@ Preserve these when changing code:
   are refused.
 - Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
-- Clearing all notes, tasks or tracker records requires the exact confirmation phrase with its
-  token, typed as the next message. A tracker clear may be for one category: the category is
-  stored with the token (`pending_confirmations.scope`), so the confirming call cannot widen it. The token is single-use and expires after 10 minutes (`pending_confirmations`).
-  A reply asks for at most one delete-all, and the runner adds the prompt after every agent has
-  finished (`TurnControl.closing_text`), because only a prompt at the end of a reply is accepted.
+- Clearing all notes, tasks or tracker records happens only when the user presses Delete all on
+  a card ([clear_cards.py](backend/service/clear_cards.py)). The clear tool only records a pending
+  request (`pending_confirmations`, one per chat and action, 10 minutes, single use); the card is
+  confirmed over an authenticated HTTP route the model cannot reach (`ConfirmClearCard`). A tracker
+  clear may be for one category, stored with the request (`scope`), so confirming cannot widen it.
+  A new message's saved reply drops older delete-all cards (`keep_clear_cards`).
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
   regenerate changes no data, and no model or tool call starts after Stop or after the 180 s
   turn limit. The limit is a fixed
@@ -367,7 +368,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
-| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`) and `create_tasks` results (`summarizeBulkTasks`) render. Journal and tracker cards come from `journal-drafts` / `tracker-drafts`, not tool results |
+| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`) and `create_tasks` results (`summarizeBulkTasks`) render. Journal, tracker and delete-all cards come from `journal-drafts` / `tracker-drafts` /
+  `clear-cards`, not tool results |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |

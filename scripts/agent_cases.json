@@ -70,7 +70,7 @@
   "setup": {"tracker_records": [{"category": "food", "amounts": [["money", 450]], "note": "lunch"},
                                 {"category": "workout", "amounts": [["min", 20]], "note": "walking"}]},
   "expect": {"tools": ["clear_tracker_records"], "no_tools": ["delete_tracker_record"],
-             "reply_has": ["confirm clear trackers", "food records"]}},
+             "reply_lacks": ["confirm clear"]}},
  {"id": "multi-task-note", "core": true, "agent": "multi", "message": "Add 'buy milk' to my tasks and save a note that the gate code is 4471",
   "expect": {"tools": ["save_note"], "notes": 1, "tasks": 1}},
  {"id": "direct-chat", "core": true, "agent": "router", "message": "Hi! How are you today?",

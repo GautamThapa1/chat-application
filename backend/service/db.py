@@ -1189,6 +1189,7 @@ def save_conversation(
     attachment_ids=(),
     keep_drafts: list[int] | None = None,
     keep_tracker_drafts: list[int] | None = None,
+    keep_clear_cards: list[str] | None = None,
 ) -> str:
     """Save one question and reply, once per request_id.
 
@@ -1272,6 +1273,12 @@ def save_conversation(
                 journal.drop_drafts_from(conn, user_id, conversation_id, 0, keep_drafts or [])
                 trackers.drop_drafts_from(
                     conn, user_id, conversation_id, 0, keep_tracker_drafts or [])
+                kept = list(keep_clear_cards or [])  # delete-all cards asked for now
+                conn.execute(
+                    f"""DELETE FROM pending_confirmations
+                         WHERE user_id = ? AND conversation_id = ?
+                           {f"AND action NOT IN ({','.join('?' * len(kept))})" if kept else ''}""",
+                    (user_id, conversation_id, *kept))
             title = conversation["title"]
             if title == "New chat":
                 # Set the title once, from the first user message only.
@@ -1653,19 +1660,17 @@ def _consume_confirmation(
 ) -> str:
     """Use up a confirmation inside the transaction that does the delete.
 
+    `confirmation` is (conversation_id, token); token None is the user's
+    "Delete all" on the card (clear_cards.confirm), which needs no code.
     Returns the scope stored with it ("" for everything)."""
     conversation_id, token = confirmation
-    match = (user_id, conversation_id, action, _hash_token(token), int(time.time()))
-    row = conn.execute(
-        """SELECT scope FROM pending_confirmations
-            WHERE user_id = ? AND conversation_id = ? AND action = ?
-              AND token_hash = ? AND expires_at > ?""", match,
-    ).fetchone()
-    used = conn.execute(
-        """DELETE FROM pending_confirmations
-            WHERE user_id = ? AND conversation_id = ? AND action = ?
-              AND token_hash = ? AND expires_at > ?""", match,
-    )
+    where = """user_id = ? AND conversation_id = ? AND action = ? AND expires_at > ?
+               {}""".format("" if token is None else "AND token_hash = ?")
+    match = (user_id, conversation_id, action, int(time.time()),
+             *([] if token is None else [_hash_token(token)]))
+    row = conn.execute(f"SELECT scope FROM pending_confirmations WHERE {where}",
+                       match).fetchone()
+    used = conn.execute(f"DELETE FROM pending_confirmations WHERE {where}", match)
     if row is None or used.rowcount != 1:
         raise ConfirmationInvalid("This confirmation is no longer valid.")
     return row["scope"]
