@@ -165,7 +165,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   ([tracker_question.py](backend/service/gemini/agent/tracker_question.py)) has **no model
   call**: the router's period, category and unit pick records, SQL sums them per unit (units are
   never added together) and code writes the reply. Its query travels in the `journal_query`
-  state field. Logs with an amount go to trackers, not the journal (router prompt).
+  state field. Logs with an amount go to trackers, not the journal: the router prompt says so, and
+  code drops a journal hand-off made beside trackers unless the message says "journal"
+  (`_amounts_not_journal`, logged as `journal->dropped`).
 - **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call

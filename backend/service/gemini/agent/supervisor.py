@@ -259,6 +259,23 @@ def about_the_user(message: str) -> bool:
     return _SELF.search(re.sub(r"\bU\.?S\b\.?", " ", message)) is not None
 
 
+_JOURNAL_WORD = re.compile(r"\bjournal\b", re.IGNORECASE)
+
+
+def _amounts_not_journal(route: list[dict], message: str) -> tuple[list[dict], list[str]]:
+    """A message the trackers specialist logs gets no journal draft too.
+
+    Seen live: "i walked for 20 min today" made a tracker card and a journal
+    draft; the router prompt alone did not stop it. The journal stays when
+    the message asks for it by name.
+    """
+    if (not any(step["agent"] == "trackers" for step in route)
+            or _JOURNAL_WORD.search(message)):
+        return route, []
+    kept = [step for step in route if step["agent"] != "journal"]
+    return kept, ["journal->dropped"] * (len(route) - len(kept))
+
+
 async def _keep_to_the_user(route: list[dict], app_context) -> list[dict]:
     """A journal question about someone else becomes a web search.
 
@@ -333,10 +350,11 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     if calls and not route:
         log_route(route, skipped=control.skipped, unknown=unknown)
         raise ValueError("The router asked for an unknown specialist.")
+    route, dropped = _amounts_not_journal(route, app_context["user_message"])
     asked = route
     route = await _keep_to_the_user(route, app_context)
-    log_route(route, skipped=control.skipped, rerouted=[*renamed, *_reroutes(asked, route)],
-              unknown=unknown)
+    log_route(route, skipped=control.skipped,
+              rerouted=[*renamed, *dropped, *_reroutes(asked, route)], unknown=unknown)
 
     asked_to_remember = re.search(
         r"remember|memory", app_context["user_message"], re.IGNORECASE)

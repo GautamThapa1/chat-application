@@ -396,3 +396,35 @@ def test_an_invented_transfer_name_still_runs_its_part(user, caplog):
     turn(user, models, "list my notes and tasks")
     assert routes(caplog)[0]["agents"] == ["notes", "tasks"]
     assert routes(caplog)[0]["rerouted"] == ["tasks_specialist->tasks"]
+
+
+def test_an_amount_log_goes_to_trackers_not_also_to_the_journal(user, caplog):
+    # Seen live: "i walked for 20 min today" got a tracker card and a journal draft.
+    caplog.set_level("INFO", logger="chat-service")
+    models = Models(streams=[
+        [response(call("transfer_to_trackers", instruction="Log a 20 min walk"),
+                  call("transfer_to_journal", instruction="Offer an entry: walked 20 min"))],
+        [response(text("Your walking record is ready to save on the card."))]])
+    reply = turn(user, models, "i walked for 20 min today")
+    assert routes(caplog)[0]["agents"] == ["trackers"]
+    assert routes(caplog)[0]["rerouted"] == ["journal->dropped"]
+    assert "entry" not in reply
+
+
+def test_asking_for_the_journal_keeps_both(user, caplog):
+    caplog.set_level("INFO", logger="chat-service")
+    models = Models(streams=[
+        [response(call("transfer_to_trackers", instruction="Log a 20 min walk"),
+                  call("transfer_to_journal", instruction="Offer an entry: walked 20 min"))],
+        [response(text("record ok"))], [response(text("entry ok"))]])
+    turn(user, models, "walked 20 min today, add it to my journal too")
+    assert routes(caplog)[0]["agents"] == ["trackers", "journal"]
+
+
+def test_the_journal_alone_is_untouched(user, caplog):
+    caplog.set_level("INFO", logger="chat-service")
+    models = Models(streams=[
+        [response(call("transfer_to_journal", instruction="Offer an entry"))],
+        [response(text("entry ok"))]])
+    turn(user, models, "walked along the river today")
+    assert routes(caplog)[0]["agents"] == ["journal"]
