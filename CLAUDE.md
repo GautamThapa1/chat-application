@@ -121,7 +121,9 @@ Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map),
 conversation, never another agent's tool calls; the router's instruction is added to its prompt.
 Replies are joined with a blank line. Each turn logs its route (`log_route`: agent names, skipped
 parts, code reroutes, unknown transfers, paging; never instructions or message text). Agent prompts are sections of `system_prompt.txt` plus
-`prompts/agents/<name>.txt`, so shared rules live once. Every tool must belong to exactly one
+`prompts/agents/<name>.txt`, so shared rules live once. Agent files follow one layout: Role,
+Scope, Rules, Reply, Examples (calls written as text only to describe them; the
+examples avoid the evaluation cases' messages so the scores stay honest). Every tool must belong to exactly one
 specialist (tested). Fake Gemini clients in older tests answer the router with `router_handoff`
 (`fake_async.py`).
 

@@ -355,3 +355,17 @@ def test_router_and_specialist_both_receive_the_pdf(user):
         last_user = [c for c in contents if c.role == "user"][-1]
         assert last_user.parts[-1].inline_data.data == secret
         assert last_user.parts[-1].inline_data.mime_type == "application/pdf"
+
+
+@pytest.mark.parametrize("agent", supervisor.SPECIALISTS)
+def test_specialist_prompts_share_one_layout(agent):
+    own = (supervisor.PROMPTS_DIR / f"{agent}.txt").read_text(encoding="utf-8")
+    headings = [line for line in own.splitlines() if line.startswith("# ")]
+    assert headings == ["# Your role", "# Scope", "# Rules", "# Reply", "# Examples"]
+    assert own.count("\nUser: ") >= 2  # few-shot examples
+
+
+def test_router_prompt_has_examples_of_direct_answers_and_hand_offs():
+    own = (supervisor.PROMPTS_DIR / "router.txt").read_text(encoding="utf-8")
+    assert "## Examples" in own and "Calls: none" in own
+    assert own.count("Calls: transfer_to_") >= 5
