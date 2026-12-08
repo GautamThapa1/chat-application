@@ -142,6 +142,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   sent to web search instead, unless it follows an earlier journal question. A follow-up reads
   no cited entry outside its new selection. Proposing the same title and date updates the draft.
   Drafts carry the turn's `anchor`: a saved edit or regeneration drops drafts of replaced turns.
+  A regenerated turn is anchored on the message before its prompt (`turn_anchor(regenerating=)`),
+  like the original turn, so the drafts it makes survive its own save.
   `update_journal_entry` with only an `entry_id` ("I'll edit it myself") opens the entry on a card
   that starts in its editor (`unchanged`, no "reply yes" line); saving it unedited is refused.
   Asked to edit or delete without naming an entry, the agent writes the entries as a numbered list

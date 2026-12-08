@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.service import db, journal
+from backend.service import db, journal, trackers
 from backend.service.gemini_chat import dispatch_tool_call
 from backend.service.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, _tool_call_chunk, chat_setup,
@@ -90,3 +90,40 @@ def test_an_older_drafts_table_gets_the_new_column(chat_setup):
     db.init_db()
     user_id, _, chat, _ = chat_setup
     assert draft_at(user_id, chat, 0, "after upgrade")
+
+
+TRACKER_CALLS = [
+    [_tool_call_chunk("transfer_to_trackers", instruction="Log a 20 min run")],
+    [_tool_call_chunk("propose_tracker_record", category="workout",
+                      amounts=[{"amount": 20, "unit": "min"}], note="run")],
+    [_chunk("Your run is ready to save on the card.")],
+]
+JOURNAL_CALLS = [
+    [_tool_call_chunk("transfer_to_journal", instruction="x")],
+    [_tool_call_chunk("propose_journal_entry", **ENTRY)], [_chunk("Ready.")],
+]
+
+
+@pytest.mark.parametrize("calls, listed", [
+    (TRACKER_CALLS, lambda user_id, chat: trackers.list_drafts(user_id, chat)),
+    (JOURNAL_CALLS, lambda user_id, chat: journal.list_drafts(user_id, chat)),
+])
+def test_a_regenerated_reply_keeps_the_card_it_made(chat_setup, calls, listed):
+    # Seen live: "i ran for 20 min", Dismiss, then Regenerate showed no card.
+    # The regenerated turn was anchored on the reply it replaced, so saving it
+    # dropped its own new draft.
+    user_id, token, chat, handler_for = chat_setup
+    db.save_conversation(user_id, chat, "i ran for 20 min", "Your run is ready.", "s1")
+    reply = db.get_conversation_messages(user_id, chat)[1]["id"]
+    events = list(handler_for(_GeminiClient([], calls=calls)).unary_stream(
+        _request(chat, message="ignored", request_id="regen", mode="regenerate",
+                 assistant_message_id=reply), _Context(token)))
+    assert events[-1].WhichOneof("payload") == "completed"
+    assert len(listed(user_id, chat)) == 1
+
+
+def test_a_regenerated_turn_is_anchored_before_its_prompt(chat_setup):
+    user_id, _, chat, _ = chat_setup
+    m = two_turns(user_id, chat)  # one, first, two, second
+    assert db.turn_anchor(user_id, chat, regenerating=m[3]) == m[1]
+    assert db.turn_anchor(user_id, chat, regenerating=m[1]) == 0

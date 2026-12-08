@@ -717,11 +717,26 @@ def edit_conversation_message(
 
 
 def turn_anchor(
-    user_id: int, conversation_id: int, before_message_id: int | None = None
+    user_id: int, conversation_id: int, before_message_id: int | None = None,
+    regenerating: int | None = None,
 ) -> int:
-    """The id of the last message a turn builds on, or 0 for the first turn."""
+    """The id of the last message a turn builds on, or 0 for the first turn.
+
+    `regenerating` is the assistant reply being replaced: its turn builds on
+    the message before that reply's prompt, as the original turn did. Taking
+    the newest message instead anchored the turn on the reply itself, so
+    saving it dropped the drafts it had just made (drop_drafts_from).
+    """
     conn = get_connection()
     try:
+        if regenerating is not None:
+            prompt = conn.execute(
+                """SELECT MAX(message_id) AS id FROM messages
+                    WHERE conversation_id = ? AND user_id = ? AND role = 'user'
+                      AND message_id < ?""",
+                (conversation_id, user_id, regenerating),
+            ).fetchone()["id"]
+            before_message_id = prompt if prompt is not None else regenerating
         row = conn.execute(
             """SELECT MAX(message_id) AS anchor FROM messages
                 WHERE conversation_id = ? AND user_id = ?

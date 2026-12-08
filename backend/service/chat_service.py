@@ -88,6 +88,7 @@ def _prepare_turn(request, user_id: int, mode: str):
         user_id,
         request.conversation_id,
         request.message_id if mode == "edit" else None,
+        regenerating=replace_assistant_id if mode == "regenerate" else None,
     )
     return revision, message, history, replace_assistant_id, anchor, images
 
