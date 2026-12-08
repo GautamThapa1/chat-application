@@ -1,7 +1,8 @@
 """Journal entries, the drafts that change them, and journal question state.
 
 An entry is an `items` row of kind "journal" plus a `journal_details` row.
-Nothing creates, edits or deletes an entry except a confirmed draft. Every
+Nothing creates, edits or deletes an entry except a confirmed draft or the
+user's own edit or delete from the sidebar (never the model). Every
 query filters by `user_id`.
 """
 
@@ -158,6 +159,26 @@ def get_entries(user_id: int, ids: list[int]) -> list[dict]:
     return _read(work)
 
 
+def list_entries(user_id: int, limit: int = 20, offset: int = 0) -> tuple[list[dict], int]:
+    """A page of the user's entries, newest event date first, and how many there are."""
+    if not 1 <= limit <= 100:
+        raise db.InvalidInput("Limit must be between 1 and 100.")
+    if offset < 0:
+        raise db.InvalidInput("Offset cannot be negative.")
+
+    def work(conn):
+        rows = conn.execute(
+            _SELECT + " ORDER BY d.event_date DESC, t.id DESC LIMIT ? OFFSET ?",
+            (user_id, limit, offset),
+        ).fetchall()
+        total = conn.execute(
+            "SELECT COUNT(*) FROM items WHERE user_id = ? AND kind = 'journal'", (user_id,)
+        ).fetchone()[0]
+        return [_entry(row) for row in rows], total
+
+    return _read(work)
+
+
 def entry_version(entry: dict) -> str:
     """Changes whenever any editable field does."""
     text = json.dumps([entry[name] for name in EDITABLE], ensure_ascii=False)
@@ -198,6 +219,46 @@ def _delete(conn, user_id: int, entry_id: int) -> bool:
 
 def delete_entry(user_id: int, entry_id: int) -> bool:
     return _write(lambda conn: _delete(conn, user_id, entry_id))
+
+
+STALE_ENTRY = "This entry changed since you opened it. Reload and try again."
+
+
+def update_entry_checked(
+    user_id: int, entry_id: int, fields: dict, version: str
+) -> dict | None:
+    """The user's own edit from the sidebar; None if there is no such entry.
+
+    Refused if the entry changed since `version` was read, unless it already
+    holds exactly these fields (a retried request)."""
+    clean = validate_fields(fields)
+    _refuse_future(user_id, clean["event_date"])
+
+    def work(conn):
+        entry = _get(conn, user_id, entry_id)
+        if entry is None:
+            return None
+        if validate_fields(entry) == clean:
+            return entry
+        if entry_version(entry) != version:
+            raise db.InvalidInput(STALE_ENTRY)
+        return update_in_transaction(
+            conn, user_id, entry_id, {name: clean[name] for name in EDITABLE})
+
+    return _write(work)
+
+
+def delete_entry_checked(user_id: int, entry_id: int, version: str) -> bool:
+    """The user's own delete from the sidebar; False if there is no such entry."""
+    def work(conn):
+        entry = _get(conn, user_id, entry_id)
+        if entry is None:
+            return False
+        if entry_version(entry) != version:
+            raise db.InvalidInput(STALE_ENTRY)
+        return _delete(conn, user_id, entry_id)
+
+    return _write(work)
 
 
 # --------------------------------------------------------------------------- #

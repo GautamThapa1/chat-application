@@ -294,6 +294,41 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.DeleteAttachmentRequest.SerializeToString,
                 response_deserializer=chat__pb2.DeleteAttachmentResponse.FromString,
                 _registered_method=True)
+        self.ListNotes = channel.unary_unary(
+                '/chat.ChatService/ListNotes',
+                request_serializer=chat__pb2.ListNotesRequest.SerializeToString,
+                response_deserializer=chat__pb2.ListNotesResponse.FromString,
+                _registered_method=True)
+        self.ListJournalEntries = channel.unary_unary(
+                '/chat.ChatService/ListJournalEntries',
+                request_serializer=chat__pb2.ListJournalEntriesRequest.SerializeToString,
+                response_deserializer=chat__pb2.ListJournalEntriesResponse.FromString,
+                _registered_method=True)
+        self.UpdateJournalEntry = channel.unary_unary(
+                '/chat.ChatService/UpdateJournalEntry',
+                request_serializer=chat__pb2.UpdateJournalEntryRequest.SerializeToString,
+                response_deserializer=chat__pb2.JournalEntry.FromString,
+                _registered_method=True)
+        self.DeleteJournalEntry = channel.unary_unary(
+                '/chat.ChatService/DeleteJournalEntry',
+                request_serializer=chat__pb2.DeleteJournalEntryRequest.SerializeToString,
+                response_deserializer=chat__pb2.DeleteJournalEntryResponse.FromString,
+                _registered_method=True)
+        self.ListTrackerRecords = channel.unary_unary(
+                '/chat.ChatService/ListTrackerRecords',
+                request_serializer=chat__pb2.ListTrackerRecordsRequest.SerializeToString,
+                response_deserializer=chat__pb2.ListTrackerRecordsResponse.FromString,
+                _registered_method=True)
+        self.UpdateTrackerRecord = channel.unary_unary(
+                '/chat.ChatService/UpdateTrackerRecord',
+                request_serializer=chat__pb2.UpdateTrackerRecordRequest.SerializeToString,
+                response_deserializer=chat__pb2.TrackerRecord.FromString,
+                _registered_method=True)
+        self.DeleteTrackerRecord = channel.unary_unary(
+                '/chat.ChatService/DeleteTrackerRecord',
+                request_serializer=chat__pb2.DeleteTrackerRecordRequest.SerializeToString,
+                response_deserializer=chat__pb2.DeleteTrackerRecordResponse.FromString,
+                _registered_method=True)
 
 
 class ChatServiceServicer:
@@ -611,6 +646,48 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListNotes(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListJournalEntries(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateJournalEntry(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteJournalEntry(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListTrackerRecords(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateTrackerRecord(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteTrackerRecord(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ChatServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -873,6 +950,41 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.DeleteAttachment,
                     request_deserializer=chat__pb2.DeleteAttachmentRequest.FromString,
                     response_serializer=chat__pb2.DeleteAttachmentResponse.SerializeToString,
+            ),
+            'ListNotes': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListNotes,
+                    request_deserializer=chat__pb2.ListNotesRequest.FromString,
+                    response_serializer=chat__pb2.ListNotesResponse.SerializeToString,
+            ),
+            'ListJournalEntries': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListJournalEntries,
+                    request_deserializer=chat__pb2.ListJournalEntriesRequest.FromString,
+                    response_serializer=chat__pb2.ListJournalEntriesResponse.SerializeToString,
+            ),
+            'UpdateJournalEntry': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateJournalEntry,
+                    request_deserializer=chat__pb2.UpdateJournalEntryRequest.FromString,
+                    response_serializer=chat__pb2.JournalEntry.SerializeToString,
+            ),
+            'DeleteJournalEntry': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteJournalEntry,
+                    request_deserializer=chat__pb2.DeleteJournalEntryRequest.FromString,
+                    response_serializer=chat__pb2.DeleteJournalEntryResponse.SerializeToString,
+            ),
+            'ListTrackerRecords': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTrackerRecords,
+                    request_deserializer=chat__pb2.ListTrackerRecordsRequest.FromString,
+                    response_serializer=chat__pb2.ListTrackerRecordsResponse.SerializeToString,
+            ),
+            'UpdateTrackerRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateTrackerRecord,
+                    request_deserializer=chat__pb2.UpdateTrackerRecordRequest.FromString,
+                    response_serializer=chat__pb2.TrackerRecord.SerializeToString,
+            ),
+            'DeleteTrackerRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteTrackerRecord,
+                    request_deserializer=chat__pb2.DeleteTrackerRecordRequest.FromString,
+                    response_serializer=chat__pb2.DeleteTrackerRecordResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -2279,6 +2391,195 @@ class ChatService:
             '/chat.ChatService/DeleteAttachment',
             chat__pb2.DeleteAttachmentRequest.SerializeToString,
             chat__pb2.DeleteAttachmentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListNotes(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ListNotes',
+            chat__pb2.ListNotesRequest.SerializeToString,
+            chat__pb2.ListNotesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListJournalEntries(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ListJournalEntries',
+            chat__pb2.ListJournalEntriesRequest.SerializeToString,
+            chat__pb2.ListJournalEntriesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateJournalEntry(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/UpdateJournalEntry',
+            chat__pb2.UpdateJournalEntryRequest.SerializeToString,
+            chat__pb2.JournalEntry.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteJournalEntry(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/DeleteJournalEntry',
+            chat__pb2.DeleteJournalEntryRequest.SerializeToString,
+            chat__pb2.DeleteJournalEntryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTrackerRecords(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ListTrackerRecords',
+            chat__pb2.ListTrackerRecordsRequest.SerializeToString,
+            chat__pb2.ListTrackerRecordsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateTrackerRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/UpdateTrackerRecord',
+            chat__pb2.UpdateTrackerRecordRequest.SerializeToString,
+            chat__pb2.TrackerRecord.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteTrackerRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/DeleteTrackerRecord',
+            chat__pb2.DeleteTrackerRecordRequest.SerializeToString,
+            chat__pb2.DeleteTrackerRecordResponse.FromString,
             options,
             channel_credentials,
             insecure,

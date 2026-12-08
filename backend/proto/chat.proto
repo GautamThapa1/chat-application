@@ -664,6 +664,80 @@ message DeleteAttachmentResponse {
   bool success = 1;
 }
 
+// =========================================================================== #
+// Sidebar library: lists, and journal / tracker edits made by the user
+// =========================================================================== #
+message ListNotesRequest {
+  int32 limit  = 1;
+  int32 offset = 2;
+}
+
+message ListNotesResponse {
+  repeated Note notes = 1;
+  int32 total_count   = 2;
+}
+
+message JournalEntry {
+  int64 id             = 1;
+  JournalFields fields = 2;
+  string created_at    = 3;
+  string version       = 4;  // send back with an edit or delete
+}
+
+message ListJournalEntriesRequest {
+  int32 limit  = 1;
+  int32 offset = 2;
+}
+
+message ListJournalEntriesResponse {
+  repeated JournalEntry entries = 1;
+  int32 total_count             = 2;
+}
+
+message UpdateJournalEntryRequest {
+  int64 entry_id       = 1;
+  JournalFields fields = 2;
+  string version       = 3;
+}
+
+message DeleteJournalEntryRequest {
+  int64 entry_id = 1;
+  string version = 2;
+}
+
+message DeleteJournalEntryResponse {
+  bool success = 1;
+}
+
+message TrackerRecord {
+  int64 id             = 1;
+  TrackerFields fields = 2;
+  string version       = 3;  // send back with an edit or delete
+}
+
+message ListTrackerRecordsRequest {}
+
+message ListTrackerRecordsResponse {
+  repeated TrackerRecord records      = 1;  // newest first, at most 50
+  repeated TrackerAmount month_totals = 2;  // this month in the user's timezone
+  string month                        = 3;  // "2026-12"
+}
+
+message UpdateTrackerRecordRequest {
+  int64 record_id      = 1;
+  TrackerFields fields = 2;
+  string version       = 3;
+}
+
+message DeleteTrackerRecordRequest {
+  int64 record_id = 1;
+  string version  = 2;
+}
+
+message DeleteTrackerRecordResponse {
+  bool success = 1;
+}
+
 service ChatService {
   rpc SendMessage(ChatMessage) returns (ChatResponse);
   rpc StreamMessage(ChatTurnRequest) returns (stream ChatEvent);
@@ -718,4 +792,11 @@ service ChatService {
   rpc SaveAttachment(SaveAttachmentRequest) returns (AttachmentInfo);
   rpc GetAttachment(GetAttachmentRequest) returns (AttachmentData);
   rpc DeleteAttachment(DeleteAttachmentRequest) returns (DeleteAttachmentResponse);
+  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse);
+  rpc ListJournalEntries(ListJournalEntriesRequest) returns (ListJournalEntriesResponse);
+  rpc UpdateJournalEntry(UpdateJournalEntryRequest) returns (JournalEntry);
+  rpc DeleteJournalEntry(DeleteJournalEntryRequest) returns (DeleteJournalEntryResponse);
+  rpc ListTrackerRecords(ListTrackerRecordsRequest) returns (ListTrackerRecordsResponse);
+  rpc UpdateTrackerRecord(UpdateTrackerRecordRequest) returns (TrackerRecord);
+  rpc DeleteTrackerRecord(DeleteTrackerRecordRequest) returns (DeleteTrackerRecordResponse);
 }

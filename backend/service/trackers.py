@@ -2,7 +2,8 @@
 
 A record is a `tracker_records` row plus 1-3 `tracker_amounts` rows, one per
 unit, stored as exact hundredths. Nothing creates or changes a record except a
-confirmed draft. Totals are SQL sums. Every query filters by `user_id`.
+confirmed draft or the user's own edit or delete from the sidebar (never the
+model). Totals are SQL sums. Every query filters by `user_id`.
 """
 
 import json
@@ -300,20 +301,16 @@ def confirm_draft(user_id: int, draft_id: int, edits: dict | None = None) -> dic
             record = _record(conn, user_id, record_id)
             if record is None or _version(record) != row["base_version"]:
                 raise db.InvalidInput("This record changed after the card was made. Ask again.")
-            conn.execute(
-                """UPDATE tracker_records SET category = ?, event_date = ?, note = ?
-                    WHERE record_id = ? AND user_id = ?""",
-                (clean["category"], clean["event_date"], clean["note"], record_id, user_id),
-            )
-            conn.execute("DELETE FROM tracker_amounts WHERE record_id = ?", (record_id,))
-        else:
-            record_id = conn.execute(
-                """INSERT INTO tracker_records (user_id, category, event_date, note,
-                       conversation_id, source_hash, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (user_id, clean["category"], clean["event_date"], clean["note"],
-                 row["conversation_id"], row["source_hash"], int(time.time())),
-            ).lastrowid
+            _apply_edit(conn, user_id, record_id, clean)
+            conn.execute("DELETE FROM tracker_drafts WHERE draft_id = ?", (draft_id,))
+            return {"action": "edit", "record_id": record_id, **clean}
+        record_id = conn.execute(
+            """INSERT INTO tracker_records (user_id, category, event_date, note,
+                   conversation_id, source_hash, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, clean["category"], clean["event_date"], clean["note"],
+             row["conversation_id"], row["source_hash"], int(time.time())),
+        ).lastrowid
         conn.executemany(
             "INSERT INTO tracker_amounts (record_id, unit, amount_x100) VALUES (?, ?, ?)",
             [(record_id, a["unit"], a["amount_x100"]) for a in clean["amounts"]],
@@ -322,6 +319,64 @@ def confirm_draft(user_id: int, draft_id: int, edits: dict | None = None) -> dic
         return {"action": row["action"], "record_id": record_id, **clean}
 
     return _write(work)
+
+
+def _apply_edit(conn, user_id: int, record_id: int, clean: dict) -> None:
+    conn.execute(
+        """UPDATE tracker_records SET category = ?, event_date = ?, note = ?
+            WHERE record_id = ? AND user_id = ?""",
+        (clean["category"], clean["event_date"], clean["note"], record_id, user_id),
+    )
+    conn.execute("DELETE FROM tracker_amounts WHERE record_id = ?", (record_id,))
+    conn.executemany(
+        "INSERT INTO tracker_amounts (record_id, unit, amount_x100) VALUES (?, ?, ?)",
+        [(record_id, a["unit"], a["amount_x100"]) for a in clean["amounts"]],
+    )
+
+
+STALE_RECORD = "This record changed since you opened it. Reload and try again."
+
+
+def update_record(user_id: int, record_id: int, fields: dict, version: str) -> dict | None:
+    """The user's own edit from the sidebar; None if there is no such record.
+
+    Refused if the record changed since `version` was read, unless it already
+    holds exactly these fields (a retried request)."""
+    clean = validate(fields)
+    _refuse_future(user_id, clean["event_date"])
+
+    def work(conn):
+        record = _record(conn, user_id, record_id)
+        if record is None:
+            return None
+        if _fields(record) == clean:
+            return record
+        if _version(record) != version:
+            raise db.InvalidInput(STALE_RECORD)
+        _apply_edit(conn, user_id, record_id, clean)
+        return _record(conn, user_id, record_id)
+
+    return _write(work)
+
+
+def delete_record(user_id: int, record_id: int, version: str) -> bool:
+    """The user's own delete from the sidebar; False if there is no such record."""
+    def work(conn):
+        record = _record(conn, user_id, record_id)
+        if record is None:
+            return False
+        if _version(record) != version:
+            raise db.InvalidInput(STALE_RECORD)
+        conn.execute("DELETE FROM tracker_records WHERE record_id = ? AND user_id = ?",
+                     (record_id, user_id))  # its amounts go with it (cascade)
+        return True
+
+    return _write(work)
+
+
+def version_of(record: dict) -> str:
+    """The opaque version the browser sends back with an edit or delete."""
+    return _version(record)
 
 
 def dismiss_draft(user_id: int, draft_id: int) -> bool:

@@ -15,7 +15,7 @@ from google.genai import errors as genai_errors
 
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.service import clear_cards, journal, journal_replies
-from backend.service import attachments, db, memory_store, trackers
+from backend.service import attachments, db, memory_store, text_items, trackers
 from backend.service.tracker_units import to_x100
 from backend.service.gemini import runner as gemini_chat
 from backend.service.auth_interceptor import AuthInterceptor, current_user_id
@@ -176,6 +176,26 @@ def _tracker_edits(fields: chat_pb2.TrackerFields) -> dict:
     }
 
 
+def _journal_entry(entry: dict) -> chat_pb2.JournalEntry:
+    return chat_pb2.JournalEntry(
+        id=entry["id"], fields=_journal_fields(entry),
+        created_at=str(entry["created_at"] or ""), version=journal.entry_version(entry))
+
+
+def _tracker_record(record: dict) -> chat_pb2.TrackerRecord:
+    return chat_pb2.TrackerRecord(
+        id=record["record_id"], fields=_tracker_fields(record),
+        version=trackers.version_of(record))
+
+
+def _month_so_far(user_id: int):
+    """The first day of this month and today, in the user's timezone."""
+    today = datetime.now(ZoneInfo(db.get_user_timezone(user_id))).date()
+    return today.replace(day=1), today
+
+
+_NO_ENTRY = "Journal entry not found."
+_NO_RECORD = "Record not found."
 _NO_DRAFT = "Journal draft not found."
 _NO_TRACKER_DRAFT = "Record draft not found."
 _NO_CLEAR_CARD = "This request has expired or was already answered. Ask again."
@@ -608,6 +628,78 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_DRAFT)
         return chat_pb2.DismissJournalDraftResponse(success=True)
 
+    async def ListJournalEntries(self, request, context):
+        try:
+            rows, total = await asyncio.to_thread(
+                journal.list_entries, current_user_id(),
+                limit=request.limit or 20, offset=request.offset)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        return chat_pb2.ListJournalEntriesResponse(
+            entries=[_journal_entry(row) for row in rows], total_count=total)
+
+    async def UpdateJournalEntry(self, request, context):
+        fields = {name: getattr(request.fields, name) for name in journal.EDITABLE}
+        fields["tags"] = list(fields["tags"])
+        try:
+            entry = await asyncio.to_thread(
+                journal.update_entry_checked, current_user_id(), request.entry_id,
+                fields, request.version)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        if entry is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_ENTRY)
+        return _journal_entry(entry)
+
+    async def DeleteJournalEntry(self, request, context):
+        try:
+            deleted = await asyncio.to_thread(
+                journal.delete_entry_checked, current_user_id(), request.entry_id,
+                request.version)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        if not deleted:
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_ENTRY)
+        return chat_pb2.DeleteJournalEntryResponse(success=True)
+
+    async def ListTrackerRecords(self, request, context):
+        user_id = current_user_id()
+
+        def work():
+            first, today = _month_so_far(user_id)
+            sums = trackers.totals(user_id, first, today)["by_unit"]
+            return trackers.list_records(user_id), sums, today
+
+        records, sums, today = await asyncio.to_thread(work)
+        return chat_pb2.ListTrackerRecordsResponse(
+            records=[_tracker_record(record) for record in records],
+            month_totals=[chat_pb2.TrackerAmount(unit=unit, amount=sums[unit] / 100)
+                          for unit in trackers.UNITS if sums.get(unit)],
+            month=today.strftime("%Y-%m"),
+        )
+
+    async def UpdateTrackerRecord(self, request, context):
+        try:
+            record = await asyncio.to_thread(
+                trackers.update_record, current_user_id(), request.record_id,
+                _tracker_edits(request.fields), request.version)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        if record is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_RECORD)
+        return _tracker_record(record)
+
+    async def DeleteTrackerRecord(self, request, context):
+        try:
+            deleted = await asyncio.to_thread(
+                trackers.delete_record, current_user_id(), request.record_id,
+                request.version)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        if not deleted:
+            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_RECORD)
+        return chat_pb2.DeleteTrackerRecordResponse(success=True)
+
     async def ListTrackerDrafts(self, request, context):
         drafts = await asyncio.to_thread(
             trackers.list_drafts, current_user_id(), request.conversation_id)
@@ -905,6 +997,18 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         return chat_pb2.DeleteNoteResponse(
             success=await asyncio.to_thread(db.delete_note, current_user_id(), request.note_id)
         )
+
+    async def ListNotes(self, request, context):
+        try:
+            rows, total = await asyncio.to_thread(
+                text_items.list_items, text_items.NOTE, current_user_id(),
+                limit=request.limit or 20, offset=request.offset)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        return chat_pb2.ListNotesResponse(
+            notes=[chat_pb2.Note(id=r["id"], title=r["title"], content=r["content"],
+                                 created_at=str(r["created_at"] or "")) for r in rows],
+            total_count=total)
 
     async def SearchNotes(self, request, context):
         rows = await asyncio.to_thread(db.search_notes, current_user_id(), request.keyword)
