@@ -2575,9 +2575,9 @@ test("a tracker card shows exactly what will be saved", async () => {
   assert.equal(page.$(".tracker-card img"), null);
 });
 
-test("money is shown without a unit name", async () => {
+test("money is shown with the currency label, not a unit name", async () => {
   const page = await trackerPage(trackerDraft({ category: "food", amounts: [{ unit: "money", amount: 1250.5 }] }));
-  assert.ok(page.$(".tracker-card").textContent.includes("1,250.5"));
+  assert.ok(page.$(".tracker-card").textContent.includes("Rs 1,250.5"));
   assert.ok(!page.$(".tracker-card").textContent.includes("money"));
 });
 

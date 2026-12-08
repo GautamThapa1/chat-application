@@ -8,9 +8,16 @@ const HEADINGS = { create: "New record", edit: "Change record" };
 const YES = { create: "Save", edit: "Apply" };
 const NO = { create: "Dismiss", edit: "Keep as is" };
 
-/** "1,250.5", "5 km", "28 min": money is shown without a unit name. */
-export const formatAmount = ({ unit, amount }) =>
-  amount.toLocaleString("en-US", { maximumFractionDigits: 2 }) + (SUFFIX[unit] || "");
+// Records store "money" without a currency: one label for all of it, fixed at
+// build time (VITE_TRACKER_CURRENCY; TRACKER_CURRENCY is the service's).
+const CURRENCY = (import.meta.env.VITE_TRACKER_CURRENCY ?? "Rs").trim();
+
+/** "Rs 1,250.5", "5 km", "28 min". */
+export const formatAmount = ({ unit, amount }) => {
+  const text = amount.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (unit === "money") return CURRENCY ? `${CURRENCY} ${text}` : text;
+  return text + (SUFFIX[unit] || "");
+};
 
 const formOf = (draft) => ({
   category: draft.category, event_date: draft.event_date, note: draft.note,
@@ -34,7 +41,8 @@ function Editor({ form, setForm }) {
     <div className="journal-form">
       {form.amounts.map((a) => (
         <label key={a.unit}>
-          {a.unit === "money" ? "Amount" : `Amount (${SUFFIX[a.unit].trim()})`}
+          {a.unit === "money" ? (CURRENCY ? `Amount (${CURRENCY})` : "Amount")
+            : `Amount (${SUFFIX[a.unit].trim()})`}
           <input name={`amount-${a.unit}`} type="number" min="0" step="0.01" value={a.amount}
             onChange={(event) => setAmount(a.unit, event.target.value)} />
         </label>

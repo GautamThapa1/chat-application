@@ -43,7 +43,7 @@ def test_a_total_is_summed_by_code_with_no_model_call(user):
     reply, models = ask(user, "how much did I spend on food this week?",
                         period="this_week", category="food")
 
-    assert reply.startswith("Food, this week: 1,250 (2 records).")
+    assert reply.startswith("Food, this week: Rs 1,250 (2 records).")
     assert "lunch" in reply and "dinner" in reply
     assert len(models.stream_configs) == 1  # the router only
 
@@ -54,7 +54,7 @@ def test_mixed_units_are_totalled_separately(user):
 
     reply, _ = ask(user, "what did I log this week?", period="this_week")
 
-    assert reply.startswith("This week: 300 and 5 km and 28 min (2 records).")
+    assert reply.startswith("This week: Rs 300 and 5 km and 28 min (2 records).")
 
 
 def test_a_unit_question_counts_only_that_unit(user):
@@ -114,7 +114,7 @@ def test_an_unknown_category_or_unit_is_not_answered_with_everything(user, query
 def test_a_unit_alias_from_the_router_is_understood(user):
     log(user, "food", ("money", 30000))
     answer, _ = ask(user, "how many rupees this week?", period="this_week", unit="rupees")
-    assert answer.startswith("This week: 300 (1 record).")
+    assert answer.startswith("This week: Rs 300 (1 record).")
 
 
 # --- the category and unit come from the message when the router leaves them out
@@ -130,7 +130,7 @@ def test_a_spending_question_counts_only_money(user):
     log(user, "food", ("money", 30000))
     log(user, "workout", ("km", 500))
     reply, _ = ask(user, "how much did I spend?")
-    assert reply.startswith("So far: 300 (1 record).")
+    assert reply.startswith("So far: Rs 300 (1 record).")
 
 
 def test_the_routers_category_wins_over_the_message(user):
@@ -143,7 +143,7 @@ def test_a_unit_the_message_never_mentions_is_ignored(user):
     log(user, "food", ("money", 30000))
     log(user, "workout", ("km", 500))
     reply, _ = ask(user, "what did I log this week?", period="this_week", unit="km")
-    assert reply.startswith("This week: 300 and 5 km (2 records).")
+    assert reply.startswith("This week: Rs 300 and 5 km (2 records).")
 
 
 def test_a_message_naming_two_categories_picks_neither(user):

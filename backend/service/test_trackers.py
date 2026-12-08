@@ -57,8 +57,9 @@ def test_numbers_in_reads_digits_with_commas():
     assert numbers_in("Ran 5km in 28min") == {Decimal("5"), Decimal("28")}
 
 
-def test_amounts_are_shown_in_their_unit():
-    assert format_amount(125000, "money") == "1,250"
+def test_amounts_are_shown_in_their_unit(monkeypatch):
+    monkeypatch.delenv("TRACKER_CURRENCY", raising=False)
+    assert format_amount(125000, "money") == "Rs 1,250"  # the default label
     assert format_amount(2350, "km") == "23.5 km"
     assert format_amount(14000, "min") == "140 min"
     assert format_amount(300, "count") == "3 times"
@@ -155,3 +156,11 @@ def test_recent_finds_drafts_and_records_from_the_same_message(user, chat):
     found = trackers.recent_drafts_and_records(user, chat, "abc", since=0)
     assert sorted(item["kind"] for item in found) == ["draft", "record"]
     assert trackers.recent_drafts_and_records(user, chat, "other", since=0) == []
+
+
+def test_the_currency_label_is_a_setting(monkeypatch):
+    monkeypatch.setenv("TRACKER_CURRENCY", "$")
+    assert format_amount(125050, "money") == "$ 1,250.5"
+    monkeypatch.setenv("TRACKER_CURRENCY", "")
+    assert format_amount(125000, "money") == "1,250"
+    assert format_amount(2350, "km") == "23.5 km"

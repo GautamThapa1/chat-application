@@ -1,5 +1,9 @@
-"""Units, categories and exact amounts for tracker records. Pure functions."""
+"""Units, categories and exact amounts for tracker records.
 
+Pure functions, except that money reads its label from TRACKER_CURRENCY.
+"""
+
+import os
 import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -56,10 +60,20 @@ def to_x100(amount) -> int:
     return int(hundredths)
 
 
+DEFAULT_CURRENCY = "Rs"
+
+
 def format_amount(x100: int, unit: str) -> str:
-    """How an amount is shown: "1,250", "23.5 km", "140 min", "3 times"."""
+    """How an amount is shown: "Rs 1,250", "23.5 km", "140 min", "3 times".
+
+    Records store "money" without a currency, so money gets one label from
+    TRACKER_CURRENCY (default "Rs"; empty shows the bare number).
+    """
     value = Decimal(x100) / 100
     text = f"{value:,.2f}".rstrip("0").rstrip(".")
+    if unit == "money":
+        label = os.getenv("TRACKER_CURRENCY", DEFAULT_CURRENCY).strip()
+        return f"{label} {text}" if label else text
     return text + _SUFFIX.get(unit, "")
 
 

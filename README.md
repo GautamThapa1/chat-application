@@ -160,6 +160,8 @@ Open [http://localhost:8000](http://localhost:8000).
 | `DB_PATH` | service | Database file path (default `app.db`) |
 | `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
 | `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
+| `TRACKER_CURRENCY` | service | Label before money in tracker totals (default `Rs`; empty for none) |
+| `VITE_TRACKER_CURRENCY` | frontend build | The same label on tracker cards (default `Rs`), fixed when the frontend is built: a Docker build arg or a Vercel variable |
 
 ## 🔎 Web search
 

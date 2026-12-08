@@ -28,6 +28,9 @@ WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend ./
+# Fixed at build time: the label before money on tracker cards.
+ARG VITE_TRACKER_CURRENCY=Rs
+ENV VITE_TRACKER_CURRENCY=$VITE_TRACKER_CURRENCY
 RUN npm run build
 
 # ---------- Stage 3: small runtime image ----------

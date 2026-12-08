@@ -377,6 +377,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Web search:** `TAVILY_API_KEY` (secret), `WEB_SEARCH_DAILY_LIMIT` (20 per user),
   `WEB_SEARCH_MONTHLY_LIMIT` (800), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
   `WEB_SEARCH_MAX_RESULTS` (5), `WEB_SEARCH_TRUSTED_DOMAINS`.
+- **Trackers:** `TRACKER_CURRENCY` (`Rs`; the label before money in totals, empty for none) and
+  `VITE_TRACKER_CURRENCY` (the same for the card, fixed at build time: a Docker build arg).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
 - **Other:** `LOG_LEVEL`, `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
