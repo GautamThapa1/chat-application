@@ -3194,3 +3194,18 @@ test("empty sections invite the user", async () => {
     assert.equal(page.$("#library-panel .library-empty").textContent, text);
   }
 });
+
+test("open tasks are sorted by due date, undated last", async () => {
+  const at = (days) => new Date(Date.now() + days * 86400000).toISOString();
+  const tasks = [
+    { ...TASKS[0], task_id: 1, title: "Later", due_at_utc: at(5) },
+    { ...TASKS[0], task_id: 2, title: "Undated", due_at_utc: "" },
+    { ...TASKS[0], task_id: 3, title: "Overdue", due_at_utc: at(-1) },
+    { ...TASKS[0], task_id: 4, title: "Soon", due_at_utc: at(1) },
+  ];
+  const page = await boot({ db: libraryDb({ tasks }) });
+  await openTab(page, "Tasks");
+  assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent),
+    ["Overdue", "Soon", "Later", "Undated"]);
+  assert.doesNotMatch(page.$("#library-panel .due").textContent, /^Overdue: \w+,/);
+});

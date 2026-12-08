@@ -16,7 +16,7 @@ function dueText(task) {
     const sameYear = due.getFullYear() === new Date().getFullYear();
     const day = new Intl.DateTimeFormat("en-GB", {
       timeZone, weekday: "short", day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }),
-    }).format(due);
+    }).format(due).replace(/^(\w+),/, "$1"); // "Thu, 7 Jan 2027" -> "Thu 7 Jan 2027"
     const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" })
       .format(due).replace(":00", "").toLowerCase();
     return `${day}, ${time}`;
@@ -70,12 +70,19 @@ function Task({ task }) {
   );
 }
 
-/** Open tasks first, then done ones; a checkbox marks a task done. */
+/** When a task is due, for sorting: undated tasks go last. */
+const dueTime = (task) => {
+  const time = task.due_at_utc ? Date.parse(task.due_at_utc)
+    : task.legacy_due_date ? Date.parse(`${task.legacy_due_date}T23:59:59`) : NaN;
+  return Number.isNaN(time) ? Infinity : time;
+};
+
+/** Open tasks first, soonest due on top, then done ones; a checkbox marks a task done. */
 export default function TaskList() {
   const { state } = useStore();
   const { items } = state.library.tasks;
   const groups = [
-    ["Open", items.filter((task) => !task.completed)],
+    ["Open", items.filter((task) => !task.completed).sort((a, b) => dueTime(a) - dueTime(b))],
     ["Done", items.filter((task) => task.completed)],
   ].filter(([, tasks]) => tasks.length);
   return groups.map(([label, tasks]) => (

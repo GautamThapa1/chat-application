@@ -1508,7 +1508,11 @@ a.attachment-file:hover { border-color: var(--muted); }
 .library-tab[aria-selected="true"] {
   background: var(--surface);
   color: var(--accent);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line);
+}
+
+@media (prefers-color-scheme: dark) {
+  .library-tab[aria-selected="true"] { background: var(--active); color: var(--text); }
 }
 
 .chats-panel,
@@ -1613,6 +1617,7 @@ a.attachment-file:hover { border-color: var(--muted); }
 }
 
 .library-item.open .library-preview { display: none; }
+.library-item.open .library-item-title { overflow-wrap: anywhere; white-space: normal; }
 
 .library-date,
 .due {
