@@ -216,6 +216,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
   → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and
   unreadable deadlines go back to the model; any other exception fails the turn (`handle_tool_errors=False`).
+- A change or delete by id (`_CHANGES_BY_ID`) runs only with an id that a list, search or create
+  result gave in the same turn (`TurnControl.seen_ids`); otherwise the model is told to list first.
+  History has no ids, so "remove no 5" is a list position (seen live: `delete_task(task_id=5)`).
 
 **Context and memory:**
 - History is saved message text only. Earlier tool calls and results are not replayed.

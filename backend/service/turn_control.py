@@ -56,6 +56,10 @@ class TurnControl:
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
 
+    # {"task_id": {ids}, ...}: ids that list, search or create results gave
+    # this turn. A change by id must use one of them (gemini_chat._unseen_id).
+    seen_ids: dict = field(default_factory=dict)
+
     # Parts of the message the router had no room for.
     skipped: list = field(default_factory=list)
     # True while an edited message is being answered.

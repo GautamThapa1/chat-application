@@ -30,6 +30,11 @@ User: put these on my list: renew licence, fix the bike, call the landlord
 Calls: create_tasks(tasks=[{title="Renew licence"}, {title="Fix the bike"}, {title="Call the landlord"}])
 Reply: <status label> Added 3 tasks.
 
+Example: a number from a list shown earlier
+User: remove no 3
+Calls: list_tasks() -> 1. id 41 "Pay rent", 2. id 44 "Gym", 3. id 52 "Call the bank"; delete_task(task_id=52)
+Reply: <status label naming "Call the bank">
+
 Example: more than one match
 User: delete the email task
 Calls: list_tasks() -> "Email Sita" and "Email the school"

@@ -444,3 +444,62 @@ def test_another_users_item_is_not_named(user):
                     idempotency_key="s")
     result = dispatch(user, "delete_note", {"note_id": note["note_id"]}, idempotency_key="d")
     assert result["success"] is False and "Secret" not in json.dumps(result)
+
+
+def _tasks(user, *titles):
+    return [dispatch(user, "create_task", {"title": t}, idempotency_key=f"t-{t}")["task_id"]
+            for t in titles]
+
+
+def test_a_guessed_task_id_is_refused_until_the_tasks_are_listed(user):
+    # Seen live: after "remove no 5" the model called delete_task(task_id=5).
+    ids = _tasks(user, "One", "Two", "Three", "Four", "Five")
+    control = TurnControl(conversation_id=None)
+
+    refused = dispatch(user, "delete_task", {"task_id": 5}, control=control,
+                       idempotency_key="guess")
+    assert "list_tasks" in refused["error"] and "position" in refused["error"]
+    assert len(db.get_tasks(user)) == 5  # nothing deleted
+
+    dispatch(user, "list_tasks", {}, control=control)
+    done = dispatch(user, "delete_task", {"task_id": ids[4]}, control=control,
+                    idempotency_key="real")
+    assert done["status"] == "🗑️ Task deleted: Five"
+
+
+@pytest.mark.parametrize("tool,field,listing", [
+    ("delete_note", "note_id", "list_notes"),
+    ("update_memory", "memory_id", "list_memories"),
+    ("complete_task", "task_id", "list_tasks"),
+])
+def test_every_change_by_id_needs_an_id_seen_this_turn(user, tool, field, listing):
+    args = {field: 1}
+    if tool == "update_memory":
+        args |= {"title": "t", "content": "c"}
+    refused = dispatch(user, tool, args, control=TurnControl(), idempotency_key="k")
+    assert listing in refused["error"]
+
+
+def test_an_id_from_a_create_or_search_in_the_same_turn_is_accepted(user):
+    control = TurnControl()
+    note = dispatch(user, "save_note", {"title": "Pet", "content": "Dog"}, control=control,
+                    idempotency_key="s")
+    edited = dispatch(user, "update_note", {"note_id": note["note_id"], "title": "Pet",
+                                            "content": "Dog Miso"},
+                      control=control, idempotency_key="u")
+    assert "error" not in edited
+
+    other = TurnControl()
+    dispatch(user, "search_notes", {"keyword": "Miso"}, control=other)
+    gone = dispatch(user, "delete_note", {"note_id": note["note_id"]}, control=other,
+                    idempotency_key="d")
+    assert gone["success"] is True
+
+
+def test_ids_seen_in_one_turn_do_not_carry_into_the_next(user):
+    [task] = _tasks(user, "Only")
+    first = TurnControl()
+    dispatch(user, "list_tasks", {}, control=first)
+    refused = dispatch(user, "delete_task", {"task_id": task}, control=TurnControl(),
+                       idempotency_key="k")
+    assert "error" in refused

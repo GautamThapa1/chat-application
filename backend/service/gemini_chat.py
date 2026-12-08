@@ -955,6 +955,65 @@ def _deleted(id_field: str, item_id: int, label: str, success: bool,
     return result
 
 
+# Which id each tool's result gives, and which tools change an item by id.
+_ID_SOURCES = {
+    "list_tasks": "task_id", "create_task": "task_id", "create_tasks": "task_id",
+    "update_task": "task_id", "complete_task": "task_id",
+    "list_notes": "note_id", "search_notes": "note_id", "save_note": "note_id",
+    "update_note": "note_id",
+    "list_memories": "memory_id", "search_memories": "memory_id",
+    "save_memory": "memory_id", "update_memory": "memory_id",
+}
+_CHANGES_BY_ID = {
+    "update_task": "task_id", "complete_task": "task_id", "delete_task": "task_id",
+    "update_note": "note_id", "delete_note": "note_id",
+    "update_memory": "memory_id", "delete_memory": "memory_id",
+}
+_LISTING = {"task_id": "list_tasks", "note_id": "list_notes or search_notes",
+            "memory_id": "list_memories or search_memories"}
+
+
+def _ids_in(value, field: str) -> set[int]:
+    """Every id under "id" or `field` anywhere in a tool result."""
+    found = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in ("id", field) and isinstance(item, int) and not isinstance(item, bool):
+                found.add(item)
+            else:
+                found |= _ids_in(item, field)
+    elif isinstance(value, list):
+        for item in value:
+            found |= _ids_in(item, field)
+    return found
+
+
+def _unseen_id(name: str, args: dict, control: TurnControl | None) -> str | None:
+    """An error if this call changes an item whose id no result gave this turn.
+
+    History keeps message text only, so the model never has ids from earlier
+    turns; a number such as "remove no 5" is a position in a list it showed.
+    Seen live: delete_task(task_id=5) without listing first.
+    """
+    field = _CHANGES_BY_ID.get(name)
+    if control is None or field is None:
+        return None
+    if args[field] in control.seen_ids.get(field, set()):
+        return None
+    return (
+        f"Not run: {field} {args[field]} did not come from a result in this turn, "
+        f"so it may be a guess. Call {_LISTING[field]} first and use the id it "
+        "gives for the item the user means. A number the user gives, such as "
+        '"no 5", is that item\'s position in the list shown to them, not its id.'
+    )
+
+
+def _remember_ids(name: str, response: dict, control: TurnControl | None) -> None:
+    field = _ID_SOURCES.get(name)
+    if control is not None and field is not None and "error" not in response:
+        control.seen_ids.setdefault(field, set()).update(_ids_in(response, field))
+
+
 def dispatch_tool_call(
     name: str | None,
     arguments: Any,
@@ -968,6 +1027,27 @@ def dispatch_tool_call(
     control: TurnControl | None = None,
 ) -> ToolExecutionResult:
     """Validate and execute one declared tool against in-process storage."""
+    result = _dispatch_tool_call(
+        name, arguments, user_id, user_message=user_message, history=history,
+        confirmation_token=confirmation_token, gemini_client=gemini_client,
+        idempotency_key=idempotency_key, control=control,
+    )
+    _remember_ids(name, result.response, control)
+    return result
+
+
+def _dispatch_tool_call(
+    name: str | None,
+    arguments: Any,
+    user_id: int,
+    *,
+    user_message: str,
+    history: list[dict[str, str]],
+    confirmation_token: str,
+    gemini_client=None,
+    idempotency_key: str | None = None,
+    control: TurnControl | None = None,
+) -> ToolExecutionResult:
     if name not in _TOOL_FIELDS:
         raise ValueError(f"Unknown Gemini tool: {name!r}.")
 
@@ -980,6 +1060,10 @@ def dispatch_tool_call(
     if (control is not None and not control.allow_writes and name in WRITE_TOOLS
             and name not in {"propose_journal_entry", "propose_tracker_record"}):
         return ToolExecutionResult({"error": _WRITES_BLOCKED_MESSAGE})
+
+    unseen = _unseen_id(name, args, control)
+    if unseen:
+        return ToolExecutionResult({"error": unseen})
 
     if name in CREATE_TOOLS and control is not None and control.turn_anchor is not None:
         idempotency_key = _create_key(name, args, control)
