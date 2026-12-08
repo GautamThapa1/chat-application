@@ -2656,3 +2656,27 @@ test("journal card buttons have a visible background", async () => {
   assert.equal(classes(remove, "Delete entry"), "button danger");
   assert.equal(classes(remove, "Keep"), "button secondary");
 });
+
+test("sending a new message hides the earlier cards right away", async () => {
+  const page = await boot();
+  page.db.trackerDrafts = { 1: [trackerDraft()] };
+  page.db.journalDrafts = { 1: [journalDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  assert.ok(page.$(".tracker-card") && page.$(".journal-card"));
+  // The server drops them when the reply is saved; the page does not wait.
+  page.db.trackerDrafts = {};
+  page.db.journalDrafts = {};
+  await page.send("thanks!");
+  assert.equal(page.$(".tracker-card"), null);
+  assert.equal(page.$(".journal-card"), null);
+});
+
+test("cards the server still has come back after a failed reply", async () => {
+  const page = await trackerPage(trackerDraft());
+  const request_id = await sendInChatA(page, "hello");
+  assert.equal(page.$(".tracker-card"), null);
+  page.socket.serverSend({ type: "error", conversation_id: 1, request_id, error: "Something went wrong." });
+  await tick(30);
+  assert.ok(page.$(".tracker-card"), "the server kept the card, so it is shown again");
+});

@@ -127,6 +127,8 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             full_text,
             request.request_id,
             attachment_ids=list(request.attachment_ids),
+            keep_drafts=list(drafts),
+            keep_tracker_drafts=list(tracker_drafts),
         )
 
 

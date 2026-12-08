@@ -127,3 +127,45 @@ def test_a_regenerated_turn_is_anchored_before_its_prompt(chat_setup):
     m = two_turns(user_id, chat)  # one, first, two, second
     assert db.turn_anchor(user_id, chat, regenerating=m[3]) == m[1]
     assert db.turn_anchor(user_id, chat, regenerating=m[1]) == 0
+
+
+# --- a new message clears the cards of earlier turns
+
+def run_turn(handler_for, token, chat, message, calls, request_id):
+    return list(handler_for(_GeminiClient([], calls=calls)).unary_stream(
+        _request(chat, message=message, request_id=request_id), _Context(token)))
+
+
+def drafts_left(user_id, chat):
+    return ([d["title"] for d in journal.list_drafts(user_id, chat)],
+            [[(a["unit"], a["amount_x100"] // 100) for a in d["amounts"]]
+             for d in trackers.list_drafts(user_id, chat)])
+
+
+def test_a_new_message_clears_the_cards_of_earlier_turns(chat_setup):
+    user_id, token, chat, handler_for = chat_setup
+    run_turn(handler_for, token, chat, "i ran for 20 min", TRACKER_CALLS, "r1")
+    run_turn(handler_for, token, chat, "I ran 5km this morning", JOURNAL_CALLS, "r2")
+    assert drafts_left(user_id, chat) == (["Run"], [])  # the run card went with turn 2
+
+    run_turn(handler_for, token, chat, "thanks!", [[_chunk("You're welcome.")]], "r3")
+    assert drafts_left(user_id, chat) == ([], [])
+
+
+def test_a_correction_keeps_the_card_it_corrects(chat_setup):
+    user_id, token, chat, handler_for = chat_setup
+    run_turn(handler_for, token, chat, "i ran for 20 min", TRACKER_CALLS, "r1")
+    run_turn(handler_for, token, chat, "sorry, it was 25 min", [
+        [_tool_call_chunk("transfer_to_trackers", instruction="It was 25 min")],
+        [_tool_call_chunk("correct_tracker_record", amounts=[{"amount": 25, "unit": "min"}])],
+        [_chunk("Updated to 25 min.")],
+    ], "r2")
+    assert drafts_left(user_id, chat) == ([], [[("min", 25)]])
+
+
+def test_a_failed_reply_leaves_the_cards_alone(chat_setup):
+    user_id, token, chat, handler_for = chat_setup
+    run_turn(handler_for, token, chat, "i ran for 20 min", TRACKER_CALLS, "r1")
+    events = run_turn(handler_for, token, chat, "hello", [], "r2")  # no answer: fails
+    assert events[-1].WhichOneof("payload") == "error"
+    assert drafts_left(user_id, chat) == ([], [[("min", 20)]])

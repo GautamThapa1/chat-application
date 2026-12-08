@@ -1472,6 +1472,11 @@ export function createChatStore() {
     if (listed) listed.updated_at = new Date().toISOString();
     sortConversations();
 
+    // A new message moves on from earlier cards: the server drops them when
+    // the reply is saved, and every end of the reply reloads what it kept
+    // (a correction's card, or all of them after a failure).
+    chat.journalDrafts = [];
+    chat.trackerDrafts = [];
     startGeneration(chat, { requestId, mode: "message", prompt: text, attachments: images });
     return conversationId;
   }

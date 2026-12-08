@@ -1167,11 +1167,18 @@ def save_conversation(
     assistant_content: str,
     request_id: str = "",
     attachment_ids=(),
+    keep_drafts: list[int] | None = None,
+    keep_tracker_drafts: list[int] | None = None,
 ) -> str:
     """Save one question and reply, once per request_id.
 
     `attachment_ids` (pending uploads) are linked to the user message in the
     same transaction; an unusable one raises InvalidInput and saves nothing.
+    Given `keep_drafts` / `keep_tracker_drafts` (the journal and tracker
+    drafts this reply made or corrected), every other pending draft of the
+    conversation is dropped with the save: a new message moves on from the
+    cards of earlier turns. A stopped reply's save passes neither and keeps
+    them.
     Returns "saved", or "already_completed" if this request already saved a
     reply other than `assistant_content`.
     """
@@ -1239,6 +1246,12 @@ def save_conversation(
                 ).lastrowid
             conn.execute(insert, (conversation_id, user_id, "assistant", assistant_content))
             attachments.link_to_message(conn, user_id, user_message_id, attachment_ids)
+            if keep_drafts is not None or keep_tracker_drafts is not None:
+                from backend.service import journal, trackers
+
+                journal.drop_drafts_from(conn, user_id, conversation_id, 0, keep_drafts or [])
+                trackers.drop_drafts_from(
+                    conn, user_id, conversation_id, 0, keep_tracker_drafts or [])
             title = conversation["title"]
             if title == "New chat":
                 # Set the title once, from the first user message only.

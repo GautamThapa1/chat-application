@@ -144,6 +144,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   Drafts carry the turn's `anchor`: a saved edit or regeneration drops drafts of replaced turns.
   A regenerated turn is anchored on the message before its prompt (`turn_anchor(regenerating=)`),
   like the original turn, so the drafts it makes survive its own save.
+  Saving the reply to a new message drops every other pending journal and tracker draft of the
+  chat, keeping those the reply made or corrected (`save_conversation(keep_drafts=,
+  keep_tracker_drafts=)`); a failed or stopped reply drops none. The browser hides the cards on
+  send and reloads what the server kept when the reply ends.
   `update_journal_entry` with only an `entry_id` ("I'll edit it myself") opens the entry on a card
   that starts in its editor (`unchanged`, no "reply yes" line); saving it unedited is refused.
   Asked to edit or delete without naming an entry, the agent writes the entries as a numbered list
