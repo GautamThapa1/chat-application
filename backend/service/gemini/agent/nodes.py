@@ -170,18 +170,36 @@ async def stream_model_call(
     gave text or a tool call, so the caller answers with EMPTY_REPLY. A blocked
     prompt is not tried again. An empty try streams nothing, so a retry never
     repeats text. The log names counts and reasons only, never text.
+
+    A try that times out before streaming anything is also made once more:
+    the SDK retries only HTTP 503, and one request with no answer in 60 s
+    failed a whole turn (seen live). A try that already streamed text is not
+    repeated. The turn's own deadline arrives as CancelledError, not here.
     """
     attempts = 2
     for attempt in range(1, attempts + 1):
         if attempt > 1:
             app_context["control"].checkpoint()  # no new model call after Stop
         info: dict[str, Any] = {}
-        stream = await app_context["gemini_aio"].models.generate_content_stream(
-            model=app_context["model"], contents=contents, config=config,
-        )
-        content, calls, text, finish_reason = await _content_from_stream(
-            stream, writer, separator, info
-        )
+        streamed = []
+
+        def counting_writer(event):
+            streamed.append(event)
+            writer(event)
+
+        try:
+            stream = await app_context["gemini_aio"].models.generate_content_stream(
+                model=app_context["model"], contents=contents, config=config,
+            )
+            content, calls, text, finish_reason = await _content_from_stream(
+                stream, counting_writer, separator, info
+            )
+        except TimeoutError:
+            if streamed or attempt == attempts:
+                raise
+            logger.warning("Gemini request timed out (attempt %d of %d); trying again.",
+                           attempt, attempts)
+            continue
         if calls or text.strip():
             return content, calls, text, finish_reason, False
         blocked = info.get("block_reason")

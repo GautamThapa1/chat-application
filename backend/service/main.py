@@ -18,7 +18,7 @@ from backend.service.embedding_worker import EmbeddingWorker
 from backend.service.task_reminder_worker import TaskReminderWorker
 
 
-REQUEST_TIMEOUT_MS = 60_000  # per attempt; a timed-out attempt is retried
+REQUEST_TIMEOUT_MS = 60_000  # per attempt; the SDK retries only 503, stream_model_call a timeout
 REQUEST_ATTEMPTS = 2
 
 

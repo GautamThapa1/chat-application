@@ -200,7 +200,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - Limits: 5 tool rounds, 8 calls per round, run one after another. Calls over either limit get
   an error result instead of running (`graph.py`); once the rounds run out the next call has no
   tools. If a refused call never runs, the reply ends with a fixed warning (`closing_text`). Gemini requests have a 60 s
-  timeout and 2 attempts.
+  timeout and 2 attempts: the SDK retries HTTP 503, and `stream_model_call` retries a timeout
+  that streamed nothing yet (the web and journal-question readers do not).
 - Every model call streams, on the async client (`app_context["gemini_aio"]`) via `run_turn_async`
   in [runner.py](backend/service/gemini/runner.py). Text after tool rounds is separated from earlier
   text by a blank line.

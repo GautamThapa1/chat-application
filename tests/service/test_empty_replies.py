@@ -136,3 +136,49 @@ def test_an_empty_reply_is_logged_without_any_text(user, caplog):
 def types_thought(value):
     from google.genai import types
     return types.Part(text=value, thought=True)
+
+
+class TimesOut:
+    """A stream that gets no answer in time, as aiohttp raises it."""
+
+    def __init__(self, *first):
+        self.first = first  # parts that arrive before the timeout
+
+    def __iter__(self):
+        yield from self.first
+        raise TimeoutError
+
+
+def test_a_timed_out_router_call_is_tried_again(user, caplog):
+    # Seen live: one router call got no answer for 60 s and the turn failed.
+    models = Models(streams=[TimesOut(), [response(text("Hi there!"))]])
+    with caplog.at_level(logging.WARNING):
+        reply, _ = turn(user, models, "hello")
+    assert reply == "Hi there!"
+    assert len(models.stream_configs) == 2
+    assert "timed out" in caplog.text
+
+
+def test_a_timed_out_specialist_call_is_tried_again(user):
+    models = Models(streams=[
+        [response(call("transfer_to_notes", instruction="List my notes"))],
+        TimesOut(),
+        [response(text("You have no notes."))],
+    ])
+    reply, _ = turn(user, models, "list my notes")
+    assert reply == "You have no notes."
+
+
+def test_a_call_that_streamed_text_is_not_tried_again(user):
+    # A retry would repeat what the user already saw.
+    models = Models(streams=[TimesOut(response(text("Hello, I"))), [response(text("again"))]])
+    with pytest.raises(TimeoutError):
+        turn(user, models, "hello")
+    assert len(models.stream_configs) == 1
+
+
+def test_a_call_that_times_out_twice_fails(user):
+    models = Models(streams=[TimesOut(), TimesOut(), [response(text("never"))]])
+    with pytest.raises(TimeoutError):
+        turn(user, models, "hello")
+    assert len(models.stream_configs) == 2
