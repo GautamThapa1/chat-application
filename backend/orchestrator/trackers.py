@@ -47,6 +47,7 @@ async def _call(request: Request, method: str, message):
             grpc.StatusCode.INVALID_ARGUMENT: 400,
             grpc.StatusCode.UNAUTHENTICATED: 401,
             grpc.StatusCode.NOT_FOUND: 404,
+            grpc.StatusCode.FAILED_PRECONDITION: 409,  # changed since it was read
         }.get(exc.code(), 503)
         detail = exc.details() if status != 503 else "Service temporarily unavailable."
         raise HTTPException(status_code=status, detail=detail) from exc
@@ -102,12 +103,18 @@ def _record(record) -> dict:
 
 
 @router.get("/trackers")
-async def list_records(request: Request):
-    result = await _call(request, "ListTrackerRecords", chat_pb2.ListTrackerRecordsRequest())
+async def list_records(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    result = await _call(request, "ListTrackerRecords",
+                         chat_pb2.ListTrackerRecordsRequest(limit=limit, offset=offset))
     return {
         "records": [_record(record) for record in result.records],
         "month": result.month,
         "month_totals": [{"unit": a.unit, "amount": a.amount} for a in result.month_totals],
+        "pagination": {"limit": limit, "offset": offset, "total_count": result.total_count},
     }
 
 

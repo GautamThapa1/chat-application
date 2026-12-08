@@ -43,6 +43,7 @@ async def _call(request: Request, method: str, message):
             grpc.StatusCode.INVALID_ARGUMENT: 400,
             grpc.StatusCode.UNAUTHENTICATED: 401,
             grpc.StatusCode.NOT_FOUND: 404,
+            grpc.StatusCode.FAILED_PRECONDITION: 409,  # changed since it was read
         }.get(exc.code(), 503)
         detail = exc.details() if status != 503 else "Service temporarily unavailable."
         raise HTTPException(status_code=status, detail=detail) from exc

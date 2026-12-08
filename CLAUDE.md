@@ -257,11 +257,15 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   notes, tasks, journal entries, tracker records (with this month's totals per unit, in the user's
   timezone) or memories, from `GET /api/notes`, `/api/tasks`, `/api/journal`, `/api/trackers`,
   `/api/memories` (`state.library` in `chatStore.js`). A section loads when first opened and
-  reloads after a reply whose tools changed it (`SECTION_FOR_TOOL`), after a confirmed card, and
-  after its own writes. Notes, memories and tasks can be deleted, tasks marked done (idempotency key
-  per click). Journal entries and tracker records can be edited or deleted with the `version` they
-  were listed with (`update_entry_checked` / `trackers.update_record`, ...): a stale version is
-  refused, an edit already applied succeeds (safe retry), a missing item is 404. These routes are
+  reloads after a reply whose tools changed it (`SECTION_FOR_TOOL`), after a reply to a message
+  sent while a journal card was pending (a typed `yes` confirms it with no tool call), after a
+  confirmed card (`SECTION_FOR_CLEAR_CARD` for delete-all cards), and after its own writes. Notes,
+  journal and tracker lists are paged (20, "Show more"). Notes, memories and tasks can be deleted,
+  tasks marked done (idempotency key per click). Journal entries and tracker records can be edited
+  or deleted with the `version` they were listed with (`update_entry_checked` /
+  `trackers.update_record`, ...): a stale version raises `db.StaleVersion` (`FAILED_PRECONDITION`,
+  HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
+  missing item is 404. These routes are
   the user's own action; the model still cannot reach them.
 - Sidebar conversation search matches **titles only** (`search_conversation_titles`, case-insensitive
   substring, at least 4 characters). The browser searches as the user types, after a 300 ms pause,

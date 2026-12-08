@@ -221,7 +221,7 @@ def delete_entry(user_id: int, entry_id: int) -> bool:
     return _write(lambda conn: _delete(conn, user_id, entry_id))
 
 
-STALE_ENTRY = "This entry changed since you opened it. Reload and try again."
+STALE_ENTRY = "This entry changed since you opened it. The list now shows the latest version."
 
 
 def update_entry_checked(
@@ -241,7 +241,7 @@ def update_entry_checked(
         if validate_fields(entry) == clean:
             return entry
         if entry_version(entry) != version:
-            raise db.InvalidInput(STALE_ENTRY)
+            raise db.StaleVersion(STALE_ENTRY)
         return update_in_transaction(
             conn, user_id, entry_id, {name: clean[name] for name in EDITABLE})
 
@@ -255,7 +255,7 @@ def delete_entry_checked(user_id: int, entry_id: int, version: str) -> bool:
         if entry is None:
             return False
         if entry_version(entry) != version:
-            raise db.InvalidInput(STALE_ENTRY)
+            raise db.StaleVersion(STALE_ENTRY)
         return _delete(conn, user_id, entry_id)
 
     return _write(work)

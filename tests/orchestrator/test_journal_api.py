@@ -152,3 +152,12 @@ def test_entry_errors_reach_the_browser():
         grpc.StatusCode.NOT_FOUND, "Journal entry not found.")))
     api.cookies.set("session", "s")
     assert api.delete("/api/journal/3?version=v1").status_code == 404
+
+
+def test_stale_journal_edit_is_409():
+    api, _ = library_client(UpdateJournalEntry=AsyncMock(side_effect=Failure(
+        grpc.StatusCode.FAILED_PRECONDITION, "This changed since you opened it.")))
+    api.cookies.set("session", "s")
+    response = api.put("/api/journal/3", json={"fields": ENTRY_FIELDS, "version": "old"})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This changed since you opened it."

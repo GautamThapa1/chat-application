@@ -140,12 +140,17 @@ export const SECTION_FOR_TOOL = {
   delete_tracker_record: "trackers", clear_tracker_records: "trackers",
 };
 
+// The library section each delete-all card empties (its `action`, not a tool name).
+const SECTION_FOR_CLEAR_CARD = {
+  clear_notes: "notes", clear_tasks: "tasks", clear_trackers: "trackers",
+};
+
 // How each section is fetched and changed. `paged` lists take limit/offset.
 const LIBRARY = {
   notes: { id: "note_id", list: "/api/notes", key: "notes", paged: true },
   memories: { id: "memory_id", list: "/api/memories", key: "memories", paged: true },
   journal: { id: "entry_id", list: "/api/journal", key: "entries", paged: true, versioned: true },
-  trackers: { id: "record_id", list: "/api/trackers", key: "records", versioned: true },
+  trackers: { id: "record_id", list: "/api/trackers", key: "records", paged: true, versioned: true },
   tasks: { id: "task_id", list: "/api/tasks", key: "tasks" },
 };
 
@@ -153,7 +158,7 @@ export const libraryId = (section, item) => item[LIBRARY[section].id];
 
 function emptySection() {
   return {
-    items: [], total: 0, loading: false, error: "", loaded: false, seq: 0,
+    items: [], total: 0, loading: false, error: "", notice: "", loaded: false, seq: 0,
     expanded: null, editing: null, editError: "", busyId: null,
     month: "", monthTotals: [], // trackers only
   };
@@ -472,8 +477,9 @@ export function createChatStore() {
     }
   }
 
-  function refreshLibraryAfter(toolResults) {
+  function refreshLibraryAfter(toolResults, generation) {
     const names = (toolResults || []).map((item) => item && SECTION_FOR_TOOL[item.tool]);
+    if (generation?.journalPending) names.push("journal");
     markLibraryStale(names.filter(Boolean));
   }
 
@@ -510,6 +516,7 @@ export function createChatStore() {
     const generation = userStateGeneration;
     section.busyId = id;
     section.error = "";
+    section.notice = "";
     section.editError = "";
     emit();
     try {
@@ -521,6 +528,12 @@ export function createChatStore() {
       }
       if (response.status === 404) {
         dropItem(name, id); // already gone: show what is really there
+        return;
+      }
+      if (response.status === 409) { // changed since it was listed: show the latest
+        section.editing = null;
+        section.notice = errorMessage(response.data);
+        void loadSection(name);
         return;
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
@@ -1183,7 +1196,7 @@ export function createChatStore() {
   // the screen does not flicker; then swap in the database version in one step.
   function finishGeneration(conversationId) {
     const chat = chatState(conversationId);
-    refreshLibraryAfter(chat.toolResults);
+    refreshLibraryAfter(chat.toolResults, chat.generation);
     if (chat.generation) chat.generation.finishing = true;
     if (chat.notice === WAIT_FOR_REPLY) setNotice(chat, "");
     void loadMessages(conversationId);
@@ -1206,7 +1219,7 @@ export function createChatStore() {
 
   function failGeneration(conversationId, error) {
     const chat = chatState(conversationId);
-    refreshLibraryAfter(chat.toolResults); // tool writes stay even when the reply fails
+    refreshLibraryAfter(chat.toolResults, chat.generation); // tool writes stay even when the reply fails
     const gen = chat.generation;
     chat.generation = null;
     const changes = gen ? describeChanges(chat.toolResults) : [];
@@ -1691,10 +1704,13 @@ export function createChatStore() {
     // A new message moves on from earlier cards: the server drops them when
     // the reply is saved, and every end of the reply reloads what it kept
     // (a correction's card, or all of them after a failure).
+    // A typed "yes" or "no" may answer a journal card without any tool call.
+    const journalPending = chat.journalDrafts.some((draft) => !draft.done);
     chat.journalDrafts = [];
     chat.trackerDrafts = [];
     chat.clearCards = [];
     startGeneration(chat, { requestId, mode: "message", prompt: text, attachments: images });
+    chat.generation.journalPending = journalPending;
     return conversationId;
   }
 
@@ -2088,7 +2104,7 @@ export function createChatStore() {
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
       chat.clearSeq += 1; // a list requested earlier is out of date
-      if (confirm) markLibraryStale([SECTION_FOR_TOOL[card.action]]);
+      if (confirm) markLibraryStale([SECTION_FOR_CLEAR_CARD[card.action]]);
       if (confirm) {
         card.deleted = response.data.deleted_count;
         card.done = true;

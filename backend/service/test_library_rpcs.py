@@ -164,7 +164,7 @@ def test_update_journal_entry_refuses_stale_version(grpc_runtime):
         stub.UpdateJournalEntry(chat_pb2.UpdateJournalEntryRequest(
             entry_id=entry_id, fields=_journal_fields(), version=stale), metadata=metadata)
 
-    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+    assert error.value.code() == grpc.StatusCode.FAILED_PRECONDITION
     assert "changed since you opened it" in error.value.details()
     assert journal.get_entry(user_id, entry_id)["title"] == "Changed elsewhere"
 
@@ -242,7 +242,7 @@ def test_update_tracker_record_refuses_stale_version(grpc_runtime):
                                       amounts=[chat_pb2.TrackerAmount(unit="km", amount=9)])),
         metadata)
 
-    assert code == grpc.StatusCode.INVALID_ARGUMENT
+    assert code == grpc.StatusCode.FAILED_PRECONDITION
     assert trackers.get_record(user_id, record_id)["amounts"][0]["amount_x100"] == 500
 
 
@@ -253,7 +253,34 @@ def test_delete_tracker_record(grpc_runtime):
     version = trackers.version_of(trackers.get_record(user_id, record_id))
 
     assert _abort_code(stub.DeleteTrackerRecord, chat_pb2.DeleteTrackerRecordRequest(
-        record_id=record_id, version="stale"), metadata) == grpc.StatusCode.INVALID_ARGUMENT
+        record_id=record_id, version="stale"), metadata) == grpc.StatusCode.FAILED_PRECONDITION
     assert stub.DeleteTrackerRecord(chat_pb2.DeleteTrackerRecordRequest(
         record_id=record_id, version=version), metadata=metadata).success
     assert trackers.get_record(user_id, record_id) is None
+
+
+def test_list_tracker_records_pages_with_total(grpc_runtime):
+    user_id, _, chat, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    for day in range(1, 6):
+        _record(user_id, chat, f"2026-11-0{day}", [("km", day)])
+
+    first = stub.ListTrackerRecords(chat_pb2.ListTrackerRecordsRequest(limit=2), metadata=metadata)
+    last = stub.ListTrackerRecords(
+        chat_pb2.ListTrackerRecordsRequest(limit=2, offset=4), metadata=metadata)
+
+    assert [r.fields.event_date for r in first.records] == ["2026-11-05", "2026-11-04"]
+    assert first.total_count == 5
+    assert [r.fields.event_date for r in last.records] == ["2026-11-01"]
+    assert _abort_code(stub.ListTrackerRecords, chat_pb2.ListTrackerRecordsRequest(limit=101),
+                       metadata) == grpc.StatusCode.INVALID_ARGUMENT
+
+
+def test_stale_journal_delete_is_failed_precondition(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    entry_id = _entry(user_id, "Walk", "2026-12-01")
+    code = _abort_code(stub.DeleteJournalEntry, chat_pb2.DeleteJournalEntryRequest(
+        entry_id=entry_id, version="stale"), metadata)
+    assert code == grpc.StatusCode.FAILED_PRECONDITION
+    assert journal.get_entry(user_id, entry_id) is not None

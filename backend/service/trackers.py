@@ -335,7 +335,7 @@ def _apply_edit(conn, user_id: int, record_id: int, clean: dict) -> None:
     )
 
 
-STALE_RECORD = "This record changed since you opened it. Reload and try again."
+STALE_RECORD = "This record changed since you opened it. The list now shows the latest version."
 
 
 def update_record(user_id: int, record_id: int, fields: dict, version: str) -> dict | None:
@@ -353,7 +353,7 @@ def update_record(user_id: int, record_id: int, fields: dict, version: str) -> d
         if _fields(record) == clean:
             return record
         if version_of(record) != version:
-            raise db.InvalidInput(STALE_RECORD)
+            raise db.StaleVersion(STALE_RECORD)
         _apply_edit(conn, user_id, record_id, clean)
         return _record(conn, user_id, record_id)
 
@@ -367,7 +367,7 @@ def delete_record(user_id: int, record_id: int, version: str) -> bool:
         if record is None:
             return False
         if version_of(record) != version:
-            raise db.InvalidInput(STALE_RECORD)
+            raise db.StaleVersion(STALE_RECORD)
         conn.execute("DELETE FROM tracker_records WHERE record_id = ? AND user_id = ?",
                      (record_id, user_id))  # its amounts go with it (cascade)
         return True
@@ -473,6 +473,27 @@ def list_records(user_id: int, start: date | None = None, end: date | None = Non
         ).fetchall()
         return [{"record_id": row["record_id"], **_fields(_record(conn, user_id, row["record_id"]))}
                 for row in rows]
+
+    return _read(work)
+
+
+def list_records_page(user_id: int, limit: int = 20, offset: int = 0) -> tuple[list[dict], int]:
+    """A page of the user's records, newest first, and how many there are."""
+    if not 1 <= limit <= 100:
+        raise db.InvalidInput("Limit must be between 1 and 100.")
+    if offset < 0:
+        raise db.InvalidInput("Offset cannot be negative.")
+
+    def work(conn):
+        ids = [row["record_id"] for row in conn.execute(
+            """SELECT record_id FROM tracker_records WHERE user_id = ?
+                ORDER BY event_date DESC, record_id DESC LIMIT ? OFFSET ?""",
+            (user_id, limit, offset),
+        )]
+        total = conn.execute(
+            "SELECT COUNT(*) FROM tracker_records WHERE user_id = ?", (user_id,)
+        ).fetchone()[0]
+        return [_record(conn, user_id, record_id) for record_id in ids], total
 
     return _read(work)
 

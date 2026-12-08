@@ -659,7 +659,8 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def UpdateJournalEntry(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """Update/Delete of an entry or record: FAILED_PRECONDITION if it changed since `version`.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')

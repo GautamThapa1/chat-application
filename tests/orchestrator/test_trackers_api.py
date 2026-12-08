@@ -98,7 +98,7 @@ RECORD = chat_pb2.TrackerRecord(id=3, version="v1", fields=FIELDS)
 def library_client(**overrides):
     return client(**{**dict(
         ListTrackerRecords=AsyncMock(return_value=chat_pb2.ListTrackerRecordsResponse(
-            records=[RECORD], month="2026-12",
+            records=[RECORD], month="2026-12", total_count=51,
             month_totals=[chat_pb2.TrackerAmount(unit="km", amount=8)])),
         UpdateTrackerRecord=AsyncMock(return_value=RECORD),
         DeleteTrackerRecord=AsyncMock(
@@ -128,6 +128,7 @@ def test_list_records_shape():
         }],
         "month": "2026-12",
         "month_totals": [{"unit": "km", "amount": 8.0}],
+        "pagination": {"limit": 20, "offset": 0, "total_count": 51},
     }
 
 
@@ -151,3 +152,21 @@ def test_record_not_found_is_404():
         grpc.StatusCode.NOT_FOUND, "Record not found.")))
     api.cookies.set("session", "s")
     assert api.delete("/api/trackers/3?version=v1").status_code == 404
+
+
+def test_stale_trackers_edit_is_409():
+    api, _ = library_client(UpdateTrackerRecord=AsyncMock(side_effect=Failure(
+        grpc.StatusCode.FAILED_PRECONDITION, "This changed since you opened it.")))
+    api.cookies.set("session", "s")
+    response = api.put("/api/trackers/3", json={"fields": EDITS, "version": "old"})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This changed since you opened it."
+
+
+def test_list_records_pass_paging():
+    api, stub = library_client()
+    api.cookies.set("session", "s")
+    api.get("/api/trackers?limit=10&offset=20")
+    sent = stub.ListTrackerRecords.await_args.args[0]
+    assert (sent.limit, sent.offset) == (10, 20)
+    assert api.get("/api/trackers?limit=0").status_code == 422

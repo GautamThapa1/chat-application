@@ -40,6 +40,9 @@ export default function LibraryPanel({ section }) {
         {SECTION_LABELS[section]}
         {count !== null && <span className="library-count">{count}</span>}
       </h2>
+      {list.notice && (
+        <div className="sidebar-error"><Notice>{list.notice}</Notice></div>
+      )}
       {list.error && (
         <div className="sidebar-error">
           <Notice error onRetry={() => void actions.loadSection(section)}>{list.error}</Notice>

@@ -645,6 +645,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             entry = await asyncio.to_thread(
                 journal.update_entry_checked, current_user_id(), request.entry_id,
                 fields, request.version)
+        except db.StaleVersion as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except ValueError as exc:
             await _abort_invalid(context, exc)
         if entry is None:
@@ -656,6 +658,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             deleted = await asyncio.to_thread(
                 journal.delete_entry_checked, current_user_id(), request.entry_id,
                 request.version)
+        except db.StaleVersion as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except ValueError as exc:
             await _abort_invalid(context, exc)
         if not deleted:
@@ -666,13 +670,19 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         user_id = current_user_id()
 
         def work():
+            records, total = trackers.list_records_page(
+                user_id, limit=request.limit or 20, offset=request.offset)
             first, today = _month_so_far(user_id)
             sums = trackers.totals(user_id, first, today)["by_unit"]
-            return trackers.list_records(user_id), sums, today
+            return records, total, sums, today
 
-        records, sums, today = await asyncio.to_thread(work)
+        try:
+            records, total, sums, today = await asyncio.to_thread(work)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
         return chat_pb2.ListTrackerRecordsResponse(
             records=[_tracker_record(record) for record in records],
+            total_count=total,
             month_totals=[chat_pb2.TrackerAmount(unit=unit, amount=sums[unit] / 100)
                           for unit in trackers.UNITS if sums.get(unit)],
             month=today.strftime("%Y-%m"),
@@ -683,6 +693,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             record = await asyncio.to_thread(
                 trackers.update_record, current_user_id(), request.record_id,
                 _tracker_edits(request.fields), request.version)
+        except db.StaleVersion as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except ValueError as exc:
             await _abort_invalid(context, exc)
         if record is None:
@@ -694,6 +706,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             deleted = await asyncio.to_thread(
                 trackers.delete_record, current_user_id(), request.record_id,
                 request.version)
+        except db.StaleVersion as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except ValueError as exc:
             await _abort_invalid(context, exc)
         if not deleted:

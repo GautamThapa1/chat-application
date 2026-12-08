@@ -215,24 +215,21 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
     // ---------- The sidebar library ----------
     const lib = db.library;
     const libraryFail = (section) => lib?.fail?.[section];
-    const listMatch = path.match(/^\/api\/(notes|memories|journal)\?limit=(\d+)&offset=(\d+)$/);
+    const listMatch = path.match(/^\/api\/(notes|memories|journal|trackers)\?limit=(\d+)&offset=(\d+)$/);
     if (lib && listMatch && method === "GET") {
       const [, section, limit, offset] = listMatch;
       if (libraryFail(section)) return json(...libraryFail(section));
-      const key = { notes: "notes", memories: "memories", journal: "entries" }[section];
-      const all = lib[section] || [];
+      const key = { notes: "notes", memories: "memories", journal: "entries", trackers: "records" }[section];
+      const all = lib[section === "trackers" ? "records" : section] || [];
       return json({
         [key]: structuredClone(all.slice(Number(offset), Number(offset) + Number(limit))),
         pagination: { limit: Number(limit), offset: Number(offset), total_count: lib.totals?.[section] ?? all.length },
+        ...(section === "trackers" ? { month: lib.month || "2026-12", month_totals: structuredClone(lib.monthTotals || []) } : {}),
       });
     }
     if (lib && path === "/api/tasks" && method === "GET") {
       if (libraryFail("tasks")) return json(...libraryFail("tasks"));
       return json({ tasks: structuredClone(lib.tasks || []) });
-    }
-    if (lib && path === "/api/trackers" && method === "GET") {
-      if (libraryFail("trackers")) return json(...libraryFail("trackers"));
-      return json(structuredClone({ records: lib.records || [], month: lib.month || "2026-12", month_totals: lib.monthTotals || [] }));
     }
     const libraryOne = path.match(/^\/api\/(notes|memories|journal|trackers|tasks)\/(\d+)(\/complete)?(\?.*)?$/);
     if (lib && libraryOne) {
@@ -3208,4 +3205,79 @@ test("open tasks are sorted by due date, undated last", async () => {
   assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent),
     ["Overdue", "Soon", "Later", "Undated"]);
   assert.doesNotMatch(page.$("#library-panel .due").textContent, /^Overdue: \w+,/);
+});
+
+
+// ---------- The sidebar library: review fixes ----------
+
+test("confirming a delete-all trackers card reloads the open trackers list", async () => {
+  const page = await boot({ db: libraryDb() });
+  page.db.clearCards = { 1: [{ action: "clear_trackers", scope: "", count: 2 }] };
+  await page.open("Chat A");
+  await act(() => page.store.actions.openSection("trackers"));
+  await tick(20);
+  page.db.library.records = [];
+
+  page.click(page.$$(".clear-card button").find((b) => b.textContent === "Delete all"));
+  await tick(20);
+
+  assert.equal(page.db.calls.filter((c) => c.startsWith("GET /api/trackers")).length, 2);
+  assert.deepEqual(page.store.state.library.trackers.items, []);
+});
+
+test("a typed yes to a journal card reloads the journal list", async () => {
+  const page = await boot({ db: libraryDb() });
+  page.db.journalDrafts = { 1: [{ draft_id: 7, action: "create", entry_id: 0, title: "New", content: "x", event_date: "2026-12-04", category: "work", tags: [], before: null }] };
+  await page.open("Chat A");
+  await act(() => page.store.actions.openSection("journal"));
+  await tick(20);
+
+  await page.send("yes");
+  const { request_id } = page.socket.sentOfType("message")[0];
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+
+  assert.equal(page.db.calls.filter((c) => c.startsWith("GET /api/journal")).length, 2);
+});
+
+test("a reply with no journal card pending does not reload the journal", async () => {
+  const page = await boot({ db: libraryDb() });
+  await page.open("Chat A");
+  await act(() => page.store.actions.openSection("journal"));
+  await tick(20);
+  await page.send("hello");
+  const { request_id } = page.socket.sentOfType("message")[0];
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+  assert.equal(page.db.calls.filter((c) => c.startsWith("GET /api/journal")).length, 1);
+});
+
+test("a stale edit reloads the section, closes the editor and says why", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("journal"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("journal", 3));
+  page.db.library.writeError = [{ detail: "This entry changed since you opened it. The list now shows the latest version." }, 409];
+  page.db.library.journal[0] = { ...page.db.library.journal[0], title: "Changed elsewhere", version: "j3b" };
+
+  await act(() => page.store.actions.saveLibraryEdit("journal", 3, { ...ENTRIES[0] }));
+  await tick(20);
+
+  const journal = page.store.state.library.journal;
+  assert.equal(journal.editing, null);
+  assert.match(journal.notice, /latest version/);
+  assert.equal(journal.items[0].title, "Changed elsewhere");
+  assert.equal(journal.items[0].version, "j3b");
+});
+
+test("trackers show more beyond the first page", async () => {
+  const many = Array.from({ length: 25 }, (_, i) => ({ ...RECORDS[0], record_id: 100 - i }));
+  const page = await boot({ db: libraryDb({ records: many }) });
+  await openTab(page, "Trackers");
+  assert.match(page.$("#library-panel .library-heading").textContent, /25/);
+  assert.equal(page.$$("#library-panel .library-item").length, 20);
+  page.click(page.$("#library-panel .library-more"));
+  await tick(20);
+  assert.ok(page.db.calls.includes("GET /api/trackers?limit=20&offset=20"));
+  assert.equal(page.$$("#library-panel .library-item").length, 25);
 });

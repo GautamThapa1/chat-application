@@ -582,6 +582,10 @@ MAX_MESSAGE_CHARS = 10_000
 MAX_REQUEST_ID_CHARS = 64
 
 
+class StaleVersion(Exception):
+    """The item changed since the user read it; the message is for the user."""
+
+
 class InvalidInput(ValueError):
     """Bad input, with a message written for the user.
 

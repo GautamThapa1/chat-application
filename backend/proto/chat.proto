@@ -715,12 +715,16 @@ message TrackerRecord {
   string version       = 3;  // send back with an edit or delete
 }
 
-message ListTrackerRecordsRequest {}
+message ListTrackerRecordsRequest {
+  int32 limit  = 1;
+  int32 offset = 2;
+}
 
 message ListTrackerRecordsResponse {
-  repeated TrackerRecord records      = 1;  // newest first, at most 50
+  repeated TrackerRecord records      = 1;  // a page, newest first
   repeated TrackerAmount month_totals = 2;  // this month in the user's timezone
   string month                        = 3;  // "2026-12"
+  int32 total_count                   = 4;
 }
 
 message UpdateTrackerRecordRequest {
@@ -794,6 +798,7 @@ service ChatService {
   rpc DeleteAttachment(DeleteAttachmentRequest) returns (DeleteAttachmentResponse);
   rpc ListNotes(ListNotesRequest) returns (ListNotesResponse);
   rpc ListJournalEntries(ListJournalEntriesRequest) returns (ListJournalEntriesResponse);
+  // Update/Delete of an entry or record: FAILED_PRECONDITION if it changed since `version`.
   rpc UpdateJournalEntry(UpdateJournalEntryRequest) returns (JournalEntry);
   rpc DeleteJournalEntry(DeleteJournalEntryRequest) returns (DeleteJournalEntryResponse);
   rpc ListTrackerRecords(ListTrackerRecordsRequest) returns (ListTrackerRecordsResponse);
