@@ -227,7 +227,8 @@ def test_a_regenerated_reply_may_draft_again(user, chat):
 
 
 def test_the_trackers_agent_owns_the_tracker_tools():
-    assert AGENTS["trackers"][1] == ("propose_tracker_record", "correct_tracker_record")
+    assert AGENTS["trackers"][1] == ("propose_tracker_record", "correct_tracker_record",
+                                     "list_tracker_records", "delete_tracker_record")
 
 
 def test_trackers_prompt_asks_instead_of_guessing():

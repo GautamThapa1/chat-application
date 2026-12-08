@@ -5,9 +5,9 @@ import { CardActions, CardLabel, Day } from "./draftParts.jsx";
 // CATEGORIES in backend/service/tracker_units.py.
 const CATEGORIES = ["food", "transport", "shopping", "bills", "health", "entertainment", "workout", "reading", "other"];
 const SUFFIX = { km: " km", min: " min", pages: " pages", count: " times" };
-const HEADINGS = { create: "New record", edit: "Change record" };
-const YES = { create: "Save", edit: "Apply" };
-const NO = { create: "Dismiss", edit: "Keep as is" };
+const HEADINGS = { create: "New record", edit: "Change record", delete: "Delete record" };
+const YES = { create: "Save", edit: "Apply", delete: "Delete record" };
+const NO = { create: "Dismiss", edit: "Keep as is", delete: "Keep" };
 
 // Records store "money" without a currency: one label for all of it, fixed at
 // build time (VITE_TRACKER_CURRENCY; TRACKER_CURRENCY is the service's).
@@ -105,8 +105,9 @@ export default function TrackerCard({ chat, draft }) {
     void actions.answerTrackerDraft(chat, draft, true, edits);
   };
   const before = draft.action === "edit" ? draft.before : null;
+  const removing = draft.action === "delete";
   return (
-    <article className={`pending-card tracker-card${draft.done ? " is-done" : ""}`}>
+    <article className={`pending-card tracker-card${draft.done ? " is-done" : ""}${removing ? " is-removal" : ""}`}>
       <CardLabel done={Boolean(draft.done)}>{draft.done || HEADINGS[draft.action]}</CardLabel>
       {form && !draft.done
         ? <Editor form={form} setForm={setForm} />
@@ -116,9 +117,10 @@ export default function TrackerCard({ chat, draft }) {
         <CardActions
           busy={draft.busy}
           yes={YES[draft.action]}
+          yesKind={removing ? "danger" : "primary"}
           onYes={confirm}
           edit="Edit"
-          onEdit={!form ? () => setForm(formOf(draft)) : null}
+          onEdit={!form && !removing ? () => setForm(formOf(draft)) : null}
           no={NO[draft.action]}
           onNo={() => void actions.answerTrackerDraft(chat, draft, false)}
         />

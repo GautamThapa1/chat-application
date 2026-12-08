@@ -122,6 +122,7 @@ const WRITE_TOOLS = new Set([
   "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
   "delete_task", "clear_tasks", "propose_journal_entry", "update_journal_entry",
   "delete_journal_entry", "propose_tracker_record", "correct_tracker_record",
+  "delete_tracker_record",
 ]);
 
 /** One short line for each reported tool result that changed something. */
@@ -1857,7 +1858,7 @@ export function createChatStore() {
       if (!response.ok) throw new Error(errorMessage(response.data));
       chat.trackerSeq += 1; // a list requested earlier is out of date
       if (confirm) {
-        draft.done = draft.action === "edit" ? "Record updated" : "Saved";
+        draft.done = { create: "Saved", edit: "Record updated", delete: "Record deleted" }[draft.action];
       } else {
         chat.trackerDrafts = chat.trackerDrafts.filter((item) => item.draft_id !== draft.draft_id);
       }

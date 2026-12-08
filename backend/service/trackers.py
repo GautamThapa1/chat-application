@@ -49,13 +49,22 @@ def create_tables(conn) -> None:
         CREATE INDEX IF NOT EXISTS tracker_records_by_date
             ON tracker_records(user_id, event_date)
     """)
+    # The first drafts table allowed only create and edit in a CHECK, which
+    # SQLite cannot alter in place: it is rebuilt with delete (rows and ids
+    # kept). Nothing references this table.
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tracker_drafts'"
+    ).fetchone()
+    migrate = row is not None and "'delete'" not in row[0]
+    if migrate:
+        conn.execute("ALTER TABLE tracker_drafts RENAME TO tracker_drafts_old")
     # A record waiting for the user's Save. `amounts` is JSON: drafts are never summed.
     conn.execute("""
         CREATE TABLE IF NOT EXISTS tracker_drafts (
             draft_id        INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id         INTEGER NOT NULL,
             conversation_id INTEGER NOT NULL,
-            action          TEXT NOT NULL CHECK (action IN ('create', 'edit')),
+            action          TEXT NOT NULL CHECK (action IN ('create', 'edit', 'delete')),
             record_id       INTEGER REFERENCES tracker_records(record_id) ON DELETE CASCADE,
             base_version    TEXT NOT NULL DEFAULT '',
             category        TEXT NOT NULL,
@@ -70,6 +79,20 @@ def create_tables(conn) -> None:
                 REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
         )
     """)
+    if migrate:
+        conn.execute("INSERT INTO tracker_drafts SELECT * FROM tracker_drafts_old")
+        # Keep the AUTOINCREMENT counter so a draft id is never reused.
+        seq = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'tracker_drafts_old'").fetchone()
+        if seq is not None:
+            updated = conn.execute(
+                "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'tracker_drafts'",
+                (seq[0],)).rowcount
+            if not updated:
+                conn.execute(
+                    "INSERT INTO sqlite_sequence (name, seq) VALUES ('tracker_drafts', ?)",
+                    (seq[0],))
+        conn.execute("DROP TABLE tracker_drafts_old")
 
 
 def _read(work):
@@ -180,25 +203,30 @@ def create_draft(
     source_hash: str = "",
     anchor: int = 0,
 ) -> dict:
-    """A pending draft. An `edit` draft keeps the record's version, so a stale
-    card cannot overwrite a newer change."""
-    clean = validate(fields)
+    """A pending draft. An `edit` or `delete` draft keeps the record's version,
+    so a stale card cannot overwrite or delete a newer change. A `delete`
+    draft takes its fields from the record, to show what will go."""
+    clean = validate(fields) if action != "delete" else None
 
     def work(conn):
+        nonlocal clean
         now = int(time.time())
         conn.execute("DELETE FROM tracker_drafts WHERE expires_at <= ?", (now,))
         version = ""
-        if action == "edit":
+        if action in ("edit", "delete"):
             record = _record(conn, user_id, record_id)
             if record is None:
                 raise db.InvalidInput("That record was not found.")
             version = _version(record)
+            if action == "delete":
+                clean = _fields(record)
         draft_id = conn.execute(
             """INSERT INTO tracker_drafts (user_id, conversation_id, action, record_id,
                    base_version, category, event_date, note, amounts, source_hash,
                    anchor, expires_at, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user_id, conversation_id, action, record_id if action == "edit" else None,
+            (user_id, conversation_id, action,
+             record_id if action in ("edit", "delete") else None,
              version, clean["category"], clean["event_date"], clean["note"],
              json.dumps(clean["amounts"]), source_hash, anchor,
              now + DRAFT_TTL_SECONDS, now),
@@ -258,8 +286,16 @@ def confirm_draft(user_id: int, draft_id: int, edits: dict | None = None) -> dic
         ).fetchone()
         if row is None:
             return None
-        clean = validate(edits or _draft(conn, row))
         record_id = row["record_id"]
+        if row["action"] == "delete":
+            record = _record(conn, user_id, record_id)
+            if record is None or _version(record) != row["base_version"]:
+                raise db.InvalidInput("This record changed after the card was made. Ask again.")
+            conn.execute("DELETE FROM tracker_records WHERE record_id = ? AND user_id = ?",
+                         (record_id, user_id))  # its amounts go with it (cascade)
+            conn.execute("DELETE FROM tracker_drafts WHERE draft_id = ?", (draft_id,))
+            return {"action": "delete", "record_id": record_id, **_fields(record)}
+        clean = validate(edits or _draft(conn, row))
         if row["action"] == "edit":
             record = _record(conn, user_id, record_id)
             if record is None or _version(record) != row["base_version"]:
@@ -329,6 +365,35 @@ def recent_drafts_and_records(
         ).fetchall():
             found.append({"kind": "record", **_record(conn, user_id, row["record_id"])})
         return found
+
+    return _read(work)
+
+
+MAX_LISTED = 50
+
+
+def list_records(user_id: int, start: date | None = None, end: date | None = None,
+                 category: str = "") -> list[dict]:
+    """The user's records, newest first, at most MAX_LISTED, for picking one."""
+    where, params = ["user_id = ?"], [user_id]
+    if start is not None:
+        where.append("event_date >= ?")
+        params.append(start.isoformat())
+    if end is not None:
+        where.append("event_date <= ?")
+        params.append(end.isoformat())
+    if category:
+        where.append("category = ?")
+        params.append(category)
+
+    def work(conn):
+        rows = conn.execute(
+            f"""SELECT record_id FROM tracker_records WHERE {' AND '.join(where)}
+                 ORDER BY event_date DESC, record_id DESC LIMIT ?""",
+            (*params, MAX_LISTED),
+        ).fetchall()
+        return [{"record_id": row["record_id"], **_fields(_record(conn, user_id, row["record_id"]))}
+                for row in rows]
 
     return _read(work)
 

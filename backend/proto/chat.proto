@@ -224,7 +224,7 @@ message TrackerFields {
 
 message TrackerDraft {
   int64 draft_id       = 1;
-  string action        = 2;  // "create" or "edit"
+  string action        = 2;  // "create", "edit" or "delete"
   int64 record_id      = 3;  // 0 for "create"
   TrackerFields fields = 4;
   TrackerFields before = 5;  // "edit" only

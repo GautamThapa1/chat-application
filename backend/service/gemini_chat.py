@@ -436,8 +436,36 @@ FUNCTION_DECLARATIONS += [
         ),
         parameters=_object_schema(_TRACKER_FIELDS, required=[]),
     ),
+    types.FunctionDeclaration(
+        name="list_tracker_records",
+        description=(
+            "List the user's saved records, newest first (at most 50), with their "
+            "record_id. Use it to find a record before deleting it."
+        ),
+        parameters=_object_schema({
+            "period": _schema("STRING", description=(
+                "today, yesterday, this_week, last_week, this_month, last_month, "
+                "this_year, all or custom.")),
+            "start": _schema("STRING", description="YYYY-MM-DD, for custom."),
+            "end": _schema("STRING", description="YYYY-MM-DD, for custom."),
+            "category": _TRACKER_FIELDS["category"],
+        }),
+    ),
+    types.FunctionDeclaration(
+        name="delete_tracker_record",
+        description=(
+            "Ask to delete one saved record. It is deleted only after the user "
+            "confirms its card. Use list_tracker_records first to find the ID."
+        ),
+        parameters=_object_schema({"record_id": _schema(
+            "INTEGER", description="The record's numeric ID.", minimum=1)},
+            required=["record_id"]),
+    ),
 ]
-TRACKER_TOOLS = frozenset({"propose_tracker_record", "correct_tracker_record"})
+TRACKER_TOOLS = frozenset({
+    "propose_tracker_record", "correct_tracker_record", "list_tracker_records",
+    "delete_tracker_record",
+})
 
 JOURNAL_TOOLS = frozenset({
     "propose_journal_entry", "list_journal_entries", "update_journal_entry",
@@ -493,6 +521,8 @@ _TOOL_FIELDS = {
     "propose_tracker_record": (
         {"category", "amounts"}, {"category", "amounts", "date", "note"}),
     "correct_tracker_record": (set(), {"category", "amounts", "date", "note"}),
+    "list_tracker_records": (set(), {"period", "start", "end", "category"}),
+    "delete_tracker_record": ({"record_id"}, {"record_id"}),
 }
 
 
@@ -506,7 +536,7 @@ WRITE_TOOLS = frozenset({
     "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
     "delete_task", "clear_tasks", "propose_journal_entry",
     "update_journal_entry", "delete_journal_entry", "propose_tracker_record",
-    "correct_tracker_record",
+    "correct_tracker_record", "delete_tracker_record",
 })
 # Regenerate re-answers a message the original reply already handled, so any
 # change it asked for was made then; the new answer must not undo or redo it.
@@ -726,10 +756,10 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
                 or not 1 <= task_id <= 2**63 - 1
             ):
                 raise ValueError("The task_id must be a positive 64-bit integer.")
-    elif name in {"complete_task", "delete_task", "delete_memory", "delete_note"}:
-        id_field = {"delete_memory": "memory_id", "delete_note": "note_id"}.get(
-            name, "task_id"
-        )
+    elif name in {"complete_task", "delete_task", "delete_memory", "delete_note",
+                  "delete_tracker_record"}:
+        id_field = {"delete_memory": "memory_id", "delete_note": "note_id",
+                    "delete_tracker_record": "record_id"}.get(name, "task_id")
         entity_id = arguments.get(id_field)
         if (
             isinstance(entity_id, bool)
@@ -963,14 +993,17 @@ _ID_SOURCES = {
     "update_note": "note_id",
     "list_memories": "memory_id", "search_memories": "memory_id",
     "save_memory": "memory_id", "update_memory": "memory_id",
+    "list_tracker_records": "record_id",
 }
 _CHANGES_BY_ID = {
     "update_task": "task_id", "complete_task": "task_id", "delete_task": "task_id",
     "update_note": "note_id", "delete_note": "note_id",
     "update_memory": "memory_id", "delete_memory": "memory_id",
+    "delete_tracker_record": "record_id",
 }
 _LISTING = {"task_id": "list_tasks", "note_id": "list_notes or search_notes",
-            "memory_id": "list_memories or search_memories"}
+            "memory_id": "list_memories or search_memories",
+            "record_id": "list_tracker_records"}
 
 
 def _ids_in(value, field: str) -> set[int]:

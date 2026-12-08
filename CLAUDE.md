@@ -167,6 +167,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   (any age) or a record saved from it within 10 minutes; within one reply, identical records are
   kept apart only as often as the message writes the amount (a split hand-off may draft twice).
   Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is confirmed (`trackers.confirm_draft`).
+  To delete one, the agent lists records (`list_tracker_records`: ids, newest first, at most 50) and
+  calls `delete_tracker_record`, which only makes a delete card; confirming deletes the record,
+  refused if it changed since (`base_version`). `init_db` rebuilds an older `tracker_drafts` table
+  whose CHECK lacks `delete` (rows and ids kept).
   No typed yes/no. Totals: `transfer_to_tracker_question`
   ([tracker_question.py](backend/service/gemini/agent/tracker_question.py)) has **no model
   call**: the router's period, category and unit pick records, SQL sums them per unit (units are
@@ -421,8 +425,7 @@ on it, and remove it once fixed.
   `scripts/measure_memory_search.py --live`.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
 - Tracker amounts must be written in digits: "four fifty" is not matched, so the agent asks.
-  Saved records cannot be deleted yet, and a correction cannot change a record's category (the
-  card's Edit can).
+  A correction cannot change a record's category (the card's Edit can).
 - Rejected uploads still count toward the 20 per 15 minutes upload limit.
 - Not checked: that a 4 MB upload passes the Vercel `/api` proxy (Vercel may cap proxied bodies).
 - The unsent-image and retention purges scan the whole `attachments` table (no `created_at` index).

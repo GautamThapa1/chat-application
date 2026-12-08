@@ -11,7 +11,7 @@ import time
 from decimal import Decimal, InvalidOperation
 
 from backend.service import db, trackers
-from backend.service.journal_dates import resolve_event_date
+from backend.service.journal_dates import period_range, resolve_event_date
 from backend.service.journal_tools import today_for
 from backend.service.tracker_units import (
     ALIASES, normalize_unit, number_counts, numbers_in, to_x100,
@@ -20,6 +20,7 @@ from backend.service.tracker_units import (
 MAX_DRAFTS_PER_REPLY = 5
 REPEAT_WINDOW_SECONDS = 600
 DRAFT_READY = "🔢 Record draft ready"
+DELETE_READY = "🗑️ Delete card ready"
 # Words that say nothing about what an amount was for.
 _FILLER = frozenset("""
     i we my me our it its was is were be been just about around roughly total
@@ -181,8 +182,28 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
     return _remember(control, draft)
 
 
+def _list(user_id: int, args: dict) -> dict:
+    category = str(args.get("category") or "").strip().lower()
+    start, end = period_range(
+        str(args.get("period") or ""), today_for(user_id),
+        str(args.get("start") or ""), str(args.get("end") or ""))
+    return {"records": trackers.list_records(user_id, start, end, category)}
+
+
+def _delete(user_id: int, args: dict, control) -> dict:
+    draft = trackers.create_draft(
+        user_id, control.conversation_id, "delete", {}, record_id=args["record_id"],
+        anchor=control.turn_anchor or 0)
+    _remember(control, draft)
+    return {**draft, "status": f"{DELETE_READY}: {_describe(draft)}",
+            "note_for_you": "Nothing is deleted until the user presses Delete record "
+                            "on the card. Say so in one short sentence."}
+
+
 def run(name: str, args: dict, user_id: int, control, user_message: str) -> dict:
     try:
+        if name == "list_tracker_records":
+            return _list(user_id, args)
         if control is None or control.conversation_id is None:
             raise db.InvalidInput("Records need a saved chat.")
         if len(control.tracker_drafts) >= MAX_DRAFTS_PER_REPLY:
@@ -191,6 +212,8 @@ def run(name: str, args: dict, user_id: int, control, user_message: str) -> dict
                 "Tell the user which were left out.")
         if name == "propose_tracker_record":
             return _propose(user_id, args, control, user_message)
+        if name == "delete_tracker_record":
+            return _delete(user_id, args, control)
         return _correct(user_id, args, control, user_message)
     except db.InvalidInput as exc:
         return {"error": str(exc)}

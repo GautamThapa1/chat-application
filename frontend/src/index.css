@@ -828,7 +828,8 @@ svg.icon {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.is-removal .pending-title {
+.is-removal .pending-title,
+.is-removal .pending-figure {
   text-decoration: line-through;
   text-decoration-color: var(--danger);
   text-decoration-thickness: 1.5px;

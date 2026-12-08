@@ -2680,3 +2680,25 @@ test("cards the server still has come back after a failed reply", async () => {
   await tick(30);
   assert.ok(page.$(".tracker-card"), "the server kept the card, so it is shown again");
 });
+
+test("a delete card shows the record struck out and deletes only on confirm", async () => {
+  const page = await trackerPage(trackerDraft({ action: "delete", record_id: 4 }));
+  const card = page.$(".tracker-card");
+  assert.match(card.textContent, /Delete record/);
+  assert.ok(card.classList.contains("is-removal"));
+  assert.equal(trackerButton(page, "Edit"), undefined); // nothing to edit in a delete
+  const remove = trackerButton(page, "Delete record");
+  assert.equal(remove.className, "button danger");
+  page.click(remove);
+  await tick(20);
+  assert.deepEqual(page.db.trackerSent.map((s) => [s.method, s.id]), [["POST", 9]]);
+  assert.match(page.$(".tracker-card").textContent, /Record deleted/);
+});
+
+test("keeping a record dismisses its delete card", async () => {
+  const page = await trackerPage(trackerDraft({ action: "delete", record_id: 4 }));
+  page.click(trackerButton(page, "Keep"));
+  await tick(20);
+  assert.equal(page.db.trackerSent[0].method, "DELETE");
+  assert.equal(page.$(".tracker-card"), null);
+});
