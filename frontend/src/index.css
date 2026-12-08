@@ -700,7 +700,6 @@ svg.icon {
   line-height: 1.5;
 }
 .tool-result .button { padding: 5px 12px; font-size: 13px; }
-.task-summary .tool-result-content { white-space: normal; }
 
 /* ---------- Draft cards: a journal entry or a record waiting for the user ----------
    One quiet surface each. The serif is spent on the thing being kept (the
@@ -886,8 +885,21 @@ svg.icon {
 @media (max-width: 520px) {
   .journal-form { grid-template-columns: 1fr; }
 }
-.task-summary ul { margin: 4px 0 8px; padding-left: 18px; }
-.task-summary small { display: block; opacity: 0.8; }
+/* The task list summary: same card, lists instead of one record. */
+.task-summary.has-missed .pending-dot { border-color: var(--danger); }
+.summary-section { display: grid; gap: 6px; }
+.summary-heading { margin: 0; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.summary-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.summary-list li {
+  display: grid;
+  gap: 1px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+.summary-item { color: var(--text); font-size: 14.5px; overflow-wrap: anywhere; }
+.summary-list small { color: var(--muted); font-size: 12.5px; }
+.is-missed .summary-list li { border-left-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.is-missed .summary-list small { color: var(--danger); }
 
 .draft {
   display: grid;

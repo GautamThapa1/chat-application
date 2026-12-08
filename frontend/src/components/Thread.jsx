@@ -4,6 +4,7 @@ import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import JournalCard from "./JournalCard.jsx";
 import TrackerCard from "./TrackerCard.jsx";
+import { CardLabel } from "./draftParts.jsx";
 import ClearCard from "./ClearCard.jsx";
 import Markdown from "./Markdown.jsx";
 import Notice from "./Notice.jsx";
@@ -236,30 +237,29 @@ function TaskSummary({ summary }) {
   const count = added.length
     ? `${added.length} task${added.length === 1 ? "" : "s"} added`
     : "No tasks added";
-  const section = (title, items, detail) => items.length > 0 && (
-    <>
-      <strong>{title}</strong>
-      <ul>
+  const section = (title, items, detail, kind) => items.length > 0 && (
+    <section className={`summary-section${kind ? ` is-${kind}` : ""}`}>
+      <p className="summary-heading">{title}</p>
+      <ul className="summary-list">
         {items.map((item, index) => (
           <li key={index}>
-            {item.title || `Task ${item.position}`}
+            <span className="summary-item">{item.title || `Task ${item.position}`}</span>
             {detail(item).filter(Boolean).map((line) => <small key={line}>{line}</small>)}
           </li>
         ))}
       </ul>
-    </>
+    </section>
   );
   return (
     <div className="tool-results" aria-label="Task summary">
-      <div className="tool-result task-summary">
-        <div className="tool-result-title">{missed ? `${count}, ${missed} not added` : count}</div>
-        <div className="tool-result-content">
-          {refusal && <div>{refusal}</div>}
-          {section("Not added", failed, (item) => [item.reason])}
-          {section("Added", added, (item) => [item.due_at_local_display, item.warning])}
-          {section("Listed twice, saved once", repeated, () => [])}
-        </div>
-      </div>
+      <article className={`pending-card task-summary${missed ? " has-missed" : ""}`}>
+        <CardLabel done={!missed}>Task list</CardLabel>
+        <h3 className="pending-title">{missed ? `${count}, ${missed} not added` : count}</h3>
+        {refusal && <p className="pending-error">{refusal}</p>}
+        {section("Not added", failed, (item) => [item.reason], "missed")}
+        {section("Added", added, (item) => [item.due_at_local_display, item.warning])}
+        {section("Listed twice, saved once", repeated, () => [])}
+      </article>
     </div>
   );
 }
