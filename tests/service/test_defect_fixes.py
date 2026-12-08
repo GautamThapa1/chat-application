@@ -87,9 +87,9 @@ def run(first, replies=(), user_id=1, **kwargs):
 @pytest.mark.parametrize("name", ["create_task", "update_task"])
 def test_unparseable_deadline_is_returned_to_the_model(user, name):
     task = db.create_task(user, "existing")
-    arguments = {"title": "t", "due_at_local": "next Friday"}
+    arguments = {"title": "t", "due_at_local": "sometime next month"}
     if name == "update_task":
-        arguments = {"task_id": task, "due_at_local": "next Friday"}
+        arguments = {"task_id": task, "due_at_local": "sometime next month"}
 
     result = dispatch(user, name, arguments)
 
