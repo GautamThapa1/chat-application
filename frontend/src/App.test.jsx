@@ -3035,3 +3035,162 @@ test("an edit of an item deleted elsewhere removes the row", async () => {
   assert.deepEqual(page.store.state.library.trackers.items.map((r) => r.record_id), [8]);
   assert.equal(page.store.state.library.trackers.editing, null);
 });
+
+// ---------- The sidebar library (UI) ----------
+
+const tab = (page, label) => page.$$("#library-tabs [role=tab]").find((t) => t.getAttribute("aria-label") === label);
+async function openTab(page, label) {
+  page.click(tab(page, label));
+  await tick(20);
+}
+
+test("sidebar shows the library tabs and switches to notes", async () => {
+  const page = await boot({ db: libraryDb() });
+  assert.deepEqual(page.$$("#library-tabs [role=tab]").map((t) => t.getAttribute("aria-label")),
+    ["Chats", "Notes", "Tasks", "Journal", "Trackers", "Memories"]);
+  assert.equal(tab(page, "Chats").getAttribute("aria-selected"), "true");
+  assert.ok(page.$("#conversations"));
+
+  await openTab(page, "Notes");
+
+  assert.equal(tab(page, "Notes").getAttribute("aria-selected"), "true");
+  assert.match(page.$("#library-panel .library-heading").textContent, /Notes\s*3/);
+  assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent), ["Groceries", "Book ideas", "Wifi"]);
+  assert.equal(page.$("#conversations"), null);
+});
+
+test("arrow keys move between library tabs", async () => {
+  const page = await boot({ db: libraryDb() });
+  act(() => tab(page, "Chats").focus());
+  fireEvent.keyDown(tab(page, "Chats"), { key: "ArrowRight" });
+  await tick(20);
+  assert.equal(document.activeElement, tab(page, "Notes"));
+  assert.equal(page.store.state.library.section, "notes");
+  fireEvent.keyDown(tab(page, "Notes"), { key: "ArrowLeft" });
+  fireEvent.keyDown(tab(page, "Chats"), { key: "ArrowLeft" });
+  await tick(20);
+  assert.equal(document.activeElement, tab(page, "Memories"), "wraps around");
+  assert.equal(tab(page, "Memories").tabIndex, 0);
+  assert.equal(tab(page, "Notes").tabIndex, -1);
+});
+
+test("notes list shows more when total exceeds the page", async () => {
+  const many = Array.from({ length: 25 }, (_, i) => ({ note_id: 100 - i, title: `Note ${i}`, content: "x", created_at: "2026-12-01 10:00:00" }));
+  const page = await boot({ db: libraryDb({ notes: many }) });
+  await openTab(page, "Notes");
+  assert.equal(page.$$("#library-panel .library-item").length, 20);
+
+  page.click(page.$("#library-panel .library-more"));
+  await tick(20);
+
+  assert.ok(page.db.calls.includes("GET /api/notes?limit=20&offset=20"));
+  assert.equal(page.$$("#library-panel .library-item").length, 25);
+  assert.equal(page.$("#library-panel .library-more"), null);
+});
+
+test("expanding a note shows its content as markdown", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Notes");
+  const toggle = page.$("#library-panel .library-item-toggle");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+
+  page.click(toggle);
+
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(page.$("#library-panel .library-item-body strong").textContent, "eggs");
+});
+
+test("deleting a note from the sidebar asks first", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Notes");
+  page.click(page.$("#library-panel [aria-label='Delete Groceries']"));
+  page.click(page.$(".dialog .confirm"));
+  await tick(20);
+  assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent), ["Book ideas", "Wifi"]);
+});
+
+test("ticking a task completes it", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Tasks");
+  assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["Open", "Done"]);
+  const box = page.$("#library-panel input[type=checkbox][aria-label='Call mum']");
+  assert.equal(box.checked, false);
+  page.db.library.tasks[0].completed = true; // what the server holds afterwards
+
+  page.click(box);
+  await tick(20);
+
+  assert.ok(page.db.library.sent.some((s) => s.complete && s.id === 5));
+  assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Call mum']").checked, true);
+  assert.equal(page.$$("#library-panel .library-group").length, 1, "only Done is left");
+});
+
+test("an overdue task says so", async () => {
+  const past = new Date(Date.now() - 86400000).toISOString();
+  const page = await boot({ db: libraryDb({ tasks: [{ ...TASKS[0], due_at_utc: past }] }) });
+  await openTab(page, "Tasks");
+  assert.match(page.$("#library-panel .due.overdue").textContent, /Overdue/);
+});
+
+test("journal entries group by month", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Journal");
+  assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["December 2026", "November 2026"]);
+  assert.equal(page.$("#library-panel .journal-day-number").textContent, "5");
+});
+
+test("editing a journal entry from the sidebar", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Journal");
+  page.click(page.$("#library-panel .library-item-toggle"));
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Edit"));
+  const title = page.$("#library-panel input[name=title]");
+  fireEvent.change(title, { target: { value: "River walk at dawn" } });
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Save changes"));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.equal(put.body.fields.title, "River walk at dawn");
+  assert.deepEqual(put.body.fields.tags, ["walk"]);
+  assert.equal(put.body.version, "j3");
+  assert.equal(page.$("#library-panel input[name=title]"), null, "the editor closes");
+  assert.match(page.$("#library-panel .library-item-title").textContent, /River walk at dawn/);
+});
+
+test("editing a tracker record sends numbers", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Trackers");
+  page.click(page.$("#library-panel .library-item-toggle"));
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Edit"));
+  fireEvent.change(page.$("#library-panel input[name=amount-km]"), { target: { value: "5.5" } });
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Save changes"));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual(put.body.fields.amounts, [{ unit: "km", amount: 5.5 }, { unit: "min", amount: 28 }]);
+});
+
+test("trackers show month totals", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Trackers");
+  const month = page.$("#library-panel .tracker-month").textContent;
+  assert.match(month, /December/);
+  assert.match(month, /8 km/);
+  assert.match(month, /28 min/);
+  assert.match(page.$("#library-panel .library-item-title").textContent, /5 km, 28 min/);
+});
+
+test("empty sections invite the user", async () => {
+  const page = await boot({ db: libraryDb({ notes: [], memories: [], tasks: [], journal: [], records: [] }) });
+  const expected = {
+    Notes: "No notes yet. Ask Luma to save one.",
+    Tasks: "No tasks yet. Ask Luma to remind you of something.",
+    Journal: "No journal entries yet. Tell Luma about your day.",
+    Trackers: "Nothing tracked yet. Tell Luma something like “ran 5 km”.",
+    Memories: "Luma remembers things only when you ask it to.",
+  };
+  for (const [label, text] of Object.entries(expected)) {
+    await openTab(page, label);
+    assert.equal(page.$("#library-panel .library-empty").textContent, text);
+  }
+});

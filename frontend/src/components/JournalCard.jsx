@@ -11,6 +11,11 @@ const fieldsOf = (draft) => ({
   category: draft.category, tags: draft.tags,
 });
 const formOf = (draft) => ({ ...fieldsOf(draft), tags: draft.tags.join(", ") });
+/** Form values back to entry fields. */
+const fieldsOfForm = (form) => ({
+  ...form, tags: form.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+});
+export { Editor as JournalEditor, formOf as journalFormOf, fieldsOfForm as journalFieldsOf };
 // An entry opened for the user to edit by hand changes nothing yet.
 const OPENED = { heading: "Edit journal entry", yes: "Save changes", no: "Cancel" };
 
@@ -75,9 +80,7 @@ export default function JournalCard({ chat, draft }) {
   const opened = draft.action === "edit" && draft.unchanged;
   const [form, setForm] = useState(() => (opened ? formOf(draft) : null)); // set while editing
   const confirm = () => {
-    const edits = form && {
-      ...form, tags: form.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
-    };
+    const edits = form && fieldsOfForm(form);
     void actions.answerJournalDraft(chat, draft, true, edits);
   };
   const removing = draft.action === "delete";

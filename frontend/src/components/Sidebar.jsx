@@ -3,6 +3,8 @@ import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
+import LibraryPanel from "./library/LibraryPanel.jsx";
+import SectionTabs from "./library/SectionTabs.jsx";
 
 /** The title with every case-insensitive occurrence of `query` in <mark>. */
 function Highlight({ text, query }) {
@@ -96,18 +98,11 @@ function ConversationList() {
   return rows;
 }
 
-export default function Sidebar() {
+/** The chat list, its search and New chat: the sidebar's first tab. */
+function ChatsPanel() {
   const { state, actions } = useStore();
-  const { reminders } = state;
-
   return (
-    <aside id="sidebar" className="sidebar" aria-label="Conversation history">
-      <div className="sidebar-top">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">✳</div>
-          <span>Luma Chat</span>
-        </div>
-      </div>
+    <div id="library-panel" className="chats-panel" role="tabpanel" aria-labelledby="library-tab-chats">
       <button id="new-chat" className="new-chat" type="button" onClick={actions.startNewChat}>
         <Icon name="plus" />
         New chat
@@ -187,6 +182,24 @@ export default function Sidebar() {
       >
         Show more
       </button>
+    </div>
+  );
+}
+
+export default function Sidebar() {
+  const { state, actions } = useStore();
+  const { reminders } = state;
+
+  return (
+    <aside id="sidebar" className="sidebar" aria-label="Conversation history">
+      <div className="sidebar-top">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">✳</div>
+          <span>Luma Chat</span>
+        </div>
+      </div>
+      <SectionTabs />
+      {state.library.section === "chats" ? <ChatsPanel /> : <LibraryPanel section={state.library.section} />}
       <button
         id="enable-task-reminders"
         className="button secondary"

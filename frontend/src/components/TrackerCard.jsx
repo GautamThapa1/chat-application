@@ -25,7 +25,12 @@ const formOf = (draft) => ({
   amounts: draft.amounts.map((a) => ({ unit: a.unit, amount: String(a.amount) })),
 });
 
-const amountsText = (amounts) => amounts.map(formatAmount).join(", ");
+/** Form values back to record fields. */
+const fieldsOfForm = (form) => ({
+  ...form, amounts: form.amounts.map((a) => ({ unit: a.unit, amount: Number(a.amount) })),
+});
+
+export const amountsText = (amounts) => amounts.map(formatAmount).join(", ");
 
 /** The amounts, large: the thing being recorded. A change shows the old value struck out. */
 function Record({ fields, before }) {
@@ -94,14 +99,14 @@ function Editor({ form, setForm }) {
   );
 }
 
+export { Editor as TrackerEditor, formOf as trackerFormOf, fieldsOfForm as trackerFieldsOf };
+
 /** A tracker record that is saved only when the user confirms it. */
 export default function TrackerCard({ chat, draft }) {
   const { actions } = useStore();
   const [form, setForm] = useState(null); // set while editing
   const confirm = () => {
-    const edits = form && {
-      ...form, amounts: form.amounts.map((a) => ({ unit: a.unit, amount: Number(a.amount) })),
-    };
+    const edits = form && fieldsOfForm(form);
     void actions.answerTrackerDraft(chat, draft, true, edits);
   };
   const before = draft.action === "edit" ? draft.before : null;
