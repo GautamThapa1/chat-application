@@ -307,7 +307,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   [task_reminder_worker.py](backend/service/task_reminder_worker.py) use SQLite job tables with
   leases and retries.
 - [db_backup.py](backend/service/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s).
-- Sessions last 7 days.
+- Sessions end after 15 minutes without activity (`SESSION_TTL_SECONDS`) and 7 days after login
+  at the latest (`SESSION_MAX_LIFETIME_SECONDS`, the cookie's `SESSION_MAX_AGE`). Activity is any
+  authenticated RPC (`get_session_user` in the interceptor moves the end, at most once a minute);
+  the socket's per-frame check and `/api/me` use `get_session_identity`, which only checks, so an
+  idle open tab is signed out.
 - Browser timezone names may be old aliases (e.g. `Asia/Katmandu`); the `tzdata` dependency supplies them.
 
 ## Invariants
@@ -390,7 +394,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
-| Session metadata or lifetime | Keep `grpc_session.py` / `auth_interceptor.py` keys and `SESSION_MAX_AGE` / `SESSION_TTL_SECONDS` in step |
+| Session metadata or lifetime | Keep `grpc_session.py` / `auth_interceptor.py` keys, and `SESSION_MAX_AGE` / `SESSION_MAX_LIFETIME_SECONDS`, in step (`SESSION_TTL_SECONDS` is the idle limit) |
 
 ## Configuration
 

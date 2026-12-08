@@ -25,7 +25,9 @@ log = logging.getLogger("orchestrator")
 router = APIRouter(prefix="/api")
 
 SESSION_COOKIE = "session"
-SESSION_MAX_AGE = 7 * 24 * 3600  # keep in step with the service's session TTL
+# The cookie lives as long as a session can (SESSION_MAX_LIFETIME_SECONDS in the
+# service); the service ends it sooner after 15 idle minutes (SESSION_TTL_SECONDS).
+SESSION_MAX_AGE = 7 * 24 * 3600
 # Secure cookies are only sent over HTTPS. Keep False for local http://,
 # set COOKIE_SECURE=true when you serve over TLS.
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"

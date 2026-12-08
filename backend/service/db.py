@@ -2619,7 +2619,13 @@ def authenticate(username: str, password: str) -> int | None:
 # --------------------------------------------------------------------------- #
 # Sessions
 # --------------------------------------------------------------------------- #
-SESSION_TTL_SECONDS = 7 * 24 * 3600  # 7 days
+# A session ends after this long without activity (any authenticated RPC)...
+SESSION_TTL_SECONDS = 15 * 60
+# ...and this long after login, however active it is. Keep in step with the
+# web app's cookie lifetime (SESSION_MAX_AGE in backend/orchestrator/auth.py).
+SESSION_MAX_LIFETIME_SECONDS = 7 * 24 * 3600
+# Activity moves the end forward at most this often, to spare database writes.
+SESSION_TOUCH_INTERVAL_SECONDS = 60
 
 
 def _hash_token(token: str) -> str:
@@ -2645,33 +2651,55 @@ def create_session(user_id: int, ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
     return token
 
 
+_LIVE_SESSION = "s.token_hash = ? AND s.expires_at > ? AND s.created_at > ?"
+
+
+def _live_session_args(token: str, now: int) -> tuple:
+    return (_hash_token(token), now, now - SESSION_MAX_LIFETIME_SECONDS)
+
+
 def get_session_user(token: str) -> int | None:
-    """Return the user_id for a valid, unexpired token, else None."""
+    """The user_id for a live token, else None. This is activity: the session's
+    idle limit starts again (at most once a minute, never past its lifetime)."""
     if not token:
         return None
+    now = int(time.time())
     conn = get_connection()
     try:
         row = conn.execute(
-            "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
-            (_hash_token(token), int(time.time())),
+            f"SELECT s.user_id, s.created_at, s.expires_at FROM sessions AS s WHERE {_LIVE_SESSION}",
+            _live_session_args(token, now),
         ).fetchone()
+        if row is None:
+            return None
+        new_end = min(now + SESSION_TTL_SECONDS,
+                      row["created_at"] + SESSION_MAX_LIFETIME_SECONDS)
+        if new_end - row["expires_at"] >= SESSION_TOUCH_INTERVAL_SECONDS:
+            with conn:
+                conn.execute(
+                    "UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at < ?",
+                    (new_end, _hash_token(token), new_end),
+                )
+        return row["user_id"]
     finally:
         conn.close()
-    return row["user_id"] if row else None
 
 
 def get_session_identity(token: str) -> tuple[int, str] | None:
-    """(user_id, username) for a valid, unexpired token, in one lookup."""
+    """(user_id, username) for a live token, in one lookup.
+
+    Only a check, not activity: the socket's per-frame check and /api/me use it,
+    so an open but idle tab does not keep its session alive."""
     if not token:
         return None
     conn = get_connection()
     try:
         row = conn.execute(
-            """SELECT u.id, u.username
+            f"""SELECT u.id, u.username
                  FROM sessions AS s
                  JOIN users AS u ON u.id = s.user_id
-                WHERE s.token_hash = ? AND s.expires_at > ?""",
-            (_hash_token(token), int(time.time())),
+                WHERE {_LIVE_SESSION}""",
+            _live_session_args(token, int(time.time())),
         ).fetchone()
     finally:
         conn.close()
