@@ -212,6 +212,45 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.deletedMemoryIds.push(Number(memoryMatch[1]));
       return json({ ok: true });
     }
+    // ---------- The sidebar library ----------
+    const lib = db.library;
+    const libraryFail = (section) => lib?.fail?.[section];
+    const listMatch = path.match(/^\/api\/(notes|memories|journal)\?limit=(\d+)&offset=(\d+)$/);
+    if (lib && listMatch && method === "GET") {
+      const [, section, limit, offset] = listMatch;
+      if (libraryFail(section)) return json(...libraryFail(section));
+      const key = { notes: "notes", memories: "memories", journal: "entries" }[section];
+      const all = lib[section] || [];
+      return json({
+        [key]: structuredClone(all.slice(Number(offset), Number(offset) + Number(limit))),
+        pagination: { limit: Number(limit), offset: Number(offset), total_count: lib.totals?.[section] ?? all.length },
+      });
+    }
+    if (lib && path === "/api/tasks" && method === "GET") {
+      if (libraryFail("tasks")) return json(...libraryFail("tasks"));
+      return json({ tasks: structuredClone(lib.tasks || []) });
+    }
+    if (lib && path === "/api/trackers" && method === "GET") {
+      if (libraryFail("trackers")) return json(...libraryFail("trackers"));
+      return json(structuredClone({ records: lib.records || [], month: lib.month || "2026-12", month_totals: lib.monthTotals || [] }));
+    }
+    const libraryOne = path.match(/^\/api\/(notes|memories|journal|trackers|tasks)\/(\d+)(\/complete)?(\?.*)?$/);
+    if (lib && libraryOne) {
+      const [, section, id, complete, query] = libraryOne;
+      lib.sent ??= [];
+      lib.sent.push({ method, section, id: Number(id), complete: Boolean(complete), query: query || "", body: options.body && JSON.parse(options.body) });
+      if (lib.writeError) return json(...lib.writeError);
+      if (method === "DELETE") {
+        const [listKey, idKey] = { notes: ["notes", "note_id"], memories: ["memories", "memory_id"], journal: ["journal", "entry_id"], trackers: ["records", "record_id"], tasks: ["tasks", "task_id"] }[section];
+        lib[listKey] = (lib[listKey] || []).filter((item) => item[idKey] !== Number(id));
+      }
+      if (method === "PUT") {
+        const body = JSON.parse(options.body);
+        const idKey = section === "journal" ? "entry_id" : "record_id";
+        return json({ [idKey]: Number(id), ...body.fields, version: `${body.version}+1` });
+      }
+      return json({ ok: true });
+    }
     return json({ detail: "not found" }, 404);
   };
   vi.stubGlobal("fetch", (path, options = {}) => {
@@ -2766,4 +2805,233 @@ test("sending a new message hides delete-all cards", async () => {
   page.db.clearCards = {};
   await page.send("never mind");
   assert.equal(page.$(".clear-card"), null);
+});
+
+// ---------- The sidebar library (store) ----------
+
+const NOTES = [
+  { note_id: 7, title: "Groceries", content: "Milk and **eggs**", created_at: "2026-12-07 10:00:00" },
+  { note_id: 6, title: "Book ideas", content: "A lighthouse keeper", created_at: "2026-12-06 10:00:00" },
+  { note_id: 5, title: "Wifi", content: "Router in the hall", created_at: "2026-11-02 10:00:00" },
+];
+const ENTRIES = [
+  { entry_id: 3, title: "River walk", content: "Cold and bright.", event_date: "2026-12-05", category: "personal", tags: ["walk"], created_at: "c", version: "j3" },
+  { entry_id: 2, title: "Planning day", content: "Roadmap.", event_date: "2026-11-20", category: "work", tags: [], created_at: "c", version: "j2" },
+];
+const RECORDS = [
+  { record_id: 9, version: "r9", category: "workout", event_date: "2026-12-07", note: "", amounts: [{ unit: "km", amount: 5 }, { unit: "min", amount: 28 }] },
+  { record_id: 8, version: "r8", category: "workout", event_date: "2026-12-03", note: "hill", amounts: [{ unit: "km", amount: 3 }] },
+];
+const TASKS = [
+  { task_id: 5, title: "Call mum", due_at_utc: "", timezone: "UTC", legacy_due_date: "", completed: false, created_at: "c" },
+  { task_id: 4, title: "Pay rent", due_at_utc: "", timezone: "UTC", legacy_due_date: "", completed: true, created_at: "c" },
+];
+
+function libraryDb(extra = {}) {
+  const now = new Date().toISOString();
+  return {
+    conversations: [{ conversation_id: 1, title: "Chat A", created_at: now, updated_at: now }],
+    messages: { 1: [] },
+    library: {
+      notes: structuredClone(NOTES), memories: [], journal: structuredClone(ENTRIES),
+      records: structuredClone(RECORDS), tasks: structuredClone(TASKS),
+      monthTotals: [{ unit: "km", amount: 8 }, { unit: "min", amount: 28 }],
+      ...extra,
+    },
+  };
+}
+
+const libraryCalls = (page, prefix) => page.db.calls.filter((c) => c.startsWith(prefix));
+
+test("openSection loads notes once", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+  await act(() => page.store.actions.openSection("chats"));
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+
+  assert.deepEqual(libraryCalls(page, "GET /api/notes"), ["GET /api/notes?limit=20&offset=0"]);
+  assert.deepEqual(page.store.state.library.notes.items.map((n) => n.note_id), [7, 6, 5]);
+  assert.equal(page.store.state.library.notes.total, 3);
+  assert.equal(page.store.state.library.section, "notes");
+});
+
+test("library response after logout is dropped", async () => {
+  const hold = deferred();
+  const page = await boot({ db: libraryDb(), holds: { "GET /api/notes": hold.promise } });
+  act(() => { void page.store.actions.openSection("notes"); });
+  await tick(5);
+  page.click(page.$("#logout"));
+  await tick(20);
+  hold.release();
+  await tick(20);
+
+  assert.equal(page.store.state.view, "auth");
+  assert.deepEqual(page.store.state.library.notes.items, []);
+  assert.equal(page.store.state.library.section, "chats");
+});
+
+test("library list 401 returns to sign in", async () => {
+  const page = await boot({ db: libraryDb({ fail: { notes: [{ detail: "Not logged in." }, 401] } }) });
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+  assert.equal(page.store.state.view, "auth");
+});
+
+test("a failed library list shows its error and can retry", async () => {
+  const page = await boot({ db: libraryDb({ fail: { journal: [{ detail: "Service temporarily unavailable." }, 503] } }) });
+  await act(() => page.store.actions.openSection("journal"));
+  await tick(20);
+  assert.equal(page.store.state.library.journal.error, "Service temporarily unavailable.");
+
+  delete page.db.library.fail;
+  await act(() => page.store.actions.loadSection("journal"));
+  await tick(20);
+  assert.equal(page.store.state.library.journal.error, "");
+  assert.equal(page.store.state.library.journal.items.length, 2);
+});
+
+test("open notes list refreshes after a reply that saved a note", async () => {
+  const page = await boot({ db: libraryDb() });
+  await page.open("Chat A");
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+
+  await page.send("note this");
+  let { request_id } = page.socket.sentOfType("message")[0];
+  page.socket.serverSend({ type: "tool_result", conversation_id: 1, request_id, index: 0, tool: "search_notes", result: "ok" });
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+  assert.equal(libraryCalls(page, "GET /api/notes").length, 1, "a read-only tool changes nothing");
+
+  await page.send("save it");
+  ({ request_id } = page.socket.sentOfType("message")[1]);
+  page.socket.serverSend({ type: "tool_result", conversation_id: 1, request_id, index: 0, tool: "save_note", result: "ok" });
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+  assert.equal(libraryCalls(page, "GET /api/notes").length, 2);
+});
+
+test("a section changed while closed reloads when it opens", async () => {
+  const page = await boot({ db: libraryDb() });
+  await page.open("Chat A");
+  await act(() => page.store.actions.openSection("tasks"));
+  await tick(20);
+  await act(() => page.store.actions.openSection("chats"));
+
+  await page.send("add a task");
+  const { request_id } = page.socket.sentOfType("message")[0];
+  page.socket.serverSend({ type: "tool_result", conversation_id: 1, request_id, index: 0, tool: "create_task", result: "ok" });
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+  assert.equal(libraryCalls(page, "GET /api/tasks").length, 1, "not loaded while closed");
+
+  await act(() => page.store.actions.openSection("tasks"));
+  await tick(20);
+  assert.equal(libraryCalls(page, "GET /api/tasks").length, 2);
+});
+
+test("completeTask sends a fresh idempotency key and reloads tasks", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("tasks"));
+  await tick(20);
+  await act(() => page.store.actions.completeTask(5));
+  await tick(20);
+  await act(() => page.store.actions.completeTask(5));
+  await tick(20);
+
+  const sent = page.db.library.sent.filter((s) => s.complete);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].id, 5);
+  assert.ok(sent[0].body.idempotency_key);
+  assert.notEqual(sent[0].body.idempotency_key, sent[1].body.idempotency_key);
+  assert.equal(libraryCalls(page, "GET /api/tasks").length, 3);
+});
+
+test("deleteLibraryItem asks first", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+
+  act(() => { void page.store.actions.deleteLibraryItem("notes", 7); });
+  assert.ok(page.store.state.confirm, "a dialog asks first");
+  assert.equal(page.db.library.sent, undefined);
+  act(() => page.store.actions.answerConfirm(true));
+  await tick(20);
+
+  assert.deepEqual(page.db.library.sent.map((s) => [s.method, s.section, s.id]), [["DELETE", "notes", 7]]);
+  assert.deepEqual(page.store.state.library.notes.items.map((n) => n.note_id), [6, 5]);
+  assert.equal(page.store.state.library.notes.total, 2);
+});
+
+test("a failed delete keeps the row and shows the error", async () => {
+  const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+  act(() => { void page.store.actions.deleteLibraryItem("notes", 7); });
+  act(() => page.store.actions.answerConfirm(true));
+  await tick(20);
+
+  assert.equal(page.store.state.library.notes.items.length, 3);
+  assert.equal(page.store.state.library.notes.error, "Service temporarily unavailable.");
+});
+
+test("tracker delete asks first and sends version", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("trackers"));
+  await tick(20);
+  act(() => { void page.store.actions.deleteLibraryItem("trackers", 9); });
+  act(() => page.store.actions.answerConfirm(true));
+  await tick(20);
+
+  const [sent] = page.db.library.sent;
+  assert.deepEqual([sent.method, sent.section, sent.id, sent.query], ["DELETE", "trackers", 9, "?version=r9"]);
+  assert.deepEqual(page.store.state.library.trackers.items.map((r) => r.record_id), [8]);
+});
+
+test("journal edit saves and replaces the row", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("journal"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("journal", 3));
+  assert.equal(page.store.state.library.journal.editing, 3);
+
+  const fields = { title: "River walk at dawn", content: "Cold.", event_date: "2026-12-05", category: "personal", tags: ["walk"] };
+  await act(() => page.store.actions.saveLibraryEdit("journal", 3, fields));
+  await tick(20);
+
+  const [sent] = page.db.library.sent;
+  assert.deepEqual([sent.method, sent.section, sent.id], ["PUT", "journal", 3]);
+  assert.deepEqual(sent.body, { fields, version: "j3" });
+  const entry = page.store.state.library.journal.items.find((e) => e.entry_id === 3);
+  assert.equal(entry.title, "River walk at dawn");
+  assert.equal(entry.version, "j3+1");
+  assert.equal(page.store.state.library.journal.editing, null);
+});
+
+test("stale journal edit shows the error and keeps the editor", async () => {
+  const page = await boot({ db: libraryDb({ writeError: [{ detail: "This entry changed since you opened it. Reload and try again." }, 400] }) });
+  await act(() => page.store.actions.openSection("journal"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("journal", 3));
+  await act(() => page.store.actions.saveLibraryEdit("journal", 3, { ...ENTRIES[0] }));
+  await tick(20);
+
+  const journal = page.store.state.library.journal;
+  assert.equal(journal.editing, 3);
+  assert.match(journal.editError, /changed since you opened it/);
+  assert.equal(journal.items[0].title, "River walk");
+});
+
+test("an edit of an item deleted elsewhere removes the row", async () => {
+  const page = await boot({ db: libraryDb({ writeError: [{ detail: "Record not found." }, 404] }) });
+  await act(() => page.store.actions.openSection("trackers"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("trackers", 9));
+  await act(() => page.store.actions.saveLibraryEdit("trackers", 9, { ...RECORDS[0] }));
+  await tick(20);
+
+  assert.deepEqual(page.store.state.library.trackers.items.map((r) => r.record_id), [8]);
+  assert.equal(page.store.state.library.trackers.editing, null);
 });

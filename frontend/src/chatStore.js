@@ -125,6 +125,46 @@ const WRITE_TOOLS = new Set([
   "delete_tracker_record", "clear_tracker_records",
 ]);
 
+// ---------- The sidebar library ----------
+export const LIBRARY_SECTIONS = ["chats", "notes", "tasks", "journal", "trackers", "memories"];
+export const LIBRARY_PAGE = 20;
+
+// The library section each data-changing tool (and delete-all card) touches.
+export const SECTION_FOR_TOOL = {
+  save_note: "notes", update_note: "notes", delete_note: "notes", clear_notes: "notes",
+  save_memory: "memories", update_memory: "memories", delete_memory: "memories",
+  create_task: "tasks", create_tasks: "tasks", update_task: "tasks", complete_task: "tasks",
+  delete_task: "tasks", clear_tasks: "tasks",
+  propose_journal_entry: "journal", update_journal_entry: "journal", delete_journal_entry: "journal",
+  propose_tracker_record: "trackers", correct_tracker_record: "trackers",
+  delete_tracker_record: "trackers", clear_tracker_records: "trackers",
+};
+
+// How each section is fetched and changed. `paged` lists take limit/offset.
+const LIBRARY = {
+  notes: { id: "note_id", list: "/api/notes", key: "notes", paged: true },
+  memories: { id: "memory_id", list: "/api/memories", key: "memories", paged: true },
+  journal: { id: "entry_id", list: "/api/journal", key: "entries", paged: true, versioned: true },
+  trackers: { id: "record_id", list: "/api/trackers", key: "records", versioned: true },
+  tasks: { id: "task_id", list: "/api/tasks", key: "tasks" },
+};
+
+export const libraryId = (section, item) => item[LIBRARY[section].id];
+
+function emptySection() {
+  return {
+    items: [], total: 0, loading: false, error: "", loaded: false, seq: 0,
+    expanded: null, editing: null, editError: "", busyId: null,
+    month: "", monthTotals: [], // trackers only
+  };
+}
+
+function emptyLibrary() {
+  const library = { section: "chats" };
+  for (const name of Object.keys(LIBRARY)) library[name] = emptySection();
+  return library;
+}
+
 /** One short line for each reported tool result that changed something. */
 export function describeChanges(toolResults) {
   return toolResults
@@ -271,6 +311,7 @@ export function createChatStore() {
     sidebarOpen: false,
     confirm: null, // {message, action} while a dialog is open
     reminders: { visible: false, enabled: false, busy: false, status: "" },
+    library: emptyLibrary(),
   };
 
   // Not rendered directly.
@@ -370,6 +411,173 @@ export function createChatStore() {
     state.confirm = null;
     emit();
     resolve(answer);
+  }
+
+  // ---------- The sidebar library ----------
+  const sessionEnded = () => showAuth("Your session has ended. Please log in again.");
+  const failureText = (error) => (error instanceof Error ? error.message : "The request failed.");
+
+  function openSection(name) {
+    if (!LIBRARY_SECTIONS.includes(name)) return undefined;
+    state.library.section = name;
+    emit();
+    if (name === "chats" || state.library[name].loaded || state.library[name].loading) return undefined;
+    return loadSection(name);
+  }
+
+  /** Load a section's first page, or with `more` the next page after it. */
+  async function loadSection(name, { more = false } = {}) {
+    const spec = LIBRARY[name];
+    const section = state.library[name];
+    const seq = ++section.seq;
+    const generation = userStateGeneration;
+    const offset = more ? section.items.length : 0;
+    section.loading = true;
+    section.error = "";
+    emit();
+    try {
+      const query = spec.paged ? `?limit=${LIBRARY_PAGE}&offset=${offset}` : "";
+      const response = await api(spec.list + query);
+      if (generation !== userStateGeneration || seq !== section.seq) return;
+      if (response.status === 401) {
+        sessionEnded();
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      const items = response.data[spec.key] || [];
+      section.items = more ? [...section.items, ...items] : items;
+      section.total = response.data.pagination?.total_count ?? items.length;
+      if (name === "trackers") {
+        section.month = response.data.month || "";
+        section.monthTotals = response.data.month_totals || [];
+      }
+      section.loaded = true;
+    } catch (error) {
+      if (generation !== userStateGeneration || seq !== section.seq) return;
+      section.error = failureText(error);
+    } finally {
+      if (generation === userStateGeneration && seq === section.seq) {
+        section.loading = false;
+        emit();
+      }
+    }
+  }
+
+  /** The sections' lists are out of date: reload the open one, the rest when opened. */
+  function markLibraryStale(names) {
+    for (const name of new Set(names)) {
+      if (!LIBRARY[name]) continue;
+      state.library[name].loaded = false;
+      if (state.library.section === name) void loadSection(name);
+    }
+  }
+
+  function refreshLibraryAfter(toolResults) {
+    const names = (toolResults || []).map((item) => item && SECTION_FOR_TOOL[item.tool]);
+    markLibraryStale(names.filter(Boolean));
+  }
+
+  function toggleLibraryItem(name, id) {
+    const section = state.library[name];
+    section.expanded = section.expanded === id ? null : id;
+    if (section.editing !== null && section.editing !== section.expanded) section.editing = null;
+    emit();
+  }
+
+  function editLibraryItem(name, id) {
+    const section = state.library[name];
+    section.editing = id;
+    section.editError = "";
+    if (id !== null) section.expanded = id;
+    emit();
+  }
+
+  const findItem = (name, id) => state.library[name].items.find((item) => libraryId(name, item) === id);
+
+  function dropItem(name, id) {
+    const section = state.library[name];
+    const before = section.items.length;
+    section.items = section.items.filter((item) => libraryId(name, item) !== id);
+    section.total = Math.max(0, section.total - (before - section.items.length));
+    if (section.expanded === id) section.expanded = null;
+    if (section.editing === id) section.editing = null;
+  }
+
+  /** One write to a section's item; `apply` gets the response on success. */
+  async function libraryWrite(name, id, path, method, body, apply) {
+    const section = state.library[name];
+    if (section.busyId !== null) return;
+    const generation = userStateGeneration;
+    section.busyId = id;
+    section.error = "";
+    section.editError = "";
+    emit();
+    try {
+      const response = await api(path, method, body);
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        sessionEnded();
+        return;
+      }
+      if (response.status === 404) {
+        dropItem(name, id); // already gone: show what is really there
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      apply(response.data);
+    } catch (error) {
+      if (generation !== userStateGeneration) return;
+      if (section.editing === id) section.editError = failureText(error);
+      else section.error = failureText(error);
+    } finally {
+      if (generation === userStateGeneration) {
+        section.busyId = null;
+        emit();
+      }
+    }
+  }
+
+  const DELETE_QUESTIONS = {
+    notes: "Delete this note? This cannot be undone.",
+    memories: "Forget this memory? This cannot be undone.",
+    journal: "Delete this journal entry? This cannot be undone.",
+    trackers: "Delete this record? This cannot be undone.",
+    tasks: "Delete this task? This cannot be undone.",
+  };
+
+  async function deleteLibraryItem(name, id) {
+    const item = findItem(name, id);
+    if (!item || !await askConfirm(DELETE_QUESTIONS[name], "Delete")) return;
+    let path = `${LIBRARY[name].list}/${id}`;
+    if (LIBRARY[name].versioned) path += `?version=${encodeURIComponent(item.version)}`;
+    if (name === "tasks") path += `?idempotency_key=${encodeURIComponent(newRequestId())}`;
+    await libraryWrite(name, id, path, "DELETE", undefined, () => {
+      dropItem(name, id);
+      if (name === "trackers") markLibraryStale(["trackers"]); // the month's totals
+    });
+  }
+
+  /** Save the user's own edit of a journal entry or tracker record. */
+  async function saveLibraryEdit(name, id, fields) {
+    const item = findItem(name, id);
+    if (!item || !LIBRARY[name].versioned) return;
+    await libraryWrite(name, id, `${LIBRARY[name].list}/${id}`, "PUT",
+      { fields, version: item.version }, (saved) => {
+        const section = state.library[name];
+        section.items = section.items.map((row) => (libraryId(name, row) === id ? saved : row));
+        section.editing = null;
+        // A tracker edit changes the month's totals.
+        if (name === "trackers") markLibraryStale(["trackers"]);
+      });
+  }
+
+  async function completeTask(id) {
+    await libraryWrite("tasks", id, `/api/tasks/${id}/complete`, "POST",
+      { idempotency_key: newRequestId() }, () => markLibraryStale(["tasks"]));
+  }
+
+  async function deleteTask(id) {
+    await deleteLibraryItem("tasks", id);
   }
 
   // ---------- Task reminders (Web Push) ----------
@@ -517,6 +725,7 @@ export function createChatStore() {
     pushSubscription = null;
     state.reminders = { visible: false, enabled: false, busy: false, status: "" };
     state.sidebarOpen = false;
+    state.library = emptyLibrary();
     setCurrentUser("");
     state.input = "";
     emit();
@@ -974,6 +1183,7 @@ export function createChatStore() {
   // the screen does not flicker; then swap in the database version in one step.
   function finishGeneration(conversationId) {
     const chat = chatState(conversationId);
+    refreshLibraryAfter(chat.toolResults);
     if (chat.generation) chat.generation.finishing = true;
     if (chat.notice === WAIT_FOR_REPLY) setNotice(chat, "");
     void loadMessages(conversationId);
@@ -996,6 +1206,7 @@ export function createChatStore() {
 
   function failGeneration(conversationId, error) {
     const chat = chatState(conversationId);
+    refreshLibraryAfter(chat.toolResults); // tool writes stay even when the reply fails
     const gen = chat.generation;
     chat.generation = null;
     const changes = gen ? describeChanges(chat.toolResults) : [];
@@ -1818,6 +2029,7 @@ export function createChatStore() {
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
       chat.journalSeq += 1; // a list requested earlier is out of date
+      if (confirm) markLibraryStale(["journal"]);
       if (confirm) {
         draft.done = { create: "Saved to journal", edit: "Entry updated", delete: "Entry deleted" }[draft.action];
       } else {
@@ -1876,6 +2088,7 @@ export function createChatStore() {
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
       chat.clearSeq += 1; // a list requested earlier is out of date
+      if (confirm) markLibraryStale([SECTION_FOR_TOOL[card.action]]);
       if (confirm) {
         card.deleted = response.data.deleted_count;
         card.done = true;
@@ -1907,6 +2120,7 @@ export function createChatStore() {
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
       chat.trackerSeq += 1; // a list requested earlier is out of date
+      if (confirm) markLibraryStale(["trackers"]);
       if (confirm) {
         draft.done = { create: "Saved", edit: "Record updated", delete: "Record deleted" }[draft.action];
       } else {
@@ -2114,6 +2328,14 @@ export function createChatStore() {
       answerClearCard,
       answerConfirm,
       reloadConversation,
+      openSection,
+      loadSection,
+      toggleLibraryItem,
+      editLibraryItem,
+      deleteLibraryItem,
+      saveLibraryEdit,
+      completeTask,
+      deleteTask,
     },
     // Exposed for tests and shutdown.
     dispose() {
