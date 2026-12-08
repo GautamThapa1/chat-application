@@ -149,6 +149,7 @@ def test_memory_save_and_delete_use_the_memory_store(monkeypatch):
 
     monkeypatch.setattr(memory_store, "save_memory_idempotent", save_memory)
     monkeypatch.setattr(memory_store, "delete_memory_idempotent", delete_memory)
+    monkeypatch.setattr(gemini_chat.text_items, "title_of", lambda kind, user, item: "Style")
 
     saved = gemini_chat.dispatch_tool_call(
         "save_memory",
@@ -176,6 +177,7 @@ def test_memory_save_and_delete_use_the_memory_store(monkeypatch):
         "status": "🧠 Memory saved",
     }
     assert deleted.response["success"] is True
+    assert deleted.response["status"] == "🗑️ Memory deleted: Style"
     assert calls == [
         ("save", 5, "Style", "Concise replies", "memory-key"),
         ("delete", 5, 12, "forget-key"),
@@ -259,6 +261,7 @@ def test_task_tools_use_in_process_storage(monkeypatch):
     monkeypatch.setattr(db, "get_tasks", lambda user_id: [task])
     monkeypatch.setattr(db, "complete_task_idempotent", complete_task)
     monkeypatch.setattr(db, "delete_task_idempotent", delete_task)
+    monkeypatch.setattr(db, "task_title", lambda user_id, task_id: "Review")
 
     updated = gemini_chat.dispatch_tool_call(
         "update_task",

@@ -118,7 +118,8 @@ def test_delete_memory_is_idempotent_and_leaves_no_copy(user):
     again = dispatch(user, "delete_memory", {"memory_id": saved["memory_id"]},
                      idempotency_key="delete")
 
-    assert first == again and first["success"] is True
+    assert first["success"] is True and again["success"] is True
+    assert first["status"] == "🗑️ Memory deleted: Pet" and first["title"] == "Pet"
     conn = db.get_connection()
     stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
     conn.close()
@@ -134,8 +135,10 @@ def test_delete_note_removes_only_that_note_and_leaves_no_copy(user):
     first = dispatch(user, "delete_note", {"note_id": gone}, idempotency_key="delete")
     again = dispatch(user, "delete_note", {"note_id": gone}, idempotency_key="delete")
 
-    assert first == again == {
-        "note_id": gone, "success": True, "status": "🗑️ Note deleted"}
+    assert first == {"note_id": gone, "success": True, "title": "Pet",
+                     "status": "🗑️ Note deleted: Pet"}
+    # A retry finds the note already gone: still a success, just unnamed.
+    assert again == {"note_id": gone, "success": True, "status": "🗑️ Note deleted"}
     assert [row["id"] for row in db.search_notes(user, "")] == [kept]
     conn = db.get_connection()
     stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
@@ -414,3 +417,30 @@ def test_expired_confirmations_are_purged(user):
 def test_older_timezone_names_reported_by_browsers_are_accepted(user, name):
     assert db.set_user_timezone(user, name) is True
     assert db.get_user_timezone(user) == name
+
+
+def test_a_deleted_task_is_named_and_leaves_no_copy(user):
+    task = dispatch(user, "create_task", {"title": "Call the bank"}, idempotency_key="make")
+    result = dispatch(user, "delete_task", {"task_id": task["task_id"]}, idempotency_key="del")
+
+    assert result["status"] == "🗑️ Task deleted: Call the bank"
+    assert result["title"] == "Call the bank"
+    conn = db.get_connection()
+    stored = [row["response_json"] for row in conn.execute(
+        "SELECT response_json FROM api_idempotency WHERE operation LIKE 'delete%'")]
+    conn.close()
+    assert "Call the bank" not in json.dumps(stored)
+
+
+def test_deleting_a_missing_item_names_nothing(user):
+    result = dispatch(user, "delete_note", {"note_id": 999}, idempotency_key="x")
+    assert result == {"note_id": 999, "success": False,
+                      "status": "⚠️ Note not found, nothing deleted"}
+
+
+def test_another_users_item_is_not_named(user):
+    other = db.register_user("someone_else", "a-long-password-1")
+    note = dispatch(other, "save_note", {"title": "Secret", "content": "x"},
+                    idempotency_key="s")
+    result = dispatch(user, "delete_note", {"note_id": note["note_id"]}, idempotency_key="d")
+    assert result["success"] is False and "Secret" not in json.dumps(result)

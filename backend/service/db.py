@@ -2053,6 +2053,18 @@ def complete_task_idempotent(
         execute,
     )
 
+def task_title(user_id: int, task_id: int) -> str | None:
+    """The title of one of the user's tasks, or None if there is no such task."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT title FROM tasks WHERE id = ? AND user_id = ?", (task_id, user_id)
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["title"] if row else None
+
+
 def delete_task(user_id: int, task_id: int) -> bool:
     """Delete one task. Returns False if it does not exist or is not the user's."""
     conn = get_connection()

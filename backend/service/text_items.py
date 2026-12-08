@@ -203,6 +203,19 @@ def update_idempotent(
     )
 
 
+def title_of(kind: ItemKind, user_id: int, item_id: int) -> str | None:
+    """The title of one of the user's items, or None if there is no such item."""
+    conn = db.get_connection()
+    try:
+        row = conn.execute(
+            "SELECT title FROM items WHERE id = ? AND user_id = ? AND kind = ?",
+            (item_id, user_id, kind.name),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["title"] if row else None
+
+
 def delete_in_transaction(conn, kind: ItemKind, user_id: int, item_id: int) -> dict:
     deleted = conn.execute(
         "DELETE FROM items WHERE id = ? AND user_id = ? AND kind = ?",

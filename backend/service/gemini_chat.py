@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from google.genai import types
 
 from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.service import db, journal_tools, memory_store, tracker_tools
+from backend.service import db, journal_tools, memory_store, text_items, tracker_tools
 from backend.service.turn_control import TurnControl
 
 logger = logging.getLogger(__name__)
@@ -936,6 +936,25 @@ def _task_fields(task: dict) -> dict:
     }
 
 
+def _deleted(id_field: str, item_id: int, label: str, success: bool,
+             title: str | None) -> dict:
+    """A delete's result, naming what was deleted so the reply can say it.
+
+    The title is read just before the delete and added here, never to the
+    stored retry response, so no copy of the deleted text is kept. A retry
+    finds the item gone and reports the delete without a name.
+    """
+    result = {id_field: item_id, "success": success}
+    if not success:
+        result["status"] = f"⚠️ {label} not found, nothing deleted"
+    elif title:
+        result["title"] = title
+        result["status"] = f"🗑️ {label} deleted: {title}"
+    else:
+        result["status"] = f"🗑️ {label} deleted"
+    return result
+
+
 def dispatch_tool_call(
     name: str | None,
     arguments: Any,
@@ -1040,32 +1059,20 @@ def dispatch_tool_call(
         })
 
     if name == "delete_note":
+        title = text_items.title_of(text_items.NOTE, user_id, args["note_id"])
         success = db.delete_note_idempotent(
             user_id, args["note_id"], _with_idempotency_key(idempotency_key)
         )["success"]
-        return ToolExecutionResult({
-            "note_id": args["note_id"],
-            "success": success,
-            "status": (
-                "🗑️ Note deleted"
-                if success
-                else "⚠️ Note not found, nothing deleted"
-            ),
-        })
+        return ToolExecutionResult(
+            _deleted("note_id", args["note_id"], "Note", success, title))
 
     if name == "delete_memory":
+        title = text_items.title_of(text_items.MEMORY, user_id, args["memory_id"])
         success = memory_store.delete_memory_idempotent(
             user_id, args["memory_id"], _with_idempotency_key(idempotency_key)
         )["success"]
-        return ToolExecutionResult({
-            "memory_id": args["memory_id"],
-            "success": success,
-            "status": (
-                "🗑️ Memory deleted"
-                if success
-                else "⚠️ Memory not found, nothing deleted"
-            ),
-        })
+        return ToolExecutionResult(
+            _deleted("memory_id", args["memory_id"], "Memory", success, title))
 
     if name in {"search_notes", "list_notes", "search_memories", "list_memories"}:
         is_memory = name in {"search_memories", "list_memories"}
@@ -1203,18 +1210,12 @@ def dispatch_tool_call(
 
     if name == "delete_task":
         task_id = args["task_id"]
+        title = db.task_title(user_id, task_id)
         result = db.delete_task_idempotent(
             user_id, task_id, _with_idempotency_key(idempotency_key)
         )
-        return ToolExecutionResult({
-            "task_id": task_id,
-            "success": result["success"],
-            "status": (
-                "🗑️ Task deleted"
-                if result["success"]
-                else "⚠️ Task not found, nothing deleted"
-            ),
-        })
+        return ToolExecutionResult(
+            _deleted("task_id", task_id, "Task", result["success"], title))
 
     if name == "clear_tasks":
         result = None
