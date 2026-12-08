@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useStore } from "../StoreContext.js";
+import { CardActions, CardLabel, Day } from "./draftParts.jsx";
 
 // CATEGORIES in backend/service/tracker_units.py.
 const CATEGORIES = ["food", "transport", "shopping", "bills", "health", "entertainment", "workout", "reading", "other"];
@@ -24,11 +25,36 @@ const formOf = (draft) => ({
   amounts: draft.amounts.map((a) => ({ unit: a.unit, amount: String(a.amount) })),
 });
 
-function Record({ fields }) {
+const amountsText = (amounts) => amounts.map(formatAmount).join(", ");
+
+/** The amounts, large: the thing being recorded. A change shows the old value struck out. */
+function Record({ fields, before }) {
+  const changed = (name) => before && String(before[name] ?? "") !== String(fields[name] ?? "");
   return (
-    <div className="tool-result-content">
-      <strong>{fields.amounts.map(formatAmount).join(" · ")}</strong>
-      <div>{[fields.category, fields.event_date, fields.note].filter(Boolean).join(" · ")}</div>
+    <div className="pending-body">
+      <p className="pending-amount">
+        {before && amountsText(before.amounts) !== amountsText(fields.amounts) && (
+          <>
+            <s className="pending-was">{amountsText(before.amounts)}</s>
+            <span className="pending-arrow" aria-label="changes to">→</span>
+          </>
+        )}
+        {fields.amounts.map((amount) => (
+          <span key={amount.unit} className="pending-figure">{formatAmount(amount)}</span>
+        ))}
+      </p>
+      {fields.note && <p className="pending-note">{fields.note}</p>}
+      <div className="pending-meta">
+        <span className="pending-category">
+          {changed("category") && <s className="pending-was">{before.category}</s>}
+          {fields.category}
+        </span>
+        <span>
+          {changed("event_date") && <s className="pending-was"><Day iso={before.event_date} /></s>}
+          <Day iso={fields.event_date} />
+        </span>
+        {changed("note") && before.note && <span>was “{before.note}”</span>}
+      </div>
     </div>
   );
 }
@@ -78,35 +104,25 @@ export default function TrackerCard({ chat, draft }) {
     };
     void actions.answerTrackerDraft(chat, draft, true, edits);
   };
+  const before = draft.action === "edit" ? draft.before : null;
   return (
-    <div className="tool-result tracker-card">
-      <div className="tool-result-title">{draft.done || HEADINGS[draft.action]}</div>
-      {draft.action === "edit" && draft.before && (
-        <>
-          <small>Now</small>
-          <Record fields={draft.before} />
-          <small>After the change</small>
-        </>
-      )}
-      {form && !draft.done ? <Editor form={form} setForm={setForm} /> : <Record fields={draft} />}
-      {draft.error && <div role="alert">{draft.error}</div>}
+    <article className={`pending-card tracker-card${draft.done ? " is-done" : ""}`}>
+      <CardLabel done={Boolean(draft.done)}>{draft.done || HEADINGS[draft.action]}</CardLabel>
+      {form && !draft.done
+        ? <Editor form={form} setForm={setForm} />
+        : <Record fields={draft} before={before} />}
+      {draft.error && <p className="pending-error" role="alert">{draft.error}</p>}
       {!draft.done && (
-        <div className="actions">
-          <button type="button" className="button primary" disabled={draft.busy} onClick={confirm}>
-            {YES[draft.action]}
-          </button>
-          {!form && (
-            <button type="button" className="button secondary" disabled={draft.busy}
-              onClick={() => setForm(formOf(draft))}>
-              Edit
-            </button>
-          )}
-          <button type="button" className="button secondary" disabled={draft.busy}
-            onClick={() => void actions.answerTrackerDraft(chat, draft, false)}>
-            {NO[draft.action]}
-          </button>
-        </div>
+        <CardActions
+          busy={draft.busy}
+          yes={YES[draft.action]}
+          onYes={confirm}
+          edit="Edit"
+          onEdit={!form ? () => setForm(formOf(draft)) : null}
+          no={NO[draft.action]}
+          onNo={() => void actions.answerTrackerDraft(chat, draft, false)}
+        />
       )}
-    </div>
+    </article>
   );
 }

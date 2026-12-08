@@ -2466,7 +2466,9 @@ const cardButton = (page, label) =>
 test("a journal draft card shows its fields after a reload", async () => {
   const page = await journalPage(journalDraft());
   const text = page.$(".journal-card").textContent;
-  for (const part of ["Journal entry", "Proposal done", "2026-12-04", "work", "client", "Felt good."]) {
+  // The date reads "Fri 4 Dec"; the exact day stays in <time dateTime>.
+  assert.equal(page.$(".journal-card time").getAttribute("datetime"), "2026-12-04");
+  for (const part of ["Journal entry", "Proposal done", "4 Dec", "work", "client", "Felt good."]) {
     assert.ok(text.includes(part), part);
   }
 });
@@ -2569,7 +2571,8 @@ const trackerButton = (page, label) =>
 test("a tracker card shows exactly what will be saved", async () => {
   const page = await trackerPage(trackerDraft({ note: "<img src=x>" }));
   const text = page.$(".tracker-card").textContent;
-  for (const part of ["New record", "workout", "2026-12-07", "5 km", "28 min", "<img src=x>"]) {
+  assert.equal(page.$(".tracker-card time").getAttribute("datetime"), "2026-12-07");
+  for (const part of ["New record", "workout", "7 Dec", "5 km", "28 min", "<img src=x>"]) {
     assert.ok(text.includes(part), part);
   }
   assert.equal(page.$(".tracker-card img"), null);

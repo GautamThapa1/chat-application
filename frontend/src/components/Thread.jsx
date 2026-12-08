@@ -376,7 +376,7 @@ function ThreadContent() {
         </div>
       )}
       {chat.trackerDrafts.length > 0 && (
-        <div className="tool-results" aria-label="Record drafts">
+        <div className="tool-results record-grid" aria-label="Record drafts">
           {chat.trackerDrafts.map((draft) => <TrackerCard key={draft.draft_id} chat={chat} draft={draft} />)}
         </div>
       )}

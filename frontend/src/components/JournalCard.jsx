@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useStore } from "../StoreContext.js";
+import { CardActions, CardLabel, Day } from "./draftParts.jsx";
 
 const HEADINGS = { create: "Journal entry (draft)", edit: "Change journal entry", delete: "Delete journal entry" };
 const YES = { create: "Save", edit: "Apply", delete: "Delete entry" };
@@ -15,10 +16,25 @@ const OPENED = { heading: "Edit journal entry", yes: "Save changes", no: "Cancel
 
 function Entry({ fields }) {
   return (
-    <div className="tool-result-content">
-      <strong>{fields.title}</strong>
-      <div>{[fields.event_date, fields.category, fields.tags.join(", ")].filter(Boolean).join(" · ")}</div>
-      <div>{fields.content}</div>
+    <div className="pending-body">
+      <h3 className="pending-title">{fields.title}</h3>
+      {fields.content && <p className="pending-text">{fields.content}</p>}
+      <div className="pending-meta">
+        <Day iso={fields.event_date} />
+        {fields.category && <span className="pending-category">{fields.category}</span>}
+        {fields.tags.map((tag) => <span key={tag} className="pending-tag">{tag}</span>)}
+      </div>
+    </div>
+  );
+}
+
+/** The entry as it is now, shown small above the proposed change. */
+function Before({ fields }) {
+  return (
+    <div className="pending-before">
+      <span className="pending-before-label">Now</span>
+      <span className="pending-before-title">{fields.title}</span>
+      {fields.content && <span className="pending-before-text">{fields.content}</span>}
     </div>
   );
 }
@@ -33,7 +49,7 @@ function Editor({ form, setForm }) {
   );
   return (
     <div className="journal-form">
-      {input("title", "Title", { maxLength: 200 })}
+      <div className="form-wide">{input("title", "Title", { maxLength: 200 })}</div>
       {input("event_date", "Date", { type: "date" })}
       <label>
         Category
@@ -43,10 +59,10 @@ function Editor({ form, setForm }) {
           <option value="personal">personal</option>
         </select>
       </label>
-      {input("tags", "Tags (comma separated)")}
-      <label>
+      <div className="form-wide">{input("tags", "Tags, separated by commas")}</div>
+      <label className="form-wide">
         Text
-        <textarea name="content" value={form.content} maxLength={10000}
+        <textarea name="content" rows={5} value={form.content} maxLength={10000}
           onChange={(event) => setForm({ ...form, content: event.target.value })} />
       </label>
     </div>
@@ -64,36 +80,27 @@ export default function JournalCard({ chat, draft }) {
     };
     void actions.answerJournalDraft(chat, draft, true, edits);
   };
+  const removing = draft.action === "delete";
   return (
-    <div className="tool-result journal-card">
-      <div className="tool-result-title">{draft.done || (opened ? OPENED.heading : HEADINGS[draft.action])}</div>
-      {draft.action === "edit" && draft.before && !opened && (
-        <>
-          <small>Now</small>
-          <Entry fields={draft.before} />
-          <small>After the change</small>
-        </>
-      )}
+    <article className={`pending-card journal-card${draft.done ? " is-done" : ""}${removing ? " is-removal" : ""}`}>
+      <CardLabel done={Boolean(draft.done)}>
+        {draft.done || (opened ? OPENED.heading : HEADINGS[draft.action])}
+      </CardLabel>
+      {draft.action === "edit" && draft.before && !opened && <Before fields={draft.before} />}
       {form && !draft.done ? <Editor form={form} setForm={setForm} /> : <Entry fields={draft} />}
-      {draft.error && <div role="alert">{draft.error}</div>}
+      {draft.error && <p className="pending-error" role="alert">{draft.error}</p>}
       {!draft.done && (
-        <div className="actions">
-          <button type="button" className={`button ${draft.action === "delete" ? "danger" : "primary"}`}
-            disabled={draft.busy} onClick={confirm}>
-            {opened ? OPENED.yes : YES[draft.action]}
-          </button>
-          {draft.action !== "delete" && !form && (
-            <button type="button" className="button secondary" disabled={draft.busy}
-              onClick={() => setForm(formOf(draft))}>
-              Edit
-            </button>
-          )}
-          <button type="button" className="button secondary" disabled={draft.busy}
-            onClick={() => void actions.answerJournalDraft(chat, draft, false)}>
-            {opened ? OPENED.no : NO[draft.action]}
-          </button>
-        </div>
+        <CardActions
+          busy={draft.busy}
+          yes={opened ? OPENED.yes : YES[draft.action]}
+          yesKind={removing ? "danger" : "primary"}
+          onYes={confirm}
+          edit="Edit"
+          onEdit={!removing && !form ? () => setForm(formOf(draft)) : null}
+          no={opened ? OPENED.no : NO[draft.action]}
+          onNo={() => void actions.answerJournalDraft(chat, draft, false)}
+        />
       )}
-    </div>
+    </article>
   );
 }
