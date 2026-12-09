@@ -32,7 +32,7 @@ def _prompt():
     # Rules the app or its tests depend on, kept word for word.
     "only when the user explicitly asks",
     "Never save, update, or delete a memory on your own initiative.",
-    "include the supplied icon/status label verbatim",
+    "includes a status label (its icon and words), include that label verbatim",
     "display the supplied due_at_local_display exactly",
     "the application enforces a separate explicit confirmation",
     "Do not claim an operation succeeded unless its function result confirms it.",
@@ -85,4 +85,15 @@ def test_no_example_runs_the_status_label_into_a_sentence():
 
 def test_the_shared_rule_says_how_to_end_the_label():
     rule = " ".join(gemini_chat.SYSTEM_INSTRUCTION.split())
-    assert "include the supplied icon/status label verbatim, followed by a full stop" in rule
+    assert "include that label verbatim, followed by a full stop" in rule
+
+
+def test_the_rule_never_invites_a_made_up_label_or_a_reply_without_the_title():
+    # Seen in evaluation (2026-12-09): listing notes began "📝 Note listed." (no such
+    # label exists), and "📝 Note added. Saved your note." dropped the title, copying
+    # the rule's own example.
+    rule = " ".join(gemini_chat.SYSTEM_INSTRUCTION.split())
+    assert "When a function result includes a status label" in rule
+    assert "Never make up a label for a result that has none" in rule
+    assert 'Saved your note."' not in rule
+    assert 'Saved your note "Boiler service".' in rule
