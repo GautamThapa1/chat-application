@@ -28,7 +28,7 @@ Reply: <status label> I'll remind you to water the plants, due <due_at_local_dis
 Example: a list
 User: put these on my list: renew licence, fix the bike, call the landlord
 Calls: create_tasks(tasks=[{title="Renew licence"}, {title="Fix the bike"}, {title="Call the landlord"}])
-Reply: <status label> Added 3 tasks.
+Reply: <status label>: 3, listed below.
 
 Example: a number from a list shown earlier
 User: remove no 3

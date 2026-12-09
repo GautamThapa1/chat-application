@@ -218,5 +218,12 @@ def test_prompt_directs_lists_to_create_tasks():
 def test_prompt_keeps_the_reply_short_because_the_card_lists_the_tasks():
     prompt = " ".join(agent_prompt("tasks").split())
     assert "do not list the added tasks" in prompt
-    assert "how many were added" in prompt
     assert "each task that was not added with its reason" in prompt
+
+
+def test_prompt_puts_the_count_after_the_label_so_it_reads_as_one_line():
+    # Seen live: "📌 Tasks added Added 3 tasks." The label and a sentence ran together.
+    prompt = " ".join(agent_prompt("tasks").split())
+    assert '"📌 Tasks added: 3, listed below."' in prompt
+    assert "<status label> Added 3 tasks." not in prompt
+    assert "<status label>: 3, listed below." in prompt
