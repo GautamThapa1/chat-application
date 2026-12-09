@@ -260,7 +260,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - `create_tasks` adds up to 50 tasks (`MAX_BULK_TASKS`) in one call; a longer list saves
   nothing. Each task is its own transaction with the same retry key as a single
   `create_task`, so it is deliberately not in `CREATE_TOOLS`. Its result lists `added`,
-  `failed` and `repeated`; the browser builds the summary card from it.
+  `failed` and `repeated`; the browser builds the summary card from it, with Undo per added task
+  and Undo all (deletes, one by one, stopping at the first failure).
 - **Sidebar library:** a tab row at the top of the sidebar (`components/library/`) lists chats,
   notes, tasks, journal entries, tracker records (with this month's totals per unit, in the user's
   timezone) or memories, from `GET /api/notes`, `/api/tasks`, `/api/journal`, `/api/trackers`,

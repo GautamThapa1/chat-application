@@ -869,6 +869,18 @@ svg.icon {
 .summary-list small { color: var(--muted); font-size: 12.5px; }
 .is-missed .summary-list li { border-left-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
 .is-missed .summary-list small { color: var(--danger); }
+/* An added task's Undo sits at the right of its row. */
+.summary-list li:has(.summary-undo) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+.summary-list li > :not(.summary-undo) { grid-column: 1; }
+.summary-undo {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  align-self: center;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  box-shadow: none;
+}
+.summary-list li.is-removed .summary-item { color: var(--muted); text-decoration: line-through; }
 
 .draft {
   display: grid;

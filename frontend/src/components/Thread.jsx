@@ -216,20 +216,35 @@ function ToolResults({ chat }) {
 }
 
 // What create_tasks saved and what it did not, from its result, not the reply text.
-function TaskSummary({ summary }) {
+function TaskSummary({ chat, summary }) {
+  const { actions } = useStore();
   const { added, failed, repeated, refused, refusal } = summary;
   const missed = failed.length + refused;
-  const count = added.length
+  const removed = added.filter((task) => task.removed).length;
+  const kept = added.filter((task) => !task.removed && Number.isSafeInteger(task.task_id));
+  const allRemoved = added.length > 0 && removed === added.length;
+  const busy = Boolean(chat.bulkUndoing);
+  let count = added.length
     ? `${added.length} task${added.length === 1 ? "" : "s"} added`
     : "No tasks added";
-  const section = (title, items, detail, kind) => items.length > 0 && (
+  if (removed) count += `, ${removed} removed`;
+  const section = (title, items, detail, kind, undoable = false) => items.length > 0 && (
     <section className={`summary-section${kind ? ` is-${kind}` : ""}`}>
       <p className="summary-heading">{title}</p>
       <ul className="summary-list">
         {items.map((item, index) => (
-          <li key={index}>
+          <li key={index} className={item.removed ? "is-removed" : undefined}>
             <span className="summary-item">{item.title || `Task ${item.position}`}</span>
-            {detail(item).filter(Boolean).map((line) => <small key={line}>{line}</small>)}
+            {item.removed
+              ? <small>Removed</small>
+              : detail(item).filter(Boolean).map((line) => <small key={line}>{line}</small>)}
+            {undoable && !item.removed && Number.isSafeInteger(item.task_id) && (
+              <button type="button" className="button ghost summary-undo"
+                disabled={busy || Boolean(item.removing)}
+                onClick={() => void actions.undoBulkTask(chat, item.task_id)}>
+                {item.removing ? "Undoing…" : "Undo"}
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -237,13 +252,21 @@ function TaskSummary({ summary }) {
   );
   return (
     <div className="tool-results" aria-label="Task summary">
-      <article className={`pending-card task-summary${missed ? " has-missed" : ""}`}>
-        <CardLabel done={!missed}>Task list</CardLabel>
+      <article className={`pending-card task-summary${missed ? " has-missed" : ""}${allRemoved ? " is-done" : ""}`}>
+        <CardLabel done={!missed}>{allRemoved ? "Tasks removed" : "Task list"}</CardLabel>
         <h3 className="pending-title">{missed ? `${count}, ${missed} not added` : count}</h3>
         {refusal && <p className="pending-error">{refusal}</p>}
         {section("Not added", failed, (item) => [item.reason], "missed")}
-        {section("Added", added, (item) => [item.due_at_local_display, item.warning])}
+        {section("Added", added, (item) => [item.due_at_local_display, item.warning], "", true)}
         {section("Listed twice, saved once", repeated, () => [])}
+        {kept.length > 1 && (
+          <div className="pending-actions">
+            <button type="button" className="button secondary" disabled={busy}
+              onClick={() => void actions.undoBulkTasks(chat)}>
+              {busy ? "Undoing…" : "Undo all"}
+            </button>
+          </div>
+        )}
       </article>
     </div>
   );
@@ -355,7 +378,7 @@ function ThreadContent() {
       {gen && <StreamingMessage gen={gen} />}
       {/* Always after the reply, so it does not move when the reply is saved. */}
       {chat.toolResults.some(isCardResult) && <ToolResults chat={chat} />}
-      {bulkTasks && <TaskSummary summary={bulkTasks} />}
+      {bulkTasks && <TaskSummary chat={chat} summary={bulkTasks} />}
       {chat.journalDrafts.length > 0 && (
         <div className="tool-results" aria-label="Journal drafts">
           {chat.journalDrafts.map((draft) => <JournalCard key={draft.draft_id} chat={chat} draft={draft} />)}

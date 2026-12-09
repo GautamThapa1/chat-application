@@ -2091,6 +2091,76 @@ export function createChatStore() {
     }
   }
 
+  /** A task the bulk card lists as added (state is kept on it), or undefined. */
+  function bulkTask(chat, taskId) {
+    return chat.toolResults
+      .filter((item) => item?.tool === "create_tasks" && Array.isArray(item.result?.added))
+      .flatMap((item) => item.result.added)
+      .find((task) => task?.task_id === taskId);
+  }
+
+  /** Delete one task the bulk card added. Resolves to false if it failed. */
+  async function removeBulkTask(chat, task, generation) {
+    task.removing = true;
+    emit();
+    try {
+      const key = encodeURIComponent(newRequestId());
+      const response = await api(`/api/tasks/${task.task_id}?idempotency_key=${key}`, "DELETE");
+      if (generation !== userStateGeneration) return false;
+      if (response.status === 401) {
+        sessionEnded();
+        return false;
+      }
+      // 404: already gone, which is what Undo wanted.
+      if (!response.ok && response.status !== 404) throw new Error(errorMessage(response.data));
+      task.removed = true;
+      if (chat.notice.startsWith("Could not undo task:")) setNotice(chat, "");
+      return true;
+    } catch (error) {
+      if (generation !== userStateGeneration) return false;
+      setNotice(chat, `Could not undo task: ${failureText(error)}`, true);
+      return false;
+    } finally {
+      if (generation === userStateGeneration) {
+        task.removing = false;
+        emit();
+      }
+    }
+  }
+
+  /** Undo one task of the bulk card. */
+  async function undoBulkTask(chat, taskId) {
+    const task = bulkTask(chat, taskId);
+    if (!task || task.removed || task.removing || chat.bulkUndoing) return;
+    if (await removeBulkTask(chat, task, userStateGeneration)) markLibraryStale(["tasks"]);
+  }
+
+  /** Undo every task of the bulk card still kept, one by one, stopping at a failure. */
+  async function undoBulkTasks(chat) {
+    if (chat.bulkUndoing) return;
+    const tasks = chat.toolResults
+      .filter((item) => item?.tool === "create_tasks" && Array.isArray(item.result?.added))
+      .flatMap((item) => item.result.added)
+      .filter((task) => Number.isSafeInteger(task?.task_id) && !task.removed && !task.removing);
+    if (!tasks.length) return;
+    const generation = userStateGeneration;
+    chat.bulkUndoing = true;
+    emit();
+    let removed = false;
+    try {
+      for (const task of tasks) {
+        if (!await removeBulkTask(chat, task, generation)) break;
+        removed = true;
+      }
+    } finally {
+      if (generation === userStateGeneration) {
+        chat.bulkUndoing = false;
+        if (removed) markLibraryStale(["tasks"]);
+        emit();
+      }
+    }
+  }
+
   /** Write back what one of the assistant's updates replaced. Last write wins. */
   async function undoChange(chat, index) {
     const item = chat.toolResults[index];
@@ -2527,6 +2597,8 @@ export function createChatStore() {
       regenerate,
       undoSaved,
       undoChange,
+      undoBulkTask,
+      undoBulkTasks,
       editSaved,
       saveSaved,
       discardDraft,
