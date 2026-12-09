@@ -3,6 +3,7 @@ import { PROMPT_HINTS, attachmentUrl, isPdf, isVisibleMemoryResult, pagesLabel, 
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import JournalCard from "./JournalCard.jsx";
+import MemoryCard from "./MemoryCard.jsx";
 import TrackerCard from "./TrackerCard.jsx";
 import { CardLabel } from "./draftParts.jsx";
 import ClearCard from "./ClearCard.jsx";
@@ -202,30 +203,11 @@ function StreamingMessage({ gen }) {
 }
 
 function ToolResults({ chat }) {
-  const { actions } = useStore();
   return (
     <div className="tool-results" aria-label="Tool results">
-      {chat.toolResults.map((item, index) => {
-        if (!isVisibleMemoryResult(item)) return null;
-        return (
-          <div className="tool-result" key={index}>
-            <div className="tool-result-title">{item.undone ? "Memory removed" : "Remembered this"}</div>
-            <div className="tool-result-content">
-              {[item.result.title, item.result.content].filter(Boolean).join("\n")}
-            </div>
-            {!item.undone && (
-              <button
-                type="button"
-                className="button secondary"
-                disabled={Boolean(item.undoing)}
-                onClick={() => void actions.undoMemory(chat, index)}
-              >
-                {item.undoing ? "Undoing…" : "Undo"}
-              </button>
-            )}
-          </div>
-        );
-      })}
+      {chat.toolResults.map((item, index) => (isVisibleMemoryResult(item)
+        ? <MemoryCard key={index} chat={chat} index={index} item={item} />
+        : null))}
     </div>
   );
 }

@@ -2003,13 +2003,62 @@ export function createChatStore() {
         throw new Error(errorMessage(response.data));
       }
       item.undone = true;
+      item.editing = false;
       if (chat.notice.startsWith("Could not undo memory:")) setNotice(chat, "");
+      markLibraryStale(["memories"]);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "The request failed.";
       setNotice(chat, `Could not undo memory: ${detail}`, true);
     } finally {
       item.undoing = false;
       emit();
+    }
+  }
+
+  /** Open (true) or close (false) the editor on a saved memory's card. */
+  function editMemory(chat, index, open) {
+    const item = chat.toolResults[index];
+    if (!item || item.undone || item.saving) return;
+    item.editing = Boolean(open);
+    item.editError = "";
+    emit();
+  }
+
+  /** Save the user's change to a memory shown on its card; last write wins. */
+  async function saveMemory(chat, index, fields) {
+    const item = chat.toolResults[index];
+    if (!item || item.undone || item.saving || item.undoing) return;
+    const title = String(fields.title || "").trim();
+    const content = String(fields.content || "").trim();
+    if (!title || !content) {
+      item.editError = "Title and text cannot be blank.";
+      emit();
+      return;
+    }
+    const generation = userStateGeneration;
+    item.saving = true;
+    item.editError = "";
+    emit();
+    try {
+      const response = await api(`/api/memories/${item.result.memory_id}`, "PUT", { title, content });
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        sessionEnded();
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      const saved = response.data.memory || { title, content };
+      item.result = { ...item.result, title: saved.title, content: saved.content };
+      item.editing = false;
+      markLibraryStale(["memories"]);
+    } catch (error) {
+      if (generation !== userStateGeneration) return;
+      item.editError = failureText(error);
+    } finally {
+      if (generation === userStateGeneration) {
+        item.saving = false;
+        emit();
+      }
     }
   }
 
@@ -2338,6 +2387,8 @@ export function createChatStore() {
       saveEdit,
       regenerate,
       undoMemory,
+      editMemory,
+      saveMemory,
       discardDraft,
       answerJournalDraft,
       answerTrackerDraft,

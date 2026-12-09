@@ -206,6 +206,14 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
     const attachmentMatch = path.match(/^\/api\/attachments\/(\d+)$/);
     if (attachmentMatch && method === "DELETE") return json({ ok: true });
     const memoryMatch = path.match(/^\/api\/memories\/(\d+)$/);
+    if (memoryMatch && method === "PUT" && !db.library) {
+      if (db.sessionExpired) return json({ detail: "Not logged in." }, 401);
+      if (db.editMemoryError) return json({ detail: db.editMemoryError }, 503);
+      const body = JSON.parse(options.body);
+      db.memoryEdits ??= [];
+      db.memoryEdits.push({ id: Number(memoryMatch[1]), body });
+      return json({ memory: { memory_id: Number(memoryMatch[1]), ...body, created_at: now } });
+    }
     if (memoryMatch && method === "DELETE") {
       if (db.sessionExpired) return json({ detail: "Not logged in." }, 401);
       if (db.deleteMemoryError) return json({ detail: db.deleteMemoryError }, 503);
@@ -478,14 +486,16 @@ test("saved memories show an undo action and remove the memory", async () => {
     },
   });
 
-  assert.match(page.threadText(), /Remembered this/);
-  assert.match(page.threadText(), /prefers concise answers/);
-  page.click(page.$(".tool-result button"));
+  assert.match(page.$(".memory-card .pending-label").textContent, /Memory saved/);
+  assert.equal(page.$(".memory-card .pending-title").textContent, "Answer style");
+  assert.match(page.$(".memory-card .pending-text").textContent, /prefers concise answers/);
+  page.click(memoryButton(page, "Undo"));
   await tick(20);
 
   assert.deepEqual(page.db.deletedMemoryIds, [42]);
-  assert.match(page.threadText(), /Memory removed/);
-  assert.ok(!page.$(".tool-result button"));
+  assert.match(page.$(".memory-card .pending-label").textContent, /Memory removed/);
+  assert.ok(page.$(".memory-card.is-done"));
+  assert.equal(page.$$(".memory-card button").length, 0);
 });
 
 test("memory undo errors are shown and can be retried", async () => {
@@ -508,14 +518,14 @@ test("memory undo errors are shown and can be retried", async () => {
     },
   });
 
-  page.click(page.$(".tool-result button"));
+  page.click(memoryButton(page, "Undo"));
   await tick(20);
 
   assert.match(page.threadText(), /Could not undo memory/);
-  assert.ok(page.$(".tool-result button"), "the undo action remains retryable");
+  assert.ok(memoryButton(page, "Undo"), "the undo action remains retryable");
 
   page.db.deleteMemoryError = null;
-  page.click(page.$(".tool-result button"));
+  page.click(memoryButton(page, "Undo"));
   await tick(20);
 
   assert.deepEqual(page.db.deletedMemoryIds, [42]);
@@ -890,6 +900,58 @@ async function reconnect(page) {
 const memoryEvent = (request_id) => ({
   type: "tool_result", conversation_id: 1, request_id, index: 0, tool: "save_memory",
   result: { memory_id: 42, title: "Answer style", content: "Concise.", status: "🧠 Memory saved" },
+});
+
+const memoryButton = (page, label) => page.$$(".memory-card button").find((b) => b.textContent === label);
+
+test("a saved memory can be edited on its card", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(memoryEvent(request_id));
+
+  page.click(memoryButton(page, "Edit"));
+  assert.equal(page.$(".memory-card input[name=title]").value, "Answer style");
+  fireEvent.change(page.$(".memory-card textarea[name=content]"), { target: { value: "Short answers, please." } });
+  page.click(memoryButton(page, "Save changes"));
+  await tick(20);
+
+  assert.deepEqual(page.db.memoryEdits, [{ id: 42, body: { title: "Answer style", content: "Short answers, please." } }]);
+  assert.equal(page.$(".memory-card input[name=title]"), null, "the editor closes");
+  assert.equal(page.$(".memory-card .pending-text").textContent, "Short answers, please.");
+  assert.ok(memoryButton(page, "Undo"), "an edited memory can still be undone");
+});
+
+test("a failed memory edit keeps the editor and says why", async () => {
+  const page = await boot();
+  page.db.editMemoryError = "Service temporarily unavailable.";
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(memoryEvent(request_id));
+
+  page.click(memoryButton(page, "Edit"));
+  fireEvent.change(page.$(".memory-card input[name=title]"), { target: { value: "Style" } });
+  page.click(memoryButton(page, "Save changes"));
+  await tick(20);
+
+  assert.match(page.$(".memory-card .pending-error").textContent, /temporarily unavailable/);
+  assert.equal(page.$(".memory-card input[name=title]").value, "Style");
+
+  page.click(memoryButton(page, "Cancel"));
+  assert.equal(page.$(".memory-card .pending-title").textContent, "Answer style");
+  assert.equal(page.$(".memory-card .pending-error"), null);
+});
+
+test("a blank memory edit is not sent", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(memoryEvent(request_id));
+
+  page.click(memoryButton(page, "Edit"));
+  fireEvent.change(page.$(".memory-card textarea[name=content]"), { target: { value: "   " } });
+  page.click(memoryButton(page, "Save changes"));
+  await tick(20);
+
+  assert.equal(page.db.memoryEdits, undefined);
+  assert.match(page.$(".memory-card .pending-error").textContent, /cannot be blank/);
 });
 
 const comesAfter = (later, earlier) => Boolean(
@@ -1583,7 +1645,7 @@ test("undoing a memory after the session ended shows the login screen", async ()
   const request_id = await sendInChatA(page);
   page.socket.serverSend(memoryEvent(request_id));
   page.db.sessionExpired = true;
-  page.click(page.$(".tool-result button"));
+  page.click(memoryButton(page, "Undo"));
   await tick(20);
 
   assert.match(page.$("#auth-error").textContent, /session has ended/);

@@ -669,39 +669,8 @@ svg.icon {
 .message.assistant .bubble { padding: 3px 0; }
 
 .tool-results { display: grid; gap: 10px; margin-left: 44px; }
-.tool-result {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
-  border-radius: var(--radius-md);
-  background: linear-gradient(180deg, var(--accent-soft), color-mix(in srgb, var(--accent-soft) 40%, var(--surface)));
-}
-.tool-result-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.tool-result-title::before { content: "✦"; font-size: 11px; }
-.tool-result-content {
-  max-height: 12rem;
-  overflow: auto;
-  color: var(--text-soft);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: inherit;
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-.tool-result .button { padding: 5px 12px; font-size: 13px; }
 
-/* ---------- Draft cards: a journal entry or a record waiting for the user ----------
+/* ---------- Chat cards: a journal entry or a record waiting for the user, a saved memory ----------
    One quiet surface each. The serif is spent on the thing being kept (the
    entry's title, the record's amount); everything else is small and muted.
    Indigo appears only on the one action that saves. */

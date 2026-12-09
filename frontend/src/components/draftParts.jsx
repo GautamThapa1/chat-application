@@ -1,4 +1,4 @@
-// Pieces shared by the journal and tracker draft cards.
+// Pieces shared by the chat cards (journal, tracker, memory) and the sidebar editors.
 
 const DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
 const DAY_YEAR = new Intl.DateTimeFormat("en-GB", {
@@ -43,6 +43,24 @@ export function CardActions({ busy, yes, yesKind = "primary", onYes, edit, onEdi
       <button type="button" className="button secondary" disabled={busy} onClick={onNo}>
         {no}
       </button>
+    </div>
+  );
+}
+
+/** Title and text fields, for a memory or a note. */
+export function TextEditor({ form, setForm, titleMax = 120 }) {
+  return (
+    <div className="journal-form">
+      <label className="form-wide">
+        Title
+        <input name="title" value={form.title} maxLength={titleMax}
+          onChange={(event) => setForm({ ...form, title: event.target.value })} />
+      </label>
+      <label className="form-wide">
+        Text
+        <textarea name="content" rows={4} value={form.content} maxLength={10000}
+          onChange={(event) => setForm({ ...form, content: event.target.value })} />
+      </label>
     </div>
   );
 }
