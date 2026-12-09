@@ -491,8 +491,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Logs:** `LOG_LEVEL` (`INFO`), `LOG_FORMAT` (`text`, or `json`: one object per line with
   `time`, `level`, `service`, `trace`, `logger`, `message` and the `turn` / `http` / `route`
   fields), `LOG_TIMEZONE` (an IANA name; UTC by default and if unknown, `Asia/Kathmandu` in
-  `compose.yaml` and `render.yaml`). Both services read them; times have milliseconds and their
-  offset (`…+05:45`, or `Z` for UTC).
+  `compose.yaml` and `render.yaml`). Both services read them. Text lines use a 12-hour clock with
+  milliseconds and the offset (`2026-12-09 03:04:29.050 PM +05:45`, or `UTC`); JSON lines keep an
+  ISO time (`2026-12-09T15:04:29.050+05:45`).
 - **Other:** `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
 
 ## Deployment

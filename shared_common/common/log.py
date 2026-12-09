@@ -39,15 +39,25 @@ def _log_zone() -> tuple[tzinfo, str | None]:
 
 
 def _log_time(record: logging.LogRecord) -> str:
-    """2026-12-09T13:34:21.123+05:45 in LOG_TIMEZONE (2026-12-09T07:49:21.123Z
-    in UTC): date, milliseconds and the offset, so a time is never ambiguous."""
+    """ISO time for JSON lines: 2026-12-09T15:04:29.050+05:45 in LOG_TIMEZONE
+    (2026-12-09T09:19:29.050Z in UTC), for tools that read the field."""
     moment = datetime.fromtimestamp(record.created, _zone)
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _clock_time(record: logging.LogRecord) -> str:
+    """2026-12-09 03:04:29.050 PM +05:45: the 12-hour clock for people reading
+    the text logs, with the offset (or UTC) so a time is never ambiguous."""
+    moment = datetime.fromtimestamp(record.created, _zone)
+    offset = moment.strftime("%z")
+    zone = "UTC" if offset == "+0000" else f"{offset[:3]}:{offset[3:]}"
+    return (f"{moment:%Y-%m-%d %I:%M:%S}.{moment.microsecond // 1000:03d} "
+            f"{moment:%p} {zone}")
+
+
 class _TextFormatter(logging.Formatter):
     def formatTime(self, record, datefmt=None):  # noqa: N802 (logging's name)
-        return _log_time(record)
+        return _clock_time(record)
 
 
 # Structured fields some lines carry (extra=...), copied into JSON lines.

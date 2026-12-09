@@ -36,12 +36,12 @@ def test_uvicorn_connection_lines_with_client_addresses_are_dropped(captured):
         "Invalid HTTP request received."]
 
 
-def test_text_lines_start_with_a_full_utc_time(captured):
+def test_text_lines_start_with_a_full_12_hour_time(captured):
     import re
     with log.trace_context("abc123"):
         logging.getLogger("backend.x").info("hello")
     line = captured.getvalue().strip()
-    assert re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z INFO    \[test-service\] \[abc123\] backend\.x: hello$", line), line
+    assert re.match(r"\d{4}-\d{2}-\d{2} (0[1-9]|1[0-2]):\d{2}:\d{2}\.\d{3} [AP]M UTC INFO    \[test-service\] \[abc123\] backend\.x: hello$", line), line
 
 
 def test_json_lines_carry_the_fields_and_extras(monkeypatch):
@@ -97,7 +97,7 @@ def test_log_times_can_be_in_nepal_time(monkeypatch):
         logging.getLogger().handlers[0].handle(record)
     finally:
         logging.getLogger().handlers.clear()
-    assert buffer.getvalue().startswith("2025-12-09T12:45:00.500+05:45 INFO")
+    assert buffer.getvalue().startswith("2025-12-09 12:45:00.500 PM +05:45 INFO")
 
 
 def test_an_unknown_timezone_falls_back_to_utc(monkeypatch):
@@ -109,6 +109,23 @@ def test_an_unknown_timezone_falls_back_to_utc(monkeypatch):
         logging.getLogger("backend.x").info("hello")
     finally:
         logging.getLogger().handlers.clear()
-    first = buffer.getvalue().splitlines()[0]
-    assert "Unknown LOG_TIMEZONE" in buffer.getvalue() or first.split(" ")[0].endswith("Z")
-    assert buffer.getvalue().splitlines()[-1].split(" ")[0].endswith("Z")
+    assert "Unknown LOG_TIMEZONE 'Mars/Olympus'; logging in UTC." in buffer.getvalue()
+    assert " AM UTC " in buffer.getvalue().splitlines()[-1] or " PM UTC " in buffer.getvalue().splitlines()[-1]
+
+
+def test_morning_and_midnight_read_as_12_hour_times(monkeypatch):
+    buffer = io.StringIO()
+    monkeypatch.setattr(log.sys, "stdout", buffer)
+    monkeypatch.setenv("LOG_TIMEZONE", "Asia/Kathmandu")
+    log.setup_logging("test-service")
+    handler = logging.getLogger().handlers[0]
+    try:
+        for created in (1765217700.0, 1765246500.0):  # 00:00 and 08:00 in Kathmandu
+            record = logging.LogRecord("backend.x", logging.INFO, __file__, 1, "x", None, None)
+            record.created = created
+            handler.handle(record)
+    finally:
+        logging.getLogger().handlers.clear()
+    first, second = buffer.getvalue().splitlines()
+    assert first.startswith("2025-12-09 12:00:00.000 AM +05:45")
+    assert second.startswith("2025-12-09 08:00:00.000 AM +05:45")
