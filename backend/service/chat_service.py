@@ -1319,6 +1319,21 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await _abort_invalid(context, exc)
         return chat_pb2.CompleteTaskResponse(success=result["success"])
 
+    async def ReopenTask(self, request, context):
+        try:
+            result = await asyncio.to_thread(db.reopen_task_idempotent,
+                current_user_id(),
+                request.task_id,
+                request.idempotency_key,
+            )
+        except db.IdempotencyConflict as exc:
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+        except db.IdempotencyInProgress as exc:
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        return chat_pb2.ReopenTaskResponse(success=result["success"])
+
     async def DeleteTask(self, request, context):
         try:
             result = await asyncio.to_thread(db.delete_task_idempotent,

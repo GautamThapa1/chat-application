@@ -27,6 +27,7 @@ def client(**overrides):
     stub = SimpleNamespace(
         ListTasks=AsyncMock(return_value=chat_pb2.ListTasksResponse(tasks=[TASK])),
         CompleteTask=AsyncMock(return_value=chat_pb2.CompleteTaskResponse(success=True)),
+        ReopenTask=AsyncMock(return_value=chat_pb2.ReopenTaskResponse(success=True)),
         DeleteTask=AsyncMock(return_value=chat_pb2.DeleteTaskResponse(success=True)),
     )
     for name, value in overrides.items():
@@ -91,3 +92,19 @@ def test_reused_key_is_409():
         grpc.StatusCode.ALREADY_EXISTS, "That key was used for another request.")))
     api.cookies.set("session", "s")
     assert api.post("/api/tasks/5/complete", json={"idempotency_key": "k"}).status_code == 409
+
+
+def test_reopen_task_passes_idempotency_key_and_maps_errors():
+    api, stub = client()
+    assert api.post("/api/tasks/5/reopen", json={"idempotency_key": "k"}).status_code == 401
+    stub.ReopenTask.assert_not_awaited()
+    api.cookies.set("session", "s")
+
+    assert api.post("/api/tasks/5/reopen", json={"idempotency_key": "k3"}).json() == {"ok": True}
+    sent = stub.ReopenTask.await_args.args[0]
+    assert (sent.task_id, sent.idempotency_key) == (5, "k3")
+    assert api.post("/api/tasks/5/reopen", json={"idempotency_key": ""}).status_code == 422
+
+    stub.ReopenTask = AsyncMock(return_value=chat_pb2.ReopenTaskResponse(success=False))
+    response = api.post("/api/tasks/5/reopen", json={"idempotency_key": "k4"})
+    assert (response.status_code, response.json()["detail"]) == (404, "Task not found.")

@@ -254,6 +254,11 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.CompleteTaskRequest.SerializeToString,
                 response_deserializer=chat__pb2.CompleteTaskResponse.FromString,
                 _registered_method=True)
+        self.ReopenTask = channel.unary_unary(
+                '/chat.ChatService/ReopenTask',
+                request_serializer=chat__pb2.ReopenTaskRequest.SerializeToString,
+                response_deserializer=chat__pb2.ReopenTaskResponse.FromString,
+                _registered_method=True)
         self.DeleteTask = channel.unary_unary(
                 '/chat.ChatService/DeleteTask',
                 request_serializer=chat__pb2.DeleteTaskRequest.SerializeToString,
@@ -598,6 +603,12 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReopenTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def DeleteTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -911,6 +922,11 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.CompleteTask,
                     request_deserializer=chat__pb2.CompleteTaskRequest.FromString,
                     response_serializer=chat__pb2.CompleteTaskResponse.SerializeToString,
+            ),
+            'ReopenTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReopenTask,
+                    request_deserializer=chat__pb2.ReopenTaskRequest.FromString,
+                    response_serializer=chat__pb2.ReopenTaskResponse.SerializeToString,
             ),
             'DeleteTask': grpc.unary_unary_rpc_method_handler(
                     servicer.DeleteTask,
@@ -2176,6 +2192,33 @@ class ChatService:
             '/chat.ChatService/CompleteTask',
             chat__pb2.CompleteTaskRequest.SerializeToString,
             chat__pb2.CompleteTaskResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReopenTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ReopenTask',
+            chat__pb2.ReopenTaskRequest.SerializeToString,
+            chat__pb2.ReopenTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -2146,6 +2146,54 @@ def complete_task_idempotent(
         execute,
     )
 
+
+def reopen_task_in_transaction(conn, user_id: int, task_id: int) -> dict:
+    """Mark a done task open again (the user's undo from the sidebar).
+
+    Completing cancelled its reminder, so a reminder still ahead is queued
+    again. A reminder already sent stays sent, and one whose deadline has
+    passed is stored as expired, so reopening never sends a late reminder.
+    """
+    if conn is None:
+        conn = get_connection()
+        try:
+            with conn:
+                return reopen_task_in_transaction(conn, user_id, task_id)
+        finally:
+            conn.close()
+    task = conn.execute(
+        "SELECT due_at_utc FROM tasks WHERE id = ? AND user_id = ?",
+        (task_id, user_id),
+    ).fetchone()
+    if task is None:
+        return {"success": False}
+    conn.execute(
+        "UPDATE tasks SET completed = 0 WHERE id = ? AND user_id = ?",
+        (task_id, user_id),
+    )
+    reminder = conn.execute(
+        "SELECT status FROM task_reminders WHERE task_id = ?", (task_id,)
+    ).fetchone()
+    if task["due_at_utc"] is not None and (
+        reminder is None or reminder["status"] == "cancelled"
+    ):
+        # _schedule_task_reminder keeps a row whose time is unchanged, so drop
+        # the cancelled one first.
+        conn.execute("DELETE FROM task_reminders WHERE task_id = ?", (task_id,))
+        _schedule_task_reminder(conn, task_id, user_id, task["due_at_utc"])
+    return {"success": True}
+
+
+def reopen_task_idempotent(user_id: int, task_id: int, idempotency_key: str) -> dict:
+    return run_idempotent_request(
+        user_id,
+        idempotency_key,
+        "reopen_task",
+        {"task_id": task_id},
+        lambda conn: reopen_task_in_transaction(conn, user_id, task_id),
+    )
+
+
 def task_title(user_id: int, task_id: int) -> str | None:
     """The title of one of the user's tasks, or None if there is no such task."""
     conn = get_connection()

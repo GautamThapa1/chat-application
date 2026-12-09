@@ -553,6 +553,16 @@ message CompleteTaskResponse {
   bool success = 1;
 }
 
+// Undo a completion: the task is open again.
+message ReopenTaskRequest {
+  int64 task_id = 1;
+  string idempotency_key = 2;
+}
+
+message ReopenTaskResponse {
+  bool success = 1;  // false: no such task of this user
+}
+
 message DeleteTaskRequest {
   int64 task_id = 1;
   string idempotency_key = 2;
@@ -788,6 +798,7 @@ service ChatService {
   rpc UpdateTask(UpdateTaskRequest)     returns (UpdateTaskResponse);
   rpc ListTasks(ListTasksRequest)       returns (ListTasksResponse);
   rpc CompleteTask(CompleteTaskRequest) returns (CompleteTaskResponse);
+  rpc ReopenTask(ReopenTaskRequest)     returns (ReopenTaskResponse);
   rpc DeleteTask(DeleteTaskRequest)     returns (DeleteTaskResponse);
   rpc ClearTasks(ClearTasksRequest)     returns (ClearTasksResponse);
   rpc SetUserTimezone(SetUserTimezoneRequest) returns (SetUserTimezoneResponse);

@@ -680,6 +680,60 @@ def test_due_reminder_is_claimed_once_and_cancelled_on_completion(owners_db):
 
 
 
+def _reminder(task_id):
+    conn = db.get_connection()
+    try:
+        return conn.execute(
+            "SELECT scheduled_at, status FROM task_reminders WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def test_reopen_task_is_owner_scoped_and_restores_its_reminder(owners_db):
+    user_a, user_b = owners_db
+    task_id = db.create_task(user_a, "Call mum", due_at_local="2099-12-01T17:00")
+    assert db.complete_task(user_a, task_id)
+    assert _reminder(task_id)["status"] == "cancelled"
+
+    assert db.reopen_task_idempotent(user_b, task_id, "")["success"] is False
+    assert db.get_tasks(user_a)[0]["completed"] is True
+
+    assert db.reopen_task_idempotent(user_a, task_id, "reopen-1") == {"success": True}
+    assert db.get_tasks(user_a)[0]["completed"] is False
+    assert _reminder(task_id)["status"] == "pending"
+    # The same key is a retry, not a second change.
+    assert db.reopen_task_idempotent(user_a, task_id, "reopen-1") == {"success": True}
+    assert db.reopen_task_idempotent(user_a, 999_999, "")["success"] is False
+
+
+def test_reopen_task_does_not_resend_or_revive_past_reminders(owners_db):
+    user_id, _ = owners_db
+    sent = db.create_task(user_id, "Sent already", due_at_local="2099-12-01T17:00")
+    conn = db.get_connection()
+    try:
+        with conn:
+            conn.execute("UPDATE task_reminders SET status = 'sent' WHERE task_id = ?", (sent,))
+    finally:
+        conn.close()
+    assert db.complete_task(user_id, sent)  # a sent reminder is not cancelled
+    assert db.reopen_task_idempotent(user_id, sent, "")["success"]
+    assert _reminder(sent)["status"] == "sent"
+
+    past = db.create_task(user_id, "Was due", due_at_local="2000-01-01T09:00")
+    assert db.complete_task(user_id, past)
+    assert db.reopen_task_idempotent(user_id, past, "")["success"]
+    assert _reminder(past)["status"] == "expired"
+
+    undated = db.create_task(user_id, "Some day")
+    assert db.complete_task(user_id, undated)
+    assert db.reopen_task_idempotent(user_id, undated, "")["success"]
+    assert _reminder(undated) is None
+    assert {t["id"]: t["completed"] for t in db.get_tasks(user_id)} == {
+        sent: False, past: False, undated: False}
+
+
 def test_delete_task_and_clear_tasks_are_owner_scoped(owners_db):
     user_a, user_b = owners_db
     first = db.create_task(user_a, "First")

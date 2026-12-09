@@ -187,6 +187,10 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
         chat_pb2.DeleteTaskRequest(task_id=task.task.id),
         metadata=metadata_b,
     )).success
+    assert not (await aio_stub.ReopenTask(
+        chat_pb2.ReopenTaskRequest(task_id=task.task.id),
+        metadata=metadata_b,
+    )).success
     assert (await aio_stub.ClearTasks(
         chat_pb2.ClearTasksRequest(), metadata=metadata_b
     )).deleted_count == 0
@@ -220,6 +224,17 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
     assert (await aio_stub.ListTasks(
         chat_pb2.ListTasksRequest(), metadata=metadata_a
     )).tasks[0].id == task.task.id
+    # Alice can tick her task off and undo it.
+    assert (await aio_stub.CompleteTask(
+        chat_pb2.CompleteTaskRequest(task_id=task.task.id), metadata=metadata_a
+    )).success
+    assert (await aio_stub.ReopenTask(
+        chat_pb2.ReopenTaskRequest(task_id=task.task.id, idempotency_key="undo-1"),
+        metadata=metadata_a,
+    )).success
+    assert not (await aio_stub.ListTasks(
+        chat_pb2.ListTasksRequest(), metadata=metadata_a
+    )).tasks[0].completed
     # Bob's attempts above did not touch Alice's task; she can delete it herself.
     assert (await aio_stub.DeleteTask(
         chat_pb2.DeleteTaskRequest(task_id=task.task.id), metadata=metadata_a

@@ -1,4 +1,4 @@
-"""HTTP API for the sidebar's task list: list, mark done and delete."""
+"""HTTP API for the sidebar's task list: list, mark done or open again, edit and delete."""
 
 import grpc
 from fastapi import APIRouter, HTTPException, Path, Query, Request
@@ -53,6 +53,16 @@ async def list_tasks(request: Request):
 @router.post("/{task_id}/complete")
 async def complete_task(body: Completion, request: Request, task_id: int = Path(gt=0)):
     result = await _call(request, "CompleteTask", chat_pb2.CompleteTaskRequest(
+        task_id=task_id, idempotency_key=body.idempotency_key))
+    if not result.success:
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    return {"ok": True}
+
+
+@router.post("/{task_id}/reopen")
+async def reopen_task(body: Completion, request: Request, task_id: int = Path(gt=0)):
+    """Undo a completion. The reminder comes back only if it is still ahead."""
+    result = await _call(request, "ReopenTask", chat_pb2.ReopenTaskRequest(
         task_id=task_id, idempotency_key=body.idempotency_key))
     if not result.success:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)

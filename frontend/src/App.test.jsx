@@ -239,11 +239,11 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       if (libraryFail("tasks")) return json(...libraryFail("tasks"));
       return json({ tasks: structuredClone(lib.tasks || []) });
     }
-    const libraryOne = path.match(/^\/api\/(notes|memories|journal|trackers|tasks)\/(\d+)(\/complete)?(\?.*)?$/);
+    const libraryOne = path.match(/^\/api\/(notes|memories|journal|trackers|tasks)\/(\d+)(\/complete|\/reopen)?(\?.*)?$/);
     if (lib && libraryOne) {
-      const [, section, id, complete, query] = libraryOne;
+      const [, section, id, action, query] = libraryOne;
       lib.sent ??= [];
-      lib.sent.push({ method, section, id: Number(id), complete: Boolean(complete), query: query || "", body: options.body && JSON.parse(options.body) });
+      lib.sent.push({ method, section, id: Number(id), complete: action === "/complete", reopen: action === "/reopen", query: query || "", body: options.body && JSON.parse(options.body) });
       if (lib.writeError) return json(...lib.writeError);
       if (method === "DELETE") {
         const [listKey, idKey] = { notes: ["notes", "note_id"], memories: ["memories", "memory_id"], journal: ["journal", "entry_id"], trackers: ["records", "record_id"], tasks: ["tasks", "task_id"] }[section];
@@ -3247,6 +3247,24 @@ test("ticking a task completes it", async () => {
   assert.ok(page.db.library.sent.some((s) => s.complete && s.id === 5));
   assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Call mum']").checked, true);
   assert.equal(page.$$("#library-panel .library-group").length, 1, "only Done is left");
+});
+
+test("unticking a done task opens it again", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Tasks");
+  const box = page.$("#library-panel input[type=checkbox][aria-label='Pay rent']");
+  assert.equal(box.checked, true);
+  assert.equal(box.disabled, false, "a done task can be unticked");
+  page.db.library.tasks[1].completed = false; // what the server holds afterwards
+
+  page.click(box);
+  await tick(20);
+
+  const sent = page.db.library.sent.filter((s) => s.reopen);
+  assert.deepEqual(sent.map((s) => [s.method, s.id]), [["POST", 4]]);
+  assert.ok(sent[0].body.idempotency_key);
+  assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Pay rent']").checked, false);
+  assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["Open"]);
 });
 
 test("an overdue task says so", async () => {

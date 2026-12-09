@@ -608,6 +608,12 @@ export function createChatStore() {
       { idempotency_key: newRequestId() }, () => markLibraryStale(["tasks"]));
   }
 
+  /** Undo a completion: the task is open again. */
+  async function reopenTask(id) {
+    await libraryWrite("tasks", id, `/api/tasks/${id}/reopen`, "POST",
+      { idempotency_key: newRequestId() }, () => markLibraryStale(["tasks"]));
+  }
+
   async function deleteTask(id) {
     await deleteLibraryItem("tasks", id);
   }
@@ -2421,6 +2427,7 @@ export function createChatStore() {
       deleteLibraryItem,
       saveLibraryEdit,
       completeTask,
+      reopenTask,
       deleteTask,
     },
     // Exposed for tests and shutdown.

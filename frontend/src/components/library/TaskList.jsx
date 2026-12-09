@@ -48,8 +48,10 @@ function Task({ task }) {
           className="task-box"
           aria-label={task.title}
           checked={task.completed}
-          disabled={task.completed || busy}
-          onChange={() => void actions.completeTask(task.task_id)}
+          disabled={busy}
+          onChange={() => void (task.completed
+            ? actions.reopenTask(task.task_id)
+            : actions.completeTask(task.task_id))}
         />
         <label htmlFor={boxId} className="library-item-label">
           <span className="library-item-title">{task.title}</span>
@@ -77,7 +79,7 @@ const dueTime = (task) => {
   return Number.isNaN(time) ? Infinity : time;
 };
 
-/** Open tasks first, soonest due on top, then done ones; a checkbox marks a task done. */
+/** Open tasks first, soonest due on top, then done ones; the checkbox marks a task done or open again. */
 export default function TaskList() {
   const { state } = useStore();
   const { items } = state.library.tasks;
