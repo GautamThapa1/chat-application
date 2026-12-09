@@ -321,7 +321,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
 
     _, calls, streamed_text, finish_reason, empty = await stream_model_call(
         app_context, contents=list(state.get("contents", [])),
-        config=_with_time(ROUTER_CONFIG, control.time_context), writer=writer,
+        config=_with_time(ROUTER_CONFIG, control.time_context), writer=writer, agent="router",
     )
     if empty:  # answered directly with the fixed reply
         streamed_text, finish_reason = EMPTY_REPLY, None

@@ -25,6 +25,7 @@ from backend.service.gemini.agent.nodes import (
     make_agent_node,
 )
 from backend.service.gemini.agent.state import AgentState
+from backend.service.gemini import flow
 from backend.service.gemini.config import MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS
 from backend.service.gemini.tools import build_tools
 
@@ -59,6 +60,8 @@ async def _run_tools_sequentially(
         if no_rounds_left or index >= MAX_TOOL_CALLS_PER_ROUND:
             control.not_run.add(signature)
             reason = _NO_ROUNDS_LEFT if no_rounds_left else _OVER_ROUND_LIMIT
+            flow.tool_step(call["name"], "refused", 0,
+                           "no_rounds_left" if no_rounds_left else "over_call_limit")
             results.append(ToolMessage(
                 content=json.dumps({"error": reason}),
                 name=call["name"],

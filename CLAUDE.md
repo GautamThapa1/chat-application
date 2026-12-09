@@ -403,7 +403,10 @@ Preserve these when changing code:
   Every HTTP request and chat message gets a trace id (`request_log.py`; the `X-Trace-Id`
   response header) that travels to the service as `x-trace-id`, so one id finds a request's
   lines in both services. Each API request logs one line (route template, status, ms), each chat
-  turn one summary (`Turn <outcome> … model_calls tokens_in tokens_out tools`), unexpected gRPC
+  turn one summary (`Turn <outcome> … model_calls tokens_in tokens_out tools`) after its flow:
+  one line per model call (`Agent <name> call=N ms tokens=in/out finish next=<tools|answer>`,
+  from `stream_model_call` and the web and journal readers) and per tool call (`Tool <name>
+  ok|error|refused ms`) (`gemini/flow.py`, per-call tokens from the turn's usage meter), unexpected gRPC
   failures an ERROR on both sides (`rpc_log.py`, the auth interceptor), and the user's decisions
   (delete cards, saved drafts, sign-ins) an INFO line. There are no metrics or error reporting,
   and `/api/health` does not check the service.

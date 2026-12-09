@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from datetime import date
 from typing import Any
 
@@ -20,6 +21,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 
 from backend.service import db, journal, journal_tools
+from backend.service.gemini import flow
 from backend.service.gemini.agent.nodes import _content_from_stream, app_context_from
 from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.agent.supervisor import agent_prompt
@@ -94,13 +96,15 @@ def _reader_input(state: dict, entries: list[dict]) -> str:
 
 
 async def _read(state: dict, entries: list[dict], app_context) -> tuple[str, list[int]]:
+    started, before = time.monotonic(), flow.usage_now(app_context)
     stream = await app_context["gemini_aio"].models.generate_content_stream(
         model=app_context["model"],
         contents=[types.Content(
             role="user", parts=[types.Part(text=_reader_input(state, entries))])],
         config=READER_CONFIG,
     )
-    _, _, raw, _ = await _content_from_stream(stream, lambda _: None)
+    _, _, raw, finish_reason = await _content_from_stream(stream, lambda _: None)
+    flow.model_step(app_context, "journal_reader", started, before, finish_reason, [])
     data = json.loads(raw)
     answer, ids = data["answer"], data["entry_ids"]
     if not isinstance(answer, str) or not isinstance(ids, list):

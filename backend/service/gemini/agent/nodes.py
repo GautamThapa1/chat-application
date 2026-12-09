@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +17,7 @@ from backend.service.gemini.adapter import (
     gemini_content_to_ai_message,
     tool_messages_to_gemini_content,
 )
+from backend.service.gemini import flow
 from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.config import (
     MAX_TOOL_ROUNDS,
@@ -162,7 +164,7 @@ async def _content_from_stream(
 
 
 async def stream_model_call(
-    app_context, *, contents, config, writer, separator: str = ""
+    app_context, *, contents, config, writer, separator: str = "", agent: str = "agent"
 ) -> tuple[types.Content, list[Any], str, Any, bool]:
     """One streamed model call, made once more if it brings nothing.
 
@@ -187,6 +189,7 @@ async def stream_model_call(
             streamed.append(event)
             writer(event)
 
+        started, before = time.monotonic(), flow.usage_now(app_context)
         try:
             stream = await app_context["gemini_aio"].models.generate_content_stream(
                 model=app_context["model"], contents=contents, config=config,
@@ -194,6 +197,8 @@ async def stream_model_call(
             content, calls, text, finish_reason = await _content_from_stream(
                 stream, counting_writer, separator, info
             )
+            flow.model_step(app_context, agent, started, before, finish_reason, calls,
+                            empty=not (calls or text.strip()))
         except TimeoutError:
             if streamed or attempt == attempts:
                 raise
@@ -252,7 +257,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         separator = "\n\n" if emitted_text else ""
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
             app_context, contents=contents, config=configured(spec.tool_config),
-            writer=writer, separator=separator,
+            writer=writer, separator=separator, agent=spec.name,
         )
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
@@ -285,7 +290,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         separator = "\n\n" if emitted_text else ""
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
             app_context, contents=contents, config=configured(generation_config),
-            writer=writer, separator=separator,
+            writer=writer, separator=separator, agent=spec.name,
         )
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None

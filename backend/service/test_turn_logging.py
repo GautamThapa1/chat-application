@@ -94,3 +94,37 @@ def test_a_rejected_request_logs_the_error_type_not_its_text(caplog):
     with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError):
         asyncio.run(chat_service._abort_invalid(Context(), ValueError(f"bad value {SECRET}")))
     assert "ValueError" in caplog.text and SECRET not in caplog.text
+
+
+# ---------- The agent's flow: one line per model call and per tool call ----------
+
+def test_a_turn_logs_its_flow_step_by_step(chat_setup, caplog):
+    client = _GeminiClient([], calls=[
+        [with_usage(_tool_call_chunk("list_notes"), 120, 8)],
+        [_chunk("Here "), with_usage(_chunk("they are."), 300, 15)],
+    ])
+    _, line = run(chat_setup, client, caplog)
+    flow = [r.getMessage() for r in caplog.records if r.getMessage().startswith(("Agent ", "Tool "))]
+    assert [step.split(" ms=")[0] for step in flow] == [
+        "Agent router call=1",
+        "Agent notes call=1",
+        "Tool list_notes ok",
+        "Agent notes call=2",
+    ]
+    assert flow[0].endswith("next=transfer_to_notes")
+    assert "tokens=120/8" in flow[1] and flow[1].endswith("next=list_notes")
+    assert "tokens=300/15" in flow[3] and flow[3].endswith("next=answer")
+    steps = [r.step for r in caplog.records if hasattr(r, "step")]
+    assert steps[1] == {"agent": "notes", "call": 1, "ms": steps[1]["ms"], "tokens_in": 120,
+                        "tokens_out": 8, "finish": steps[1]["finish"], "next": ["list_notes"]}
+
+
+def test_a_tool_that_returns_an_error_is_logged_as_error_without_its_text(chat_setup, caplog):
+    client = _GeminiClient([], calls=[
+        [_tool_call_chunk("delete_note", note_id=999)],  # an id never seen this turn
+        [_chunk("I could not find that note.")],
+    ])
+    run(chat_setup, client, caplog)
+    tools = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Tool ")]
+    assert [t.split(" ms=")[0] for t in tools] == ["Tool delete_note error"]
+    assert "999" not in caplog.text and "list_notes first" not in caplog.text

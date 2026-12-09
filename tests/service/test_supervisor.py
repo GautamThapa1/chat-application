@@ -428,3 +428,16 @@ def test_the_journal_alone_is_untouched(user, caplog):
         [response(text("entry ok"))]])
     turn(user, models, "walked along the river today")
     assert routes(caplog)[0]["agents"] == ["journal"]
+
+
+def test_a_call_past_the_round_limit_is_logged_as_refused(user, caplog):
+    rounds = [response(call("list_tasks"))] * 6
+    models = Models(
+        streams=[[response(call("transfer_to_tasks", instruction="x"))], [rounds[0]]],
+        replies=[*rounds[1:], response(text("Listed."))],
+    )
+    caplog.set_level("INFO", logger="backend.service")
+    turn(user, models)
+    tools = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Tool ")]
+    assert tools.count("Tool list_tasks refused ms=0 reason=no_rounds_left") == 1
+    assert len([t for t in tools if " ok " in t]) == 5

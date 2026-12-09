@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -23,6 +24,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 
 from backend.service import db, web_search
+from backend.service.gemini import flow
 from backend.service.gemini.agent.nodes import (
     _content_from_stream,
     _incomplete_note,
@@ -157,6 +159,7 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
             )
 
     control.checkpoint()  # no model call after Stop
+    started, before = time.monotonic(), flow.usage_now(app_context)
     try:
         stream = await app_context["gemini_aio"].models.generate_content_stream(
             model=app_context["model"],
@@ -165,6 +168,7 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
         )
         # Collected, never streamed to the user.
         _, _, raw, finish_reason = await _content_from_stream(stream, lambda event: None)
+        flow.model_step(app_context, "web_reader", started, before, finish_reason, [])
     except Exception as exc:  # the rest of the turn must not fail with it
         logger.warning("Reading web results failed: %s", type(exc).__name__)
         return UNAVAILABLE

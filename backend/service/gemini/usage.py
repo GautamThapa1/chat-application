@@ -52,6 +52,7 @@ async def _counted(stream: Any, usage: TurnUsage):
 class _Metered:
     def __init__(self, aio: Any, usage: TurnUsage):
         self._aio = aio
+        self.usage = usage  # read by flow.py for each call's own tokens
         self.models = _Models(aio.models, usage)
 
     def __getattr__(self, name: str) -> Any:
