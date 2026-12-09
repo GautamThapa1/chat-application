@@ -423,24 +423,32 @@ def test_stream_limit_fails_fast_with_resource_exhausted(grpc_runtime):
     assert stream_closed.wait(timeout=5)
 
 
-def test_real_grpc_regenerate_changes_no_data(grpc_runtime):
+def test_real_grpc_regenerate_re_adds_once_but_changes_nothing_else(grpc_runtime):
     user_id, _, conversation_id, metadata, start_server = grpc_runtime
+    # The task the original reply added was undone (deleted) since.
     db.save_conversation(user_id, conversation_id, "add milk", "Added.", "seed")
-    assistant_id = db.get_conversation_messages(user_id, conversation_id)[-1]["id"]
-    client = _Client(
-        [_tool_call("create_task", {"title": "milk"})],
-        generated=[_text_response("Send a new message to add it.")],
-    )
-    stub = start_server(client)
+    note_id = db.save_note(user_id, "keep", "body")
 
-    events = list(stub.StreamMessage(
-        _request(conversation_id, request_id="regen", mode="regenerate",
-                 assistant_message_id=assistant_id),
-        metadata=metadata,
-    ))
+    def regenerate(request_id, call):
+        assistant_id = db.get_conversation_messages(user_id, conversation_id)[-1]["id"]
+        client = _Client([call], generated=[_text_response("Done.")])
+        return list(start_server(client).StreamMessage(
+            _request(conversation_id, request_id=request_id, mode="regenerate",
+                     assistant_message_id=assistant_id),
+            metadata=metadata,
+        ))
 
+    events = regenerate("regen-1", _tool_call("create_task", {"title": "milk"}))
     assert events[-1].WhichOneof("payload") == "completed"
-    assert db.get_tasks(user_id) == []
+    assert [task["title"] for task in db.get_tasks(user_id)] == ["milk"]
+
+    # Regenerating again finds the same task: the add is keyed on the turn.
+    regenerate("regen-2", _tool_call("create_task", {"title": "milk"}))
+    assert [task["title"] for task in db.get_tasks(user_id)] == ["milk"]
+
+    # Deletes stay blocked.
+    regenerate("regen-3", _tool_call("delete_note", {"note_id": note_id}))
+    assert [note["id"] for note in db.search_notes(user_id, "")] == [note_id]
 
 
 def test_real_grpc_edit_cannot_reuse_or_forge_a_confirmation(grpc_runtime):

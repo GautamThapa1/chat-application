@@ -541,6 +541,20 @@ WRITE_TOOLS = frozenset({
 })
 # Regenerate re-answers a message the original reply already handled, so any
 # change it asked for was made then; the new answer must not undo or redo it.
+# Adds a regenerated reply may make. They are keyed on the turn (_create_key),
+# which a regeneration shares with the original, so an item still there is
+# returned as it is and only one the user undid (deleted) is added again.
+REGENERATE_ADDS = frozenset({"save_note", "save_memory", "create_task", "create_tasks"})
+
+
+def _allowed_while_regenerating(name: str, control: TurnControl) -> bool:
+    # A proposal saves nothing, so a regenerated reply may offer it again.
+    if name in {"propose_journal_entry", "propose_tracker_record"}:
+        return True
+    keyed = control.conversation_id is not None and control.turn_anchor is not None
+    return name in REGENERATE_ADDS and keyed
+
+
 _WRITES_BLOCKED_MESSAGE = (
     "Changes are blocked while regenerating an answer: the original reply "
     "already handled this request, so any change it asked for was made then. "
@@ -1052,9 +1066,8 @@ def _dispatch_tool_call(
     except ValueError as exc:
         return ToolExecutionResult({"error": str(exc)})
 
-    # A proposal saves nothing, so a regenerated reply may offer it again.
     if (control is not None and not control.allow_writes and name in WRITE_TOOLS
-            and name not in {"propose_journal_entry", "propose_tracker_record"}):
+            and not _allowed_while_regenerating(name, control)):
         return ToolExecutionResult({"error": _WRITES_BLOCKED_MESSAGE})
 
     unseen = _unseen_id(name, args, control)

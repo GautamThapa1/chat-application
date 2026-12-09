@@ -352,7 +352,10 @@ Preserve these when changing code:
   clear may be for one category, stored with the request (`scope`), so confirming cannot widen it.
   A new message's saved reply drops older delete-all cards (`keep_clear_cards`).
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
-  regenerate changes no data, and no model or tool call starts after Stop or after the 180 s
+  regenerate changes no data except adds (`REGENERATE_ADDS`: notes, memories, tasks), which run
+  only when keyed on the turn: the regeneration shares the original's keys, so items still there
+  are returned as they are and only ones the user undid come back. Edits, deletes and clears stay
+  blocked. No model or tool call starts after Stop or after the 180 s
   turn limit. The limit is a fixed
   deadline applied to each await of the turn (`asyncio.timeout_at`); the shielded final save is
   outside it.
@@ -448,8 +451,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 These are **not** intended behavior. Don't copy these patterns. Re-check an entry before relying
 on it, and remove it once fixed.
 
-- Resending or editing a request can still create a second item if the model words the arguments
-  differently, or if a stopped reply was saved first. Creates (`CREATE_TOOLS`) are keyed on the
+- Resending, editing or regenerating a request can still create a second item if the model words
+  the arguments differently, or if a stopped reply was saved first. Creates (`CREATE_TOOLS`) are keyed on the
   conversation, the last message before the prompt, the tool and its arguments; other writes still
   use `request_id`.
 - A Stop that arrives between the last cancel check and the database commit still saves the full

@@ -138,10 +138,70 @@ def test_database_failure_part_way(user, monkeypatch):
     assert titles(user) == ["A", "C"]
 
 
-def test_blocked_while_regenerating(user):
+def test_blocked_while_regenerating_without_a_turn_to_key_on(user):
     result = call(user, [{"title": "A"}], control=TurnControl(allow_writes=False))
     assert "error" in result
     assert titles(user) == []
+
+
+def regenerate(anchor=4):
+    return TurnControl(conversation_id=1, turn_anchor=anchor, allow_writes=False)
+
+
+def test_regenerate_reuses_tasks_still_there_and_re_adds_undone_ones(user):
+    first = call(user, [{"title": "Bring eggs"}, {"title": "Eat eggs"}, {"title": "Go to gym"}])
+    ids = [task["task_id"] for task in first["added"]]
+
+    again = call(user, [{"title": "Bring eggs"}, {"title": "Eat eggs"}, {"title": "Go to gym"}],
+                 request="r2", control=regenerate())
+    assert [task["task_id"] for task in again["added"]] == ids, "nothing doubled"
+    assert titles(user) == ["Bring eggs", "Eat eggs", "Go to gym"]
+
+    # The user pressed Undo on two of them, then Regenerate.
+    assert db.delete_task_idempotent(user, ids[0], "undo-1")["success"]
+    assert db.delete_task_idempotent(user, ids[2], "undo-2")["success"]
+    redone = call(user, [{"title": "Bring eggs"}, {"title": "Eat eggs"}, {"title": "Go to gym"}],
+                  request="r3", control=regenerate())
+    assert redone["added_count"] == 3 and redone["status"] == "📌 Tasks added"
+    assert redone["added"][1]["task_id"] == ids[1]
+    assert titles(user) == ["Bring eggs", "Eat eggs", "Go to gym"]
+
+
+def test_regenerate_may_add_but_never_change_or_delete(user):
+    [task] = call(user, [{"title": "Keep"}])["added"]
+    control = regenerate()
+    for name, args in [
+        ("complete_task", {"task_id": task["task_id"]}),
+        ("delete_task", {"task_id": task["task_id"]}),
+        ("update_task", {"task_id": task["task_id"], "due_at_local": "2099-01-01"}),
+    ]:
+        result = dispatch_tool_call(name, args, user, user_message="m", history=[],
+                                    confirmation_token="t", idempotency_key="k",
+                                    control=control).response
+        assert result["error"].startswith("Changes are blocked"), name
+    assert [t["title"] for t in db.get_tasks(user)] == ["Keep"]
+    assert db.get_tasks(user)[0]["completed"] is False
+
+
+def test_regenerate_re_adds_an_undone_note_and_memory(user):
+    def save(name, control):
+        return dispatch_tool_call(name, {"title": "Pet", "content": "Dog"}, user,
+                                  user_message="m", history=[], confirmation_token="t",
+                                  idempotency_key="k", control=control).response
+
+    original = TurnControl(conversation_id=1, turn_anchor=4)
+    note = save("save_note", original)
+    memory = save("save_memory", original)
+    assert save("save_note", regenerate())["note_id"] == note["note_id"]
+    db.delete_note(user, note["note_id"])
+    from backend.service import memory_store
+    memory_store.delete_memory(user, memory["memory_id"])
+
+    again_note = save("save_note", regenerate())
+    again_memory = save("save_memory", regenerate())
+    assert again_note["status"] == "📝 Note added"
+    assert again_memory["status"] == "🧠 Memory saved"
+    assert [n["title"] for n in db.search_notes(user, "")] == ["Pet"]
 
 
 def test_users_are_separate(user):
