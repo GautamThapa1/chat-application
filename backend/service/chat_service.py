@@ -19,6 +19,7 @@ from backend.service import attachments, db, memory_store, text_items, trackers
 from backend.service.tracker_units import to_x100
 from backend.service.gemini import runner as gemini_chat
 from backend.service.auth_interceptor import AuthInterceptor, current_user_id
+from backend.service.gemini.usage import TurnUsage, metered
 from backend.service.turn_control import TurnControl, TurnStopped
 
 logger = logging.getLogger(__name__)
@@ -256,6 +257,29 @@ def _load_history_for_mode(
     return request.message, history, None, images
 
 
+def _log_turn(turn_log: dict, usage: "TurnUsage") -> None:
+    """How a turn ended, how long it took, what it cost and which tools ran.
+
+    Names and numbers only: never the message, reply or tool arguments."""
+    turn = {
+        "outcome": turn_log["outcome"],
+        "mode": turn_log["mode"],
+        "ms": int((time.monotonic() - turn_log["started"]) * 1000),
+        "model_calls": usage.model_calls,
+        "tokens_in": usage.tokens_in,
+        "tokens_out": usage.tokens_out,
+        "tools": list(turn_log["tools"]),
+    }
+    level = logging.INFO if turn["outcome"] in ("completed", "stopped") else logging.WARNING
+    logger.log(
+        level,
+        "Turn %s mode=%s ms=%d model_calls=%d tokens_in=%d tokens_out=%d tools=%s",
+        turn["outcome"], turn["mode"], turn["ms"], turn["model_calls"],
+        turn["tokens_in"], turn["tokens_out"], ",".join(turn["tools"]) or "-",
+        extra={"turn": turn},
+    )
+
+
 class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
     def __init__(
         self,
@@ -346,161 +370,180 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
         logger.info("StreamMessage started")
 
+        # One summary line however the turn ends (_log_turn): never text.
+        usage = TurnUsage()
+        turn_log = {"outcome": "error", "mode": mode, "tools": [],
+                    "started": time.monotonic()}
         try:
-            # images: the turn's attachments, validated here, for the model.
-            revision, message, history, replace_assistant_id, anchor, images = (
-                await asyncio.to_thread(_prepare_turn, request, user_id, mode)
-            )
-        except db.ConversationNotFound:
-            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
-        except _ConversationMessageNotFound as exc:
-            await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
-        except attachments.AttachmentUnavailable as exc:
-            # Its own status: the orchestrator shows only these details.
-            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        except Exception:
-            logging.exception("StreamMessage failed before generation")
-            yield chat_pb2.ChatEvent(
-                request_id=request.request_id,
-                error=chat_pb2.ChatError(message=_CHAT_STREAM_ERROR_MESSAGE),
-            )
-            return
-
-        chunks = []
-        offset = 0
-        tool_result_index = 0
-        try:
-            yield chat_pb2.ChatEvent(
-                request_id=request.request_id,
-                started=chat_pb2.Started(revision=revision),
-            )
-            if cancelled.is_set():
-                return  # Stop: end quietly, nothing saved
-            time_context = await asyncio.to_thread(_time_context, user_id)
-            answered = None
-            if mode == "message" and not request.attachment_ids:
-                answered = await asyncio.to_thread(
-                    journal_replies.typed_answer,
-                    user_id, request.conversation_id, message, history,
-                )
-            control = TurnControl(
-                allow_writes=mode != "regenerate",
-                can_confirm=mode == "message",
-                conversation_id=request.conversation_id,
-                turn_anchor=anchor,
-                cancelled=cancelled,
-                deadline=time.monotonic() + TURN_TIMEOUT_SECONDS,
-                time_context=time_context,
-                editing=mode == "edit",
-            )
-            turn = _fixed_turn(answered) if answered else gemini_chat.run_turn_async(
-                message,
-                self._gemini_client,
-                self._gemini_aio,
-                self._model,
-                history,
-                user_id,
-                request.request_id,
-                images=images,
-                control=control,
-            )
-            # The limit covers each await on the turn, never a yield: the
-            # consumer of this generator may resume it from another task.
-            deadline = asyncio.get_running_loop().time() + TURN_TIMEOUT_SECONDS
             try:
-                while True:
-                    async with asyncio.timeout_at(deadline):
-                        try:
-                            kind, *payload = await anext(turn)
-                        except StopAsyncIteration:
-                            break
-                    if cancelled.is_set():
-                        return  # Stop: end quietly, nothing saved
-                    if kind == "chunk":
-                        text = payload[0]
-                        chunks.append(text)
-                        yield chat_pb2.ChatEvent(
-                            request_id=request.request_id,
-                            chunk=chat_pb2.TextChunk(
-                                content=text,
-                                offset=offset,
-                            ),
-                        )
-                        offset += len(text)
-                    elif kind == "tool_result":
-                        tool, result = payload
-                        yield chat_pb2.ChatEvent(
-                            request_id=request.request_id,
-                            tool_result=chat_pb2.ToolResult(
-                                index=tool_result_index,
-                                tool=tool,
-                                result_json=json.dumps(result),
-                            ),
-                        )
-                        tool_result_index += 1
-                    elif kind == "final":
-                        chunks.append(payload[0])
-                    else:
-                        raise ValueError(f"Unknown Gemini turn event: {kind!r}.")
-            finally:
-                await turn.aclose()
-
-            # Stop may arrive while the last read is still in flight.
-            if cancelled.is_set():
+                # images: the turn's attachments, validated here, for the model.
+                revision, message, history, replace_assistant_id, anchor, images = (
+                    await asyncio.to_thread(_prepare_turn, request, user_id, mode)
+                )
+            except db.ConversationNotFound:
+                turn_log["outcome"] = "rejected"
+                await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+            except _ConversationMessageNotFound as exc:
+                turn_log["outcome"] = "rejected"
+                await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+            except attachments.AttachmentUnavailable as exc:
+                # Its own status: the orchestrator shows only these details.
+                turn_log["outcome"] = "rejected"
+                await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
+            except ValueError as exc:
+                turn_log["outcome"] = "rejected"
+                await _abort_invalid(context, exc)
+            except Exception:
+                logger.exception("StreamMessage failed before generation")
+                yield chat_pb2.ChatEvent(
+                    request_id=request.request_id,
+                    error=chat_pb2.ChatError(message=_CHAT_STREAM_ERROR_MESSAGE),
+                )
                 return
 
-            full_text = "".join(chunks)
-            if not full_text:
-                raise ValueError("Gemini returned an empty response.")
-
-            # Shielded: a cancel during the save must not leave half a turn,
-            # so a started save always runs to its commit (or failure).
-            save = asyncio.ensure_future(asyncio.to_thread(
-                _save_turn, request, user_id, mode, message, full_text,
-                replace_assistant_id, [made[0] for made in control.journal_drafts],
-                list(control.tracker_drafts), list(control.clear_cards),
-            ))
+            chunks = []
+            offset = 0
+            tool_result_index = 0
             try:
-                await asyncio.shield(save)
-            except asyncio.CancelledError:
-                await asyncio.wait({save})
-                raise
-
-            yield chat_pb2.ChatEvent(
-                request_id=request.request_id,
-                completed=chat_pb2.Completed(full_text=full_text),
-            )
-        except db.ReplyStopped:
-            return  # Stop saved this reply as a draft; the caller is gone
-        except asyncio.CancelledError:
-            # The client cancelled (Stop): gRPC cancelled this task, which
-            # aborts the in-flight Gemini read. Nothing is saved here; the
-            # orchestrator saves a stopped reply itself. Tool code in threads
-            # sees the flag, so no new model or tool call starts.
-            cancelled.set()
-            logger.info("StreamMessage cancelled")
-            raise
-        except TurnStopped:
-            # Stop seen by the agent: end quietly with nothing saved. The
-            # orchestrator saves a stopped reply (SaveConversation or
-            # SaveStoppedDraft) before it tells the browser.
-            cancelled.set()
-            return
-        except Exception as exc:
-            if isinstance(exc, genai_errors.APIError) and exc.code == _GEMINI_RATE_LIMITED:
-                # Its own status, which the orchestrator shows as "busy":
-                # waiting helps, unlike after other failures. Nothing is saved.
-                logger.warning("StreamMessage stopped: Gemini rate limit reached.")
-                await context.abort(
-                    grpc.StatusCode.RESOURCE_EXHAUSTED, "The model's rate limit was reached."
+                yield chat_pb2.ChatEvent(
+                    request_id=request.request_id,
+                    started=chat_pb2.Started(revision=revision),
                 )
-            logging.exception("StreamMessage failed")
-            yield chat_pb2.ChatEvent(
-                request_id=request.request_id,
-                error=chat_pb2.ChatError(message=_CHAT_STREAM_ERROR_MESSAGE),
-            )
+                if cancelled.is_set():
+                    turn_log["outcome"] = "stopped"
+                    return  # Stop: end quietly, nothing saved
+                time_context = await asyncio.to_thread(_time_context, user_id)
+                answered = None
+                if mode == "message" and not request.attachment_ids:
+                    answered = await asyncio.to_thread(
+                        journal_replies.typed_answer,
+                        user_id, request.conversation_id, message, history,
+                    )
+                control = TurnControl(
+                    allow_writes=mode != "regenerate",
+                    can_confirm=mode == "message",
+                    conversation_id=request.conversation_id,
+                    turn_anchor=anchor,
+                    cancelled=cancelled,
+                    deadline=time.monotonic() + TURN_TIMEOUT_SECONDS,
+                    time_context=time_context,
+                    editing=mode == "edit",
+                )
+                turn = _fixed_turn(answered) if answered else gemini_chat.run_turn_async(
+                    message,
+                    self._gemini_client,
+                    metered(self._gemini_aio, usage),
+                    self._model,
+                    history,
+                    user_id,
+                    request.request_id,
+                    images=images,
+                    control=control,
+                )
+                # The limit covers each await on the turn, never a yield: the
+                # consumer of this generator may resume it from another task.
+                deadline = asyncio.get_running_loop().time() + TURN_TIMEOUT_SECONDS
+                try:
+                    while True:
+                        async with asyncio.timeout_at(deadline):
+                            try:
+                                kind, *payload = await anext(turn)
+                            except StopAsyncIteration:
+                                break
+                        if cancelled.is_set():
+                            turn_log["outcome"] = "stopped"
+                            return  # Stop: end quietly, nothing saved
+                        if kind == "chunk":
+                            text = payload[0]
+                            chunks.append(text)
+                            yield chat_pb2.ChatEvent(
+                                request_id=request.request_id,
+                                chunk=chat_pb2.TextChunk(
+                                    content=text,
+                                    offset=offset,
+                                ),
+                            )
+                            offset += len(text)
+                        elif kind == "tool_result":
+                            tool, result = payload
+                            turn_log["tools"].append(tool)
+                            yield chat_pb2.ChatEvent(
+                                request_id=request.request_id,
+                                tool_result=chat_pb2.ToolResult(
+                                    index=tool_result_index,
+                                    tool=tool,
+                                    result_json=json.dumps(result),
+                                ),
+                            )
+                            tool_result_index += 1
+                        elif kind == "final":
+                            chunks.append(payload[0])
+                        else:
+                            raise ValueError(f"Unknown Gemini turn event: {kind!r}.")
+                finally:
+                    await turn.aclose()
+
+                # Stop may arrive while the last read is still in flight.
+                if cancelled.is_set():
+                    turn_log["outcome"] = "stopped"
+                    return
+
+                full_text = "".join(chunks)
+                if not full_text:
+                    raise ValueError("Gemini returned an empty response.")
+
+                # Shielded: a cancel during the save must not leave half a turn,
+                # so a started save always runs to its commit (or failure).
+                save = asyncio.ensure_future(asyncio.to_thread(
+                    _save_turn, request, user_id, mode, message, full_text,
+                    replace_assistant_id, [made[0] for made in control.journal_drafts],
+                    list(control.tracker_drafts), list(control.clear_cards),
+                ))
+                try:
+                    await asyncio.shield(save)
+                except asyncio.CancelledError:
+                    await asyncio.wait({save})
+                    raise
+
+                turn_log["outcome"] = "completed"  # saved: the reply is kept
+                yield chat_pb2.ChatEvent(
+                    request_id=request.request_id,
+                    completed=chat_pb2.Completed(full_text=full_text),
+                )
+            except db.ReplyStopped:
+                turn_log["outcome"] = "stopped"
+                return  # Stop saved this reply as a draft; the caller is gone
+            except asyncio.CancelledError:
+                # The client cancelled (Stop): gRPC cancelled this task, which
+                # aborts the in-flight Gemini read. Nothing is saved here; the
+                # orchestrator saves a stopped reply itself. Tool code in threads
+                # sees the flag, so no new model or tool call starts.
+                cancelled.set()
+                turn_log["outcome"] = "stopped"
+                raise
+            except TurnStopped:
+                # Stop seen by the agent: end quietly with nothing saved. The
+                # orchestrator saves a stopped reply (SaveConversation or
+                # SaveStoppedDraft) before it tells the browser.
+                cancelled.set()
+                turn_log["outcome"] = "stopped"
+                return
+            except Exception as exc:
+                if isinstance(exc, genai_errors.APIError) and exc.code == _GEMINI_RATE_LIMITED:
+                    # Its own status, which the orchestrator shows as "busy":
+                    # waiting helps, unlike after other failures. Nothing is saved.
+                    turn_log["outcome"] = "rate_limited"
+                    await context.abort(
+                        grpc.StatusCode.RESOURCE_EXHAUSTED, "The model's rate limit was reached."
+                    )
+                turn_log["outcome"] = "timeout" if isinstance(exc, TimeoutError) else "error"
+                logger.exception("StreamMessage failed")
+                yield chat_pb2.ChatEvent(
+                    request_id=request.request_id,
+                    error=chat_pb2.ChatError(message=_CHAT_STREAM_ERROR_MESSAGE),
+                )
+        finally:
+            _log_turn(turn_log, usage)
 
     # ---------------------------------------------------------------- #
     # Auth
