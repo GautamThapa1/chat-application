@@ -15,23 +15,30 @@ function amount(card, count) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** A delete-all that happens only when the user presses Delete all. */
+// A single delete: one note, task or memory, named by its title.
+const SINGLE = { delete_note: "note", delete_task: "task", delete_memory: "memory" };
+const capital = (word) => word[0].toUpperCase() + word.slice(1);
+
+/** A delete that happens only when the user presses Delete all (or Delete). */
 export default function ClearCard({ chat, card }) {
   const { actions } = useStore();
+  const single = SINGLE[card.action];
+  const label = single
+    ? (card.done ? `${capital(single)} deleted` : `Delete ${single}`)
+    : (card.done ? `Deleted ${amount(card, card.deleted)}` : "Delete all");
+  const title = single ? `Delete ${single} “${card.title}”?` : `Delete all ${amount(card, card.count)}?`;
   return (
     <article className={`pending-card clear-card is-removal${card.done ? " is-done" : ""}`}>
-      <CardLabel done={Boolean(card.done)}>
-        {card.done ? `Deleted ${amount(card, card.deleted)}` : "Delete all"}
-      </CardLabel>
+      <CardLabel done={Boolean(card.done)}>{label}</CardLabel>
       <div className="pending-body">
-        <h3 className="pending-title">Delete all {amount(card, card.count)}?</h3>
+        <h3 className="pending-title">{title}</h3>
         {!card.done && <p className="pending-text">This can't be undone.</p>}
       </div>
       {card.error && <p className="pending-error" role="alert">{card.error}</p>}
       {!card.done && (
         <CardActions
           busy={card.busy}
-          yes="Delete all"
+          yes={single ? "Delete" : "Delete all"}
           yesKind="danger"
           onYes={() => void actions.answerClearCard(chat, card, true)}
           no="Keep"

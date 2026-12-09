@@ -97,3 +97,10 @@ def test_the_rule_never_invites_a_made_up_label_or_a_reply_without_the_title():
     assert "Never make up a label for a result that has none" in rule
     assert 'Saved your note."' not in rule
     assert 'Saved your note "Boiler service".' in rule
+
+
+def test_a_single_delete_is_described_as_a_card_not_as_done():
+    rule = " ".join(gemini_chat.SYSTEM_INSTRUCTION.split())
+    assert "Deleting a note, task or memory only makes a card" in rule
+    assert "Never say it was deleted." in rule
+    assert "After deleting something, say which item was deleted" not in rule

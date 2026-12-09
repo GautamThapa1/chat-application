@@ -68,3 +68,21 @@ def test_memories_and_journal_cards_can_be_confirmed_and_dismissed():
         assert stub.ConfirmClearCard.await_args.args[0].action == action
         assert api.delete(f"/api/conversations/4/clear-cards/{action}").json() == {"ok": True}
         assert stub.DismissClearCard.await_args.args[0].action == action
+
+
+def test_a_single_delete_card_has_a_title_and_is_picked_by_its_id():
+    api, stub = client(ListClearCards=AsyncMock(return_value=chat_pb2.ListClearCardsResponse(cards=[
+        chat_pb2.ClearCard(action="delete_note", scope="7", count=1, title="Packing list"),
+        chat_pb2.ClearCard(action="clear_tasks", scope="", count=3)])))
+    api.cookies.set("session", "tok")
+    assert api.get("/api/conversations/4/clear-cards").json() == {"cards": [
+        {"action": "delete_note", "scope": "7", "count": 1, "title": "Packing list"},
+        {"action": "clear_tasks", "scope": "", "count": 3}]}
+
+    api.post("/api/conversations/4/clear-cards/delete_note/confirm?scope=7")
+    sent = stub.ConfirmClearCard.await_args.args[0]
+    assert (sent.action, sent.scope) == ("delete_note", "7")
+    api.delete("/api/conversations/4/clear-cards/delete_note?scope=7")
+    assert stub.DismissClearCard.await_args.args[0].scope == "7"
+    # Only an id fits: the scope can never carry anything else.
+    assert api.post("/api/conversations/4/clear-cards/delete_note/confirm?scope=7%20OR%201").status_code == 422

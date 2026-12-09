@@ -274,3 +274,149 @@ def test_the_memory_and_journal_agents_know_their_delete_all():
     assert "clear_journal" in AGENTS["journal"][1] and "clear_journal" in agent_prompt("journal")
     for name in ("search", "journal"):
         assert "never ask them to type anything" in " ".join(agent_prompt(name).split())
+
+
+# ---------- Deleting one note, task or memory waits for the user too ----------
+
+def turn(chat, **extra):
+    return TurnControl(conversation_id=chat, can_confirm=True, **extra)
+
+
+def call(user, control, name, args):
+    return gemini_chat.dispatch_tool_call(
+        name, args, user, user_message="delete it", history=[],
+        confirmation_token="unused", idempotency_key="k", control=control).response
+
+
+def test_deleting_a_note_asks_with_a_card_and_deletes_on_the_press(user, chat):
+    note = db.save_note(user, "Packing list", "passport")
+    control = turn(chat)
+    call(user, control, "list_notes", {})
+    result = call(user, control, "delete_note", {"note_id": note})
+    assert result["status"] == "🗑️ Delete card ready" and "Packing list" in result["message"]
+    assert len(db.search_notes(user, "")) == 1, "nothing deleted yet"
+    assert control.clear_cards == [f"delete_note:{note}"]
+    assert clear_cards.list_cards(user, chat) == [
+        {"action": "delete_note", "scope": str(note), "count": 1, "title": "Packing list"}]
+
+    done = clear_cards.confirm(user, chat, "delete_note", str(note))
+    assert done == {"action": "delete_note", "scope": str(note), "deleted_count": 1}
+    assert db.search_notes(user, "") == []
+    with pytest.raises(db.ConfirmationInvalid):
+        clear_cards.confirm(user, chat, "delete_note", str(note))
+
+
+def test_two_deletes_in_one_reply_make_two_cards(user, chat):
+    first, second = db.save_note(user, "A", "a"), db.save_note(user, "B", "b")
+    control = turn(chat)
+    call(user, control, "list_notes", {})
+    call(user, control, "delete_note", {"note_id": first})
+    call(user, control, "delete_note", {"note_id": second})
+    assert [c["title"] for c in clear_cards.list_cards(user, chat)] == ["A", "B"]
+    clear_cards.confirm(user, chat, "delete_note", str(first))
+    assert [n["title"] for n in db.search_notes(user, "")] == ["B"]
+    assert clear_cards.dismiss(user, chat, "delete_note", str(second))
+    assert [n["title"] for n in db.search_notes(user, "")] == ["B"], "Keep deletes nothing"
+    assert clear_cards.list_cards(user, chat) == []
+
+
+def test_task_and_memory_deletes_wait_for_the_press(user, chat):
+    task = db.create_task(user, "Call mum", due_at_local="2099-01-01T09:00")
+    memory = memory_store.save_memory(user, "Diet", "Vegetarian")
+    control = turn(chat)
+    call(user, control, "list_tasks", {})
+    call(user, control, "list_memories", {})
+    call(user, control, "delete_task", {"task_id": task})
+    call(user, control, "delete_memory", {"memory_id": memory})
+    assert len(db.get_tasks(user)) == 1 and memory_store.list_memories(user)[1] == 1
+    assert {(c["action"], c["title"]) for c in clear_cards.list_cards(user, chat)} == {
+        ("delete_task", "Call mum"), ("delete_memory", "Diet")}
+
+    clear_cards.confirm(user, chat, "delete_task", str(task))
+    clear_cards.confirm(user, chat, "delete_memory", str(memory))
+    assert db.get_tasks(user) == [] and memory_store.list_memories(user)[1] == 0
+    conn = db.get_connection()
+    assert conn.execute("SELECT COUNT(*) FROM task_reminders WHERE task_id = ?",
+                        (task,)).fetchone()[0] == 0
+    conn.close()
+
+
+def test_a_delete_card_cannot_be_widened_or_used_by_someone_else(user, chat):
+    mine, other_note = db.save_note(user, "Mine", "x"), db.save_note(user, "Other", "y")
+    control = turn(chat)
+    call(user, control, "list_notes", {})
+    call(user, control, "delete_note", {"note_id": mine})
+    with pytest.raises(db.ConfirmationInvalid):
+        clear_cards.confirm(user, chat, "delete_note", str(other_note))
+    stranger = db.register_user("stranger", "correct-horse")
+    with pytest.raises(db.ConfirmationInvalid):
+        clear_cards.confirm(stranger, chat, "delete_note", str(mine))
+    assert len(db.search_notes(user, "")) == 2
+
+
+def test_a_missing_item_gets_no_card_and_a_card_for_a_gone_item_disappears(user, chat):
+    note = db.save_note(user, "Gone soon", "x")
+    control = turn(chat)
+    call(user, control, "list_notes", {})
+    call(user, control, "delete_note", {"note_id": note})
+    db.delete_note(user, note)  # deleted from the sidebar meanwhile
+    assert clear_cards.list_cards(user, chat) == []
+
+    control = turn(chat)
+    control.seen_ids["note_id"] = {999}
+    result = call(user, control, "delete_note", {"note_id": 999})
+    assert "error" in result and clear_cards.list_cards(user, chat) == []
+
+
+def test_a_new_message_keeps_only_the_delete_cards_it_made(user, chat):
+    old, new = db.save_note(user, "Old", "x"), db.save_note(user, "New", "y")
+    control = turn(chat)
+    call(user, control, "list_notes", {})
+    call(user, control, "delete_note", {"note_id": old})
+    control = turn(chat)
+    call(user, control, "list_notes", {})
+    call(user, control, "delete_note", {"note_id": new})
+    db.save_conversation(user, chat, "delete New", "Card ready.", "r1", keep_drafts=[],
+                         keep_tracker_drafts=[], keep_clear_cards=control.clear_cards)
+    assert [c["title"] for c in clear_cards.list_cards(user, chat)] == ["New"]
+
+
+def test_a_regenerated_reply_cannot_ask_to_delete(user, chat):
+    note = db.save_note(user, "Keep", "x")
+    control = turn(chat, allow_writes=False)
+    call(user, control, "list_notes", {})
+    assert call(user, control, "delete_note", {"note_id": note})["error"].startswith("Changes are blocked")
+    assert clear_cards.list_cards(user, chat) == []
+
+
+def test_a_confirmations_table_without_single_deletes_is_rebuilt(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "older.db"))
+    monkeypatch.setenv("DATABASE_KEY", "clear-card-key")
+    db.init_db()
+    user_id = db.register_user("older", "correct-horse")
+    chat_id = db.create_conversation(user_id, "older")["id"]
+    clear_cards.request(user_id, chat_id, "clear_journal")
+    conn = db.get_connection()
+    with conn:  # before single deletes: no delete_* actions, scope not in the key
+        conn.execute("ALTER TABLE pending_confirmations RENAME TO newer")
+        conn.execute("""CREATE TABLE pending_confirmations (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            conversation_id INTEGER NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('clear_notes', 'clear_tasks', 'clear_trackers',
+                                                   'clear_memories', 'clear_journal')),
+            token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+            scope TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (user_id, conversation_id, action),
+            FOREIGN KEY (conversation_id, user_id)
+                REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE)""")
+        conn.execute("INSERT INTO pending_confirmations SELECT * FROM newer")
+        conn.execute("DROP TABLE newer")
+    conn.close()
+
+    db.init_db()
+
+    a, b = db.save_note(user_id, "A", "a"), db.save_note(user_id, "B", "b")
+    clear_cards.request(user_id, chat_id, "delete_note", str(a))
+    clear_cards.request(user_id, chat_id, "delete_note", str(b))
+    assert sorted(c["action"] + c["scope"] for c in clear_cards.list_cards(user_id, chat_id)) == sorted(
+        ["clear_journal", f"delete_note{a}", f"delete_note{b}"])

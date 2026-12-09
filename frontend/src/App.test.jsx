@@ -186,11 +186,11 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
     if (clearList) {
       return json({ cards: structuredClone(db.clearCards?.[clearList[1]] || []) });
     }
-    const clearOne = path.match(/^\/api\/conversations\/(\d+)\/clear-cards\/([a-z_]+)(\/confirm)?$/);
+    const clearOne = path.match(/^\/api\/conversations\/(\d+)\/clear-cards\/([a-z_]+)(\/confirm)?(?:\?scope=(\w*))?$/);
     if (clearOne) {
       if (db.clearError) return json({ detail: db.clearError }, 404);
       db.clearSent ??= [];
-      db.clearSent.push({ method, chat: Number(clearOne[1]), action: clearOne[2] });
+      db.clearSent.push({ method, chat: Number(clearOne[1]), action: clearOne[2], ...(clearOne[4] !== undefined ? { scope: clearOne[4] } : {}) });
       db.clearCards = {};
       return json(method === "POST" ? { action: clearOne[2], scope: "", deleted_count: 12 } : { ok: true });
     }
@@ -3804,6 +3804,44 @@ test("delete-all cards for memories and the journal say what they delete and rel
   await tick(20);
   assert.deepEqual(page.db.clearSent[0], { method: "POST", chat: 1, action: "clear_journal" });
   assert.equal(page.db.calls.filter((c) => c.startsWith("GET /api/journal")).length, 2);
+});
+
+test("a single delete card names its item, deletes it on Delete and reloads the list", async () => {
+  const page = await boot({ db: libraryDb() });
+  page.db.clearCards = { 1: [
+    { action: "delete_note", scope: "7", count: 1, title: "Groceries" },
+    { action: "delete_note", scope: "6", count: 1, title: "Book ideas" },
+  ] };
+  await page.open("Chat A");
+  const cards = page.$$(".clear-card");
+  assert.equal(cards.length, 2, "two notes, two cards");
+  assert.match(cards[0].querySelector(".pending-label").textContent, /Delete note/);
+  assert.equal(cards[0].querySelector(".pending-title").textContent, "Delete note “Groceries”?");
+  assert.deepEqual([...cards[0].querySelectorAll("button")].map((b) => b.textContent), ["Delete", "Keep"]);
+
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+  page.click([...cards[0].querySelectorAll("button")].find((b) => b.textContent === "Delete"));
+  await tick(20);
+  assert.deepEqual(page.db.clearSent[0], { method: "POST", chat: 1, action: "delete_note", scope: "7" });
+  assert.match(page.$$(".clear-card")[0].querySelector(".pending-label").textContent, /Note deleted/);
+  assert.equal(page.db.calls.filter((c) => c.startsWith("GET /api/notes")).length, 2);
+
+  page.click([...page.$$(".clear-card")[1].querySelectorAll("button")].find((b) => b.textContent === "Keep"));
+  await tick(20);
+  assert.deepEqual(page.db.clearSent[1], { method: "DELETE", chat: 1, action: "delete_note", scope: "6" });
+  assert.equal(page.$$(".clear-card").length, 1, "Keep removes only that card");
+});
+
+test("task and memory delete cards say what they are", async () => {
+  const page = await boot({ db: libraryDb() });
+  page.db.clearCards = { 1: [
+    { action: "delete_task", scope: "5", count: 1, title: "Call mum" },
+    { action: "delete_memory", scope: "3", count: 1, title: "Diet" },
+  ] };
+  await page.open("Chat A");
+  assert.deepEqual(page.$$(".clear-card .pending-title").map((t) => t.textContent),
+    ["Delete task “Call mum”?", "Delete memory “Diet”?"]);
 });
 
 test("clear tools for memories and the journal reload their sidebar lists", () => {

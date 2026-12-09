@@ -10,7 +10,7 @@ import pytest
 from google.genai import types
 
 from backend.generated import chat_pb2
-from backend.service import auth_interceptor, db, gemini_chat, memory_store
+from backend.service import auth_interceptor, clear_cards, db, gemini_chat, memory_store
 from backend.service.chat_service import ChatServicer
 from backend.service.grpc_test_support import call_async
 from backend.service.gemini.fake_async import collect_turn
@@ -110,53 +110,60 @@ def test_every_task_result_has_a_local_deadline_and_flags_the_past(user):
     assert listed["tasks"][0]["due_at_local_display"] == "Jan 1, 2020 at 9:00 AM"
 
 
-def test_delete_memory_is_idempotent_and_leaves_no_copy(user):
+def chat_turn(user, **extra):
+    """A turn in a saved chat: deletes there make a card the user confirms."""
+    chat = db.create_conversation(user, "chat")["id"]
+    return chat, TurnControl(conversation_id=chat, **extra)
+
+
+def stored_responses():
+    conn = db.get_connection()
+    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
+    conn.close()
+    return json.dumps(stored)
+
+
+def test_a_memory_deleted_by_card_goes_once_and_leaves_no_copy(user):
+    chat, control = chat_turn(user)
     saved = dispatch(user, "save_memory", {"title": "Pet", "content": "Dog Miso"},
-                     idempotency_key="save")
-    first = dispatch(user, "delete_memory", {"memory_id": saved["memory_id"]},
-                     idempotency_key="delete")
-    again = dispatch(user, "delete_memory", {"memory_id": saved["memory_id"]},
-                     idempotency_key="delete")
+                     control=control, idempotency_key="save")
+    card = dispatch(user, "delete_memory", {"memory_id": saved["memory_id"]},
+                    control=control, idempotency_key="delete")
+    assert card["status"] == "🗑️ Delete card ready" and card["title"] == "Pet"
 
-    assert first["success"] is True and again["success"] is True
-    assert first["status"] == "🗑️ Memory deleted: Pet" and first["title"] == "Pet"
-    conn = db.get_connection()
-    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
-    conn.close()
-    assert "Miso" not in json.dumps(stored)
+    assert clear_cards.confirm(user, chat, "delete_memory", str(saved["memory_id"]))["deleted_count"] == 1
+    with pytest.raises(db.ConfirmationInvalid):
+        clear_cards.confirm(user, chat, "delete_memory", str(saved["memory_id"]))
+    assert "Miso" not in stored_responses()
 
 
-def test_delete_note_removes_only_that_note_and_leaves_no_copy(user):
+def test_a_note_deleted_by_card_removes_only_that_note_and_leaves_no_copy(user):
+    chat, control = chat_turn(user)
     gone = dispatch(user, "save_note", {"title": "Pet", "content": "Dog Miso"},
-                    idempotency_key="save-1")["note_id"]
+                    control=control, idempotency_key="save-1")["note_id"]
     kept = dispatch(user, "save_note", {"title": "Food", "content": "Rice"},
-                    idempotency_key="save-2")["note_id"]
+                    control=control, idempotency_key="save-2")["note_id"]
 
-    first = dispatch(user, "delete_note", {"note_id": gone}, idempotency_key="delete")
-    again = dispatch(user, "delete_note", {"note_id": gone}, idempotency_key="delete")
-
-    assert first == {"note_id": gone, "success": True, "title": "Pet",
-                     "status": "🗑️ Note deleted: Pet"}
-    # A retry finds the note already gone: still a success, just unnamed.
-    assert again == {"note_id": gone, "success": True, "status": "🗑️ Note deleted"}
+    dispatch(user, "delete_note", {"note_id": gone}, control=control, idempotency_key="delete")
+    assert len(db.search_notes(user, "")) == 2, "nothing deleted before the press"
+    clear_cards.confirm(user, chat, "delete_note", str(gone))
     assert [row["id"] for row in db.search_notes(user, "")] == [kept]
-    conn = db.get_connection()
-    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
-    conn.close()
-    assert "Miso" not in json.dumps(stored)
+    assert "Miso" not in stored_responses()
 
 
 def test_delete_note_cannot_touch_another_user_or_a_memory(user):
     other = db.register_user("someone_else", "correct-horse")
     theirs = db.save_note(other, "Theirs", "private")
+    chat, control = chat_turn(user)
     memory = dispatch(user, "save_memory", {"title": "Mine", "content": "kept"},
-                      idempotency_key="m")["memory_id"]
+                      control=control, idempotency_key="m")["memory_id"]
+    control.seen_ids.setdefault("note_id", set()).update({theirs, memory})
 
-    for number, note_id in enumerate((theirs, memory)):
-        result = dispatch(user, "delete_note", {"note_id": note_id},
-                          idempotency_key=f"d{number}")
-        assert result["success"] is False
-        assert "not found" in result["status"]
+    for note_id in (theirs, memory):
+        result = dispatch(user, "delete_note", {"note_id": note_id}, control=control,
+                          idempotency_key=f"d{note_id}")
+        assert result["error"] == "Note not found."
+    assert clear_cards.list_cards(user, chat) == []
     assert [row["id"] for row in db.search_notes(other, "")] == [theirs]
     assert dispatch(user, "list_memories", {})["memories"]
 
@@ -419,31 +426,34 @@ def test_older_timezone_names_reported_by_browsers_are_accepted(user, name):
     assert db.get_user_timezone(user) == name
 
 
-def test_a_deleted_task_is_named_and_leaves_no_copy(user):
-    task = dispatch(user, "create_task", {"title": "Call the bank"}, idempotency_key="make")
-    result = dispatch(user, "delete_task", {"task_id": task["task_id"]}, idempotency_key="del")
-
-    assert result["status"] == "🗑️ Task deleted: Call the bank"
-    assert result["title"] == "Call the bank"
-    conn = db.get_connection()
-    stored = [row["response_json"] for row in conn.execute(
-        "SELECT response_json FROM api_idempotency WHERE operation LIKE 'delete%'")]
-    conn.close()
-    assert "Call the bank" not in json.dumps(stored)
+def test_a_task_deleted_by_card_is_named_and_leaves_no_copy(user):
+    chat, control = chat_turn(user)
+    task = dispatch(user, "create_task", {"title": "Call the bank"}, control=control,
+                    idempotency_key="make")
+    card = dispatch(user, "delete_task", {"task_id": task["task_id"]}, control=control,
+                    idempotency_key="del")
+    assert card["title"] == "Call the bank" and "Call the bank" in card["message"]
+    clear_cards.confirm(user, chat, "delete_task", str(task["task_id"]))
+    assert db.get_tasks(user) == []
+    assert "Call the bank" not in stored_responses()
 
 
 def test_deleting_a_missing_item_names_nothing(user):
-    result = dispatch(user, "delete_note", {"note_id": 999}, idempotency_key="x")
-    assert result == {"note_id": 999, "success": False,
-                      "status": "⚠️ Note not found, nothing deleted"}
+    chat, control = chat_turn(user)
+    control.seen_ids["note_id"] = {999}
+    result = dispatch(user, "delete_note", {"note_id": 999}, control=control, idempotency_key="x")
+    assert result == {"error": "Note not found.", "note_id": 999}
 
 
 def test_another_users_item_is_not_named(user):
     other = db.register_user("someone_else", "a-long-password-1")
     note = dispatch(other, "save_note", {"title": "Secret", "content": "x"},
                     idempotency_key="s")
-    result = dispatch(user, "delete_note", {"note_id": note["note_id"]}, idempotency_key="d")
-    assert result["success"] is False and "Secret" not in json.dumps(result)
+    chat, control = chat_turn(user)
+    control.seen_ids["note_id"] = {note["note_id"]}
+    result = dispatch(user, "delete_note", {"note_id": note["note_id"]}, control=control,
+                      idempotency_key="d")
+    assert "error" in result and "Secret" not in json.dumps(result)
 
 
 def _tasks(user, *titles):
@@ -454,17 +464,17 @@ def _tasks(user, *titles):
 def test_a_guessed_task_id_is_refused_until_the_tasks_are_listed(user):
     # Seen live: after "remove no 5" the model called delete_task(task_id=5).
     ids = _tasks(user, "One", "Two", "Three", "Four", "Five")
-    control = TurnControl(conversation_id=None)
+    chat, control = chat_turn(user)
 
     refused = dispatch(user, "delete_task", {"task_id": 5}, control=control,
                        idempotency_key="guess")
     assert "list_tasks" in refused["error"] and "position" in refused["error"]
-    assert len(db.get_tasks(user)) == 5  # nothing deleted
+    assert clear_cards.list_cards(user, chat) == []  # no card for a guess
 
     dispatch(user, "list_tasks", {}, control=control)
-    done = dispatch(user, "delete_task", {"task_id": ids[4]}, control=control,
+    card = dispatch(user, "delete_task", {"task_id": ids[4]}, control=control,
                     idempotency_key="real")
-    assert done["status"] == "🗑️ Task deleted: Five"
+    assert card["status"] == "🗑️ Delete card ready" and card["title"] == "Five"
 
 
 @pytest.mark.parametrize("tool,field,listing", [
@@ -489,11 +499,11 @@ def test_an_id_from_a_create_or_search_in_the_same_turn_is_accepted(user):
                       control=control, idempotency_key="u")
     assert "error" not in edited
 
-    other = TurnControl()
+    _, other = chat_turn(user)
     dispatch(user, "search_notes", {"keyword": "Miso"}, control=other)
-    gone = dispatch(user, "delete_note", {"note_id": note["note_id"]}, control=other,
+    card = dispatch(user, "delete_note", {"note_id": note["note_id"]}, control=other,
                     idempotency_key="d")
-    assert gone["success"] is True
+    assert card["status"] == "🗑️ Delete card ready"
 
 
 def test_ids_seen_in_one_turn_do_not_carry_into_the_next(user):

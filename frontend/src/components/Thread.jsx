@@ -399,8 +399,8 @@ function ThreadContent() {
         </div>
       )}
       {chat.clearCards.length > 0 && (
-        <div className="tool-results" aria-label="Delete-all requests">
-          {chat.clearCards.map((card) => <ClearCard key={card.action} chat={chat} card={card} />)}
+        <div className="tool-results" aria-label="Delete requests">
+          {chat.clearCards.map((card) => <ClearCard key={`${card.action}:${card.scope}`} chat={chat} card={card} />)}
         </div>
       )}
       {chat.loadError && <LoadError chat={chat} />}

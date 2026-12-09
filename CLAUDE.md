@@ -349,14 +349,17 @@ Preserve these when changing code:
   are refused.
 - Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
-- Clearing all notes, tasks, tracker records, memories or journal entries happens only when the
-  user presses Delete all on a card ([clear_cards.py](backend/service/clear_cards.py)). The
-  `pending_confirmations` CHECK lists the actions; `init_db` rebuilds a table whose CHECK lacks
-  `clear_journal` (rows and scope kept). The clear tool only records a pending
-  request (`pending_confirmations`, one per chat and action, 10 minutes, single use); the card is
-  confirmed over an authenticated HTTP route the model cannot reach (`ConfirmClearCard`). A tracker
-  clear may be for one category, stored with the request (`scope`), so confirming cannot widen it.
-  A new message's saved reply drops older delete-all cards (`keep_clear_cards`).
+- Clearing all notes, tasks, tracker records, memories or journal entries, and deleting one note,
+  task or memory, happens only when the user presses Delete all / Delete on a card
+  ([clear_cards.py](backend/service/clear_cards.py)). The tool only records a pending request
+  (`pending_confirmations`, 10 minutes, single use) and the card is confirmed over an authenticated
+  HTTP route the model cannot reach (`ConfirmClearCard`). `scope` narrows it and is stored with it:
+  a tracker category for a delete-all (one card per chat and action, a new one replaces it), the
+  item id for a single delete (one card per item, picked by `?scope=`), so confirming cannot widen
+  it. The primary key includes `scope`; the CHECK lists the actions, and `init_db` rebuilds a table
+  whose CHECK lacks `delete_memory` (rows and scope kept). A new message's saved reply drops older
+  cards (`keep_clear_cards`: an action, or `action:scope` for a single delete). Journal entries and
+  tracker records are deleted one at a time through their own draft cards.
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
   regenerate changes no data except adds (`REGENERATE_ADDS`: notes, memories, tasks), which run
   only when keyed on the turn: the regeneration shares the original's keys, so items still there

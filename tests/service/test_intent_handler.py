@@ -181,11 +181,10 @@ def test_memory_save_and_delete_use_the_memory_store(monkeypatch):
         "content": "Concise replies",
         "status": "🧠 Memory saved",
     }
-    assert deleted.response["success"] is True
-    assert deleted.response["status"] == "🗑️ Memory deleted: Style"
+    # The tool never deletes: in a chat it makes a card, outside one it cannot.
+    assert deleted.response["error"] == "Deleting needs a saved chat."
     assert calls == [
         ("save", 5, "Style", "Concise replies", "memory-key"),
-        ("delete", 5, 12, "forget-key"),
     ]
 
 
@@ -307,11 +306,11 @@ def test_task_tools_use_in_process_storage(monkeypatch):
     assert updated.response["due_at_utc"] == "2099-12-01T09:00:00Z"
     assert listed.response["tasks"][0]["status"] == "⏳ Pending"
     assert completed.response["success"] is True
-    assert deleted.response["success"] is True
+    # The tool never deletes: in a chat it makes a card, outside one it cannot.
+    assert deleted.response["error"] == "Deleting needs a saved chat."
     assert calls == [
         ("update", 2, 3, "2099-12-01", "update-key"),
         ("complete", 2, 3, "complete-key"),
-        ("delete", 2, 3, "delete-key"),
     ]
 
 

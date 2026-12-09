@@ -850,6 +850,29 @@ _CLEAR_WHAT = {"clear_notes": "notes", "clear_tasks": "tasks",
                "clear_memories": "memories", "clear_journal": "journal entries"}
 
 
+def _delete_card(action: str, id_field: str, item_id: int, noun: str, title: str | None,
+                 user_id: int, control: TurnControl | None) -> ToolExecutionResult:
+    """Ask to delete one note, task or memory with a card; nothing is deleted
+    until the user presses Delete on it (clear_cards.confirm, an HTTP route)."""
+    if title is None:
+        return ToolExecutionResult({"error": f"{noun.capitalize()} not found.",
+                                    id_field: item_id})
+    if control is None or control.conversation_id is None:
+        return ToolExecutionResult({"error": "Deleting needs a saved chat."})
+    clear_cards.request(user_id, control.conversation_id, action, str(item_id))
+    key = f"{action}:{item_id}"
+    if key not in control.clear_cards:
+        control.clear_cards.append(key)
+    return ToolExecutionResult({
+        id_field: item_id,
+        "title": title,
+        "status": "🗑️ Delete card ready",
+        "message": (f'A card asks the user to confirm deleting the {noun} "{title}". '
+                    "Nothing is deleted until they press Delete; say so in one short "
+                    "sentence, naming it."),
+    })
+
+
 def _clear_card(action: str, user_id: int, control: TurnControl | None,
                 scope: str = "") -> ToolExecutionResult:
     """Ask for a delete-all with a card; nothing is deleted until the user
@@ -966,25 +989,6 @@ def _task_fields(task: dict) -> dict:
         **_past_warning(due_at_utc),
         "timezone": task["timezone"],
     }
-
-
-def _deleted(id_field: str, item_id: int, label: str, success: bool,
-             title: str | None) -> dict:
-    """A delete's result, naming what was deleted so the reply can say it.
-
-    The title is read just before the delete and added here, never to the
-    stored retry response, so no copy of the deleted text is kept. A retry
-    finds the item gone and reports the delete without a name.
-    """
-    result = {id_field: item_id, "success": success}
-    if not success:
-        result["status"] = f"⚠️ {label} not found, nothing deleted"
-    elif title:
-        result["title"] = title
-        result["status"] = f"🗑️ {label} deleted: {title}"
-    else:
-        result["status"] = f"🗑️ {label} deleted"
-    return result
 
 
 # Which id each tool's result gives, and which tools change an item by id.
@@ -1178,19 +1182,11 @@ def _dispatch_tool_call(
 
     if name == "delete_note":
         title = text_items.title_of(text_items.NOTE, user_id, args["note_id"])
-        success = db.delete_note_idempotent(
-            user_id, args["note_id"], _with_idempotency_key(idempotency_key)
-        )["success"]
-        return ToolExecutionResult(
-            _deleted("note_id", args["note_id"], "Note", success, title))
+        return _delete_card(name, "note_id", args["note_id"], "note", title, user_id, control)
 
     if name == "delete_memory":
         title = text_items.title_of(text_items.MEMORY, user_id, args["memory_id"])
-        success = memory_store.delete_memory_idempotent(
-            user_id, args["memory_id"], _with_idempotency_key(idempotency_key)
-        )["success"]
-        return ToolExecutionResult(
-            _deleted("memory_id", args["memory_id"], "Memory", success, title))
+        return _delete_card(name, "memory_id", args["memory_id"], "memory", title, user_id, control)
 
     if name in {"search_notes", "list_notes", "search_memories", "list_memories"}:
         is_memory = name in {"search_memories", "list_memories"}
@@ -1309,13 +1305,8 @@ def _dispatch_tool_call(
         })
 
     if name == "delete_task":
-        task_id = args["task_id"]
-        title = db.task_title(user_id, task_id)
-        result = db.delete_task_idempotent(
-            user_id, task_id, _with_idempotency_key(idempotency_key)
-        )
-        return ToolExecutionResult(
-            _deleted("task_id", task_id, "Task", result["success"], title))
+        title = db.task_title(user_id, args["task_id"])
+        return _delete_card(name, "task_id", args["task_id"], "task", title, user_id, control)
 
     if name == "clear_tasks":
         return _clear_card("clear_tasks", user_id, control)

@@ -33,7 +33,7 @@ Reply: <status label>: 3, listed below.
 Example: a number from a list shown earlier
 User: remove no 3
 Calls: list_tasks() -> 1. id 41 "Pay rent", 2. id 44 "Gym", 3. id 52 "Call the bank"; delete_task(task_id=52)
-Reply: <status label naming "Call the bank">
+Reply: Press Delete on the card to delete "Call the bank".
 
 Example: more than one match
 User: delete the email task

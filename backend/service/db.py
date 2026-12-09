@@ -348,7 +348,7 @@ def init_db():
                 """SELECT sql FROM sqlite_master
                     WHERE type = 'table' AND name = 'pending_confirmations'"""
             ).fetchone()
-            rebuild_confirmations = found is not None and "clear_journal" not in found[0]
+            rebuild_confirmations = found is not None and "delete_memory" not in found[0]
             old_has_scope = rebuild_confirmations and "scope" in _table_columns(
                 conn, "pending_confirmations")
             if rebuild_confirmations:
@@ -360,11 +360,12 @@ def init_db():
                     conversation_id INTEGER NOT NULL,
                     action          TEXT NOT NULL
                         CHECK (action IN ('clear_notes', 'clear_tasks', 'clear_trackers',
-                                          'clear_memories', 'clear_journal')),
+                                          'clear_memories', 'clear_journal',
+                                          'delete_note', 'delete_task', 'delete_memory')),
                     token_hash      TEXT NOT NULL,
                     expires_at      INTEGER NOT NULL,
                     scope           TEXT NOT NULL DEFAULT '',
-                    PRIMARY KEY (user_id, conversation_id, action),
+                    PRIMARY KEY (user_id, conversation_id, action, scope),
                     FOREIGN KEY (conversation_id, user_id)
                         REFERENCES conversations(conversation_id, user_id)
                         ON DELETE CASCADE
@@ -1280,12 +1281,16 @@ def save_conversation(
                 journal.drop_drafts_from(conn, user_id, conversation_id, 0, keep_drafts or [])
                 trackers.drop_drafts_from(
                     conn, user_id, conversation_id, 0, keep_tracker_drafts or [])
-                kept = list(keep_clear_cards or [])  # delete-all cards asked for now
+                # Cards asked for now: "action" keeps that delete-all,
+                # "action:scope" one single delete.
+                kept = list(keep_clear_cards or [])
+                marks = ",".join("?" * len(kept))
                 conn.execute(
                     f"""DELETE FROM pending_confirmations
                          WHERE user_id = ? AND conversation_id = ?
-                           {f"AND action NOT IN ({','.join('?' * len(kept))})" if kept else ''}""",
-                    (user_id, conversation_id, *kept))
+                           {f"AND action NOT IN ({marks})" if kept else ''}
+                           {f"AND action || ':' || scope NOT IN ({marks})" if kept else ''}""",
+                    (user_id, conversation_id, *kept, *kept))
             title = conversation["title"]
             if title == "New chat":
                 # Set the title once, from the first user message only.
@@ -1640,19 +1645,27 @@ def create_pending_confirmation(
     token: str,
     ttl_seconds: int = CONFIRMATION_TTL_SECONDS,
     scope: str = "",
+    one_per_action: bool = True,
 ) -> None:
-    """Remember the one token that may confirm `action` (narrowed to `scope`)."""
+    """Remember the one token that may confirm `action` (narrowed to `scope`).
+
+    With `one_per_action` (a delete-all) it replaces the chat's earlier request
+    for that action whatever its scope; a single delete has one per item."""
     conn = get_connection()
     try:
         with conn:
+            if one_per_action:
+                conn.execute(
+                    """DELETE FROM pending_confirmations
+                        WHERE user_id = ? AND conversation_id = ? AND action = ?""",
+                    (user_id, conversation_id, action))
             conn.execute(
                 """INSERT INTO pending_confirmations
                        (user_id, conversation_id, action, token_hash, expires_at, scope)
                    VALUES (?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(user_id, conversation_id, action) DO UPDATE SET
+                   ON CONFLICT(user_id, conversation_id, action, scope) DO UPDATE SET
                        token_hash = excluded.token_hash,
-                       expires_at = excluded.expires_at,
-                       scope = excluded.scope""",
+                       expires_at = excluded.expires_at""",
                 (
                     user_id,
                     conversation_id,
@@ -1671,14 +1684,19 @@ def _consume_confirmation(
 ) -> str:
     """Use up a confirmation inside the transaction that does the delete.
 
-    `confirmation` is (conversation_id, token); token None is the user's
-    "Delete all" on the card (clear_cards.confirm), which needs no code.
-    Returns the scope stored with it ("" for everything)."""
-    conversation_id, token = confirmation
+    `confirmation` is (conversation_id, token) or (conversation_id, token,
+    scope); token None is the user's press on the card (clear_cards.confirm),
+    which needs no code. A given scope must match the stored one exactly, so
+    the confirming call picks a card but cannot widen it. Returns the scope
+    stored with it ("" for everything, an item id for a single delete)."""
+    conversation_id, token, *rest = confirmation
+    scope = rest[0] if rest else None
     where = """user_id = ? AND conversation_id = ? AND action = ? AND expires_at > ?
-               {}""".format("" if token is None else "AND token_hash = ?")
+               {} {}""".format("" if token is None else "AND token_hash = ?",
+                               "" if scope is None else "AND scope = ?")
     match = (user_id, conversation_id, action, int(time.time()),
-             *([] if token is None else [_hash_token(token)]))
+             *([] if token is None else [_hash_token(token)]),
+             *([] if scope is None else [scope]))
     row = conn.execute(f"SELECT scope FROM pending_confirmations WHERE {where}",
                        match).fetchone()
     used = conn.execute(f"DELETE FROM pending_confirmations WHERE {where}", match)
@@ -2282,6 +2300,19 @@ def delete_task(user_id: int, task_id: int) -> bool:
         conn.close()
 
 
+def delete_task_in_transaction(conn, user_id: int, task_id: int) -> dict:
+    conn.execute(
+        "DELETE FROM task_reminders WHERE task_id = ? AND user_id = ?",
+        (task_id, user_id),
+    )
+    deleted = conn.execute(
+        "DELETE FROM tasks WHERE id = ? AND user_id = ?",
+        (task_id, user_id),
+    ).rowcount
+    _forget_stored_text(conn, user_id, TASK_WRITES, task_id)
+    return {"success": deleted > 0}
+
+
 def delete_task_idempotent(
     user_id: int,
     task_id: int,
@@ -2290,16 +2321,7 @@ def delete_task_idempotent(
     def execute(conn) -> dict:
         if conn is None:
             return {"success": delete_task(user_id, task_id)}
-        conn.execute(
-            "DELETE FROM task_reminders WHERE task_id = ? AND user_id = ?",
-            (task_id, user_id),
-        )
-        deleted = conn.execute(
-            "DELETE FROM tasks WHERE id = ? AND user_id = ?",
-            (task_id, user_id),
-        ).rowcount
-        _forget_stored_text(conn, user_id, TASK_WRITES, task_id)
-        return {"success": deleted > 0}
+        return delete_task_in_transaction(conn, user_id, task_id)
 
     return run_idempotent_request(
         user_id,

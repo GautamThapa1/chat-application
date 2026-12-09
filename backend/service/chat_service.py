@@ -746,10 +746,11 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def ConfirmClearCard(self, request, context):
         if request.action not in clear_cards.ACTIONS:
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown delete-all.")
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown delete card.")
         try:
             done = await asyncio.to_thread(
-                clear_cards.confirm, current_user_id(), request.conversation_id, request.action)
+                clear_cards.confirm, current_user_id(), request.conversation_id, request.action,
+                request.scope)
         except db.ConfirmationInvalid:
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_CLEAR_CARD)
         return chat_pb2.ConfirmClearCardResponse(**done)
@@ -757,7 +758,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
     async def DismissClearCard(self, request, context):
         if not await asyncio.to_thread(
                 clear_cards.dismiss, current_user_id(), request.conversation_id,
-                request.action):
+                request.action, request.scope):
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_CLEAR_CARD)
         return chat_pb2.DismissClearCardResponse(success=True)
 

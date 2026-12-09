@@ -178,6 +178,7 @@ export const SECTION_FOR_TOOL = {
 const SECTION_FOR_CLEAR_CARD = {
   clear_notes: "notes", clear_tasks: "tasks", clear_trackers: "trackers",
   clear_memories: "memories", clear_journal: "journal",
+  delete_note: "notes", delete_task: "tasks", delete_memory: "memories",
 };
 
 // How each section is fetched and changed. `paged` lists take limit/offset.
@@ -2361,9 +2362,13 @@ export function createChatStore() {
     card.busy = true;
     card.error = "";
     emit();
-    const path = `/api/conversations/${chat.conversationId}/clear-cards/${card.action}`;
+    // A single delete's card is picked by its item id (its scope).
+    const base = `/api/conversations/${chat.conversationId}/clear-cards/${card.action}`;
+    const query = card.action.startsWith("delete_") ? `?scope=${encodeURIComponent(card.scope)}` : "";
     try {
-      const response = confirm ? await api(`${path}/confirm`, "POST") : await api(path, "DELETE");
+      const response = confirm
+        ? await api(`${base}/confirm${query}`, "POST")
+        : await api(`${base}${query}`, "DELETE");
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         showAuth("Your session has ended. Please log in again.");
@@ -2376,7 +2381,7 @@ export function createChatStore() {
         card.deleted = response.data.deleted_count;
         card.done = true;
       } else {
-        chat.clearCards = chat.clearCards.filter((item) => item.action !== card.action);
+        chat.clearCards = chat.clearCards.filter((item) => item !== card);
       }
     } catch (error) {
       card.error = error instanceof Error ? error.message : "The request failed.";
