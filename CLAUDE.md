@@ -402,6 +402,38 @@ Preserve these when changing code:
   ordinary HTTP requests show `-`. There are no metrics or error reporting, and `/api/health`
   does not check the service.
 
+### Design consistency for new features
+
+New features must look and behave like what exists. Before building UI or an assistant action,
+find the closest existing one and copy its pattern; do not invent a new one. Check the result in
+the running app (screenshots), not only in tests.
+
+- **When an action happens.** Reversible (add, change, mark done): the tool does it at once and
+  the chat shows a card with Undo (`SavedCard`, `UndoCard`, `DoneCard`). Irreversible (any
+  delete, delete-all): the tool only records a pending request and a card waits for the user's
+  Delete / Delete all over a route the model cannot reach (`clear_cards.py`, `ClearCard`).
+  Content the assistant composes for the user (journal entries, tracker records) waits for Save.
+  Regenerate may redo adds only (`REGENERATE_ADDS`).
+- **Cards** are `pending-card` articles built from `draftParts.jsx`: `CardLabel` (hollow dot while
+  waiting, filled once done), a `pending-title`, `pending-text` or `pending-meta`, an optional
+  "Was"/`pending-before` block, `pending-error`, then `CardActions` (one primary or danger button
+  first, then quiet ones; Edit uses `TextEditor`, `TaskFields` or a `journal-form`). A card's
+  label uses the same words as the tool's status label; a delete card is struck through only once
+  done (`is-removal.is-done`). Data a card needs but the model does not goes in
+  `ToolExecutionResult.browser`, never in the model's result.
+- **Reply text** starts with the status label when a result has one, then a full stop (or a colon
+  before a count): "📝 Note added. Saved your note "Boiler service"." Never invent a label. A card
+  that waits gets one sentence telling the user which button to press.
+- **Sidebar rows** are `ItemRow`s: the title opens the row, the trash on the row deletes after the
+  confirm dialog, Edit sits inside the open row (`ItemActions`, `EditForm`); a lead such as a
+  checkbox or day goes in front. New lists page with "Show more" like the others.
+- **Words and styles.** Reuse existing button words (Save, Save changes, Cancel, Edit, Undo,
+  Delete, Delete all, Keep) and CSS classes and tokens; indigo marks only the one action that
+  saves, red only destructive ones. Model text renders as Markdown; user text stays plain.
+- **Same layers every time:** store logic in `chatStore.js` (components only render), the
+  sidebar list reloads after a change (`SECTION_FOR_TOOL`, `SECTION_FOR_CLEAR_CARD`), errors show
+  on the card or as a chat notice, and a 401 returns to sign-in.
+
 ### Adding or changing a tool
 
 Update `FUNCTION_DECLARATIONS`, `_TOOL_FIELDS`, `_validate_arguments` and `dispatch_tool_call` in
