@@ -260,8 +260,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   reloads after a reply whose tools changed it (`SECTION_FOR_TOOL`), after a reply to a message
   sent while a journal card was pending (a typed `yes` confirms it with no tool call), after a
   confirmed card (`SECTION_FOR_CLEAR_CARD` for delete-all cards), and after its own writes. Notes,
-  journal and tracker lists are paged (20, "Show more"). Notes, memories and tasks can be deleted,
-  tasks marked done (idempotency key per click). Journal entries and tracker records can be edited
+  journal and tracker lists are paged (20, "Show more"). Notes, memories and tasks can be edited
+  and deleted with no version, so the last write wins (`PUT /api/notes|memories|tasks/{id}`). A task
+  edit sends its deadline only if the user changed it (`UpdateTask` `keep_deadline`; the model's
+  `update_task` tool changes only deadlines). Ticking a task marks it done; unticking reopens it
+  (`ReopenTask`), queueing its reminder again only if that is still ahead (idempotency key per
+  click). The chat's memory card (`MemoryCard.jsx`) also has Edit and Undo. Journal entries and tracker records can be edited
   or deleted with the `version` they were listed with (`update_entry_checked` /
   `trackers.update_record`, ...): a stale version raises `db.StaleVersion` (`FAILED_PRECONDITION`,
   HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
