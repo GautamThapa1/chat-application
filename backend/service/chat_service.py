@@ -555,6 +555,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except ValueError as exc:
             await _abort_invalid(context, exc)
+        logger.info("User registered user_id=%d", user_id)  # never the username
         return chat_pb2.RegisterResponse(user_id=user_id)
 
     async def Login(self, request, context):
@@ -562,9 +563,11 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             _login, request.username, request.password
         )
         if user_id is None:
+            logger.info("Login refused")  # never the username
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Invalid username or password."
             )
+        logger.info("Login user_id=%d", user_id)
         return chat_pb2.LoginResponse(session_token=token, user_id=user_id)
 
     async def Logout(self, request, context):
@@ -663,6 +666,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await _abort_invalid(context, exc)
         if done is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_DRAFT)
+        logger.info("Journal draft saved action=%s user_id=%d", done["action"], current_user_id())
         return chat_pb2.ConfirmJournalDraftResponse(**done)
 
     async def DismissJournalDraft(self, request, context):
@@ -772,6 +776,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await _abort_invalid(context, exc)
         if done is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_TRACKER_DRAFT)
+        logger.info("Tracker draft saved action=%s user_id=%d", done["action"], current_user_id())
         return chat_pb2.ConfirmTrackerDraftResponse(
             action=done["action"], record_id=done["record_id"])
 
@@ -796,6 +801,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.scope)
         except db.ConfirmationInvalid:
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_CLEAR_CARD)
+        logger.info("Delete card confirmed action=%s deleted=%d user_id=%d",
+                    done["action"], done["deleted_count"], current_user_id())
         return chat_pb2.ConfirmClearCardResponse(**done)
 
     async def DismissClearCard(self, request, context):
@@ -803,6 +810,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 clear_cards.dismiss, current_user_id(), request.conversation_id,
                 request.action, request.scope):
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_CLEAR_CARD)
+        logger.info("Delete card kept action=%s user_id=%d", request.action, current_user_id())
         return chat_pb2.DismissClearCardResponse(success=True)
 
     async def CreateConversation(self, request, context):

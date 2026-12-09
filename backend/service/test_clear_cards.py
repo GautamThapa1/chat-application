@@ -434,3 +434,26 @@ def test_card_messages_say_the_card_is_already_shown_and_give_the_reply(user, ch
         assert "prepare" in message  # named, so the model does not say it
     assert 'Press Delete on the card to delete the note "Old code".' in single
     assert "Press Delete all on the card to delete all tasks." in every
+
+
+def test_the_users_decisions_are_logged_with_names_and_counts_only(grpc_runtime, caplog):
+    import logging
+    user_id, _, chat, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    db.create_task(user_id, "Secret errand")
+    clear_cards.request(user_id, chat, "clear_tasks")
+    clear_cards.request(user_id, chat, "clear_notes")
+    with caplog.at_level(logging.INFO, logger="backend.service"):
+        stub.ConfirmClearCard(chat_pb2.ClearCardRequest(
+            conversation_id=chat, action="clear_tasks"), metadata=metadata)
+        stub.DismissClearCard(chat_pb2.ClearCardRequest(
+            conversation_id=chat, action="clear_notes"), metadata=metadata)
+        stub.Register(chat_pb2.RegisterRequest(username="newperson", password="correct-horse"))
+        with pytest.raises(grpc.RpcError):
+            stub.Login(chat_pb2.LoginRequest(username="newperson", password="wrong-password"))
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("backend.service.chat_service")]
+    assert f"Delete card confirmed action=clear_tasks deleted=1 user_id={user_id}" in lines
+    assert f"Delete card kept action=clear_notes user_id={user_id}" in lines
+    assert any(line.startswith("User registered user_id=") for line in lines)
+    assert "Login refused" in lines
+    assert not any("newperson" in line or "Secret errand" in line for line in caplog.text.splitlines())
