@@ -420,3 +420,17 @@ def test_a_confirmations_table_without_single_deletes_is_rebuilt(tmp_path, monke
     clear_cards.request(user_id, chat_id, "delete_note", str(b))
     assert sorted(c["action"] + c["scope"] for c in clear_cards.list_cards(user_id, chat_id)) == sorted(
         ["clear_journal", f"delete_note{a}", f"delete_note{b}"])
+
+
+def test_card_messages_say_the_card_is_already_shown_and_give_the_reply(user, chat):
+    # Seen live: "This will prepare a confirmation card to delete your note ...".
+    note = db.save_note(user, "Old code", "1")
+    control = turn(chat)
+    call(user, control, "list_notes", {})
+    single = call(user, control, "delete_note", {"note_id": note})["message"]
+    every = call(user, control, "clear_tasks", {})["message"]
+    for message in (single, every):
+        assert "already shows" in message and "say so in one short sentence" not in message
+        assert "prepare" in message  # named, so the model does not say it
+    assert 'Press Delete on the card to delete the note "Old code".' in single
+    assert "Press Delete all on the card to delete all tasks." in every

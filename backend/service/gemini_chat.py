@@ -867,9 +867,10 @@ def _delete_card(action: str, id_field: str, item_id: int, noun: str, title: str
         id_field: item_id,
         "title": title,
         "status": "🗑️ Delete card ready",
-        "message": (f'A card asks the user to confirm deleting the {noun} "{title}". '
-                    "Nothing is deleted until they press Delete; say so in one short "
-                    "sentence, naming it."),
+        "message": (f"The chat already shows a card for this; nothing is deleted until "
+                    f'the user presses Delete on it. Reply with just: Press Delete on the '
+                    f'card to delete the {noun} "{title}". Do not say you will prepare, '
+                    "create or show a card, and do not say it was deleted."),
     })
 
 
@@ -885,8 +886,10 @@ def _clear_card(action: str, user_id: int, control: TurnControl | None,
     what = _CLEAR_WHAT.get(action) or (f"{scope} records" if scope else "tracker records")
     return ToolExecutionResult({
         "status": "🗑️ Delete-all card ready",
-        "message": (f"A card asks the user to confirm deleting all {what}. Nothing is "
-                    "deleted until they press Delete all; say so in one short sentence."),
+        "message": (f"The chat already shows a card for this; nothing is deleted until "
+                    f"the user presses Delete all on it. Reply with just: Press Delete all "
+                    f"on the card to delete all {what}. Do not say you will prepare, create "
+                    "or show a card, and do not say anything was deleted."),
     })
 
 
