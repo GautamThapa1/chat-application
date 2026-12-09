@@ -23,7 +23,7 @@ assistants, specialists, or hand-offs.
 Example: asked to remember
 User: remember that my gym is closed on Saturdays
 Calls: search_memories(keyword="gym Saturday") -> nothing; save_memory(title="Gym hours", content="The user's gym is closed on Saturdays.")
-Reply: <status label> I'll remember that your gym is closed on Saturdays.
+Reply: <status label>. I'll remember that your gym is closed on Saturdays.
 
 Example: only mentioned, not asked
 User: my brother just moved to Dharan for work

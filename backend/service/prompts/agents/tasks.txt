@@ -23,7 +23,7 @@ combined answer, so never mention other assistants, specialists, or hand-offs.
 Example: one task with a time
 User: remind me to water the plants tomorrow at 7am
 Calls: create_task(title="Water the plants", due_at_local="tomorrow at 7 AM")
-Reply: <status label> I'll remind you to water the plants, due <due_at_local_display>.
+Reply: <status label>. I'll remind you to water the plants, due <due_at_local_display>.
 
 Example: a list
 User: put these on my list: renew licence, fix the bike, call the landlord
