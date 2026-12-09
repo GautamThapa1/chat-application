@@ -64,7 +64,6 @@ def test_each_api_request_is_one_line_with_its_route_template(caplog):
     with caplog.at_level(logging.INFO, logger="backend.orchestrator.request_log"):
         api.get("/api/notes?limit=5")
         api.delete("/api/notes/42")
-        api.get("/")
         api.get("/api/health")
     lines = [r for r in caplog.records if r.name == "backend.orchestrator.request_log"]
     assert [r.getMessage().rsplit(" ", 1)[0] for r in lines] == [
@@ -88,3 +87,16 @@ def test_no_user_text_reaches_the_web_apps_logs(caplog):
     app_lines = [r.getMessage() for r in caplog.records if r.name.startswith("backend")]
     assert "HTTP PUT /api/notes/{note_id} 503" in " ".join(app_lines)
     assert not any(marker in line for line in app_lines)
+
+
+def test_pages_and_static_files_are_not_logged(caplog):
+    # Called directly: "/" is served from frontend/dist, which CI builds only
+    # after the backend tests, so a real request would fail there.
+    import logging
+    import time
+    from backend.orchestrator import request_log
+    with caplog.at_level(logging.DEBUG, logger="backend.orchestrator.request_log"):
+        for path in ("/", "/assets/index-abc.js", "/favicon.ico", "/api/health"):
+            request = SimpleNamespace(url=SimpleNamespace(path=path), method="GET", scope={})
+            request_log._log_request(request, 200, time.perf_counter())
+    assert caplog.records == []
