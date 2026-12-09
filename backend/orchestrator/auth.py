@@ -19,6 +19,7 @@ from backend.orchestrator.rate_limit import (
     limiter,
     login_limit_retry_after,
 )
+from backend.orchestrator.rpc_log import log_rpc_failure
 
 log = logging.getLogger("orchestrator")
 
@@ -61,8 +62,9 @@ class LoginBody(BaseModel):
     password: str = Field(max_length=128)
 
 
-def _http_error(exc: grpc.aio.AioRpcError) -> HTTPException:
+def _http_error(exc: grpc.aio.AioRpcError, method: str) -> HTTPException:
     """Turn a gRPC failure into an HTTP one without leaking internals."""
+    log_rpc_failure(method, exc)
     status = _ERROR_MAP.get(exc.code())
     if status is not None:
         # These messages were written by our own service for the client.
@@ -82,7 +84,7 @@ async def register(body: RegisterBody, request: Request):
             )
         )
     except grpc.aio.AioRpcError as exc:
-        raise _http_error(exc) from exc
+        raise _http_error(exc, "Register") from exc
 
     return {"user_id": result.user_id}
 
@@ -101,7 +103,7 @@ async def login(body: LoginBody, request: Request, response: Response):
             chat_pb2.LoginRequest(username=body.username, password=body.password)
         )
     except grpc.aio.AioRpcError as exc:
-        raise _http_error(exc) from exc
+        raise _http_error(exc, "Login") from exc
 
     clear_login_limit(body.username)
     response.set_cookie(
@@ -125,7 +127,7 @@ async def logout(request: Request, response: Response):
                 chat_pb2.LogoutRequest(session_token=token)
             )
         except grpc.aio.AioRpcError as exc:
-            raise _http_error(exc) from exc
+            raise _http_error(exc, "Logout") from exc
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
 
@@ -140,7 +142,7 @@ async def me(request: Request):
             chat_pb2.ValidateSessionRequest(session_token=token)
         )
     except grpc.aio.AioRpcError as exc:
-        raise _http_error(exc) from exc
+        raise _http_error(exc, "ValidateSession") from exc
     if not result.valid:
         raise HTTPException(status_code=401, detail="Not logged in.")
     return {"user_id": result.user_id, "username": result.username}
@@ -215,6 +217,6 @@ async def authenticate_websocket(ws: WebSocket, token: str | None = None) -> int
             chat_pb2.ValidateSessionRequest(session_token=token)
         )
     except grpc.aio.AioRpcError as exc:
-        log.error("ValidateSession failed: %s - %s", exc.code().name, exc.details())
+        log_rpc_failure("ValidateSession", exc)
         return None
     return result.user_id if result.valid else None

@@ -750,3 +750,59 @@ async def test_validate_session_uses_one_database_lookup(aio_stub, monkeypatch, 
     assert (response.valid, response.user_id, response.username) == (
         (True, user_id, "lookup_user") if valid else (False, 0, "")
     )
+
+
+# ---------- Unexpected handler failures are logged with their method and trace ----------
+
+@pytest.mark.asyncio
+async def test_a_crashing_handler_is_logged_with_its_method_and_trace(service_db, caplog):
+    import logging
+    user_id = db.register_user("alice", "correct-horse")
+    token = db.create_session(user_id)
+
+    async def inner(request, context):
+        raise RuntimeError("database is locked")
+
+    handler = await AuthInterceptor().intercept_service(
+        await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)), _details("SaveNote"))
+    from shared_common.common.log import _Context
+    caplog.handler.addFilter(_Context())  # the app's handler adds the trace id the same way
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError):
+        await handler.unary_unary(object(), _FakeContext(token, trace_id="abc123"))
+
+    [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert record.getMessage() == "RPC SaveNote failed"
+    assert record.exc_info and record.request_id == "abc123"
+
+
+@pytest.mark.asyncio
+async def test_a_deliberate_abort_is_not_logged_as_a_failure(service_db, caplog):
+    import logging
+    user_id = db.register_user("alice", "correct-horse")
+    token = db.create_session(user_id)
+
+    async def inner(request, context):
+        raise grpc.aio.AbortError("not found")
+
+    handler = await AuthInterceptor().intercept_service(
+        await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)), _details("SaveNote"))
+    with caplog.at_level(logging.ERROR), pytest.raises(grpc.aio.AbortError):
+        await handler.unary_unary(object(), _FakeContext(token))
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.asyncio
+async def test_public_methods_get_a_trace_and_failure_logging_too(service_db, caplog):
+    import logging
+    seen = []
+
+    async def inner(request, context):
+        seen.append(get_trace_id())
+        raise RuntimeError("boom")
+
+    handler = await AuthInterceptor().intercept_service(
+        await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)), _details("Login"))
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError):
+        await handler.unary_unary(object(), _FakeContext("", trace_id="t-login"))
+    assert seen == ["t-login"]
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == ["RPC Login failed"]

@@ -10,6 +10,7 @@ from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rate_limit import limiter
+from backend.orchestrator.rpc_log import log_rpc_failure
 
 router = APIRouter(prefix="/api", tags=["attachments"])
 
@@ -37,7 +38,8 @@ def _session_token(request: Request) -> str:
     return token
 
 
-def _http_error(exc: grpc.aio.AioRpcError) -> HTTPException:
+def _http_error(exc: grpc.aio.AioRpcError, method: str) -> HTTPException:
+    log_rpc_failure(method, exc)
     status = {
         grpc.StatusCode.INVALID_ARGUMENT: 400,
         grpc.StatusCode.UNAUTHENTICATED: 401,
@@ -117,7 +119,7 @@ async def upload_attachment(
             )
         )
     except grpc.aio.AioRpcError as exc:
-        raise _http_error(exc) from exc
+        raise _http_error(exc, "SaveAttachment") from exc
     return {
         "id": info.id,
         "mime": info.mime,
@@ -135,7 +137,7 @@ async def download_attachment(request: Request, attachment_id: int = Path(gt=0))
             chat_pb2.GetAttachmentRequest(attachment_id=attachment_id)
         )
     except grpc.aio.AioRpcError as exc:
-        raise _http_error(exc) from exc
+        raise _http_error(exc, "GetAttachment") from exc
     # A PDF is never shown inline from our origin: it downloads under a name
     # we generate (never the uploaded filename). Everything is sandboxed.
     if result.mime == "application/pdf":
@@ -162,7 +164,7 @@ async def delete_attachment(request: Request, attachment_id: int = Path(gt=0)):
             chat_pb2.DeleteAttachmentRequest(attachment_id=attachment_id)
         )
     except grpc.aio.AioRpcError as exc:
-        raise _http_error(exc) from exc
+        raise _http_error(exc, "DeleteAttachment") from exc
     if not result.success:
         raise HTTPException(status_code=404, detail="Attachment not found.")
     return {"ok": True}

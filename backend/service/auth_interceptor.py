@@ -1,6 +1,7 @@
 """Authenticate every gRPC call using session-token metadata (default deny)."""
 
 import asyncio
+import logging
 from contextvars import ContextVar
 
 import grpc
@@ -11,6 +12,7 @@ from shared_common.common.log import trace_context
 # Must match the key the orchestrator sends (backend/orchestrator/grpc_session.py).
 SESSION_METADATA_KEY = "session-token"
 TRACE_METADATA_KEY = "x-trace-id"
+logger = logging.getLogger(__name__)
 
 # RPCs callable without a session. Anything NOT listed here requires one, so a
 # new RPC added later is protected automatically.
@@ -55,12 +57,42 @@ def _trace_id(context) -> str:
     return dict(context.invocation_metadata() or ()).get(TRACE_METADATA_KEY) or "-"
 
 
+async def _logged(name: str, call):
+    """Run a handler, logging an unexpected failure with its traceback.
+
+    A deliberate refusal (context.abort) is not a failure. The trace id is
+    already set, so the line matches the web app's line for this request."""
+    try:
+        return await call()
+    except grpc.aio.AbortError:
+        raise
+    except Exception:
+        logger.exception("RPC %s failed", name)
+        raise
+
+
 class AuthInterceptor(grpc.aio.ServerInterceptor):
     async def intercept_service(self, continuation, handler_call_details):
         handler = await continuation(handler_call_details)
+        name = handler_call_details.method.rsplit("/", 1)[-1]
 
-        if handler is None or handler_call_details.method in PUBLIC_METHODS:
+        if handler is None:
             return handler
+
+        if handler_call_details.method in PUBLIC_METHODS:
+            if not handler.unary_unary:
+                return handler
+            public = handler.unary_unary
+
+            async def traced(request, context):
+                with trace_context(_trace_id(context)):
+                    return await _logged(name, lambda: public(request, context))
+
+            return grpc.unary_unary_rpc_method_handler(
+                traced,
+                request_deserializer=handler.request_deserializer,
+                response_serializer=handler.response_serializer,
+            )
 
         if handler.response_streaming and not handler.request_streaming:
             inner_stream = handler.unary_stream
@@ -98,7 +130,7 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                 user_id = await _authenticate(context)
                 reset = _current_user.set(user_id)
                 try:
-                    return await inner(request, context)
+                    return await _logged(name, lambda: inner(request, context))
                 finally:
                     _current_user.reset(reset)
 

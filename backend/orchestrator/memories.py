@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
+from backend.orchestrator.rpc_log import log_rpc_failure
 
 router = APIRouter(prefix="/api/memories", tags=["memories"])
 
@@ -28,6 +29,7 @@ async def _call(request: Request, method: str, message):
     try:
         return await getattr(stub, method)(message)
     except grpc.aio.AioRpcError as exc:
+        log_rpc_failure(method, exc)
         status = {
             grpc.StatusCode.INVALID_ARGUMENT: 400,
             grpc.StatusCode.UNAUTHENTICATED: 401,

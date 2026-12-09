@@ -127,3 +127,21 @@ def test_update_note_maps_service_errors():
 
     assert (missing.status_code, missing.json()["detail"]) == (404, "Note not found.")
     assert (broken.status_code, broken.json()["detail"]) == (503, "Service temporarily unavailable.")
+
+
+def test_an_unexpected_service_failure_is_logged_but_an_expected_answer_is_not(caplog):
+    import logging
+    client, stub = notes_client()
+    client.cookies.set("session", "user-session")
+    stub.ListNotes = AsyncMock(side_effect=Failure(grpc.StatusCode.UNAVAILABLE, "connect failed: 10.0.0.5"))
+    with caplog.at_level(logging.DEBUG):
+        assert client.get("/api/notes").status_code == 503
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert [r.getMessage() for r in errors] == ["gRPC ListNotes failed: UNAVAILABLE"]
+    assert "10.0.0.5" not in caplog.text, "details stay out: the service logs them"
+
+    caplog.clear()
+    stub.DeleteNote = AsyncMock(side_effect=Failure(grpc.StatusCode.NOT_FOUND, "Note not found."))
+    with caplog.at_level(logging.INFO):
+        assert client.delete("/api/notes/4").status_code == 404
+    assert not [r for r in caplog.records if r.levelno >= logging.INFO and r.name.startswith("backend")]

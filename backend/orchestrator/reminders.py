@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
+from backend.orchestrator.rpc_log import log_rpc_failure
 
 router = APIRouter(prefix="/api", tags=["task reminders"])
 
@@ -36,7 +37,8 @@ def _session_stub(request: Request) -> SessionStub:
     return SessionStub(request.app.state.grpc_stub, token)
 
 
-def _raise_rpc_error(exc: grpc.aio.AioRpcError) -> None:
+def _raise_rpc_error(exc: grpc.aio.AioRpcError, method: str) -> None:
+    log_rpc_failure(method, exc)
     status = {
         grpc.StatusCode.INVALID_ARGUMENT: 400,
         grpc.StatusCode.UNAUTHENTICATED: 401,
@@ -66,7 +68,7 @@ async def set_timezone(body: TimezoneRequest, request: Request):
             chat_pb2.SetUserTimezoneRequest(timezone=body.timezone)
         )
     except grpc.aio.AioRpcError as exc:
-        _raise_rpc_error(exc)
+        _raise_rpc_error(exc, "SetUserTimezone")
     return {"ok": True}
 
 
@@ -85,7 +87,7 @@ async def save_subscription(
             )
         )
     except grpc.aio.AioRpcError as exc:
-        _raise_rpc_error(exc)
+        _raise_rpc_error(exc, "SavePushSubscription")
     return {"ok": True}
 
 
@@ -100,5 +102,5 @@ async def delete_subscription(
             chat_pb2.DeletePushSubscriptionRequest(endpoint=body.endpoint)
         )
     except grpc.aio.AioRpcError as exc:
-        _raise_rpc_error(exc)
+        _raise_rpc_error(exc, "DeletePushSubscription")
     return {"ok": True}
