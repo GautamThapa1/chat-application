@@ -599,3 +599,18 @@ def test_deleting_an_updated_note_forgets_its_old_text_too(user):
     stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
     conn.close()
     assert "SECRET" not in json.dumps(stored)
+
+
+def test_marking_a_task_done_shows_its_title_to_the_browser_for_an_undo(user):
+    chat, control = chat_turn(user)
+    task = dispatch(user, "create_task", {"title": "Pay rent"}, control=control,
+                    idempotency_key="make")["task_id"]
+    done = _result(user, "complete_task", {"task_id": task}, control=control,
+                   idempotency_key="done")
+    assert done.response == {"task_id": task, "success": True, "status": "✅ Task completed"}
+    assert done.browser == {"title": "Pay rent"}
+
+    # Already done before this call: nothing for an Undo to reopen.
+    again = _result(user, "complete_task", {"task_id": task}, control=control,
+                    idempotency_key="done-again")
+    assert again.response["success"] is True and again.browser is None

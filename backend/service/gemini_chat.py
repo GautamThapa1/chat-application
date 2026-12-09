@@ -1322,6 +1322,8 @@ def _dispatch_tool_call(
 
     if name == "complete_task":
         task_id = args["task_id"]
+        # Read first: only a task this call marks done gets a card with Undo.
+        was_open = db.open_task_title(user_id, task_id)
         result = db.complete_task_idempotent(
             user_id, task_id, _with_idempotency_key(idempotency_key)
         )
@@ -1333,7 +1335,7 @@ def _dispatch_tool_call(
                 if result["success"]
                 else "⚠️ Task not found or not completed"
             ),
-        })
+        }, browser={"title": was_open} if result["success"] and was_open else None)
 
     raise ValueError(f"No handler for Gemini tool: {name!r}.")
 

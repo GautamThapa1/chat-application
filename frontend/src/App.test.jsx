@@ -3336,6 +3336,33 @@ test("cards from a successful reply keep their place and get no caption", async 
   assert.ok(page.$(".task-card"));
 });
 
+test("a task the assistant marked done shows a card that can reopen it", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "I paid the rent");
+  page.socket.serverSend(updateEvent(request_id, "complete_task",
+    { task_id: 4, success: true, status: "✅ Task completed", title: "Pay rent" }));
+
+  const card = page.$(".done-card");
+  assert.match(card.querySelector(".pending-label").textContent, /Task done/);
+  assert.equal(card.querySelector(".pending-title").textContent, "Pay rent");
+  page.click([...card.querySelectorAll("button")].find((b) => b.textContent === "Undo"));
+  await tick(20);
+
+  const sent = page.db.library.sent.find((s) => s.reopen);
+  assert.deepEqual([sent.method, sent.id], ["POST", 4]);
+  assert.ok(sent.body.idempotency_key);
+  assert.match(page.$(".done-card .pending-label").textContent, /Task open again/);
+  assert.equal(page.$$(".done-card button").length, 0);
+});
+
+test("a task that was already done gets no card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "complete_task",
+    { task_id: 4, success: true, status: "✅ Task completed" }));
+  assert.equal(page.$(".done-card"), null);
+});
+
 test("a failed note undo says so and can be retried", async () => {
   const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
   const request_id = await sendInChatA(page);

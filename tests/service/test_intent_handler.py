@@ -266,6 +266,7 @@ def test_task_tools_use_in_process_storage(monkeypatch):
     monkeypatch.setattr(db, "complete_task_idempotent", complete_task)
     monkeypatch.setattr(db, "delete_task_idempotent", delete_task)
     monkeypatch.setattr(db, "task_title", lambda user_id, task_id: "Review")
+    monkeypatch.setattr(db, "open_task_title", lambda user_id, task_id: "Review")
 
     updated = gemini_chat.dispatch_tool_call(
         "update_task",
@@ -306,6 +307,7 @@ def test_task_tools_use_in_process_storage(monkeypatch):
     assert updated.response["due_at_utc"] == "2099-12-01T09:00:00Z"
     assert listed.response["tasks"][0]["status"] == "⏳ Pending"
     assert completed.response["success"] is True
+    assert completed.browser == {"title": "Review"}
     # The tool never deletes: in a chat it makes a card, outside one it cannot.
     assert deleted.response["error"] == "Deleting needs a saved chat."
     assert calls == [

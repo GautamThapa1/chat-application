@@ -144,8 +144,14 @@ export function isSavedResult(item) {
 
 export const isVisibleMemoryResult = (item) => item?.tool === "save_memory" && isSavedResult(item);
 
+/** A task the assistant marked done (the browser gets its title only when it was open). */
+export const isDoneResult = (item) => item?.tool === "complete_task"
+  && item.result?.status === "✅ Task completed"
+  && Number.isSafeInteger(item.result.task_id)
+  && typeof item.result.title === "string";
+
 /** A tool result that renders as a card under the reply. */
-export const isCardResult = (item) => isSavedResult(item) || isUndoableResult(item);
+export const isCardResult = (item) => isSavedResult(item) || isUndoableResult(item) || isDoneResult(item);
 
 // Tools that change stored data (WRITE_TOOLS in backend/service/gemini_chat.py).
 const WRITE_TOOLS = new Set([
@@ -2171,6 +2177,41 @@ export function createChatStore() {
     }
   }
 
+  /** Undo the assistant marking a task done: open it again. */
+  async function undoDone(chat, index) {
+    const item = chat.toolResults[index];
+    if (!isDoneResult(item) || item.undone || item.undoing || item.gone) return;
+    const generation = userStateGeneration;
+    item.undoing = true;
+    item.undoError = "";
+    emit();
+    try {
+      const response = await api(`/api/tasks/${item.result.task_id}/reopen`, "POST",
+        { idempotency_key: newRequestId() });
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        sessionEnded();
+        return;
+      }
+      if (response.status === 404) {
+        item.gone = true;
+        item.undoError = "It was deleted since, so there is nothing to undo.";
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      item.undone = true;
+      markLibraryStale(["tasks"]);
+    } catch (error) {
+      if (generation !== userStateGeneration) return;
+      item.undoError = failureText(error);
+    } finally {
+      if (generation === userStateGeneration) {
+        item.undoing = false;
+        emit();
+      }
+    }
+  }
+
   /** Write back what one of the assistant's updates replaced. Last write wins. */
   async function undoChange(chat, index) {
     const item = chat.toolResults[index];
@@ -2611,6 +2652,7 @@ export function createChatStore() {
       regenerate,
       undoSaved,
       undoChange,
+      undoDone,
       undoBulkTask,
       undoBulkTasks,
       editSaved,

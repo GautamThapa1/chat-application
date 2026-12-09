@@ -2269,6 +2269,19 @@ def reopen_task_idempotent(user_id: int, task_id: int, idempotency_key: str) -> 
     )
 
 
+def open_task_title(user_id: int, task_id: int) -> str | None:
+    """The title of one of the user's tasks that is not done yet, or None."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT title FROM tasks WHERE id = ? AND user_id = ? AND completed = 0",
+            (task_id, user_id),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["title"] if row else None
+
+
 def task_title(user_id: int, task_id: int) -> str | None:
     """The title of one of the user's tasks, or None if there is no such task."""
     conn = get_connection()
