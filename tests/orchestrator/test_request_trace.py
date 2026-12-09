@@ -54,3 +54,20 @@ def test_login_carries_the_trace_id_to_the_service_too():
 def test_the_browser_may_read_the_trace_id_across_origins():
     cors = next(m for m in main.app.user_middleware if m.cls.__name__ == "CORSMiddleware")
     assert "X-Trace-Id" in cors.kwargs["expose_headers"]
+
+
+def test_each_api_request_is_one_line_with_its_route_template(caplog):
+    import logging
+    api, _ = client()
+    api.cookies.set("session", "tok")
+    main.app.state.grpc_stub.DeleteNote = AsyncMock(return_value=SimpleNamespace(success=True))
+    with caplog.at_level(logging.INFO, logger="backend.orchestrator.request_log"):
+        api.get("/api/notes?limit=5")
+        api.delete("/api/notes/42")
+        api.get("/")
+        api.get("/api/health")
+    lines = [r for r in caplog.records if r.name == "backend.orchestrator.request_log"]
+    assert [r.getMessage().rsplit(" ", 1)[0] for r in lines] == [
+        "HTTP GET /api/notes 200", "HTTP DELETE /api/notes/{note_id} 200"]
+    assert all(r.getMessage().endswith("ms") for r in lines)
+    assert lines[1].http["route"] == "/api/notes/{note_id}" and "42" not in lines[1].getMessage()

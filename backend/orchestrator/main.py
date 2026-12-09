@@ -17,6 +17,11 @@ from slowapi.errors import RateLimitExceeded
 # Before the backend imports: some of them read settings when imported.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env") # parents move upto 3 levels above
 
+from shared_common.common.log import setup_logging  # noqa: E402
+
+# At import, before uvicorn's first startup line, so every line uses our format.
+setup_logging("orchestrator")
+
 from backend.generated import chat_pb2_grpc
 from backend.orchestrator import (
     clear_cards,
@@ -30,7 +35,6 @@ from backend.orchestrator.rate_limit import (
 )
 from backend.orchestrator.request_log import TRACE_HEADER, trace_requests
 from backend.orchestrator.websocket import websocket_endpoint
-from shared_common.common.log import setup_logging
 
 # Must match the service's limit: image uploads exceed gRPC's default 4 MiB.
 GRPC_MESSAGE_OPTIONS = [

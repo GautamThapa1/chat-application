@@ -36,6 +36,33 @@ def setup_logging(service: str) -> None:
         handlers=[handler],
         force=True,          # replaces any earlier basicConfig, if new is added
     )
+    _adopt_uvicorn()
+
+
+class _QuietServer(logging.Filter):
+    """Drop uvicorn's per-connection lines: they hold client addresses, and the
+    app logs connections and requests itself (websocket.py, request_log.py)."""
+    _NOISE = ('"WebSocket ', "connection open", "connection closed")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return not any(part in message for part in self._NOISE)
+
+
+def _adopt_uvicorn() -> None:
+    """uvicorn's own lines go through our handler, in our format; its access
+    log is off (request_log.py writes one line per API request instead)."""
+    for name in ("uvicorn", "uvicorn.error"):
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        logger.propagate = True
+    error = logging.getLogger("uvicorn.error")
+    if not any(isinstance(f, _QuietServer) for f in error.filters):
+        error.addFilter(_QuietServer())
+    access = logging.getLogger("uvicorn.access")
+    access.handlers.clear()
+    access.propagate = False
+    access.disabled = True
 
 
 @contextmanager
