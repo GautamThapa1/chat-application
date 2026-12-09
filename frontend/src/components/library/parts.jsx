@@ -52,16 +52,18 @@ export function ItemRow({ section, item, title, meta, lead, onDelete, children }
   );
 }
 
-/** Edit and Delete under an open journal entry or tracker record. */
-export function ItemActions({ section, id }) {
+/** Edit, and Delete unless the row has its own trash button, under an open library item. */
+export function ItemActions({ section, id, withDelete = true }) {
   const { state, actions } = useStore();
   const busy = state.library[section].busyId === id;
   return (
     <div className="library-actions">
       <button type="button" className="button secondary" disabled={busy}
         onClick={() => actions.editLibraryItem(section, id)}>Edit</button>
-      <button type="button" className="button ghost danger-text" disabled={busy}
-        onClick={() => void actions.deleteLibraryItem(section, id)}>Delete</button>
+      {withDelete && (
+        <button type="button" className="button ghost danger-text" disabled={busy}
+          onClick={() => void actions.deleteLibraryItem(section, id)}>Delete</button>
+      )}
     </div>
   );
 }

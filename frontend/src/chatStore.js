@@ -146,9 +146,12 @@ const SECTION_FOR_CLEAR_CARD = {
 };
 
 // How each section is fetched and changed. `paged` lists take limit/offset.
+// `versioned` sections send the version they were listed with (a stale edit is
+// refused); the others are saved as they are, the last write winning, and their
+// PUT answers `{ [item]: saved }`.
 const LIBRARY = {
-  notes: { id: "note_id", list: "/api/notes", key: "notes", paged: true },
-  memories: { id: "memory_id", list: "/api/memories", key: "memories", paged: true },
+  notes: { id: "note_id", list: "/api/notes", key: "notes", paged: true, item: "note" },
+  memories: { id: "memory_id", list: "/api/memories", key: "memories", paged: true, item: "memory" },
   journal: { id: "entry_id", list: "/api/journal", key: "entries", paged: true, versioned: true },
   trackers: { id: "record_id", list: "/api/trackers", key: "records", paged: true, versioned: true },
   tasks: { id: "task_id", list: "/api/tasks", key: "tasks" },
@@ -570,18 +573,34 @@ export function createChatStore() {
     });
   }
 
-  /** Save the user's own edit of a journal entry or tracker record. */
+  /** The PUT body for an edit, or a message saying why it cannot be sent. */
+  function editBody(name, item, fields) {
+    if (LIBRARY[name].versioned) return { body: { fields, version: item.version } };
+    const title = String(fields.title || "").trim();
+    const content = String(fields.content || "").trim();
+    if (!title || !content) return { error: "Title and text cannot be blank." };
+    return { body: { title, content } };
+  }
+
+  /** Save the user's own edit of a library item. */
   async function saveLibraryEdit(name, id, fields) {
     const item = findItem(name, id);
-    if (!item || !LIBRARY[name].versioned) return;
-    await libraryWrite(name, id, `${LIBRARY[name].list}/${id}`, "PUT",
-      { fields, version: item.version }, (saved) => {
-        const section = state.library[name];
-        section.items = section.items.map((row) => (libraryId(name, row) === id ? saved : row));
-        section.editing = null;
-        // A tracker edit changes the month's totals.
-        if (name === "trackers") markLibraryStale(["trackers"]);
-      });
+    const spec = LIBRARY[name];
+    if (!item || !spec || (!spec.versioned && !spec.item)) return;
+    const { body, error } = editBody(name, item, fields);
+    if (error) {
+      state.library[name].editError = error;
+      emit();
+      return;
+    }
+    await libraryWrite(name, id, `${spec.list}/${id}`, "PUT", body, (data) => {
+      const saved = spec.versioned ? data : { ...item, ...data[spec.item] };
+      const section = state.library[name];
+      section.items = section.items.map((row) => (libraryId(name, row) === id ? saved : row));
+      section.editing = null;
+      // A tracker edit changes the month's totals.
+      if (name === "trackers") markLibraryStale(["trackers"]);
+    });
   }
 
   async function completeTask(id) {

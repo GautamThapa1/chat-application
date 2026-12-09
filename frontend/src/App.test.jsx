@@ -249,6 +249,11 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
         const [listKey, idKey] = { notes: ["notes", "note_id"], memories: ["memories", "memory_id"], journal: ["journal", "entry_id"], trackers: ["records", "record_id"], tasks: ["tasks", "task_id"] }[section];
         lib[listKey] = (lib[listKey] || []).filter((item) => item[idKey] !== Number(id));
       }
+      if (method === "PUT" && (section === "notes" || section === "memories")) {
+        const body = JSON.parse(options.body);
+        const [key, idKey] = section === "notes" ? ["note", "note_id"] : ["memory", "memory_id"];
+        return json({ [key]: { [idKey]: Number(id), ...body, created_at: "2026-12-09 10:00:00" } });
+      }
       if (method === "PUT") {
         const body = JSON.parse(options.body);
         const idKey = section === "journal" ? "entry_id" : "record_id";
@@ -3095,6 +3100,36 @@ test("an edit of an item deleted elsewhere removes the row", async () => {
   assert.equal(page.store.state.library.trackers.editing, null);
 });
 
+test("note edit sends title and text and replaces the row", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("notes", 7));
+
+  await act(() => page.store.actions.saveLibraryEdit("notes", 7, { title: " Shopping ", content: "Milk\n" }));
+  await tick(20);
+
+  const [sent] = page.db.library.sent;
+  assert.deepEqual([sent.method, sent.section, sent.id, sent.query], ["PUT", "notes", 7, ""]);
+  assert.deepEqual(sent.body, { title: "Shopping", content: "Milk" }, "no version: the last write wins");
+  const notes = page.store.state.library.notes;
+  assert.equal(notes.items[0].title, "Shopping");
+  assert.equal(notes.items[0].note_id, 7);
+  assert.equal(notes.editing, null);
+});
+
+test("a blank note or memory edit is not sent", async () => {
+  const page = await boot({ db: libraryDb({ memories: [{ memory_id: 3, title: "Diet", content: "Vegetarian", created_at: "c" }] }) });
+  await act(() => page.store.actions.openSection("memories"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("memories", 3));
+  await act(() => page.store.actions.saveLibraryEdit("memories", 3, { title: "Diet", content: "  " }));
+
+  assert.equal(page.db.library.sent, undefined);
+  assert.equal(page.store.state.library.memories.editing, 3);
+  assert.match(page.store.state.library.memories.editError, /cannot be blank/);
+});
+
 // ---------- The sidebar library (UI) ----------
 
 const tab = (page, label) => page.$$("#library-tabs [role=tab]").find((t) => t.getAttribute("aria-label") === label);
@@ -3166,6 +3201,36 @@ test("deleting a note from the sidebar asks first", async () => {
   page.click(page.$(".dialog .confirm"));
   await tick(20);
   assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent), ["Book ideas", "Wifi"]);
+});
+
+test("editing a note from the sidebar", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Notes");
+  page.click(page.$("#library-panel .library-item-toggle"));
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Edit"));
+  assert.equal(page.$("#library-panel input[name=title]").value, "Groceries");
+  fireEvent.change(page.$("#library-panel textarea[name=content]"), { target: { value: "Milk and **bread**" } });
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Save changes"));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual(put.body, { title: "Groceries", content: "Milk and **bread**" });
+  assert.equal(page.$("#library-panel textarea[name=content]"), null, "the editor closes");
+  assert.equal(page.$("#library-panel .library-item-body strong").textContent, "bread");
+});
+
+test("editing a memory from the sidebar", async () => {
+  const page = await boot({ db: libraryDb({ memories: [{ memory_id: 3, title: "Diet", content: "Vegetarian", created_at: "2026-12-01 10:00:00" }] }) });
+  await openTab(page, "Memories");
+  page.click(page.$("#library-panel .library-item-toggle"));
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Edit"));
+  fireEvent.change(page.$("#library-panel input[name=title]"), { target: { value: "Food" } });
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Save changes"));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body], ["memories", 3, { title: "Food", content: "Vegetarian" }]);
+  assert.equal(page.$("#library-panel .library-item-title").textContent, "Food");
 });
 
 test("ticking a task completes it", async () => {

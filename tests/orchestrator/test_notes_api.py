@@ -1,9 +1,11 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import grpc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend.generated import chat_pb2
 from backend.orchestrator.notes import router
 
 
@@ -70,3 +72,58 @@ def test_list_notes_shape_and_paging():
     sent = stub.ListNotes.await_args.args[0]
     assert (sent.limit, sent.offset) == (10, 20)
     assert client.get("/api/notes?limit=101").status_code == 422
+
+
+class Failure(grpc.aio.AioRpcError):
+    def __init__(self, code, details):
+        self._c, self._d = code, details
+
+    def code(self):
+        return self._c
+
+    def details(self):
+        return self._d
+
+
+def test_update_note_forwards_trimmed_text_and_returns_the_note():
+    client, stub = notes_client()
+    stub.UpdateNote = AsyncMock(return_value=chat_pb2.UpdateNoteResponse(note=chat_pb2.Note(
+        id=42, title="Groceries", content="Milk, eggs", created_at="c")))
+
+    assert client.put("/api/notes/42", json={"title": "x", "content": "y"}).status_code == 401
+    stub.UpdateNote.assert_not_awaited()
+    client.cookies.set("session", "user-session")
+    response = client.put("/api/notes/42", json={"title": " Groceries ", "content": "Milk, eggs\n"})
+
+    assert response.status_code == 200
+    assert response.json() == {"note": {
+        "note_id": 42, "title": "Groceries", "content": "Milk, eggs", "created_at": "c"}}
+    sent = stub.UpdateNote.await_args.args[0]
+    assert (sent.note_id, sent.title, sent.content) == (42, "Groceries", "Milk, eggs")
+    assert stub.UpdateNote.await_args.kwargs["metadata"] == (("session-token", "user-session"),)
+
+
+def test_update_note_rejects_bad_input_without_calling_the_service():
+    client, stub = notes_client()
+    stub.UpdateNote = AsyncMock()
+    client.cookies.set("session", "user-session")
+
+    assert client.put("/api/notes/0", json={"title": "t", "content": "c"}).status_code == 422
+    assert client.put("/api/notes/1", json={"title": "  ", "content": "c"}).status_code == 422
+    assert client.put("/api/notes/1", json={"title": "t", "content": ""}).status_code == 422
+    assert client.put("/api/notes/1", json={"title": "t" * 201, "content": "c"}).status_code == 422
+    assert client.put("/api/notes/1", json={"title": "t", "content": "c" * 10001}).status_code == 422
+    stub.UpdateNote.assert_not_awaited()
+
+
+def test_update_note_maps_service_errors():
+    client, stub = notes_client()
+    client.cookies.set("session", "user-session")
+
+    stub.UpdateNote = AsyncMock(side_effect=Failure(grpc.StatusCode.NOT_FOUND, "Note not found."))
+    missing = client.put("/api/notes/42", json={"title": "t", "content": "c"})
+    stub.UpdateNote = AsyncMock(side_effect=Failure(grpc.StatusCode.INTERNAL, "secret"))
+    broken = client.put("/api/notes/42", json={"title": "t", "content": "c"})
+
+    assert (missing.status_code, missing.json()["detail"]) == (404, "Note not found.")
+    assert (broken.status_code, broken.json()["detail"]) == (503, "Service temporarily unavailable.")
