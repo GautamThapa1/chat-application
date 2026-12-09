@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PROMPT_HINTS, attachmentUrl, isCardResult, isPdf, isVisibleMemoryResult, pagesLabel, summarizeBulkTasks } from "../chatStore.js";
+import { PROMPT_HINTS, attachmentUrl, isCardResult, isPdf, isSavedResult, pagesLabel, summarizeBulkTasks } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import JournalCard from "./JournalCard.jsx";
-import MemoryCard from "./MemoryCard.jsx";
+import SavedCard from "./SavedCard.jsx";
 import UndoCard from "./UndoCard.jsx";
 import TrackerCard from "./TrackerCard.jsx";
 import { CardLabel } from "./draftParts.jsx";
@@ -207,7 +207,7 @@ function ToolResults({ chat }) {
   return (
     <div className="tool-results" aria-label="Tool results">
       {chat.toolResults.map((item, index) => {
-        if (isVisibleMemoryResult(item)) return <MemoryCard key={index} chat={chat} index={index} item={item} />;
+        if (isSavedResult(item)) return <SavedCard key={index} chat={chat} index={index} item={item} />;
         if (isCardResult(item)) return <UndoCard key={index} chat={chat} index={index} item={item} />;
         return null;
       })}

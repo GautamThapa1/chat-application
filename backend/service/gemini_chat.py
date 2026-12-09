@@ -553,19 +553,24 @@ _WRITES_BLOCKED_MESSAGE = (
 class ToolExecutionResult:
     response: dict[str, Any]
     confirmation_prompt: str | None = None
-    # For the browser only, never the model: what an update replaced, so its
-    # card can offer Undo ({"before": ..., "after": ...}).
-    undo: dict[str, Any] | None = None
+    # Fields added to the browser's copy of the result only, never the
+    # model's: a saved note's text, or what an update replaced
+    # ({"undo": {"before": ..., "after": ...}}), for the cards under a reply.
+    browser: dict[str, Any] | None = None
+
+    @property
+    def undo(self) -> dict[str, Any] | None:
+        return (self.browser or {}).get("undo")
 
 
 def _undo(result: dict, fields: tuple[str, ...]) -> dict[str, Any] | None:
-    """Before and after of an update, or None if it changed nothing."""
+    """{"undo": before and after} of an update, or None if it changed nothing."""
     before = result.get("before")
     if not isinstance(before, dict):
         return None
     after = {field: result[field] for field in fields}
     before = {field: before.get(field, "") for field in fields}
-    return None if before == after else {"before": before, "after": after}
+    return None if before == after else {"undo": {"before": before, "after": after}}
 
 
 _TEXT_FIELDS = ("title", "content")
@@ -1085,7 +1090,7 @@ def _dispatch_tool_call(
             "note_id": note["id"],
             "title": note["title"],
             "status": "📝 Note added",
-        })
+        }, browser={"content": note["content"]})
 
     if name == "save_memory":
         memory = memory_store.save_memory_idempotent(
@@ -1115,7 +1120,7 @@ def _dispatch_tool_call(
             "note_id": result["id"],
             "title": result["title"],
             "status": "📝 Note updated",
-        }, undo=_undo(result, _TEXT_FIELDS))
+        }, browser=_undo(result, _TEXT_FIELDS))
 
     if name == "update_memory":
         result = memory_store.update_memory_idempotent(
@@ -1131,7 +1136,7 @@ def _dispatch_tool_call(
             "memory_id": result["id"],
             "title": result["title"],
             "status": "🧠 Memory updated",
-        }, undo=_undo(result, _TEXT_FIELDS))
+        }, browser=_undo(result, _TEXT_FIELDS))
 
     if name == "delete_note":
         title = text_items.title_of(text_items.NOTE, user_id, args["note_id"])
@@ -1246,7 +1251,7 @@ def _dispatch_tool_call(
                 "📌 Task added" if name == "create_task"
                 else "📅 Task deadline updated"
             ),
-        }, undo=_undo(task, _TASK_UNDO_FIELDS) if name == "update_task" else None)
+        }, browser=_undo(task, _TASK_UNDO_FIELDS) if name == "update_task" else None)
 
     if name == "list_tasks":
         tasks = db.get_tasks(user_id)

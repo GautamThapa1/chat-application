@@ -40,11 +40,32 @@ function Due({ task }) {
 const pad = (n) => String(n).padStart(2, "0");
 
 /** The deadline as a datetime-local value in the browser's time, or "". */
-function localInput(task) {
+export function localInput(task) {
   const due = task.due_at_utc ? new Date(task.due_at_utc) : null;
   if (!due || Number.isNaN(due.getTime())) return "";
   return `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}`
     + `T${pad(due.getHours())}:${pad(due.getMinutes())}`;
+}
+
+/** A task's title and deadline fields, for the sidebar and the chat card. */
+export function TaskFields({ form, setForm, legacyDate = "" }) {
+  return (
+    <div className="journal-form">
+      <label className="form-wide">
+        Task
+        <input name="title" value={form.title} maxLength={200}
+          onChange={(event) => setForm({ ...form, title: event.target.value })} />
+      </label>
+      <label className="form-wide">
+        Due
+        <input name="due_at_local" type="datetime-local" value={form.due_at_local}
+          onChange={(event) => setForm({ ...form, due_at_local: event.target.value })} />
+      </label>
+      {legacyDate && (
+        <p className="library-note">Was due {formatDay(legacyDate)}. Pick a time to change it.</p>
+      )}
+    </div>
+  );
 }
 
 /** Title and deadline. The server reads the deadline in the user's timezone. */
@@ -61,21 +82,7 @@ function Editing({ task }) {
     <li className="library-item task open">
       <div className="library-item-body">
         <EditForm section="tasks" id={task.task_id} onSave={save}>
-          <div className="journal-form">
-            <label className="form-wide">
-              Task
-              <input name="title" value={form.title} maxLength={200}
-                onChange={(event) => setForm({ ...form, title: event.target.value })} />
-            </label>
-            <label className="form-wide">
-              Due
-              <input name="due_at_local" type="datetime-local" value={form.due_at_local}
-                onChange={(event) => setForm({ ...form, due_at_local: event.target.value })} />
-            </label>
-            {!start && task.legacy_due_date && (
-              <p className="library-note">Was due {formatDay(task.legacy_due_date)}. Pick a time to change it.</p>
-            )}
-          </div>
+          <TaskFields form={form} setForm={setForm} legacyDate={start ? "" : task.legacy_due_date} />
         </EditForm>
       </div>
     </li>

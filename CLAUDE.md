@@ -230,10 +230,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for tool declarations,
   argument validation and `dispatch_tool_call`. Its sync `run_turn` is not used by the
   app (the app uses `run_turn_async`).
-- **Undo cards:** `update_note`, `update_memory` and `update_task` return what they replaced
+- **Cards under a reply:** an added memory, note or single task gets a card with Edit and Undo
+  (a delete; `SavedCard.jsx`). `update_note`, `update_memory` and `update_task` return what they replaced
   (`before` from the same transaction, so a retried key answers the original). `dispatch_tool_call`
-  puts it in `ToolExecutionResult.undo`; the wrapper adds it to the streamed `tool_result` only,
-  never to what the model reads. The card (`UndoCard.jsx`) writes the old values back through the
+  puts browser-only fields (`{"undo": ...}`, a saved note's `content`) in `ToolExecutionResult.browser`;
+  the wrapper adds them to the streamed `tool_result` only, never to what the model reads. Cards stay
+  after Stop or an error, since tool writes do. The card (`UndoCard.jsx`) writes the old values back through the
   sidebar's PUT routes (last write wins; a task gets its exact old UTC time). An update that changed
   nothing has no card. Deleting an item also blanks `before` in stored retry records.
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
@@ -271,7 +273,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   edit sends its deadline only if the user changed it (`UpdateTask` `keep_deadline`; the model's
   `update_task` tool changes only deadlines). Ticking a task marks it done; unticking reopens it
   (`ReopenTask`), queueing its reminder again only if that is still ahead (idempotency key per
-  click). The chat's memory card (`MemoryCard.jsx`) also has Edit and Undo. Journal entries and tracker records can be edited
+  click). The chat's cards for added items also have Edit and Undo (see Agent). Journal entries and tracker records can be edited
   or deleted with the `version` they were listed with (`update_entry_checked` /
   `trackers.update_record`, ...): a stale version raises `db.StaleVersion` (`FAILED_PRECONDITION`,
   HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
@@ -399,7 +401,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
-| Tool result shown in UI | Only saved memories (`isVisibleMemoryResult`, exact status `🧠 Memory saved`), `create_tasks` results (`summarizeBulkTasks`) and updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`) render. Journal, tracker and delete-all cards come from `journal-drafts` / `tracker-drafts` /
+| Tool result shown in UI | Only added items (`isSavedResult`, `SAVED_TOOLS`: `save_memory`, `save_note`, `create_task`, each with an exact status; a note needs its `content`), `create_tasks` results (`summarizeBulkTasks`) and updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`) render. Journal, tracker and delete-all cards come from `journal-drafts` / `tracker-drafts` /
   `clear-cards`, not tool results |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |

@@ -125,15 +125,27 @@ export function isUndoableResult(item) {
     && Boolean(undo?.before) && Boolean(undo?.after);
 }
 
-/** A tool result that renders as a card under the reply. */
-export const isCardResult = (item) => isVisibleMemoryResult(item) || isUndoableResult(item);
+// What the assistant added, by tool: its card offers Edit and Undo (a delete).
+// A note's text reaches the browser's copy of the result only.
+export const SAVED_TOOLS = {
+  save_memory: { status: "🧠 Memory saved", id: "memory_id", section: "memories", noun: "memory" },
+  save_note: { status: "📝 Note added", id: "note_id", section: "notes", noun: "note", needs: "content" },
+  create_task: { status: "📌 Task added", id: "task_id", section: "tasks", noun: "task" },
+};
 
-export function isVisibleMemoryResult(item) {
-  return item?.tool === "save_memory"
-    && item.result?.status === "🧠 Memory saved"
-    && Number.isSafeInteger(item.result.memory_id)
-    && item.result.memory_id > 0;
+export function isSavedResult(item) {
+  const spec = SAVED_TOOLS[item?.tool];
+  return Boolean(spec)
+    && item.result?.status === spec.status
+    && Number.isSafeInteger(item.result[spec.id])
+    && item.result[spec.id] > 0
+    && (!spec.needs || typeof item.result[spec.needs] === "string");
 }
+
+export const isVisibleMemoryResult = (item) => item?.tool === "save_memory" && isSavedResult(item);
+
+/** A tool result that renders as a card under the reply. */
+export const isCardResult = (item) => isSavedResult(item) || isUndoableResult(item);
 
 // Tools that change stored data (WRITE_TOOLS in backend/service/gemini_chat.py).
 const WRITE_TOOLS = new Set([
@@ -2038,30 +2050,41 @@ export function createChatStore() {
   }
 
   // ---------- Memory undo ----------
-  async function undoMemory(chat, index) {
+  const savedPath = (item) => {
+    const spec = SAVED_TOOLS[item.tool];
+    return `${LIBRARY[spec.section].list}/${item.result[spec.id]}`;
+  };
+
+  /** Undo something the assistant added: delete it. */
+  async function undoSaved(chat, index) {
     const item = chat.toolResults[index];
-    if (!item || item.undone || item.undoing) return;
+    if (!isSavedResult(item) || item.undone || item.undoing || item.saving) return;
+    const spec = SAVED_TOOLS[item.tool];
+    const failed = `Could not undo ${spec.noun}:`;
+    let path = savedPath(item);
+    if (item.tool === "create_task") path += `?idempotency_key=${encodeURIComponent(newRequestId())}`;
 
     const generation = userStateGeneration;
     item.undoing = true;
     emit();
     try {
-      const response = await api(`/api/memories/${item.result.memory_id}`, "DELETE");
+      const response = await api(path, "DELETE");
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
-        showAuth("Your session has ended. Please log in again.");
+        sessionEnded();
         return;
       }
-      if (!response.ok) {
+      // 404: already gone, which is what Undo wanted.
+      if (!response.ok && response.status !== 404) {
         throw new Error(errorMessage(response.data));
       }
       item.undone = true;
       item.editing = false;
-      if (chat.notice.startsWith("Could not undo memory:")) setNotice(chat, "");
-      markLibraryStale(["memories"]);
+      if (chat.notice.startsWith(failed)) setNotice(chat, "");
+      markLibraryStale([spec.section]);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "The request failed.";
-      setNotice(chat, `Could not undo memory: ${detail}`, true);
+      setNotice(chat, `${failed} ${detail}`, true);
     } finally {
       item.undoing = false;
       emit();
@@ -2112,8 +2135,8 @@ export function createChatStore() {
     }
   }
 
-  /** Open (true) or close (false) the editor on a saved memory's card. */
-  function editMemory(chat, index, open) {
+  /** Open (true) or close (false) the editor on a saved item's card. */
+  function editSaved(chat, index, open) {
     const item = chat.toolResults[index];
     if (!item || item.undone || item.saving) return;
     item.editing = Boolean(open);
@@ -2121,14 +2144,29 @@ export function createChatStore() {
     emit();
   }
 
-  /** Save the user's change to a memory shown on its card; last write wins. */
-  async function saveMemory(chat, index, fields) {
-    const item = chat.toolResults[index];
-    if (!item || item.undone || item.saving || item.undoing) return;
+  /** The PUT body for a card's edit, or why it cannot be sent. */
+  function savedEditBody(item, fields) {
     const title = String(fields.title || "").trim();
+    if (item.tool === "create_task") {
+      if (!title) return { error: "Task title cannot be blank." };
+      const body = { title, idempotency_key: newRequestId() };
+      // Left out, the deadline stays as it is; "" clears it.
+      if (fields.due_at_local !== undefined) body.due_at_local = String(fields.due_at_local).trim();
+      return { body };
+    }
     const content = String(fields.content || "").trim();
-    if (!title || !content) {
-      item.editError = "Title and text cannot be blank.";
+    if (!title || !content) return { error: "Title and text cannot be blank." };
+    return { body: { title, content } };
+  }
+
+  /** Save the user's change to an item shown on its card; last write wins. */
+  async function saveSaved(chat, index, fields) {
+    const item = chat.toolResults[index];
+    if (!isSavedResult(item) || item.undone || item.saving || item.undoing) return;
+    const spec = SAVED_TOOLS[item.tool];
+    const { body, error } = savedEditBody(item, fields);
+    if (error) {
+      item.editError = error;
       emit();
       return;
     }
@@ -2137,17 +2175,21 @@ export function createChatStore() {
     item.editError = "";
     emit();
     try {
-      const response = await api(`/api/memories/${item.result.memory_id}`, "PUT", { title, content });
+      const response = await api(savedPath(item), "PUT", body);
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         sessionEnded();
         return;
       }
+      if (response.status === 404) throw new Error("It was deleted since.");
       if (!response.ok) throw new Error(errorMessage(response.data));
-      const saved = response.data.memory || { title, content };
-      item.result = { ...item.result, title: saved.title, content: saved.content };
+      const saved = response.data?.[LIBRARY[spec.section].item] || body;
+      const keep = item.tool === "create_task"
+        ? ["title", "due_at_utc", "timezone", "legacy_due_date"] : ["title", "content"];
+      const changes = Object.fromEntries(keep.filter((key) => key in saved).map((key) => [key, saved[key]]));
+      item.result = { ...item.result, ...changes };
       item.editing = false;
-      markLibraryStale(["memories"]);
+      markLibraryStale([spec.section]);
     } catch (error) {
       if (generation !== userStateGeneration) return;
       item.editError = failureText(error);
@@ -2483,10 +2525,10 @@ export function createChatStore() {
       cancelEdit,
       saveEdit,
       regenerate,
-      undoMemory,
+      undoSaved,
       undoChange,
-      editMemory,
-      saveMemory,
+      editSaved,
+      saveSaved,
       discardDraft,
       answerJournalDraft,
       answerTrackerDraft,

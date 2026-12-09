@@ -549,32 +549,32 @@ test("internal tool results stay hidden if the assistant response is cancelled o
   const page = await boot();
   await page.open("Chat A");
 
-  await page.send("create a task");
+  await page.send("move my task");
   let { request_id } = page.socket.sentOfType("message").at(-1);
   page.socket.serverSend({
     type: "tool_result",
     conversation_id: 1,
     request_id,
     index: 0,
-    tool: "create_task",
-    result: { task_id: 7, status: "📌 Task added" },
+    tool: "update_task",
+    result: { task_id: 7, status: "📅 Task deadline updated" },
   });
   page.socket.serverSend({ type: "cancelled", conversation_id: 1, request_id });
   await tick(20);
   assert.ok(!page.$(".tool-results"));
   // No raw result; only the notice says what changed before Stop.
   assert.doesNotMatch(page.threadText(), /task_id/);
-  assert.match(page.$(".notice").textContent, /Stopped\..*Done before stopping: 📌 Task added\./);
+  assert.match(page.$(".notice").textContent, /Stopped\..*Done before stopping: 📅 Task deadline updated\./);
 
-  await page.send("create another task");
+  await page.send("move it again");
   request_id = page.socket.sentOfType("message").at(-1).request_id;
   page.socket.serverSend({
     type: "tool_result",
     conversation_id: 1,
     request_id,
     index: 0,
-    tool: "create_task",
-    result: { task_id: 8, status: "📌 Task added" },
+    tool: "update_task",
+    result: { task_id: 8, status: "📅 Task deadline updated" },
   });
   page.socket.serverSend({
     type: "error",
@@ -674,14 +674,14 @@ test("after a reconnect the page re-syncs a reply that kept running", async () =
       conversation_id: 1, request_id, mode: "message", prompt: "hello",
       assistant_message_id: null, content: "Partial so far",
       tool_results: [{
-        tool: "create_task",
-        result: { task_id: 7, status: "📌 Task added" },
+        tool: "update_task",
+        result: { task_id: 7, status: "📅 Task deadline updated" },
       }],
     }],
   });
   assert.match(page.threadText(), /Partial so far/);
   assert.ok(!page.$(".tool-results"));
-  assert.doesNotMatch(page.threadText(), /Task added/);
+  assert.doesNotMatch(page.threadText(), /deadline updated/);
   assert.ok(page.sidebarItem("Chat A").querySelector(".spinner"));
 });
 
@@ -3135,6 +3135,118 @@ test("a blank note or memory edit is not sent", async () => {
   assert.equal(page.db.library.sent, undefined);
   assert.equal(page.store.state.library.memories.editing, 3);
   assert.match(page.store.state.library.memories.editError, /cannot be blank/);
+});
+
+// ---------- Cards for what the assistant added ----------
+
+const savedButton = (page, label) => page.$$(".saved-card button").find((b) => b.textContent === label);
+const NOTE_ADDED = { note_id: 7, title: "Groceries", content: "Milk and eggs", status: "📝 Note added" };
+const TASK_ADDED = {
+  task_id: 5, title: "Call mum", due_at_utc: "", timezone: "UTC", legacy_due_date: "", status: "📌 Task added",
+};
+
+test("a note the assistant added shows a card that can undo it", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "note my groceries");
+  page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
+
+  const card = page.$(".saved-card.note-card");
+  assert.match(card.querySelector(".pending-label").textContent, /Note saved/);
+  assert.equal(card.querySelector(".pending-title").textContent, "Groceries");
+  assert.equal(card.querySelector(".pending-text").textContent, "Milk and eggs");
+
+  page.click(savedButton(page, "Undo"));
+  await tick(20);
+
+  const sent = page.db.library.sent.find((s) => s.method === "DELETE");
+  assert.deepEqual([sent.section, sent.id], ["notes", 7]);
+  assert.match(page.$(".note-card .pending-label").textContent, /Note removed/);
+  assert.equal(page.$$(".note-card button").length, 0);
+});
+
+test("a note the assistant added can be edited on its card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
+
+  page.click(savedButton(page, "Edit"));
+  fireEvent.change(page.$(".note-card textarea[name=content]"), { target: { value: "Milk, eggs, rice" } });
+  page.click(savedButton(page, "Save changes"));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk, eggs, rice" }]);
+  assert.equal(page.$(".note-card .pending-text").textContent, "Milk, eggs, rice");
+});
+
+test("a note result without its text shows no card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  const { content, ...older } = NOTE_ADDED;
+  page.socket.serverSend(updateEvent(request_id, "save_note", older));
+  assert.equal(page.$(".saved-card"), null);
+});
+
+test("a task the assistant added shows a card that can undo it", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "remind me to call mum");
+  page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED));
+
+  const card = page.$(".saved-card.task-card");
+  assert.match(card.querySelector(".pending-label").textContent, /Task added/);
+  assert.equal(card.querySelector(".pending-title").textContent, "Call mum");
+  assert.match(card.textContent, /No deadline/);
+
+  page.click(savedButton(page, "Undo"));
+  await tick(20);
+
+  const sent = page.db.library.sent.find((s) => s.method === "DELETE");
+  assert.deepEqual([sent.section, sent.id], ["tasks", 5]);
+  assert.match(sent.query, /^\?idempotency_key=./);
+  assert.match(page.$(".task-card .pending-label").textContent, /Task removed/);
+});
+
+test("a task the assistant added can be edited on its card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED));
+
+  page.click(savedButton(page, "Edit"));
+  fireEvent.change(page.$(".task-card input[name=title]"), { target: { value: "Call mum and dad" } });
+  page.click(savedButton(page, "Save changes"));
+  await tick(20);
+  let put = page.db.library.sent.at(-1);
+  assert.equal(put.body.title, "Call mum and dad");
+  assert.ok(!("due_at_local" in put.body), "an untouched deadline is not sent");
+  assert.equal(page.$(".task-card .pending-title").textContent, "Call mum and dad");
+
+  page.click(savedButton(page, "Edit"));
+  fireEvent.change(page.$(".task-card input[name=due_at_local]"), { target: { value: "2099-01-08T09:30" } });
+  page.click(savedButton(page, "Save changes"));
+  await tick(20);
+  put = page.db.library.sent.at(-1);
+  assert.equal(put.body.due_at_local, "2099-01-08T09:30");
+  assert.match(page.$(".task-card").textContent, /Due .*8 Jan 2099/);
+});
+
+test("a task added before Stop keeps its card, since the task was saved", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED));
+  page.socket.serverSend({ type: "cancelled", conversation_id: 1, request_id });
+  await tick(20);
+  assert.match(page.$(".task-card .pending-label").textContent, /Task added/);
+  assert.ok(savedButton(page, "Undo"));
+});
+
+test("a failed note undo says so and can be retried", async () => {
+  const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
+  page.click(savedButton(page, "Undo"));
+  await tick(20);
+  assert.match(page.threadText(), /Could not undo note/);
+  assert.ok(savedButton(page, "Undo"));
 });
 
 // ---------- Undo cards for the assistant's updates ----------

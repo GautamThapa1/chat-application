@@ -1050,3 +1050,32 @@ async def test_an_update_streams_its_undo_to_the_browser_but_not_to_the_model(ch
         if part.function_response and part.function_response.name == "update_note"
     ]
     assert "undo" not in json.dumps(seen) and "Miso" not in json.dumps(seen)
+
+
+@pytest.mark.asyncio
+async def test_a_saved_note_shows_its_text_to_the_browser_only(chat_setup):
+    from backend.service.gemini import runner
+
+    user_id, _, conversation_id, _ = chat_setup
+    fake = _GeminiClient([], calls=[
+        [_tool_call_chunk("save_note", title="Pet", content="Dog Miso")],
+        [_chunk("Saved")],
+    ])
+    events = [
+        tuple(event)
+        async for event in runner.run_turn_async(
+            "note my pet", fake, as_async_client(fake), "m", [], user_id, "req-note",
+            control=TurnControl(conversation_id=conversation_id),
+        )
+    ]
+
+    [saved] = [e for e in events if e[0] == "tool_result" and e[1] == "save_note"]
+    assert saved[2]["status"] == "📝 Note added"
+    assert saved[2]["content"] == "Dog Miso"
+    _, contents, _ = fake.models.stream_calls[-1]
+    [seen] = [
+        part.function_response.response
+        for content in contents for part in content.parts or []
+        if part.function_response and part.function_response.name == "save_note"
+    ]
+    assert "content" not in json.dumps(seen)
