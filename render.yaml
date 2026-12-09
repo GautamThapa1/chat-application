@@ -55,6 +55,8 @@ services:
         value: INFO
       - key: LOG_FORMAT
         value: text          # json: one JSON object per line, for searching by field
+      - key: LOG_TIMEZONE
+        value: Asia/Kathmandu  # log times with their offset (+05:45); UTC for Z
       # Attachments: images and PDFs (read by the service; MAX_IMAGE_BYTES also by the web app)
       - key: MAX_IMAGE_BYTES
         value: "4000000"

@@ -83,6 +83,8 @@ VAPID_SUBJECT=mailto:you@example.com
 # Optional logging: LOG_LEVEL (default INFO), LOG_FORMAT text (default) or json
 LOG_LEVEL=INFO
 LOG_FORMAT=text
+# Zone for log times (IANA name; default UTC). Compose and Render use Nepal time.
+LOG_TIMEZONE=Asia/Kathmandu
 ```
 
 Web Push requires HTTPS (localhost is allowed for development). Generate a

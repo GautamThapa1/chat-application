@@ -399,7 +399,7 @@ Preserve these when changing code:
   changed, why, and anything a reader or deployer must know (removed features, schema or setting
   changes). Wrap the body at about 72 characters. One logical change per commit.
 - **Logs** go to stdout, one format for every line (`shared_common/common/log.py`, uvicorn's
-  included): UTC time, level, service, trace id, module logger name (`getLogger(__name__)`).
+  included): time in `LOG_TIMEZONE` with its offset, level, service, trace id, module logger name (`getLogger(__name__)`).
   Every HTTP request and chat message gets a trace id (`request_log.py`; the `X-Trace-Id`
   response header) that travels to the service as `x-trace-id`, so one id finds a request's
   lines in both services. Each API request logs one line (route template, status, ms), each chat
@@ -490,7 +490,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
 - **Logs:** `LOG_LEVEL` (`INFO`), `LOG_FORMAT` (`text`, or `json`: one object per line with
   `time`, `level`, `service`, `trace`, `logger`, `message` and the `turn` / `http` / `route`
-  fields). Both services read them; times are UTC with milliseconds.
+  fields), `LOG_TIMEZONE` (an IANA name; UTC by default and if unknown, `Asia/Kathmandu` in
+  `compose.yaml` and `render.yaml`). Both services read them; times have milliseconds and their
+  offset (`…+05:45`, or `Z` for UTC).
 - **Other:** `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
 
 ## Deployment

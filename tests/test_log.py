@@ -83,3 +83,32 @@ def test_the_service_startup_line_names_settings_but_never_secrets(monkeypatch):
     assert "model=gemini-test" in line and "checkpoints=off" in line
     assert "web_search=on" in line and "backup=on" in line and "push=on" in line
     assert not any(value in line for value in secrets.values())
+
+
+def test_log_times_can_be_in_nepal_time(monkeypatch):
+    import re
+    buffer = io.StringIO()
+    monkeypatch.setattr(log.sys, "stdout", buffer)
+    monkeypatch.setenv("LOG_TIMEZONE", "Asia/Kathmandu")
+    log.setup_logging("test-service")
+    try:
+        record = logging.LogRecord("backend.x", logging.INFO, __file__, 1, "hello", None, None)
+        record.created = 1765263600.5  # 2025-12-09T07:00:00.500Z
+        logging.getLogger().handlers[0].handle(record)
+    finally:
+        logging.getLogger().handlers.clear()
+    assert buffer.getvalue().startswith("2025-12-09T12:45:00.500+05:45 INFO")
+
+
+def test_an_unknown_timezone_falls_back_to_utc(monkeypatch):
+    buffer = io.StringIO()
+    monkeypatch.setattr(log.sys, "stdout", buffer)
+    monkeypatch.setenv("LOG_TIMEZONE", "Mars/Olympus")
+    log.setup_logging("test-service")
+    try:
+        logging.getLogger("backend.x").info("hello")
+    finally:
+        logging.getLogger().handlers.clear()
+    first = buffer.getvalue().splitlines()[0]
+    assert "Unknown LOG_TIMEZONE" in buffer.getvalue() or first.split(" ")[0].endswith("Z")
+    assert buffer.getvalue().splitlines()[-1].split(" ")[0].endswith("Z")

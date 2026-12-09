@@ -7,7 +7,8 @@ import uuid
 from contextlib import contextmanager
 from collections.abc import Iterator
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 _request_id: ContextVar[str] = ContextVar("request_id", default="-") # creating unique id for each user
 _service = "app"
@@ -21,15 +22,32 @@ class _Context(logging.Filter):
         return True
 
 
-def _utc_time(record: logging.LogRecord) -> str:
-    """2026-12-09T07:49:21.123Z: date, milliseconds and the zone, always UTC."""
-    moment = datetime.fromtimestamp(record.created, timezone.utc)
+# The zone log times are written in (LOG_TIMEZONE, an IANA name such as
+# Asia/Kathmandu); set by setup_logging, UTC by default or if unknown.
+_zone = timezone.utc
+
+
+def _log_zone() -> tuple[tzinfo, str | None]:
+    """The LOG_TIMEZONE zone, and a warning to log if the name is unknown."""
+    name = os.getenv("LOG_TIMEZONE", "UTC").strip() or "UTC"
+    if name.upper() == "UTC":
+        return timezone.utc, None
+    try:
+        return ZoneInfo(name), None
+    except (ZoneInfoNotFoundError, ValueError):
+        return timezone.utc, f"Unknown LOG_TIMEZONE {name!r}; logging in UTC."
+
+
+def _log_time(record: logging.LogRecord) -> str:
+    """2026-12-09T13:34:21.123+05:45 in LOG_TIMEZONE (2026-12-09T07:49:21.123Z
+    in UTC): date, milliseconds and the offset, so a time is never ambiguous."""
+    moment = datetime.fromtimestamp(record.created, _zone)
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 class _TextFormatter(logging.Formatter):
     def formatTime(self, record, datefmt=None):  # noqa: N802 (logging's name)
-        return _utc_time(record)
+        return _log_time(record)
 
 
 # Structured fields some lines carry (extra=...), copied into JSON lines.
@@ -41,7 +59,7 @@ class _JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         line = {
-            "time": _utc_time(record),
+            "time": _log_time(record),
             "level": record.levelname,
             "service": getattr(record, "service", _service),
             "trace": getattr(record, "request_id", "-"),
@@ -56,8 +74,9 @@ class _JsonFormatter(logging.Formatter):
 
 def setup_logging(service: str) -> None:
     """Call once in each entry point (main.py, worker.py)."""
-    global _service
+    global _service, _zone
     _service = service
+    _zone, zone_warning = _log_zone()
 
     handler = logging.StreamHandler(sys.stdout)
     if os.getenv("LOG_FORMAT", "text").strip().lower() == "json":
@@ -73,6 +92,8 @@ def setup_logging(service: str) -> None:
         force=True,          # replaces any earlier basicConfig, if new is added
     )
     _adopt_uvicorn()
+    if zone_warning:
+        logging.getLogger(__name__).warning(zone_warning)
 
 
 class _QuietServer(logging.Filter):
