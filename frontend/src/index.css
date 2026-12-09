@@ -669,6 +669,13 @@ svg.icon {
 .message.assistant .bubble { padding: 3px 0; }
 
 .tool-results { display: grid; gap: 10px; margin-left: 44px; }
+/* Names the unanswered message whose failed reply left the cards below. */
+.failed-turn {
+  margin: 0 0 -12px 44px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 
 /* ---------- Chat cards: a journal entry or a record waiting for the user, a saved memory ----------
    One quiet surface each. The serif is spent on the thing being kept (the
@@ -1369,7 +1376,7 @@ svg.icon {
   .action .label { display: none; }
   .action { padding: 8px 10px; }
   .message.user .message-body { max-width: 90%; }
-  .tool-results { margin-left: 0; }
+  .tool-results, .failed-turn { margin-left: 0; }
   .empty-state h2 { font-size: 36px; }
   .empty-state::before { width: 46px; height: 46px; margin-bottom: 16px; font-size: 22px; }
   .empty-state p { margin-bottom: 20px; }

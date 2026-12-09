@@ -235,7 +235,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   (`before` from the same transaction, so a retried key answers the original). `dispatch_tool_call`
   puts browser-only fields (`{"undo": ...}`, a saved note's `content`) in `ToolExecutionResult.browser`;
   the wrapper adds them to the streamed `tool_result` only, never to what the model reads. Cards stay
-  after Stop or an error, since tool writes do. The card (`UndoCard.jsx`) writes the old values back through the
+  after Stop or an error, since tool writes do. After an error on a new message (nothing saved, the
+  text goes back to the input) the error notice comes first, then a caption naming that message
+  (`failedPrompt`), then its cards, so they do not look like the previous reply's. The card (`UndoCard.jsx`) writes the old values back through the
   sidebar's PUT routes (last write wins; a task gets its exact old UTC time). An update that changed
   nothing has no card. Deleting an item also blanks `before` in stored retry records.
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)

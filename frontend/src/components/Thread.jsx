@@ -344,6 +344,7 @@ function ThreadContent() {
     if (index >= 0) visible = visible.slice(0, index);
   }
   const busy = Boolean(gen);
+  const failed = Boolean(chat.failedPrompt) && !gen;
 
   return (
     <>
@@ -376,6 +377,14 @@ function ThreadContent() {
         />
       )}
       {gen && <StreamingMessage gen={gen} />}
+      {/* A failed reply saved nothing, so its cards would sit under the previous
+          reply: the error comes first, then which message they belong to. */}
+      {failed && chat.notice && <Notice error={chat.noticeIsError}>{chat.notice}</Notice>}
+      {failed && (
+        <p className="failed-turn">
+          Done before the error, for your message “{chat.failedPrompt}”:
+        </p>
+      )}
       {/* Always after the reply, so it does not move when the reply is saved. */}
       {chat.toolResults.some(isCardResult) && <ToolResults chat={chat} />}
       {bulkTasks && <TaskSummary chat={chat} summary={bulkTasks} />}
@@ -395,7 +404,7 @@ function ThreadContent() {
         </div>
       )}
       {chat.loadError && <LoadError chat={chat} />}
-      {chat.notice && <Notice error={chat.noticeIsError}>{chat.notice}</Notice>}
+      {chat.notice && !failed && <Notice error={chat.noticeIsError}>{chat.notice}</Notice>}
     </>
   );
 }

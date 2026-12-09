@@ -3295,6 +3295,47 @@ test("a task added before Stop keeps its card, since the task was saved", async 
   assert.ok(savedButton(page, "Undo"));
 });
 
+test("cards from a reply that failed sit under the error, naming the unanswered message", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "Move the dentist task to Saturday");
+  page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED));
+  page.socket.serverSend({ type: "error", conversation_id: 1, request_id, error: "The assistant is busy right now." });
+  await tick(20);
+
+  const caption = page.$(".failed-turn");
+  assert.ok(caption, "a caption explains the cards");
+  assert.match(caption.textContent, /Done before the error/);
+  assert.match(caption.textContent, /Move the dentist task to Saturday/);
+  const notice = page.$(".notice.error");
+  const card = page.$(".task-card");
+  assert.ok(comesAfter(caption, notice), "the error comes first");
+  assert.ok(comesAfter(card, caption), "then the caption, then the card");
+  assert.equal(page.$("#input").value, "Move the dentist task to Saturday", "the message is back to resend");
+
+  // Sending again starts a new turn: the old cards and caption go.
+  await page.send("Move the dentist task to Saturday");
+  assert.equal(page.$(".failed-turn"), null);
+});
+
+test("a failed reply with no cards adds no caption", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "hello");
+  page.socket.serverSend({ type: "error", conversation_id: 1, request_id, error: "Something broke." });
+  await tick(20);
+  assert.equal(page.$(".failed-turn"), null);
+  assert.ok(page.$(".notice.error"));
+});
+
+test("cards from a successful reply keep their place and get no caption", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED));
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(20);
+  assert.equal(page.$(".failed-turn"), null);
+  assert.ok(page.$(".task-card"));
+});
+
 test("a failed note undo says so and can be retried", async () => {
   const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
   const request_id = await sendInChatA(page);

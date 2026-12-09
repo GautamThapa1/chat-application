@@ -398,6 +398,9 @@ export function createChatStore() {
         conversationId, // the delete-all routes are per conversation
         generation: null,
         toolResults: [],
+        // A message whose reply failed after its tools ran: its cards show under
+        // the error, naming it, since no saved reply is there to hold them.
+        failedPrompt: "",
         loaded: false,
         notice: "",
         noticeIsError: false,
@@ -1292,6 +1295,8 @@ export function createChatStore() {
     // A failed regeneration changes nothing: say so, since the old answer reappears.
     const kept = gen?.mode === "regenerate" ? " The previous answer was kept." : "";
     setNotice(chat, `${error || "Something went wrong."}${done}${kept}`, true);
+    const cards = chat.toolResults.some(isCardResult) || Boolean(summarizeBulkTasks(chat.toolResults));
+    chat.failedPrompt = gen?.mode === "message" && cards ? gen.prompt : "";
     // A normal message is only saved when the reply succeeds. Give the text
     // back so the user can resend it with one click.
     if (gen?.mode === "message") returnPrompt(conversationId, gen.prompt, gen.attachments);
@@ -1714,6 +1719,7 @@ export function createChatStore() {
       afterId: lastMessageId(chat), ...fields,
     };
     chat.toolResults = [];
+    chat.failedPrompt = "";
     setNotice(chat, "");
     scroll.stickToBottom = true;
     emit();
