@@ -355,7 +355,8 @@ Preserve these when changing code:
   regenerate changes no data except adds (`REGENERATE_ADDS`: notes, memories, tasks), which run
   only when keyed on the turn: the regeneration shares the original's keys, so items still there
   are returned as they are and only ones the user undid come back. Edits, deletes and clears stay
-  blocked. No model or tool call starts after Stop or after the 180 s
+  blocked; the refusal (`_WRITES_BLOCKED_MESSAGE`) has the model check the current state, since an
+  undo may have reverted the original change. No model or tool call starts after Stop or after the 180 s
   turn limit. The limit is a fixed
   deadline applied to each await of the turn (`asyncio.timeout_at`); the shielded final save is
   outside it.

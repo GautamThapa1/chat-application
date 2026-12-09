@@ -487,11 +487,14 @@ def test_every_tool_that_changes_data_is_blocked_without_write_permission():
             user_message="Do it", history=[], confirmation_token="unused",
             control=TurnControl(allow_writes=False),
         )
-        assert result.response["error"].startswith("Changes are blocked")
-        # The original reply already handled the request: the model must not
-        # claim the change failed or ask the user to send it again.
-        assert "already handled" in result.response["error"]
-        assert "send a new message" not in result.response["error"]
+        message = result.response["error"]
+        assert message.startswith("Changes are blocked")
+        # The original reply made the change, but an undo may have reverted it:
+        # the model checks what is there now instead of claiming either way.
+        assert "undone" in message
+        assert "list or search tools" in message
+        assert "did not make" in message
+        assert "send a new message" not in message
 
 
 def test_memory_saving_requires_an_explicit_request():

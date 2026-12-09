@@ -539,8 +539,6 @@ WRITE_TOOLS = frozenset({
     "update_journal_entry", "delete_journal_entry", "propose_tracker_record",
     "correct_tracker_record", "delete_tracker_record", "clear_tracker_records",
 })
-# Regenerate re-answers a message the original reply already handled, so any
-# change it asked for was made then; the new answer must not undo or redo it.
 # Adds a regenerated reply may make. They are keyed on the turn (_create_key),
 # which a regeneration shares with the original, so an item still there is
 # returned as it is and only one the user undid (deleted) is added again.
@@ -555,11 +553,16 @@ def _allowed_while_regenerating(name: str, control: TurnControl) -> bool:
     return name in REGENERATE_ADDS and keyed
 
 
+# Regenerate re-answers a message the original reply already handled, so the
+# change it asked for was made then, but the user may have undone it since (an
+# undo card, the sidebar). The model checks instead of claiming either way.
 _WRITES_BLOCKED_MESSAGE = (
-    "Changes are blocked while regenerating an answer: the original reply "
-    "already handled this request, so any change it asked for was made then. "
-    "Do not say the change failed or ask the user to repeat it. Use list or "
-    "search tools if you need the current state, then answer."
+    "Changes are blocked while regenerating an answer, so this answer changes "
+    "nothing. The original reply made this change, but the user may have undone "
+    "it since. Check the current state with list or search tools and say what it "
+    "is now: if the change is in place, say so; if not, say it was not made again "
+    "and the user can ask for it. Do not use a status label for a change this "
+    "answer did not make."
 )
 
 
