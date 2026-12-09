@@ -47,12 +47,22 @@ def _time_context(user_id: int) -> str:
     )
 
 
+def _raised_at(exc: BaseException) -> str:
+    """file:line where an exception was raised, for a log line without its message."""
+    frame = exc.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    if frame is None:
+        return "unknown"
+    return f"{os.path.basename(frame.tb_frame.f_code.co_filename)}:{frame.tb_lineno}"
+
+
 async def _abort_invalid(context, exc: ValueError) -> None:
     """Reject bad input, showing only messages written for the user."""
     if isinstance(exc, db.InvalidInput):
         await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
-    # The type only: the message may quote what the user sent.
-    logger.warning("Rejected a request: %s", type(exc).__name__)
+    # The type and where it was raised: the message may quote what the user sent.
+    logger.warning("Rejected a request: %s at %s", type(exc).__name__, _raised_at(exc))
     await context.abort(grpc.StatusCode.INVALID_ARGUMENT, _INVALID_REQUEST_MESSAGE)
 
 

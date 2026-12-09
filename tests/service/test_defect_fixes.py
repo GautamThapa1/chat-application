@@ -281,7 +281,9 @@ def test_service_hides_other_value_errors(user, monkeypatch, caplog):
     error = list_conversations_error(user, chat_pb2.ListConversationsRequest())
 
     assert error == "INVALID_ARGUMENT: Invalid request."
-    assert "Legacy embedding for note 7" in caplog.text
+    # Where it was raised, for debugging; not its message, which may quote user input.
+    assert "ValueError at test_defect_fixes.py:" in caplog.text
+    assert "Legacy embedding for note 7" not in caplog.text
 
 
 @pytest.mark.parametrize("error", [
