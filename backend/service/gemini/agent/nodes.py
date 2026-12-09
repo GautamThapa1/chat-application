@@ -21,7 +21,7 @@ from backend.service.gemini.config import (
     MAX_TOOL_ROUNDS,
 )
 
-logger = logging.getLogger("chat-service")
+logger = logging.getLogger(__name__)
 
 # Shown when a model call brings no text and no tool call, twice, or once for
 # a blocked prompt. The turn is saved with it rather than failing.

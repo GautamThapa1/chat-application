@@ -25,7 +25,7 @@ from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.agent.supervisor import agent_prompt
 from backend.service.journal_dates import describe_range, format_day, period_range
 
-logger = logging.getLogger("chat-service")
+logger = logging.getLogger(__name__)
 
 PAGE_SIZE = journal_tools.PAGE_SIZE
 MAX_EARLIER_QUESTIONS = 3

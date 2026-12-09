@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -29,6 +30,8 @@ from backend.embeddings import (
     validate_embedding_vector,
 )
 from backend.service import search_text
+
+logger = logging.getLogger(__name__)
 
 
 # DB_PATH lets Docker keep the database on a mounted volume (e.g. /data/app.db).
@@ -197,6 +200,7 @@ def _preserve_unowned_table(conn, table: str, ownership_columns: set[str]) -> No
             f"Cannot migrate {table}: {legacy_table} already exists. "
             "Resolve the existing legacy table before retrying."
         )
+    logger.info("Migrating table %s: keeping the old one as %s", table, legacy_table)
     conn.execute(f'ALTER TABLE "{table}" RENAME TO "{legacy_table}"')
 
 
@@ -237,6 +241,7 @@ def _allow_journal_items(conn) -> None:
             seq = conn.execute(
                 "SELECT seq FROM sqlite_sequence WHERE name = 'items'"
             ).fetchone()
+            logger.info("Migrating table items: adding journal entries (rows kept)")
             conn.execute(_ITEMS_TABLE.format(name="items_new"))
             conn.execute(
                 """INSERT INTO items_new (id, user_id, kind, title, content, created_at)
@@ -352,6 +357,7 @@ def init_db():
             old_has_scope = rebuild_confirmations and "scope" in _table_columns(
                 conn, "pending_confirmations")
             if rebuild_confirmations:
+                logger.info("Migrating table pending_confirmations: new delete cards (rows kept)")
                 conn.execute(
                     "ALTER TABLE pending_confirmations RENAME TO pending_confirmations_old")
             conn.execute("""

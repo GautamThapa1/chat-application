@@ -65,3 +65,21 @@ def test_json_lines_carry_the_fields_and_extras(monkeypatch):
     assert first["message"] == "Turn error" and first["turn"] == {"ms": 5}
     assert first["time"].endswith("Z")
     assert second["message"] == "RPC SaveNote failed" and "ValueError: bad" in second["exception"]
+
+
+def test_the_service_startup_line_names_settings_but_never_secrets(monkeypatch):
+    from backend.service import main as service_main
+    secrets = {"GEMINI_API_KEY": "AIza-secret-1", "DATABASE_KEY": "db-secret-2",
+               "TAVILY_API_KEY": "tvly-secret-3", "VAPID_PRIVATE_KEY": "vapid-secret-4",
+               "BACKUP_S3_SECRET": "s3-secret-5"}
+    for name, value in secrets.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-test")
+    monkeypatch.setenv("BACKUP_S3_BUCKET", "bucket")
+    monkeypatch.delenv("AGENT_CHECKPOINTS", raising=False)
+
+    line = service_main.startup_summary()
+
+    assert "model=gemini-test" in line and "checkpoints=off" in line
+    assert "web_search=on" in line and "backup=on" in line and "push=on" in line
+    assert not any(value in line for value in secrets.values())

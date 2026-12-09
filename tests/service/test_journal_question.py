@@ -296,7 +296,7 @@ def test_a_follow_up_without_self_words_stays_in_the_journal(user, chat, web_sea
 
 
 def test_a_rerouted_journal_question_is_logged(user, chat, web_searches, caplog):
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
 
     class Question(Models):
         def generate_content_stream(self, *, model, contents, config):
@@ -311,7 +311,7 @@ def test_paging_is_logged(user, chat, caplog):
     entry = add(user, "Alpha")
     models = Models([{"period": "all"}], [cite_first([entry])])
     ask(user, chat, models, "what did I do?")
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     caplog.clear()  # only the "more" turn
     ask(user, chat, models, "more", history=offered())
     [route] = [r.route for r in caplog.records if hasattr(r, "route")]

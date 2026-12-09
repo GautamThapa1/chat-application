@@ -22,7 +22,7 @@ from backend.orchestrator.rate_limit import (
 )
 from backend.orchestrator.rpc_log import log_rpc_failure
 
-log = logging.getLogger("orchestrator")
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api")
 

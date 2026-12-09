@@ -36,7 +36,7 @@ from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.config import SYSTEM_INSTRUCTION
 from backend.service.gemini.tools.registry import declarations_for
 
-logger = logging.getLogger("chat-service")
+logger = logging.getLogger(__name__)
 
 MAX_HANDOFFS = 3
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts" / "agents"

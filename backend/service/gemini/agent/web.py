@@ -31,7 +31,7 @@ from backend.service.gemini.agent.nodes import (
 from backend.service.gemini.agent.state import AgentState
 from backend.service.gemini.agent.supervisor import agent_prompt
 
-logger = logging.getLogger("chat-service")
+logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Web search is unavailable right now."
 LIMIT_REACHED = "You have reached the web search limit. Try again later."

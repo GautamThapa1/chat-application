@@ -137,7 +137,7 @@ def _recording(record: dict, pages):
             record["warnings"].append(entry.getMessage())
 
     handler = Warnings(logging.WARNING)
-    log = logging.getLogger("chat-service")
+    log = logging.getLogger("backend.service")
     log.addHandler(handler)
     web_search.search, web_search.compose_reply = recorded_search, recorded_compose
     try:

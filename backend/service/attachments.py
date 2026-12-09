@@ -6,12 +6,15 @@ All SQL for the ``attachments`` table lives here. A row with a NULL
 
 import hashlib
 import io
+import logging
 import os
 import time
 
 import pypdf
 
 from backend.service import db
+
+logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_BYTES", "4000000"))
 MAX_IMAGES_PER_MESSAGE = int(os.getenv("MAX_IMAGES_PER_MESSAGE", "3"))
@@ -45,6 +48,7 @@ def create_tables(conn) -> None:
     ).fetchone()
     migrate = row is not None and "application/pdf" not in row[0]
     if migrate:
+        logger.info("Migrating table attachments: adding PDFs (rows kept)")
         conn.execute("ALTER TABLE attachments RENAME TO attachments_old")
         # The old indexes keep their names and follow the renamed table, which
         # would make CREATE INDEX IF NOT EXISTS below skip them.

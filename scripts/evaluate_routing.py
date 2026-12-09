@@ -120,7 +120,7 @@ async def route_case(case: dict, aio, model: str, user_id: int, graph=None) -> d
         "request_id": secrets.token_hex(8),
     }
     handler = _Routes()
-    log = logging.getLogger("chat-service")
+    log = logging.getLogger("backend.service")
     level = log.level
     log.addHandler(handler)
     log.setLevel(logging.INFO)

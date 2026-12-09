@@ -17,6 +17,7 @@ from backend.service.db import init_db
 from backend.service.embedding_worker import EmbeddingWorker
 from backend.service.task_reminder_worker import TaskReminderWorker
 
+logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_MS = 60_000  # per attempt; the SDK retries only 503, stream_model_call a timeout
 REQUEST_ATTEMPTS = 2
@@ -43,6 +44,26 @@ def apply_env_settings() -> None:
     """Load .env, including settings that modules read when imported."""
     load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     db.DB_PATH = os.getenv("DB_PATH", db.DB_PATH)
+
+
+def startup_summary() -> str:
+    """The settings this service runs with, for its startup line.
+
+    Names, models and on/off only: a secret is never printed, only whether
+    the feature it enables is on."""
+    from backend.embeddings import embedding_model
+
+    def on(name: str) -> str:
+        return "on" if os.getenv(name) else "off"
+
+    return (
+        f"model={os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')} "
+        f"embeddings={embedding_model()} "
+        f"max_input_tokens={os.getenv('GEMINI_MAX_INPUT_TOKENS', '24000')} "
+        f"checkpoints={'on' if os.getenv('AGENT_CHECKPOINTS') == '1' else 'off'} "
+        f"backup={on('BACKUP_S3_BUCKET')} web_search={on('TAVILY_API_KEY')} "
+        f"push={on('VAPID_PRIVATE_KEY')} log_format={os.getenv('LOG_FORMAT', 'text')}"
+    )
 
 
 # Must exceed the 40 stream slots so stuck tool threads cannot starve logins and session checks.
@@ -81,7 +102,7 @@ async def main() -> None:
         stopping = []
 
         def _on_sigterm():
-            logging.info("SIGTERM received; shutting down...")
+            logger.info("SIGTERM received; shutting down...")
             stopping.append(asyncio.create_task(server.stop(grace=5)))
 
         loop.add_signal_handler(signal.SIGTERM, _on_sigterm)
@@ -92,12 +113,12 @@ async def main() -> None:
         task_reminder_worker.start()
         if backup is not None:
             backup.start()
-        logging.info("ChatService listening on :50051")
+        logger.info("ChatService listening on :50051 %s", startup_summary())
 
         try:
             await server.wait_for_termination()
         except (KeyboardInterrupt, asyncio.CancelledError):
-            logging.info("Shutting down...")
+            logger.info("Shutting down...")
             raise  # after the cleanup below
         finally:
             for task in stopping:
@@ -108,7 +129,7 @@ async def main() -> None:
             if backup is not None:
                 # final snapshot after all writers stopped
                 await asyncio.to_thread(backup.stop)
-            logging.info("ChatService stopped.")
+            logger.info("ChatService stopped.")
 
 
 if __name__ == "__main__":

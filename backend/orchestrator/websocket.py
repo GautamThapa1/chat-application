@@ -28,7 +28,7 @@ from backend.generated import chat_pb2
 from backend.orchestrator.rate_limit import message_limit_retry_after
 from shared_common.common.log import trace_context
 
-log = logging.getLogger("orchestrator")
+log = logging.getLogger(__name__)
 # Same numbers as MAX_MESSAGE_CHARS / MAX_REQUEST_ID_CHARS in backend/service/db.py;
 # the orchestrator must not import backend.service.
 MAX_MESSAGE_CHARS = 10_000

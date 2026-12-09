@@ -1,11 +1,14 @@
 """The journal tools. They only read, or leave a draft for the user to confirm."""
 
+import logging
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from backend.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
 from backend.service import db, journal
 from backend.service.journal_dates import period_range, resolve_event_date
+
+logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 50
 MORE_OFFER = 'Reply "more" for the next page.'
@@ -26,9 +29,7 @@ def embed_topic(gemini_client, topic: str) -> tuple[list[float] | None, str]:
     try:
         return embed_text(gemini_client, topic, task_type=QUERY_TASK_TYPE, model=model), model
     except Exception:
-        import logging
-
-        logging.getLogger("chat-service").warning(
+        logger.warning(
             "Journal topic embedding failed; using words.", exc_info=True)
         return None, model
 

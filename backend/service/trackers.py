@@ -8,6 +8,7 @@ model). Totals are SQL sums. Every query filters by `user_id`.
 
 import hashlib
 import json
+import logging
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -16,6 +17,8 @@ from backend.service import db
 from backend.service.tracker_units import (
     CATEGORIES, MAX_AMOUNT, MAX_AMOUNTS, MAX_NOTE_CHARS, UNITS,
 )
+
+logger = logging.getLogger(__name__)
 
 DRAFT_TTL_SECONDS = 24 * 3600
 MAX_LISTED_RECORDS = 10
@@ -59,6 +62,7 @@ def create_tables(conn) -> None:
     ).fetchone()
     migrate = row is not None and "'delete'" not in row[0]
     if migrate:
+        logger.info("Migrating table tracker_drafts: adding delete drafts (rows kept)")
         conn.execute("ALTER TABLE tracker_drafts RENAME TO tracker_drafts_old")
     # A record waiting for the user's Save. `amounts` is JSON: drafts are never summed.
     conn.execute("""

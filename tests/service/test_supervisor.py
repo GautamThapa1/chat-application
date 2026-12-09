@@ -183,14 +183,14 @@ def routes(caplog):
 
 
 def test_a_direct_answer_logs_an_empty_route(user, caplog):
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     turn(user, Models(streams=[[response(text("Hi"))]]), "hello")
     assert routes(caplog) == [{"agents": [], "skipped": [], "rerouted": [],
                                "unknown": [], "page": False}]
 
 
 def test_the_route_log_names_agents_and_skipped_parts_only(user, caplog):
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     transfers = [call(f"transfer_to_{name}", instruction="secret plan")
                  for name in ("notes", "tasks", "search", "web")]
     turn(user, Models(streams=[[response(*transfers)]] + [[response(text("ok"))]] * 3),
@@ -203,7 +203,7 @@ def test_the_route_log_names_agents_and_skipped_parts_only(user, caplog):
 
 
 def test_an_unknown_handoff_is_logged_before_the_turn_fails(user, caplog):
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     models = Models(streams=[[response(call("transfer_to_billing", instruction="x"))]])
     with pytest.raises(ValueError):
         turn(user, models)
@@ -388,7 +388,7 @@ def test_a_transfer_naming_no_agent_stays_unknown(name):
 
 
 def test_an_invented_transfer_name_still_runs_its_part(user, caplog):
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     models = Models(streams=[
         [response(call("transfer_to_notes", instruction="list"),
                   call("transfer_to_tasks_specialist", instruction="list"))],
@@ -400,7 +400,7 @@ def test_an_invented_transfer_name_still_runs_its_part(user, caplog):
 
 def test_an_amount_log_goes_to_trackers_not_also_to_the_journal(user, caplog):
     # Seen live: "i walked for 20 min today" got a tracker card and a journal draft.
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     models = Models(streams=[
         [response(call("transfer_to_trackers", instruction="Log a 20 min walk"),
                   call("transfer_to_journal", instruction="Offer an entry: walked 20 min"))],
@@ -412,7 +412,7 @@ def test_an_amount_log_goes_to_trackers_not_also_to_the_journal(user, caplog):
 
 
 def test_asking_for_the_journal_keeps_both(user, caplog):
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     models = Models(streams=[
         [response(call("transfer_to_trackers", instruction="Log a 20 min walk"),
                   call("transfer_to_journal", instruction="Offer an entry: walked 20 min"))],
@@ -422,7 +422,7 @@ def test_asking_for_the_journal_keeps_both(user, caplog):
 
 
 def test_the_journal_alone_is_untouched(user, caplog):
-    caplog.set_level("INFO", logger="chat-service")
+    caplog.set_level("INFO", logger="backend.service")
     models = Models(streams=[
         [response(call("transfer_to_journal", instruction="Offer an entry"))],
         [response(text("entry ok"))]])
