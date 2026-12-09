@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useStore } from "../../StoreContext.js";
-import Icon from "../Icon.jsx";
 import { formatDay } from "../draftParts.jsx";
-import { EditForm } from "./parts.jsx";
+import { EditForm, ItemActions, ItemRow } from "./parts.jsx";
 
 /** "Tue 8 Dec, 5 pm" in the task's own timezone. */
 export function dueText(task) {
@@ -79,26 +78,24 @@ function Editing({ task }) {
     void actions.saveLibraryEdit("tasks", task.task_id, fields);
   };
   return (
-    <li className="library-item task open">
-      <div className="library-item-body">
-        <EditForm section="tasks" id={task.task_id} onSave={save}>
-          <TaskFields form={form} setForm={setForm} legacyDate={start ? "" : task.legacy_due_date} />
-        </EditForm>
-      </div>
-    </li>
+    <EditForm section="tasks" id={task.task_id} onSave={save}>
+      <TaskFields form={form} setForm={setForm} legacyDate={start ? "" : task.legacy_due_date} />
+    </EditForm>
   );
 }
 
+/** A task: the checkbox ticks it; the title opens it (Edit inside), like every library row. */
 function Task({ task }) {
   const { state, actions } = useStore();
   const busy = state.library.tasks.busyId === task.task_id;
-  const boxId = `task-${task.task_id}`;
-  if (state.library.tasks.editing === task.task_id) return <Editing task={task} />;
+  const editing = state.library.tasks.editing === task.task_id;
   return (
-    <li className={`library-item task${task.completed ? " done" : ""}`}>
-      <div className="library-item-row">
+    <ItemRow
+      section="tasks"
+      item={task}
+      className={`task${task.completed ? " done" : ""}`}
+      lead={
         <input
-          id={boxId}
           type="checkbox"
           className="task-box"
           aria-label={task.title}
@@ -108,32 +105,13 @@ function Task({ task }) {
             ? actions.reopenTask(task.task_id)
             : actions.completeTask(task.task_id))}
         />
-        <label htmlFor={boxId} className="library-item-label">
-          <span className="library-item-title">{task.title}</span>
-          <Due task={task} />
-        </label>
-        <button
-          type="button"
-          className="library-item-edit"
-          title="Edit"
-          aria-label={`Edit ${task.title}`}
-          disabled={busy}
-          onClick={() => actions.editLibraryItem("tasks", task.task_id)}
-        >
-          <Icon name="edit" />
-        </button>
-        <button
-          type="button"
-          className="library-item-delete"
-          title="Delete"
-          aria-label={`Delete ${task.title}`}
-          disabled={busy}
-          onClick={() => void actions.deleteTask(task.task_id)}
-        >
-          <Icon name="trash" />
-        </button>
-      </div>
-    </li>
+      }
+      title={task.title}
+      meta={<Due task={task} />}
+      onDelete={() => void actions.deleteTask(task.task_id)}
+    >
+      {editing ? <Editing task={task} /> : <ItemActions section="tasks" id={task.task_id} />}
+    </ItemRow>
   );
 }
 

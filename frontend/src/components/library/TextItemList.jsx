@@ -44,7 +44,7 @@ export default function TextItemList({ section }) {
             {list.editing === id ? <Editing section={section} id={id} item={item} /> : (
               <>
                 <Markdown text={item.content} />
-                <ItemActions section={section} id={id} withDelete={false} />
+                <ItemActions section={section} id={id} />
               </>
             )}
           </ItemRow>

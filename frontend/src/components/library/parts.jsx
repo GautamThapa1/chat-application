@@ -14,14 +14,14 @@ export const plainPreview = (text) => String(text || "")
 export const isoDay = (value) => String(value || "").slice(0, 10);
 
 /** A row whose title opens it. `children` is what shows when it is open. */
-export function ItemRow({ section, item, title, meta, lead, onDelete, children }) {
+export function ItemRow({ section, item, title, meta, lead, onDelete, className = "", children }) {
   const { state, actions } = useStore();
   const id = libraryId(section, item);
   const list = state.library[section];
   const open = list.expanded === id;
   const bodyId = `library-${section}-${id}`;
   return (
-    <li className={`library-item${open ? " open" : ""}`}>
+    <li className={`library-item${className ? ` ${className}` : ""}${open ? " open" : ""}`}>
       <div className="library-item-row">
         {lead}
         <button
@@ -52,18 +52,14 @@ export function ItemRow({ section, item, title, meta, lead, onDelete, children }
   );
 }
 
-/** Edit, and Delete unless the row has its own trash button, under an open library item. */
-export function ItemActions({ section, id, withDelete = true }) {
+/** Edit under an open library item (its row has the trash button). */
+export function ItemActions({ section, id }) {
   const { state, actions } = useStore();
   const busy = state.library[section].busyId === id;
   return (
     <div className="library-actions">
       <button type="button" className="button secondary" disabled={busy}
         onClick={() => actions.editLibraryItem(section, id)}>Edit</button>
-      {withDelete && (
-        <button type="button" className="button ghost danger-text" disabled={busy}
-          onClick={() => void actions.deleteLibraryItem(section, id)}>Delete</button>
-      )}
     </div>
   );
 }

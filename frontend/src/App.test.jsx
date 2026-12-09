@@ -3662,6 +3662,49 @@ test("unticking a done task opens it again", async () => {
   assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["Open"]);
 });
 
+/** Open a task in the sidebar and press its Edit. */
+async function openTask(page, title) {
+  const row = page.$$("#library-panel .library-item").find((r) => r.querySelector(".library-item-title")?.textContent === title);
+  if (!row.classList.contains("open")) page.click(row.querySelector(".library-item-toggle"));
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Edit"));
+  await tick(5);
+}
+
+test("every sidebar section has the trash on the row and only Edit inside", async () => {
+  const page = await boot({ db: libraryDb({ memories: [{ memory_id: 3, title: "Diet", content: "Veg", created_at: "c" }] }) });
+  for (const [tab, title] of [["Notes", "Groceries"], ["Tasks", "Call mum"], ["Journal", "River walk"],
+    ["Trackers", "5 km, 28 min"], ["Memories", "Diet"]]) {
+    await openTab(page, tab);
+    const row = page.$$("#library-panel .library-item").find((r) => r.querySelector(".library-item-title")?.textContent === title);
+    assert.ok(row, `${tab}: ${title}`);
+    assert.ok(row.querySelector(":scope > .library-item-row .library-item-delete"), `${tab} has a trash on the row`);
+    page.click(row.querySelector(".library-item-toggle"));
+    const inside = [...row.querySelectorAll(".library-item-body button")].map((b) => b.textContent);
+    assert.deepEqual(inside, ["Edit"], `${tab} has only Edit inside`);
+  }
+});
+
+test("clicking a task's title opens it instead of ticking it", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Tasks");
+  const row = page.$$("#library-panel .library-item")[0];
+  page.click(row.querySelector(".library-item-toggle"));
+  await tick(20);
+  assert.equal(page.db.library.sent, undefined, "nothing sent");
+  assert.equal(row.querySelector("input[type=checkbox]").checked, false);
+  assert.ok(row.classList.contains("open"));
+});
+
+test("deleting a journal entry from its row asks first and sends the version", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Journal");
+  page.click(page.$("#library-panel [aria-label='Delete River walk']"));
+  page.click(page.$(".dialog .confirm"));
+  await tick(20);
+  const sent = page.db.library.sent[0];
+  assert.deepEqual([sent.method, sent.section, sent.id, sent.query], ["DELETE", "journal", 3, "?version=j3"]);
+});
+
 test("task edit sends the title, and the deadline only when it changed", async () => {
   const page = await boot({ db: libraryDb() });
   await act(() => page.store.actions.openSection("tasks"));
@@ -3698,7 +3741,7 @@ test("editing a task's title and deadline from the sidebar", async () => {
   // No stored zone: shown in the browser's time, as the editor fills it in.
   const page = await boot({ db: libraryDb({ tasks: [{ ...TASKS[0], timezone: "", due_at_utc: due.toISOString() }] }) });
   await openTab(page, "Tasks");
-  page.click(page.$("#library-panel [aria-label='Edit Call mum']"));
+  await openTask(page, "Call mum");
   assert.equal(page.$("#library-panel input[name=title]").value, "Call mum");
   assert.equal(page.$("#library-panel input[name=due_at_local]").value, "2099-01-07T17:00");
 
@@ -3711,7 +3754,7 @@ test("editing a task's title and deadline from the sidebar", async () => {
   assert.equal(page.$("#library-panel input[name=title]"), null, "the editor closes");
   assert.equal(page.$("#library-panel .library-item-title").textContent, "Call dad");
 
-  page.click(page.$("#library-panel [aria-label='Edit Call dad']"));
+  await openTask(page, "Call dad");
   fireEvent.change(page.$("#library-panel input[name=due_at_local]"), { target: { value: "2099-01-08T09:30" } });
   page.click(page.$$("#library-panel button").find((b) => b.textContent === "Save changes"));
   await tick(20);
@@ -3723,7 +3766,7 @@ test("editing a task's title and deadline from the sidebar", async () => {
 test("cancelling a task edit changes nothing", async () => {
   const page = await boot({ db: libraryDb() });
   await openTab(page, "Tasks");
-  page.click(page.$("#library-panel [aria-label='Edit Call mum']"));
+  await openTask(page, "Call mum");
   fireEvent.change(page.$("#library-panel input[name=title]"), { target: { value: "Nope" } });
   page.click(page.$$("#library-panel button").find((b) => b.textContent === "Cancel"));
 

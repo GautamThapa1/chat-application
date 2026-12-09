@@ -1571,8 +1571,7 @@ a.attachment-file:hover { border-color: var(--muted); }
 
 .library-item-row { display: flex; align-items: flex-start; }
 
-.library-item-toggle,
-.library-item-label {
+.library-item-toggle {
   display: grid;
   flex: 1;
   gap: 2px;
@@ -1581,8 +1580,6 @@ a.attachment-file:hover { border-color: var(--muted); }
   border-radius: var(--radius-sm);
   text-align: left;
 }
-
-.library-item-label { cursor: pointer; }
 
 .library-item-title {
   overflow: hidden;
@@ -1616,8 +1613,7 @@ a.attachment-file:hover { border-color: var(--muted); }
 
 .due.overdue { color: var(--danger); font-weight: 550; }
 
-.library-item-delete,
-.library-item-edit {
+.library-item-delete {
   display: grid;
   flex: none;
   place-items: center;
@@ -1629,13 +1625,10 @@ a.attachment-file:hover { border-color: var(--muted); }
   opacity: 0;
 }
 
-.library-item-edit { margin-right: 0; }
-.library-item:hover :is(.library-item-delete, .library-item-edit),
-.library-item:focus-within :is(.library-item-delete, .library-item-edit) { opacity: 1; }
-@media (hover: none) { :is(.library-item-delete, .library-item-edit) { opacity: 1; } }
+.library-item:hover .library-item-delete,
+.library-item:focus-within .library-item-delete { opacity: 1; }
+@media (hover: none) { .library-item-delete { opacity: 1; } }
 .library-item-delete:hover { background: var(--danger-soft); color: var(--danger); }
-.library-item-edit:hover { background: var(--accent-soft); color: var(--accent); }
-.task.open .library-item-body { padding-top: 12px; }
 
 .library-item-body {
   padding: 0 12px 12px;
@@ -1701,7 +1694,7 @@ a.attachment-file:hover { border-color: var(--muted); }
   accent-color: var(--accent);
 }
 
-.task-box + .library-item-label { padding-left: 8px; }
+.task-box + .library-item-toggle { padding-left: 8px; }
 .task.done .library-item-title { color: var(--muted); font-weight: 450; text-decoration: line-through; }
 
 /* Trackers: the month so far, then the records */

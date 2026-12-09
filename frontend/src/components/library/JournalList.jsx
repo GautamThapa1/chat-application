@@ -24,7 +24,7 @@ function Editing({ entry }) {
 }
 
 function Entry({ entry }) {
-  const { state } = useStore();
+  const { state, actions } = useStore();
   const editing = state.library.journal.editing === entry.entry_id;
   const date = localDate(entry.event_date);
   return (
@@ -38,6 +38,7 @@ function Entry({ entry }) {
         </span>
       }
       title={entry.title}
+      onDelete={() => void actions.deleteLibraryItem("journal", entry.entry_id)}
       meta={
         <>
           <span className="library-preview">{plainPreview(entry.content)}</span>

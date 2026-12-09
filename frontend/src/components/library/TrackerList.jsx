@@ -20,13 +20,14 @@ function Editing({ record }) {
 }
 
 function Record({ record }) {
-  const { state } = useStore();
+  const { state, actions } = useStore();
   const editing = state.library.trackers.editing === record.record_id;
   return (
     <ItemRow
       section="trackers"
       item={record}
       title={amountsText(record.amounts)}
+      onDelete={() => void actions.deleteLibraryItem("trackers", record.record_id)}
       meta={
         <span className="library-date">
           <span className="pending-category">{record.category}</span>, {formatDay(record.event_date)}
