@@ -154,17 +154,26 @@ def save_idempotent(
 def update_in_transaction(
     conn, kind: ItemKind, user_id: int, item_id: int, title: str, content: str
 ) -> dict:
-    updated = conn.execute(
+    """Replace an item's text. `before` holds the text it replaced, for an undo."""
+    old = conn.execute(
+        "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
+        (item_id, user_id, kind.name),
+    ).fetchone()
+    if old is None:
+        return {"found": False}
+    conn.execute(
         """UPDATE items SET title = ?, content = ?
             WHERE id = ? AND user_id = ? AND kind = ?""",
         (title, content, item_id, user_id, kind.name),
     )
-    if not updated.rowcount:
-        return {"found": False}
     # The old vector describes the old text; the queue makes the new one.
     conn.execute("DELETE FROM item_vectors WHERE item_id = ?", (item_id,))
     queue_embedding(conn, item_id, user_id, title, content)
-    return {"found": True, **_result(item_id, title, content)}
+    return {
+        "found": True,
+        **_result(item_id, title, content),
+        "before": {"title": old["title"], "content": old["content"]},
+    }
 
 
 def update(kind: ItemKind, user_id: int, item_id: int, title: str, content: str) -> bool:
@@ -189,9 +198,13 @@ def update_idempotent(
 ) -> dict:
     def execute(conn) -> dict:
         if conn is None:
-            if not update(kind, user_id, item_id, title, content):
-                return {"found": False}
-            return {"found": True, **_result(item_id, title, content)}
+            conn = db.get_connection()
+            try:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    return update_in_transaction(conn, kind, user_id, item_id, title, content)
+            finally:
+                conn.close()
         return update_in_transaction(conn, kind, user_id, item_id, title, content)
 
     return db.run_idempotent_request(

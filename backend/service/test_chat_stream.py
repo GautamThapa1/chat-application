@@ -1016,3 +1016,37 @@ async def test_stopped_edit_draft_allows_blank_prompt_only_with_linked_images(ai
     assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
 
     assert (await draft(rows[0]["id"], "d2")).outcome == "saved"
+
+
+@pytest.mark.asyncio
+async def test_an_update_streams_its_undo_to_the_browser_but_not_to_the_model(chat_setup):
+    from backend.service.gemini import runner
+
+    user_id, _, conversation_id, _ = chat_setup
+    note_id = db.save_note(user_id, "Pet", "Dog Miso")
+    fake = _GeminiClient([], calls=[
+        [_tool_call_chunk("list_notes")],
+        [_tool_call_chunk("update_note", note_id=note_id, title="Pet", content="Cat Luna")],
+        [_chunk("Done")],
+    ])
+    events = [
+        tuple(event)
+        async for event in runner.run_turn_async(
+            "my pet is a cat now", fake, as_async_client(fake), "m", [], user_id, "req-undo",
+            control=TurnControl(conversation_id=conversation_id),
+        )
+    ]
+
+    [update] = [e for e in events if e[0] == "tool_result" and e[1] == "update_note"]
+    assert update[2]["status"] == "📝 Note updated"
+    assert update[2]["undo"] == {
+        "before": {"title": "Pet", "content": "Dog Miso"},
+        "after": {"title": "Pet", "content": "Cat Luna"},
+    }
+    _, contents, _ = fake.models.stream_calls[-1]
+    [seen] = [
+        part.function_response.response
+        for content in contents for part in content.parts or []
+        if part.function_response and part.function_response.name == "update_note"
+    ]
+    assert "undo" not in json.dumps(seen) and "Miso" not in json.dumps(seen)

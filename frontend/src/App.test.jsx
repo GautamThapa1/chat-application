@@ -3137,6 +3137,138 @@ test("a blank note or memory edit is not sent", async () => {
   assert.match(page.store.state.library.memories.editError, /cannot be blank/);
 });
 
+// ---------- Undo cards for the assistant's updates ----------
+
+const updateEvent = (request_id, tool, result, index = 0) => ({
+  type: "tool_result", conversation_id: 1, request_id, index, tool, result,
+});
+const NOTE_UPDATE = {
+  note_id: 7, title: "Groceries", status: "📝 Note updated",
+  undo: { before: { title: "Groceries", content: "Milk" }, after: { title: "Groceries", content: "Milk and eggs" } },
+};
+const undoCard = (page) => page.$(".undo-card");
+const undoButton = (page) => page.$$(".undo-card button").find((b) => b.textContent === "Undo");
+
+test("a note the assistant updated shows a card that can undo it", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "add eggs to my groceries note");
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /Note updated/);
+  assert.equal(undoCard(page).querySelector(".pending-title").textContent, "Groceries");
+  assert.match(undoCard(page).querySelector(".pending-text").textContent, /Milk and eggs/);
+  assert.match(undoCard(page).querySelector(".pending-before").textContent, /Was\s*Groceries\s*Milk/);
+
+  page.click(undoButton(page));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk" }]);
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /Change undone/);
+  assert.ok(undoCard(page).classList.contains("is-done"));
+  assert.equal(undoButton(page), undefined);
+});
+
+test("a memory update can be undone", async () => {
+  const page = await boot({ db: libraryDb({ memories: [{ memory_id: 3, title: "Style", content: "Short", created_at: "c" }] }) });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_memory", {
+    memory_id: 3, title: "Style", status: "🧠 Memory updated",
+    undo: { before: { title: "Style", content: "Long" }, after: { title: "Style", content: "Short" } },
+  }));
+  assert.match(undoCard(page).textContent, /Memory updated/);
+
+  page.click(undoButton(page));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body], ["memories", 3, { title: "Style", content: "Long" }]);
+});
+
+test("a deadline change can be undone to the exact old deadline", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "move it to tomorrow");
+  const task = { title: "Call mum", legacy_due_date: "", timezone: "" };
+  page.socket.serverSend(updateEvent(request_id, "update_task", {
+    task_id: 5, title: "Call mum", due_at_utc: "2099-01-08T04:00:00Z", status: "📅 Task deadline updated",
+    undo: { before: { ...task, due_at_utc: "2099-01-07T11:15:00Z" }, after: { ...task, due_at_utc: "2099-01-08T04:00:00Z" } },
+  }));
+
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /Deadline changed/);
+  assert.equal(undoCard(page).querySelector(".pending-title").textContent, "Call mum");
+  assert.match(undoCard(page).querySelector(".pending-was").textContent, /Due/);
+
+  page.click(undoButton(page));
+  await tick(20);
+
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.equal(put.section, "tasks");
+  assert.equal(put.body.title, "Call mum");
+  assert.equal(put.body.due_at_local, "2099-01-07T11:15:00Z");
+  assert.ok(put.body.idempotency_key);
+});
+
+test("undoing a change to a deadline that did not exist clears it", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  const task = { title: "Call mum", legacy_due_date: "", timezone: "UTC" };
+  page.socket.serverSend(updateEvent(request_id, "update_task", {
+    task_id: 5, title: "Call mum", due_at_utc: "2099-01-08T04:00:00Z", status: "📅 Task deadline updated",
+    undo: { before: { ...task, due_at_utc: "" }, after: { ...task, due_at_utc: "2099-01-08T04:00:00Z" } },
+  }));
+  assert.match(undoCard(page).textContent, /No deadline/);
+  page.click(undoButton(page));
+  await tick(20);
+  assert.equal(page.db.library.sent.find((s) => s.method === "PUT").body.due_at_local, "");
+});
+
+test("a failed undo says why and can be tried again", async () => {
+  const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+
+  page.click(undoButton(page));
+  await tick(20);
+  assert.match(undoCard(page).querySelector(".pending-error").textContent, /temporarily unavailable/);
+
+  delete page.db.library.writeError;
+  page.click(undoButton(page));
+  await tick(20);
+  assert.match(undoCard(page).textContent, /Change undone/);
+  assert.equal(undoCard(page).querySelector(".pending-error"), null);
+});
+
+test("undoing a change to an item deleted since says so", async () => {
+  const page = await boot({ db: libraryDb({ writeError: [{ detail: "Note not found." }, 404] }) });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.click(undoButton(page));
+  await tick(20);
+  assert.match(undoCard(page).querySelector(".pending-error").textContent, /deleted since/);
+  assert.equal(undoButton(page), undefined);
+});
+
+test("an update without an undo shows no card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  const { undo, ...plain } = NOTE_UPDATE;
+  page.socket.serverSend(updateEvent(request_id, "update_note", plain));
+  page.socket.serverSend(updateEvent(request_id, "update_note", { ...NOTE_UPDATE, status: "something else" }, 1));
+  assert.equal(undoCard(page), null);
+  assert.equal(page.$(".tool-results"), null);
+});
+
+test("an undo reloads the open sidebar list", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  await act(() => page.store.actions.openSection("notes"));
+  await tick(20);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.click(undoButton(page));
+  await tick(20);
+  assert.ok(page.db.calls.filter((c) => c.startsWith("GET /api/notes")).length >= 2);
+});
+
 // ---------- The sidebar library (UI) ----------
 
 const tab = (page, label) => page.$$("#library-tabs [role=tab]").find((t) => t.getAttribute("aria-label") === label);

@@ -553,6 +553,23 @@ _WRITES_BLOCKED_MESSAGE = (
 class ToolExecutionResult:
     response: dict[str, Any]
     confirmation_prompt: str | None = None
+    # For the browser only, never the model: what an update replaced, so its
+    # card can offer Undo ({"before": ..., "after": ...}).
+    undo: dict[str, Any] | None = None
+
+
+def _undo(result: dict, fields: tuple[str, ...]) -> dict[str, Any] | None:
+    """Before and after of an update, or None if it changed nothing."""
+    before = result.get("before")
+    if not isinstance(before, dict):
+        return None
+    after = {field: result[field] for field in fields}
+    before = {field: before.get(field, "") for field in fields}
+    return None if before == after else {"before": before, "after": after}
+
+
+_TEXT_FIELDS = ("title", "content")
+_TASK_UNDO_FIELDS = ("title", "due_at_utc", "legacy_due_date", "timezone")
 
 
 TurnEvent = (
@@ -1098,7 +1115,7 @@ def _dispatch_tool_call(
             "note_id": result["id"],
             "title": result["title"],
             "status": "📝 Note updated",
-        })
+        }, undo=_undo(result, _TEXT_FIELDS))
 
     if name == "update_memory":
         result = memory_store.update_memory_idempotent(
@@ -1114,7 +1131,7 @@ def _dispatch_tool_call(
             "memory_id": result["id"],
             "title": result["title"],
             "status": "🧠 Memory updated",
-        })
+        }, undo=_undo(result, _TEXT_FIELDS))
 
     if name == "delete_note":
         title = text_items.title_of(text_items.NOTE, user_id, args["note_id"])
@@ -1229,7 +1246,7 @@ def _dispatch_tool_call(
                 "📌 Task added" if name == "create_task"
                 else "📅 Task deadline updated"
             ),
-        })
+        }, undo=_undo(task, _TASK_UNDO_FIELDS) if name == "update_task" else None)
 
     if name == "list_tasks":
         tasks = db.get_tasks(user_id)

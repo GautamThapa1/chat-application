@@ -1364,9 +1364,13 @@ def _forget_stored_text(
                 (user_id, row["idempotency_key"]),
             )
             continue
-        for field in ("title", "content"):
-            if field in stored:
-                stored[field] = ""
+        # `before` is what an update replaced (kept for its undo card).
+        for record in (stored, stored.get("before")):
+            if not isinstance(record, dict):
+                continue
+            for field in ("title", "content"):
+                if field in record:
+                    record[field] = ""
         conn.execute(
             """UPDATE api_idempotency SET response_json = ?
                 WHERE user_id = ? AND idempotency_key = ?""",
@@ -2036,11 +2040,13 @@ def edit_task_in_transaction(
         if len(title) > MAX_TASK_TITLE:
             raise InvalidInput(f"Task title can have at most {MAX_TASK_TITLE} characters.")
     task = conn.execute(
-        "SELECT completed FROM tasks WHERE id = ? AND user_id = ?",
+        "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
         (task_id, user_id),
     ).fetchone()
     if task is None:
         return {"found": False}
+    old = _task_from_row(task)
+    before = {key: old[key] for key in ("title", "due_at_utc", "legacy_due_date", "timezone")}
     if title is not None:
         conn.execute(
             "UPDATE tasks SET title = ? WHERE id = ? AND user_id = ?",
@@ -2070,7 +2076,8 @@ def edit_task_in_transaction(
         "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
         (task_id, user_id),
     ).fetchone()
-    return {"found": True, **_task_from_row(row)}
+    # `before` is what the task was, for an undo card.
+    return {"found": True, **_task_from_row(row), "before": before}
 
 
 def edit_task_idempotent(

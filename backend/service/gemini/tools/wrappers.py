@@ -69,12 +69,16 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
 
     def finish(result) -> str:
         # Stream the same ToolResult event the current gRPC service expects.
-        # Written on the caller's side, never from the worker thread.
+        # Written on the caller's side, never from the worker thread. Only the
+        # browser's copy carries `undo`; the model gets the plain response.
+        shown = result.response
+        if result.undo:
+            shown = {**shown, "undo": result.undo}
         get_stream_writer()(
             {
                 "kind": "tool_result",
                 "tool": tool_name,
-                "result": result.response,
+                "result": shown,
             }
         )
         return json.dumps(result.response, ensure_ascii=False, default=str)

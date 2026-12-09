@@ -518,3 +518,74 @@ def test_a_task_edited_from_the_sidebar_leaves_no_copy_once_deleted(user, delete
     stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
     conn.close()
     assert "SECRET" not in json.dumps(stored)
+
+
+def _result(user_id, name, arguments, **kwargs):
+    return gemini_chat.dispatch_tool_call(
+        name, arguments, user_id, user_message="go", history=[],
+        confirmation_token="token", **kwargs,
+    )
+
+
+def test_note_and_memory_updates_carry_what_they_replaced(user):
+    note = dispatch(user, "save_note", {"title": "Pet", "content": "Dog"}, idempotency_key="n")
+    memory = dispatch(user, "save_memory", {"title": "Style", "content": "Long"},
+                      idempotency_key="m")
+
+    edited = _result(user, "update_note", {"note_id": note["note_id"], "title": "Pets",
+                                           "content": "Dog and cat"}, idempotency_key="u1")
+    assert edited.response == {"note_id": note["note_id"], "title": "Pets",
+                               "status": "📝 Note updated"}
+    assert edited.undo == {"before": {"title": "Pet", "content": "Dog"},
+                           "after": {"title": "Pets", "content": "Dog and cat"}}
+    # A retry with the same key answers what the first call replaced.
+    again = _result(user, "update_note", {"note_id": note["note_id"], "title": "Pets",
+                                          "content": "Dog and cat"}, idempotency_key="u1")
+    assert again.undo == edited.undo
+
+    remembered = _result(user, "update_memory", {"memory_id": memory["memory_id"],
+                                                 "title": "Style", "content": "Short"},
+                         idempotency_key="u2")
+    assert remembered.undo["before"] == {"title": "Style", "content": "Long"}
+
+
+def test_an_update_that_changes_nothing_offers_no_undo(user):
+    note = dispatch(user, "save_note", {"title": "Pet", "content": "Dog"}, idempotency_key="n")
+    same = _result(user, "update_note", {"note_id": note["note_id"], "title": "Pet",
+                                         "content": "Dog"}, idempotency_key="u")
+    assert same.undo is None
+
+
+def test_a_deadline_change_carries_the_old_deadline(user):
+    db.set_user_timezone(user, "Asia/Kathmandu")
+    task = dispatch(user, "create_task", {"title": "Call mum", "due_at_local": "2099-12-01T17:00"},
+                    idempotency_key="t")
+    moved = _result(user, "update_task", {"task_id": task["task_id"],
+                                          "due_at_local": "2099-12-02T09:00"},
+                    idempotency_key="u")
+    assert moved.response["status"] == "📅 Task deadline updated"
+    assert "undo" not in moved.response
+    assert moved.undo == {
+        "before": {"title": "Call mum", "due_at_utc": "2099-12-01T11:15:00Z",
+                   "legacy_due_date": "", "timezone": "Asia/Kathmandu"},
+        "after": {"title": "Call mum", "due_at_utc": "2099-12-02T03:15:00Z",
+                  "legacy_due_date": "", "timezone": "Asia/Kathmandu"},
+    }
+    # Undo writes the old deadline back exactly, in any timezone.
+    db.set_user_timezone(user, "America/New_York")
+    restored = db.edit_task_idempotent(user, task["task_id"], "Call mum",
+                                       moved.undo["before"]["due_at_utc"], "")
+    assert restored["due_at_utc"] == "2099-12-01T11:15:00Z"
+
+
+def test_deleting_an_updated_note_forgets_its_old_text_too(user):
+    note = dispatch(user, "save_note", {"title": "Pet", "content": "SECRET old"},
+                    idempotency_key="n")
+    _result(user, "update_note", {"note_id": note["note_id"], "title": "Pet",
+                                  "content": "new"}, idempotency_key="u")
+    db.delete_note(user, note["note_id"])
+
+    conn = db.get_connection()
+    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
+    conn.close()
+    assert "SECRET" not in json.dumps(stored)

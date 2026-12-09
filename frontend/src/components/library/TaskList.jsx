@@ -5,7 +5,7 @@ import { formatDay } from "../draftParts.jsx";
 import { EditForm } from "./parts.jsx";
 
 /** "Tue 8 Dec, 5 pm" in the task's own timezone. */
-function dueText(task) {
+export function dueText(task) {
   if (task.due_at_utc) {
     const due = new Date(task.due_at_utc);
     if (Number.isNaN(due.getTime())) return "";

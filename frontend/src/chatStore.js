@@ -108,6 +108,26 @@ export function errorMessage(data) {
   return "Something went wrong. Please try again.";
 }
 
+// The assistant's updates whose card offers Undo, by tool. The server adds
+// `undo` ({ before, after }) to the browser's copy of the result only.
+export const UNDO_TOOLS = {
+  update_note: { status: "📝 Note updated", id: "note_id", section: "notes" },
+  update_memory: { status: "🧠 Memory updated", id: "memory_id", section: "memories" },
+  update_task: { status: "📅 Task deadline updated", id: "task_id", section: "tasks" },
+};
+
+export function isUndoableResult(item) {
+  const spec = UNDO_TOOLS[item?.tool];
+  const undo = item?.result?.undo;
+  return Boolean(spec)
+    && item.result.status === spec.status
+    && Number.isSafeInteger(item.result[spec.id])
+    && Boolean(undo?.before) && Boolean(undo?.after);
+}
+
+/** A tool result that renders as a card under the reply. */
+export const isCardResult = (item) => isVisibleMemoryResult(item) || isUndoableResult(item);
+
 export function isVisibleMemoryResult(item) {
   return item?.tool === "save_memory"
     && item.result?.status === "🧠 Memory saved"
@@ -2048,6 +2068,50 @@ export function createChatStore() {
     }
   }
 
+  /** Write back what one of the assistant's updates replaced. Last write wins. */
+  async function undoChange(chat, index) {
+    const item = chat.toolResults[index];
+    if (!isUndoableResult(item) || item.undone || item.undoing || item.gone) return;
+    const spec = UNDO_TOOLS[item.tool];
+    const { before } = item.result.undo;
+    const body = item.tool === "update_task"
+      ? {
+        title: before.title,
+        // The exact old moment (an ISO time in UTC), a date-only deadline, or none.
+        due_at_local: before.due_at_utc || before.legacy_due_date || "",
+        idempotency_key: newRequestId(),
+      }
+      : { title: before.title, content: before.content };
+    const generation = userStateGeneration;
+    item.undoing = true;
+    item.undoError = "";
+    emit();
+    try {
+      const response = await api(`${LIBRARY[spec.section].list}/${item.result[spec.id]}`, "PUT", body);
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        sessionEnded();
+        return;
+      }
+      if (response.status === 404) {
+        item.gone = true;
+        item.undoError = "It was deleted since, so there is nothing to undo.";
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      item.undone = true;
+      markLibraryStale([spec.section]);
+    } catch (error) {
+      if (generation !== userStateGeneration) return;
+      item.undoError = failureText(error);
+    } finally {
+      if (generation === userStateGeneration) {
+        item.undoing = false;
+        emit();
+      }
+    }
+  }
+
   /** Open (true) or close (false) the editor on a saved memory's card. */
   function editMemory(chat, index, open) {
     const item = chat.toolResults[index];
@@ -2420,6 +2484,7 @@ export function createChatStore() {
       saveEdit,
       regenerate,
       undoMemory,
+      undoChange,
       editMemory,
       saveMemory,
       discardDraft,

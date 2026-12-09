@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PROMPT_HINTS, attachmentUrl, isPdf, isVisibleMemoryResult, pagesLabel, summarizeBulkTasks } from "../chatStore.js";
+import { PROMPT_HINTS, attachmentUrl, isCardResult, isPdf, isVisibleMemoryResult, pagesLabel, summarizeBulkTasks } from "../chatStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import JournalCard from "./JournalCard.jsx";
 import MemoryCard from "./MemoryCard.jsx";
+import UndoCard from "./UndoCard.jsx";
 import TrackerCard from "./TrackerCard.jsx";
 import { CardLabel } from "./draftParts.jsx";
 import ClearCard from "./ClearCard.jsx";
@@ -205,9 +206,11 @@ function StreamingMessage({ gen }) {
 function ToolResults({ chat }) {
   return (
     <div className="tool-results" aria-label="Tool results">
-      {chat.toolResults.map((item, index) => (isVisibleMemoryResult(item)
-        ? <MemoryCard key={index} chat={chat} index={index} item={item} />
-        : null))}
+      {chat.toolResults.map((item, index) => {
+        if (isVisibleMemoryResult(item)) return <MemoryCard key={index} chat={chat} index={index} item={item} />;
+        if (isCardResult(item)) return <UndoCard key={index} chat={chat} index={index} item={item} />;
+        return null;
+      })}
     </div>
   );
 }
@@ -351,7 +354,7 @@ function ThreadContent() {
       )}
       {gen && <StreamingMessage gen={gen} />}
       {/* Always after the reply, so it does not move when the reply is saved. */}
-      {chat.toolResults.some(isVisibleMemoryResult) && <ToolResults chat={chat} />}
+      {chat.toolResults.some(isCardResult) && <ToolResults chat={chat} />}
       {bulkTasks && <TaskSummary summary={bulkTasks} />}
       {chat.journalDrafts.length > 0 && (
         <div className="tool-results" aria-label="Journal drafts">
