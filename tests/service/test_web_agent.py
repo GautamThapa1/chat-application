@@ -217,6 +217,15 @@ def test_a_bad_reading_never_reaches_the_user(user, searches, answer):
     assert run(user, Models(to_web(), answer))[0] == UNAVAILABLE
 
 
+def test_a_failed_search_logs_the_error_type_not_its_text(user, searches, caplog):
+    import logging
+    searches.outcome = web_search.SearchError("HTTP 500 for query zebra-umbrella-7731")
+    with caplog.at_level(logging.DEBUG):
+        assert run(user, Models(to_web()))[0] == UNAVAILABLE
+    assert "Web search failed: SearchError" in caplog.text
+    assert "zebra-umbrella-7731" not in caplog.text
+
+
 def test_other_work_in_the_turn_still_happens_when_search_fails(user, searches):
     searches.outcome = web_search.SearchError("down")
     route = [response(call("transfer_to_web", instruction="q"),

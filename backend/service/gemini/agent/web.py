@@ -143,7 +143,8 @@ async def _answer(question: str, app_context: dict[str, Any]) -> str:
             trusted=trusted, **({"time_range": time_range} if time_range else {}),
         )
     except web_search.SearchError as exc:
-        logger.warning("Web search failed: %s", exc)
+        # The type only: the error may quote the search question.
+        logger.warning("Web search failed: %s", type(exc).__name__)
         return UNAVAILABLE
     if not results:
         logger.warning("Web search unavailable: the search had no usable results.")

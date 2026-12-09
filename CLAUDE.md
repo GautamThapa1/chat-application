@@ -398,10 +398,20 @@ Preserve these when changing code:
 - **Commits** use `type(scope): summary`, followed by a blank line and a short body that says what
   changed, why, and anything a reader or deployer must know (removed features, schema or setting
   changes). Wrap the body at about 72 characters. One logical change per commit.
-- **Logs** go to stdout with service name and trace ID. Every HTTP request and chat message gets a
-  trace id (`request_log.py`; the `X-Trace-Id` response header) that travels to the service as
-  `x-trace-id`, so one id finds a request's lines in both services. There are no metrics or error reporting, and `/api/health`
-  does not check the service.
+- **Logs** go to stdout, one format for every line (`shared_common/common/log.py`, uvicorn's
+  included): UTC time, level, service, trace id, module logger name (`getLogger(__name__)`).
+  Every HTTP request and chat message gets a trace id (`request_log.py`; the `X-Trace-Id`
+  response header) that travels to the service as `x-trace-id`, so one id finds a request's
+  lines in both services. Each API request logs one line (route template, status, ms), each chat
+  turn one summary (`Turn <outcome> … model_calls tokens_in tokens_out tools`), unexpected gRPC
+  failures an ERROR on both sides (`rpc_log.py`, the auth interceptor), and the user's decisions
+  (delete cards, saved drafts, sign-ins) an INFO line. There are no metrics or error reporting,
+  and `/api/health` does not check the service.
+- **Never log user content:** no message or reply text, titles, notes, tool arguments, search
+  questions, usernames, gRPC details or an exception's message (log `type(exc).__name__`); only
+  names, ids, counts, codes and durations. A traceback is allowed only for unexpected failures.
+  Tests run turns and requests with a marker string and fail if it reaches any log line
+  (`test_turn_logging.py`, `test_request_trace.py`); add new paths to them.
 
 ### Design consistency for new features
 

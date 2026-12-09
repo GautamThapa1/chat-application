@@ -51,7 +51,8 @@ async def _abort_invalid(context, exc: ValueError) -> None:
     """Reject bad input, showing only messages written for the user."""
     if isinstance(exc, db.InvalidInput):
         await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
-    logger.warning("Rejected a request: %s", exc)
+    # The type only: the message may quote what the user sent.
+    logger.warning("Rejected a request: %s", type(exc).__name__)
     await context.abort(grpc.StatusCode.INVALID_ARGUMENT, _INVALID_REQUEST_MESSAGE)
 
 

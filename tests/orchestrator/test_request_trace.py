@@ -71,3 +71,20 @@ def test_each_api_request_is_one_line_with_its_route_template(caplog):
         "HTTP GET /api/notes 200", "HTTP DELETE /api/notes/{note_id} 200"]
     assert all(r.getMessage().endswith("ms") for r in lines)
     assert lines[1].http["route"] == "/api/notes/{note_id}" and "42" not in lines[1].getMessage()
+
+
+def test_no_user_text_reaches_the_web_apps_logs(caplog):
+    import logging
+    import grpc
+    from tests.orchestrator.test_notes_api import Failure
+    marker = "zebra-umbrella-7731"
+    api, _ = client()
+    api.cookies.set("session", "tok")
+    main.app.state.grpc_stub.UpdateNote = AsyncMock(side_effect=Failure(
+        grpc.StatusCode.INTERNAL, f"Unexpected error saving {marker}"))
+    with caplog.at_level(logging.DEBUG):
+        assert api.put(f"/api/notes/7?q={marker}",
+                       json={"title": f"T {marker}", "content": f"C {marker}"}).status_code == 503
+    app_lines = [r.getMessage() for r in caplog.records if r.name.startswith("backend")]
+    assert "HTTP PUT /api/notes/{note_id} 503" in " ".join(app_lines)
+    assert not any(marker in line for line in app_lines)
