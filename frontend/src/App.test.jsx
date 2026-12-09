@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, test, vi } from "vitest";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import App from "./App.jsx";
 import { SECTION_FOR_TOOL, attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
 import { StoreContext } from "./StoreContext.js";
@@ -3207,7 +3208,7 @@ test("a note the assistant added shows a card that can undo it", async () => {
   page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
 
   const card = page.$(".saved-card.note-card");
-  assert.match(card.querySelector(".pending-label").textContent, /Note saved/);
+  assert.match(card.querySelector(".pending-label").textContent, /^Note added$/);
   assert.equal(card.querySelector(".pending-title").textContent, "Groceries");
   assert.equal(card.querySelector(".pending-text").textContent, "Milk and eggs");
 
@@ -3343,7 +3344,7 @@ test("a task the assistant marked done shows a card that can reopen it", async (
     { task_id: 4, success: true, status: "✅ Task completed", title: "Pay rent" }));
 
   const card = page.$(".done-card");
-  assert.match(card.querySelector(".pending-label").textContent, /Task done/);
+  assert.match(card.querySelector(".pending-label").textContent, /^Task completed$/);
   assert.equal(card.querySelector(".pending-title").textContent, "Pay rent");
   page.click([...card.querySelectorAll("button")].find((b) => b.textContent === "Undo"));
   await tick(20);
@@ -3353,6 +3354,25 @@ test("a task the assistant marked done shows a card that can reopen it", async (
   assert.ok(sent.body.idempotency_key);
   assert.match(page.$(".done-card .pending-label").textContent, /Task open again/);
   assert.equal(page.$$(".done-card button").length, 0);
+});
+
+test("every card's label matches the status the reply uses", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  const send = (index, tool, result) => page.socket.serverSend(updateEvent(request_id, tool, result, index));
+  send(0, "save_memory", { memory_id: 1, title: "M", content: "m", status: "🧠 Memory saved" });
+  send(1, "save_note", { note_id: 2, title: "N", content: "n", status: "📝 Note added" });
+  send(2, "create_task", { ...TASK_ADDED, task_id: 3 });
+  send(3, "update_note", { ...NOTE_UPDATE, note_id: 4 });
+  send(4, "complete_task", { task_id: 5, success: true, status: "✅ Task completed", title: "T" });
+  const labels = page.$$(".tool-results .pending-label").map((l) => l.textContent);
+  assert.deepEqual(labels, ["Memory saved", "Note added", "Task added", "Note updated", "Task completed"]);
+});
+
+test("a delete card's title is struck through only once it is deleted", () => {
+  const css = readFileSync(`${process.cwd()}/src/index.css`, "utf8"); // tests run from frontend/
+  assert.match(css, /\.is-removal\.is-done \.pending-title/);
+  assert.doesNotMatch(css, /^\.is-removal \.pending-title/m);
 });
 
 test("a task that was already done gets no card", async () => {
@@ -3430,7 +3450,7 @@ test("a deadline change can be undone to the exact old deadline", async () => {
     undo: { before: { ...task, due_at_utc: "2099-01-07T11:15:00Z" }, after: { ...task, due_at_utc: "2099-01-08T04:00:00Z" } },
   }));
 
-  assert.match(undoCard(page).querySelector(".pending-label").textContent, /Deadline changed/);
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /^Task deadline updated$/);
   assert.equal(undoCard(page).querySelector(".pending-title").textContent, "Call mum");
   assert.match(undoCard(page).querySelector(".pending-was").textContent, /Due/);
 

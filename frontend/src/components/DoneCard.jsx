@@ -6,7 +6,7 @@ export default function DoneCard({ chat, index, item }) {
   const { actions } = useStore();
   return (
     <article className={`pending-card done-card${item.undone ? " is-done" : ""}`}>
-      <CardLabel done>{item.undone ? "Task open again" : "Task done"}</CardLabel>
+      <CardLabel done>{item.undone ? "Task open again" : "Task completed"}</CardLabel>
       <div className="pending-body">
         <h3 className="pending-title">{item.result.title}</h3>
       </div>

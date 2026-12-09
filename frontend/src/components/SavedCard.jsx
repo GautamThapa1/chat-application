@@ -6,7 +6,7 @@ import { TaskFields, dueText, localInput } from "./library/TaskList.jsx";
 // By tool: the card's class and its label while kept and once undone.
 const KINDS = {
   save_memory: { kind: "memory", saved: "Memory saved", removed: "Memory removed" },
-  save_note: { kind: "note", saved: "Note saved", removed: "Note removed" },
+  save_note: { kind: "note", saved: "Note added", removed: "Note removed" },
   create_task: { kind: "task", saved: "Task added", removed: "Task removed" },
 };
 

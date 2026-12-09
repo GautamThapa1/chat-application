@@ -5,7 +5,7 @@ import { dueText } from "./library/TaskList.jsx";
 const LABELS = {
   update_note: "Note updated",
   update_memory: "Memory updated",
-  update_task: "Deadline changed",
+  update_task: "Task deadline updated",
 };
 
 const due = (task) => {
