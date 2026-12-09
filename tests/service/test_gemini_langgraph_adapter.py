@@ -15,7 +15,7 @@ from backend.service.gemini.tools.registry import ALL_TOOL_NAMES
 
 def test_langgraph_registry_matches_all_existing_gemini_declarations():
     assert set(ALL_TOOL_NAMES) == set(DECLARATIONS_BY_NAME)
-    assert len(ALL_TOOL_NAMES) == 27
+    assert len(ALL_TOOL_NAMES) == 29
 
 
 def test_google_function_calls_become_langchain_tool_calls():

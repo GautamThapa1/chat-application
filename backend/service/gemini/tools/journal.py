@@ -5,4 +5,5 @@ JOURNAL_TOOL_NAMES = (
     "list_journal_entries",
     "update_journal_entry",
     "delete_journal_entry",
+    "clear_journal",
 )

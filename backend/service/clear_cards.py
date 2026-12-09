@@ -1,4 +1,5 @@
-"""Delete-all cards: clearing notes, tasks or tracker records waits for the user.
+"""Delete-all cards: clearing notes, tasks, tracker records, memories or the
+journal waits for the user.
 
 A clear tool only records a pending request (pending_confirmations, one per
 chat and action, 10 minutes). The browser shows it as a card; the user's
@@ -10,13 +11,15 @@ the request, so confirming cannot widen it.
 import secrets
 import time
 
-from backend.service import db, trackers
+from backend.service import db, journal, memory_store, trackers
 
 # action -> (the delete-all that runs on confirm, what it deletes)
 ACTIONS = {
     "clear_notes": db.clear_notes_idempotent,
     "clear_tasks": db.clear_tasks_idempotent,
     "clear_trackers": trackers.clear_records_idempotent,
+    "clear_memories": memory_store.clear_memories_idempotent,
+    "clear_journal": journal.clear_entries_idempotent,
 }
 
 
@@ -35,6 +38,9 @@ def _count(conn, user_id: int, action: str, scope: str) -> int:
         sql, params = "SELECT COUNT(*) FROM items WHERE user_id = ? AND kind = 'note'", [user_id]
     elif action == "clear_tasks":
         sql, params = "SELECT COUNT(*) FROM tasks WHERE user_id = ?", [user_id]
+    elif action in ("clear_memories", "clear_journal"):
+        kind = "memory" if action == "clear_memories" else "journal"
+        sql, params = "SELECT COUNT(*) FROM items WHERE user_id = ? AND kind = ?", [user_id, kind]
     else:
         sql, params = "SELECT COUNT(*) FROM tracker_records WHERE user_id = ?", [user_id]
         if scope:

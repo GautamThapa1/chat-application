@@ -154,7 +154,7 @@ const WRITE_TOOLS = new Set([
   "clear_notes", "create_task", "create_tasks", "update_task", "complete_task",
   "delete_task", "clear_tasks", "propose_journal_entry", "update_journal_entry",
   "delete_journal_entry", "propose_tracker_record", "correct_tracker_record",
-  "delete_tracker_record", "clear_tracker_records",
+  "delete_tracker_record", "clear_tracker_records", "clear_memories", "clear_journal",
 ]);
 
 // ---------- The sidebar library ----------
@@ -165,9 +165,11 @@ export const LIBRARY_PAGE = 20;
 export const SECTION_FOR_TOOL = {
   save_note: "notes", update_note: "notes", delete_note: "notes", clear_notes: "notes",
   save_memory: "memories", update_memory: "memories", delete_memory: "memories",
+  clear_memories: "memories",
   create_task: "tasks", create_tasks: "tasks", update_task: "tasks", complete_task: "tasks",
   delete_task: "tasks", clear_tasks: "tasks",
   propose_journal_entry: "journal", update_journal_entry: "journal", delete_journal_entry: "journal",
+  clear_journal: "journal",
   propose_tracker_record: "trackers", correct_tracker_record: "trackers",
   delete_tracker_record: "trackers", clear_tracker_records: "trackers",
 };
@@ -175,6 +177,7 @@ export const SECTION_FOR_TOOL = {
 // The library section each delete-all card empties (its `action`, not a tool name).
 const SECTION_FOR_CLEAR_CARD = {
   clear_notes: "notes", clear_tasks: "tasks", clear_trackers: "trackers",
+  clear_memories: "memories", clear_journal: "journal",
 };
 
 // How each section is fetched and changed. `paged` lists take limit/offset.

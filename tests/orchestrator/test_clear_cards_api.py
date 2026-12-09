@@ -58,3 +58,13 @@ def test_an_expired_card_is_a_404_with_its_reason():
     api.cookies.set("session", "tok")
     answer = api.post("/api/conversations/4/clear-cards/clear_tasks/confirm")
     assert answer.status_code == 404 and "expired" in answer.json()["detail"]
+
+
+def test_memories_and_journal_cards_can_be_confirmed_and_dismissed():
+    api, stub = client()
+    api.cookies.set("session", "tok")
+    for action in ("clear_memories", "clear_journal"):
+        assert api.post(f"/api/conversations/4/clear-cards/{action}/confirm").status_code == 200
+        assert stub.ConfirmClearCard.await_args.args[0].action == action
+        assert api.delete(f"/api/conversations/4/clear-cards/{action}").json() == {"ok": True}
+        assert stub.DismissClearCard.await_args.args[0].action == action

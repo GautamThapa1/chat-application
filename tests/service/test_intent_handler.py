@@ -70,6 +70,8 @@ def test_native_tools_declare_all_supported_operations():
         "clear_tracker_records",
         "update_journal_entry",
         "delete_journal_entry",
+        "clear_memories",
+        "clear_journal",
     }
 
 

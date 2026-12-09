@@ -72,3 +72,21 @@ def search_memories_hybrid(
     return text_items.search_hybrid(
         MEMORY, user_id, keyword, query_embedding, model, limit
     )
+
+
+def clear_memories_idempotent(
+    user_id: int, idempotency_key: str, *, confirmation: tuple[int, str | None] | None = None,
+) -> dict:
+    """Delete every memory of the user (their vectors go by cascade).
+
+    Runs only with the user's "Delete all" on a card (clear_cards.confirm)."""
+    from backend.service import db
+
+    if confirmation is None or not idempotency_key:
+        raise ValueError("Clearing memories needs a confirmation and an idempotency key.")
+
+    def execute(conn) -> dict:
+        db._consume_confirmation(conn, user_id, "clear_memories", confirmation)
+        return {"deleted_count": text_items.clear_in_transaction(conn, MEMORY, user_id)}
+
+    return db.run_idempotent_request(user_id, idempotency_key, "clear_memories", {}, execute)

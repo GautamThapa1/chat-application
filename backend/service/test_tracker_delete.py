@@ -158,11 +158,15 @@ def test_an_unknown_category_is_refused(user, chat):
 def test_an_older_confirmations_table_is_rebuilt_for_trackers(user, chat):
     conn = db.get_connection()
     with conn:
-        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'pending_confirmations'"
-                           ).fetchone()[0]
-        old = (sql.replace(", 'clear_trackers'", "")
-                  .replace(",\n                    scope           TEXT NOT NULL DEFAULT ''", ""))
-        assert "clear_trackers" not in old and "scope" not in old
+        # The table as it was before tracker cards: no clear_trackers, no scope.
+        old = """CREATE TABLE pending_confirmations (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            conversation_id INTEGER NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('clear_notes', 'clear_tasks')),
+            token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+            PRIMARY KEY (user_id, conversation_id, action),
+            FOREIGN KEY (conversation_id, user_id)
+                REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE)"""
         conn.execute("DROP TABLE pending_confirmations")
         conn.execute(old)
     conn.close()

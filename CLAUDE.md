@@ -132,7 +132,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **Journal** (English only): `transfer_to_journal` is a tool specialist that only reads or leaves
   a draft; the model changes entries only through `journal.confirm_draft` (card routes,
   or a typed `yes`/`no` right after a reply ending with the offer line, `journal_replies.py`).
-  The user may also edit or delete one from the sidebar (see Sidebar library).
+  The user may also edit or delete one from the sidebar (see Sidebar library), or delete the whole
+  journal with a delete-all card (`clear_journal`, which also drops all journal drafts and
+  `journal_questions`).
   `transfer_to_journal_question` ([journal_question.py](backend/service/gemini/agent/journal_question.py))
   is not a tool loop: code selects entries (`journal.matching_ids`, periods in `journal_dates.py`),
   one reading call with no tools, history or memories answers in JSON (a topic search keeps
@@ -347,8 +349,10 @@ Preserve these when changing code:
   are refused.
 - Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
-- Clearing all notes, tasks or tracker records happens only when the user presses Delete all on
-  a card ([clear_cards.py](backend/service/clear_cards.py)). The clear tool only records a pending
+- Clearing all notes, tasks, tracker records, memories or journal entries happens only when the
+  user presses Delete all on a card ([clear_cards.py](backend/service/clear_cards.py)). The
+  `pending_confirmations` CHECK lists the actions; `init_db` rebuilds a table whose CHECK lacks
+  `clear_journal` (rows and scope kept). The clear tool only records a pending
   request (`pending_confirmations`, one per chat and action, 10 minutes, single use); the card is
   confirmed over an authenticated HTTP route the model cannot reach (`ConfirmClearCard`). A tracker
   clear may be for one category, stored with the request (`scope`), so confirming cannot widen it.

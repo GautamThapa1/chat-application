@@ -173,3 +173,104 @@ def test_rpcs_list_confirm_and_dismiss(grpc_runtime):
         stub.ConfirmClearCard(chat_pb2.ClearCardRequest(
             conversation_id=chat, action="clear_everything"), metadata=metadata)
     assert bad.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+# ---------- Memories and journal ----------
+from backend.service import journal, memory_store  # noqa: E402
+
+ENTRY = {"title": "River walk", "content": "Cold and bright.", "event_date": "2026-12-05",
+         "category": "personal", "tags": ["walk"]}
+
+
+def entry(user, chat, **fields):
+    draft = journal.create_draft(user, chat, "create", {**ENTRY, **fields})
+    return journal.confirm_draft(user, draft["draft_id"])
+
+
+def test_memories_have_a_card_and_go_with_their_vectors(user, chat):
+    other = db.register_user("someone_else", "correct-horse")
+    memory_store.save_memory(user, "Diet", "Vegetarian")
+    memory_store.save_memory(user, "Style", "Short answers")
+    kept = memory_store.save_memory(other, "Theirs", "kept")
+    result, control = ask(user, chat, "clear_memories")
+    assert result["status"] == "🗑️ Delete-all card ready" and "memories" in result["message"]
+    assert control.clear_cards == ["clear_memories"]
+    assert clear_cards.list_cards(user, chat) == [
+        {"action": "clear_memories", "scope": "", "count": 2}]
+    assert memory_store.list_memories(user)[1] == 2, "nothing deleted before the press"
+
+    assert clear_cards.confirm(user, chat, "clear_memories")["deleted_count"] == 2
+    assert memory_store.list_memories(user)[0] == []
+    assert [m["id"] for m in memory_store.list_memories(other)[0]] == [kept]
+    conn = db.get_connection()
+    left = conn.execute("""SELECT COUNT(*) FROM item_vectors v JOIN items i ON i.id = v.item_id
+                            WHERE i.user_id = ?""", (user,)).fetchone()[0]
+    conn.close()
+    assert left == 0
+
+
+def test_the_journal_has_a_card_and_takes_its_drafts_with_it(user, chat):
+    first = entry(user, chat)
+    entry(user, chat, title="Planning day", event_date="2026-12-04")
+    journal.create_draft(user, chat, "edit", {**ENTRY, "title": "Edited"}, entry_id=first["entry_id"])
+    journal.create_draft(user, chat, "create", {**ENTRY, "title": "Still pending"})
+    result, control = ask(user, chat, "clear_journal")
+    assert "journal entries" in result["message"]
+    assert clear_cards.list_cards(user, chat) == [
+        {"action": "clear_journal", "scope": "", "count": 2}]
+
+    assert clear_cards.confirm(user, chat, "clear_journal")["deleted_count"] == 2
+    assert journal.list_entries(user)[0] == []
+    assert journal.list_drafts(user, chat) == [], "drafts hold copies of the text"
+    with pytest.raises(db.ConfirmationInvalid):
+        clear_cards.confirm(user, chat, "clear_journal")
+
+
+def test_an_older_confirmations_table_is_rebuilt_for_the_new_cards(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "old.db"))
+    monkeypatch.setenv("DATABASE_KEY", "clear-card-key")
+    db.init_db()
+    user_id = db.register_user("old_user", "correct-horse")
+    chat_id = db.create_conversation(user_id, "old")["id"]
+    clear_cards.request(user_id, chat_id, "clear_trackers", "food")
+    conn = db.get_connection()
+    with conn:  # the table as it was before memories and journal had cards
+        conn.execute("ALTER TABLE pending_confirmations RENAME TO newer")
+        conn.execute("""CREATE TABLE pending_confirmations (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            conversation_id INTEGER NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('clear_notes', 'clear_tasks', 'clear_trackers')),
+            token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+            scope TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (user_id, conversation_id, action),
+            FOREIGN KEY (conversation_id, user_id)
+                REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE)""")
+        conn.execute("INSERT INTO pending_confirmations SELECT * FROM newer")
+        conn.execute("DROP TABLE newer")
+    conn.close()
+
+    db.init_db()
+
+    assert clear_cards.list_cards(user_id, chat_id) == [
+        {"action": "clear_trackers", "scope": "food", "count": 0}], "rows and scope kept"
+    clear_cards.request(user_id, chat_id, "clear_journal")
+    clear_cards.request(user_id, chat_id, "clear_memories")
+    assert {c["action"] for c in clear_cards.list_cards(user_id, chat_id)} == {
+        "clear_trackers", "clear_journal", "clear_memories"}
+
+
+def test_a_regenerated_reply_cannot_ask_to_clear_memories_or_the_journal(user, chat):
+    memory_store.save_memory(user, "Diet", "Vegetarian")
+    for name in ("clear_memories", "clear_journal"):
+        result, _ = ask(user, chat, name, allow_writes=False)
+        assert result["error"].startswith("Changes are blocked"), name
+    assert clear_cards.list_cards(user, chat) == []
+
+
+def test_the_memory_and_journal_agents_know_their_delete_all():
+    from backend.service.gemini.agent.supervisor import AGENTS, agent_prompt
+
+    assert "clear_memories" in AGENTS["search"][1] and "clear_memories" in agent_prompt("search")
+    assert "clear_journal" in AGENTS["journal"][1] and "clear_journal" in agent_prompt("journal")
+    for name in ("search", "journal"):
+        assert "never ask them to type anything" in " ".join(agent_prompt(name).split())

@@ -194,6 +194,15 @@ FUNCTION_DECLARATIONS = [
         parameters=_object_schema({}),
     ),
     types.FunctionDeclaration(
+        name="clear_memories",
+        description=(
+            "Delete all long-term memories of the signed-in user. Call when "
+            "the user asks to forget or delete everything you remember; a card "
+            "asks them to press Delete all before anything is deleted."
+        ),
+        parameters=_object_schema({}),
+    ),
+    types.FunctionDeclaration(
         name="clear_notes",
         description=(
             "Delete all notes belonging to the signed-in user. Call when "
@@ -388,6 +397,15 @@ FUNCTION_DECLARATIONS += [
         ),
         parameters=_object_schema({"entry_id": _ENTRY_ID}, required=["entry_id"]),
     ),
+    types.FunctionDeclaration(
+        name="clear_journal",
+        description=(
+            "Delete every journal entry of the signed-in user. Call when the "
+            "user asks to delete their whole journal or all entries; a card asks "
+            "them to press Delete all before anything is deleted."
+        ),
+        parameters=_object_schema({}),
+    ),
 ]
 _TRACKER_FIELDS = {
     "category": _schema("STRING", description=(
@@ -501,6 +519,7 @@ _TOOL_FIELDS = {
     "search_memories": ({"keyword"}, {"keyword"}),
     "list_notes": (set(), set()),
     "list_memories": (set(), set()),
+    "clear_memories": (set(), set()),
     "clear_notes": (set(), set()),
     "create_task": ({"title"}, {"title", "due_at_local"}),
     "create_tasks": ({"tasks"}, {"tasks"}),
@@ -518,6 +537,7 @@ _TOOL_FIELDS = {
     "update_journal_entry": (
         {"entry_id"}, {"entry_id", "title", "content", "category", "date", "tags"}),
     "delete_journal_entry": ({"entry_id"}, {"entry_id"}),
+    "clear_journal": (set(), set()),
     "propose_tracker_record": (
         {"category", "amounts"}, {"category", "amounts", "date", "note"}),
     "correct_tracker_record": (set(), {"category", "amounts", "date", "note"}),
@@ -538,6 +558,7 @@ WRITE_TOOLS = frozenset({
     "delete_task", "clear_tasks", "propose_journal_entry",
     "update_journal_entry", "delete_journal_entry", "propose_tracker_record",
     "correct_tracker_record", "delete_tracker_record", "clear_tracker_records",
+    "clear_memories", "clear_journal",
 })
 # Adds a regenerated reply may make. They are keyed on the turn (_create_key),
 # which a regeneration shares with the original, so an item still there is
@@ -825,7 +846,8 @@ def _create_key(name: str, args: dict, control: TurnControl) -> str:
     return f"{db.TURN_KEY_PREFIX}{digest}"
 
 
-_CLEAR_WHAT = {"clear_notes": "notes", "clear_tasks": "tasks"}
+_CLEAR_WHAT = {"clear_notes": "notes", "clear_tasks": "tasks",
+               "clear_memories": "memories", "clear_journal": "journal entries"}
 
 
 def _clear_card(action: str, user_id: int, control: TurnControl | None,
@@ -1236,8 +1258,8 @@ def _dispatch_tool_call(
             response["omitted"] = omitted
         return ToolExecutionResult(response)
 
-    if name == "clear_notes":
-        return _clear_card("clear_notes", user_id, control)
+    if name in {"clear_notes", "clear_memories", "clear_journal"}:
+        return _clear_card(name, user_id, control)
 
     if name == "create_tasks":
         return _create_tasks(user_id, args["tasks"], idempotency_key, control)

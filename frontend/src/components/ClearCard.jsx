@@ -1,7 +1,12 @@
 import { useStore } from "../StoreContext.js";
 import { CardActions, CardLabel } from "./draftParts.jsx";
 
-const NOUNS = { clear_notes: ["note", "notes"], clear_tasks: ["task", "tasks"] };
+const NOUNS = {
+  clear_notes: ["note", "notes"],
+  clear_tasks: ["task", "tasks"],
+  clear_memories: ["memory", "memories"],
+  clear_journal: ["journal entry", "journal entries"],
+};
 
 /** "12 tasks", "1 food record", "3 records". */
 function amount(card, count) {

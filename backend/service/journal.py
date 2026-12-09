@@ -221,6 +221,27 @@ def delete_entry(user_id: int, entry_id: int) -> bool:
     return _write(lambda conn: _delete(conn, user_id, entry_id))
 
 
+def clear_entries_idempotent(
+    user_id: int, idempotency_key: str, *, confirmation: tuple[int, str | None] | None = None,
+) -> dict:
+    """Delete the user's whole journal: every entry (details go by cascade),
+    every journal draft (they copy entry text) and the saved journal questions
+    (their entry ids would point at nothing).
+
+    Runs only with the user's "Delete all" on a card (clear_cards.confirm)."""
+    if confirmation is None or not idempotency_key:
+        raise ValueError("Clearing the journal needs a confirmation and an idempotency key.")
+
+    def execute(conn) -> dict:
+        db._consume_confirmation(conn, user_id, "clear_journal", confirmation)
+        deleted = text_items.clear_in_transaction(conn, JOURNAL, user_id)
+        conn.execute("DELETE FROM journal_drafts WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM journal_questions WHERE user_id = ?", (user_id,))
+        return {"deleted_count": deleted}
+
+    return db.run_idempotent_request(user_id, idempotency_key, "clear_journal", {}, execute)
+
+
 STALE_ENTRY = "This entry changed since you opened it. The list now shows the latest version."
 
 

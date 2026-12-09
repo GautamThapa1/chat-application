@@ -9,7 +9,7 @@ from backend.orchestrator.trackers import _call
 
 router = APIRouter(prefix="/api", tags=["clear-cards"])
 
-Action = Literal["clear_notes", "clear_tasks", "clear_trackers"]
+Action = Literal["clear_notes", "clear_tasks", "clear_trackers", "clear_memories", "clear_journal"]
 
 
 @router.get("/conversations/{conversation_id}/clear-cards")

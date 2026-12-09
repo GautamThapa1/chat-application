@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, test, vi } from "vitest";
 import assert from "node:assert/strict";
 import App from "./App.jsx";
-import { attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
+import { SECTION_FOR_TOOL, attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
 import { StoreContext } from "./StoreContext.js";
 
 const stores = [];
@@ -3786,6 +3786,29 @@ test("confirming a delete-all trackers card reloads the open trackers list", asy
 
   assert.equal(page.db.calls.filter((c) => c.startsWith("GET /api/trackers")).length, 2);
   assert.deepEqual(page.store.state.library.trackers.items, []);
+});
+
+test("delete-all cards for memories and the journal say what they delete and reload the list", async () => {
+  const page = await boot({ db: libraryDb({ memories: [{ memory_id: 3, title: "Diet", content: "Veg", created_at: "c" }] }) });
+  page.db.clearCards = { 1: [
+    { action: "clear_journal", scope: "", count: 2 },
+    { action: "clear_memories", scope: "", count: 1 },
+  ] };
+  await page.open("Chat A");
+  const titles = page.$$(".clear-card .pending-title").map((t) => t.textContent);
+  assert.deepEqual(titles, ["Delete all 2 journal entries?", "Delete all 1 memory?"]);
+
+  await act(() => page.store.actions.openSection("journal"));
+  await tick(20);
+  page.click(page.$$(".clear-card button").find((b) => b.textContent === "Delete all"));
+  await tick(20);
+  assert.deepEqual(page.db.clearSent[0], { method: "POST", chat: 1, action: "clear_journal" });
+  assert.equal(page.db.calls.filter((c) => c.startsWith("GET /api/journal")).length, 2);
+});
+
+test("clear tools for memories and the journal reload their sidebar lists", () => {
+  assert.equal(SECTION_FOR_TOOL.clear_memories, "memories");
+  assert.equal(SECTION_FOR_TOOL.clear_journal, "journal");
 });
 
 test("a typed yes to a journal card reloads the journal list", async () => {

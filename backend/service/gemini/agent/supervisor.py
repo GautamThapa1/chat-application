@@ -59,12 +59,12 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "search": (
         COMMON + ("Using tools", "Notes", "Memories") + CARE,
         ("search_notes", "search_memories", "list_memories", "save_memory",
-         "update_memory", "delete_memory"),
+         "update_memory", "delete_memory", "clear_memories"),
     ),
     "journal": (
         COMMON + ("Using tools", "Journal") + CARE,
         ("propose_journal_entry", "list_journal_entries", "update_journal_entry",
-         "delete_journal_entry"),
+         "delete_journal_entry", "clear_journal"),
     ),
     "trackers": (
         COMMON + ("Using tools",) + CARE,

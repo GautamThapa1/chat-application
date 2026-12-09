@@ -6,4 +6,5 @@ MEMORY_TOOL_NAMES = (
     "delete_memory",
     "search_memories",
     "list_memories",
+    "clear_memories",
 )

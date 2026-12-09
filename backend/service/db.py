@@ -348,7 +348,9 @@ def init_db():
                 """SELECT sql FROM sqlite_master
                     WHERE type = 'table' AND name = 'pending_confirmations'"""
             ).fetchone()
-            rebuild_confirmations = found is not None and "clear_trackers" not in found[0]
+            rebuild_confirmations = found is not None and "clear_journal" not in found[0]
+            old_has_scope = rebuild_confirmations and "scope" in _table_columns(
+                conn, "pending_confirmations")
             if rebuild_confirmations:
                 conn.execute(
                     "ALTER TABLE pending_confirmations RENAME TO pending_confirmations_old")
@@ -357,7 +359,8 @@ def init_db():
                     user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     conversation_id INTEGER NOT NULL,
                     action          TEXT NOT NULL
-                        CHECK (action IN ('clear_notes', 'clear_tasks', 'clear_trackers')),
+                        CHECK (action IN ('clear_notes', 'clear_tasks', 'clear_trackers',
+                                          'clear_memories', 'clear_journal')),
                     token_hash      TEXT NOT NULL,
                     expires_at      INTEGER NOT NULL,
                     scope           TEXT NOT NULL DEFAULT '',
@@ -368,11 +371,11 @@ def init_db():
                 )
             """)
             if rebuild_confirmations:
+                kept = "user_id, conversation_id, action, token_hash, expires_at" + (
+                    ", scope" if old_has_scope else "")
                 conn.execute(
-                    """INSERT INTO pending_confirmations
-                           (user_id, conversation_id, action, token_hash, expires_at)
-                       SELECT user_id, conversation_id, action, token_hash, expires_at
-                         FROM pending_confirmations_old""")
+                    f"""INSERT INTO pending_confirmations ({kept})
+                        SELECT {kept} FROM pending_confirmations_old""")
                 conn.execute("DROP TABLE pending_confirmations_old")
             # 'draft' marks a request that Stop claimed before its reply finished.
             request_columns = {
