@@ -34,3 +34,34 @@ def test_uvicorn_connection_lines_with_client_addresses_are_dropped(captured):
     error.warning("Invalid HTTP request received.")
     assert [line.split(": ", 1)[1] for line in captured.getvalue().splitlines()] == [
         "Invalid HTTP request received."]
+
+
+def test_text_lines_start_with_a_full_utc_time(captured):
+    import re
+    with log.trace_context("abc123"):
+        logging.getLogger("backend.x").info("hello")
+    line = captured.getvalue().strip()
+    assert re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z INFO    \[test-service\] \[abc123\] backend\.x: hello$", line), line
+
+
+def test_json_lines_carry_the_fields_and_extras(monkeypatch):
+    import json
+    buffer = io.StringIO()
+    monkeypatch.setattr(log.sys, "stdout", buffer)
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    log.setup_logging("test-service")
+    try:
+        with log.trace_context("t-1"):
+            logging.getLogger("backend.y").warning("Turn %s", "error", extra={"turn": {"ms": 5}})
+            try:
+                raise ValueError("bad")
+            except ValueError:
+                logging.getLogger("backend.y").exception("RPC SaveNote failed")
+    finally:
+        logging.getLogger().handlers.clear()
+    first, second = (json.loads(line) for line in buffer.getvalue().splitlines())
+    assert first["level"] == "WARNING" and first["service"] == "test-service"
+    assert first["trace"] == "t-1" and first["logger"] == "backend.y"
+    assert first["message"] == "Turn error" and first["turn"] == {"ms": 5}
+    assert first["time"].endswith("Z")
+    assert second["message"] == "RPC SaveNote failed" and "ValueError: bad" in second["exception"]

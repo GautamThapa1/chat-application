@@ -32,7 +32,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>`; grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
 | Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks; on the free tier use `--core --repeats 2` (about 40 calls) |
 | Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing any prompt; on the free tier use `--core --repeats 1` (about 30 calls) |
-| Logs | `docker compose logs -f app service`; set verbosity with `LOG_LEVEL` |
+| Logs | `docker compose logs -f app service`; set `LOG_LEVEL` and `LOG_FORMAT` (`text` or `json`) |
 
 - No linter or formatter is configured.
 - Live evaluations share the Gemini free-tier daily quota with the app: 500 requests per day per
@@ -478,7 +478,10 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `VITE_TRACKER_CURRENCY` (the same for the card, fixed at build time: a Docker build arg).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
-- **Other:** `LOG_LEVEL`, `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
+- **Logs:** `LOG_LEVEL` (`INFO`), `LOG_FORMAT` (`text`, or `json`: one object per line with
+  `time`, `level`, `service`, `trace`, `logger`, `message` and the `turn` / `http` / `route`
+  fields). Both services read them; times are UTC with milliseconds.
+- **Other:** `VITE_API_URL`, `VITE_WS_URL`, `BACKEND_URL`; GitHub variable `BACKEND_HEALTH_URL`.
 
 ## Deployment
 

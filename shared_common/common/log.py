@@ -1,4 +1,5 @@
 # shared_common/common/log.py
+import json
 import logging
 import os
 import sys
@@ -6,6 +7,7 @@ import uuid
 from contextlib import contextmanager
 from collections.abc import Iterator
 from contextvars import ContextVar
+from datetime import datetime, timezone
 
 _request_id: ContextVar[str] = ContextVar("request_id", default="-") # creating unique id for each user
 _service = "app"
@@ -19,16 +21,50 @@ class _Context(logging.Filter):
         return True
 
 
+def _utc_time(record: logging.LogRecord) -> str:
+    """2026-12-09T07:49:21.123Z: date, milliseconds and the zone, always UTC."""
+    moment = datetime.fromtimestamp(record.created, timezone.utc)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class _TextFormatter(logging.Formatter):
+    def formatTime(self, record, datefmt=None):  # noqa: N802 (logging's name)
+        return _utc_time(record)
+
+
+# Structured fields some lines carry (extra=...), copied into JSON lines.
+EXTRAS = ("turn", "http", "route")
+
+
+class _JsonFormatter(logging.Formatter):
+    """One JSON object per line (LOG_FORMAT=json), for searching logs by field."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = {
+            "time": _utc_time(record),
+            "level": record.levelname,
+            "service": getattr(record, "service", _service),
+            "trace": getattr(record, "request_id", "-"),
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        line.update({key: getattr(record, key) for key in EXTRAS if hasattr(record, key)})
+        if record.exc_info:
+            line["exception"] = self.formatException(record.exc_info)
+        return json.dumps(line, ensure_ascii=False, default=str)
+
+
 def setup_logging(service: str) -> None:
     """Call once in each entry point (main.py, worker.py)."""
     global _service
     _service = service
 
     handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(logging.Formatter(
-        "%(asctime)s %(levelname)-7s [%(service)s] [%(request_id)s] %(name)s: %(message)s",
-        "%H:%M:%S",
-    ))
+    if os.getenv("LOG_FORMAT", "text").strip().lower() == "json":
+        handler.setFormatter(_JsonFormatter())
+    else:
+        handler.setFormatter(_TextFormatter(
+            "%(asctime)s %(levelname)-7s [%(service)s] [%(request_id)s] %(name)s: %(message)s"))
     handler.addFilter(_Context())
 
     logging.basicConfig(

@@ -80,6 +80,9 @@ DATABASE_KEY=your_long_random_database_key
 VAPID_PRIVATE_KEY="your VAPID private key in PEM format"
 VAPID_PUBLIC_KEY=your VAPID application server public key
 VAPID_SUBJECT=mailto:you@example.com
+# Optional logging: LOG_LEVEL (default INFO), LOG_FORMAT text (default) or json
+LOG_LEVEL=INFO
+LOG_FORMAT=text
 ```
 
 Web Push requires HTTPS (localhost is allowed for development). Generate a

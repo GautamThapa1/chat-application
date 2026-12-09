@@ -51,6 +51,10 @@ services:
         value: ""            # empty: the built-in list
       - key: TRACKER_CURRENCY
         value: Rs            # label for money totals; the card's is VITE_TRACKER_CURRENCY
+      - key: LOG_LEVEL
+        value: INFO
+      - key: LOG_FORMAT
+        value: text          # json: one JSON object per line, for searching by field
       # Attachments: images and PDFs (read by the service; MAX_IMAGE_BYTES also by the web app)
       - key: MAX_IMAGE_BYTES
         value: "4000000"
