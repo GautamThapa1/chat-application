@@ -1320,7 +1320,7 @@ IDEMPOTENCY_TTL_SECONDS = 7 * 24 * 3600
 # Keys made from a chat turn and a tool call's arguments (see gemini_chat).
 TURN_KEY_PREFIX = "turn:"
 NOTE_WRITES = ("save_note", "update_note")
-TASK_WRITES = ("create_task", "update_task")
+TASK_WRITES = ("create_task", "update_task", "edit_task")
 
 
 def _purge_expired(conn) -> None:

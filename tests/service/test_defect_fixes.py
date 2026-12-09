@@ -503,3 +503,18 @@ def test_ids_seen_in_one_turn_do_not_carry_into_the_next(user):
     refused = dispatch(user, "delete_task", {"task_id": task}, control=TurnControl(),
                        idempotency_key="k")
     assert "error" in refused
+
+
+@pytest.mark.parametrize("delete", ["one", "all"])
+def test_a_task_edited_from_the_sidebar_leaves_no_copy_once_deleted(user, delete):
+    task_id = db.create_task(user, "Plain")
+    db.edit_task_idempotent(user, task_id, "SECRET", None, "edit-1")
+    if delete == "one":
+        assert db.delete_task_idempotent(user, task_id, "del-1")["success"]
+    else:
+        db.clear_tasks_idempotent(user, "clear-1")
+
+    conn = db.get_connection()
+    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
+    conn.close()
+    assert "SECRET" not in json.dumps(stored)
