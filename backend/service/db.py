@@ -2012,41 +2012,88 @@ def create_task_in_transaction(
     return _task_from_row(row)
 
 
-def update_task_deadline_in_transaction(
-    conn, user_id: int, task_id: int, due_at_local: str
+MAX_TASK_TITLE = 200
+
+
+def edit_task_in_transaction(
+    conn, user_id: int, task_id: int, title: str | None, due_at_local: str | None
 ) -> dict:
+    """Change a task's title and/or deadline; None keeps that part as it is.
+
+    An empty deadline clears it. A done task gets no reminder until reopened.
+    """
     if conn is None:
-        return update_task_deadline(user_id, task_id, due_at_local)
+        conn = get_connection()
+        try:
+            with conn:
+                return edit_task_in_transaction(conn, user_id, task_id, title, due_at_local)
+        finally:
+            conn.close()
+    if title is not None:
+        title = title.strip()
+        if not title:
+            raise InvalidInput("Task title cannot be blank.")
+        if len(title) > MAX_TASK_TITLE:
+            raise InvalidInput(f"Task title can have at most {MAX_TASK_TITLE} characters.")
     task = conn.execute(
         "SELECT completed FROM tasks WHERE id = ? AND user_id = ?",
         (task_id, user_id),
     ).fetchone()
     if task is None:
         return {"found": False}
-    user = conn.execute(
-        "SELECT timezone FROM users WHERE id = ?", (user_id,)
-    ).fetchone()
-    timezone_name = user["timezone"] or "UTC"
-    due_at_utc = (
-        _parse_due_at(due_at_local, timezone_name) if due_at_local else None
-    )
-    conn.execute(
-        """UPDATE tasks
-              SET due_at_utc = ?, timezone = ?, due_date = NULL
-            WHERE id = ? AND user_id = ?""",
-        (due_at_utc, timezone_name, task_id, user_id),
-    )
-    _schedule_task_reminder(
-        conn,
-        task_id,
-        user_id,
-        None if task["completed"] else due_at_utc,
-    )
+    if title is not None:
+        conn.execute(
+            "UPDATE tasks SET title = ? WHERE id = ? AND user_id = ?",
+            (title, task_id, user_id),
+        )
+    if due_at_local is not None:
+        user = conn.execute(
+            "SELECT timezone FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        timezone_name = user["timezone"] or "UTC"
+        due_at_utc = (
+            _parse_due_at(due_at_local, timezone_name) if due_at_local else None
+        )
+        conn.execute(
+            """UPDATE tasks
+                  SET due_at_utc = ?, timezone = ?, due_date = NULL
+                WHERE id = ? AND user_id = ?""",
+            (due_at_utc, timezone_name, task_id, user_id),
+        )
+        _schedule_task_reminder(
+            conn,
+            task_id,
+            user_id,
+            None if task["completed"] else due_at_utc,
+        )
     row = conn.execute(
         "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
         (task_id, user_id),
     ).fetchone()
     return {"found": True, **_task_from_row(row)}
+
+
+def edit_task_idempotent(
+    user_id: int,
+    task_id: int,
+    title: str | None,
+    due_at_local: str | None,
+    idempotency_key: str,
+) -> dict:
+    """The user's own edit from the sidebar (UpdateTask). The last write wins."""
+    return run_idempotent_request(
+        user_id,
+        idempotency_key,
+        "edit_task",
+        {"task_id": task_id, "title": title, "due_at_local": due_at_local},
+        lambda conn: edit_task_in_transaction(conn, user_id, task_id, title, due_at_local),
+    )
+
+
+def update_task_deadline_in_transaction(
+    conn, user_id: int, task_id: int, due_at_local: str
+) -> dict:
+    return edit_task_in_transaction(conn, user_id, task_id, None, due_at_local)
 
 
 def update_task_deadline(user_id: int, task_id: int, due_at_local: str) -> dict:

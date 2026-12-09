@@ -17,6 +17,13 @@ class Completion(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=100)
 
 
+class TaskEdit(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    # Left out: the deadline stays as it is. "" clears it.
+    due_at_local: str | None = Field(default=None, max_length=100)
+    idempotency_key: str = Field(min_length=1, max_length=100)
+
+
 async def _call(request: Request, method: str, message):
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
@@ -37,17 +44,32 @@ async def _call(request: Request, method: str, message):
         raise HTTPException(status_code=status, detail=detail) from exc
 
 
+def _task_json(task) -> dict:
+    return {
+        "task_id": task.id, "title": task.title, "due_at_utc": task.due_at_utc,
+        "timezone": task.timezone, "legacy_due_date": task.legacy_due_date,
+        "completed": task.completed, "created_at": task.created_at,
+    }
+
+
 @router.get("")
 async def list_tasks(request: Request):
     result = await _call(request, "ListTasks", chat_pb2.ListTasksRequest())
-    return {"tasks": [
-        {
-            "task_id": task.id, "title": task.title, "due_at_utc": task.due_at_utc,
-            "timezone": task.timezone, "legacy_due_date": task.legacy_due_date,
-            "completed": task.completed, "created_at": task.created_at,
-        }
-        for task in result.tasks
-    ]}
+    return {"tasks": [_task_json(task) for task in result.tasks]}
+
+
+@router.put("/{task_id}")
+async def edit_task(body: TaskEdit, request: Request, task_id: int = Path(gt=0)):
+    """The user's own edit of a title and deadline. The last write wins."""
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Task title cannot be blank.")
+    keep = body.due_at_local is None
+    result = await _call(request, "UpdateTask", chat_pb2.UpdateTaskRequest(
+        task_id=task_id, title=title, keep_deadline=keep,
+        due_at_local="" if keep else body.due_at_local.strip(),
+        idempotency_key=body.idempotency_key))
+    return {"task": _task_json(result.task)}
 
 
 @router.post("/{task_id}/complete")

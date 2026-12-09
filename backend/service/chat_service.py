@@ -1261,10 +1261,11 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def UpdateTask(self, request, context):
         try:
-            result = await asyncio.to_thread(db.update_task_deadline_idempotent,
+            result = await asyncio.to_thread(db.edit_task_idempotent,
                 current_user_id(),
                 request.task_id,
-                request.due_at_local,
+                request.title or None,
+                None if request.keep_deadline else request.due_at_local,
                 request.idempotency_key,
             )
         except db.IdempotencyConflict as exc:

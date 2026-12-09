@@ -532,6 +532,8 @@ message UpdateTaskRequest {
   int64 task_id = 1;
   string due_at_local = 2;  // "" clears the deadline
   string idempotency_key = 3;
+  string title = 4;         // "" keeps the title
+  bool keep_deadline = 5;   // true ignores due_at_local
 }
 
 message UpdateTaskResponse {

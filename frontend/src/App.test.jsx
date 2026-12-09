@@ -249,6 +249,13 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
         const [listKey, idKey] = { notes: ["notes", "note_id"], memories: ["memories", "memory_id"], journal: ["journal", "entry_id"], trackers: ["records", "record_id"], tasks: ["tasks", "task_id"] }[section];
         lib[listKey] = (lib[listKey] || []).filter((item) => item[idKey] !== Number(id));
       }
+      if (method === "PUT" && section === "tasks") {
+        const body = JSON.parse(options.body);
+        const task = lib.tasks.find((t) => t.task_id === Number(id));
+        const due = body.due_at_local === undefined ? task.due_at_utc
+          : body.due_at_local && new Date(body.due_at_local).toISOString().replace(".000", "");
+        return json({ task: { ...task, title: body.title, due_at_utc: due } });
+      }
       if (method === "PUT" && (section === "notes" || section === "memories")) {
         const body = JSON.parse(options.body);
         const [key, idKey] = section === "notes" ? ["note", "note_id"] : ["memory", "memory_id"];
@@ -3265,6 +3272,76 @@ test("unticking a done task opens it again", async () => {
   assert.ok(sent[0].body.idempotency_key);
   assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Pay rent']").checked, false);
   assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["Open"]);
+});
+
+test("task edit sends the title, and the deadline only when it changed", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("tasks"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("tasks", 5));
+
+  await act(() => page.store.actions.saveLibraryEdit("tasks", 5, { title: " Call mum and dad " }));
+  await tick(20);
+  await act(() => page.store.actions.saveLibraryEdit("tasks", 5, { title: "Call mum", due_at_local: "" }));
+  await tick(20);
+
+  const [rename, clear] = page.db.library.sent.filter((s) => s.method === "PUT");
+  assert.equal(rename.body.title, "Call mum and dad");
+  assert.ok(!("due_at_local" in rename.body), "an untouched deadline is not sent");
+  assert.ok(rename.body.idempotency_key);
+  assert.equal(clear.body.due_at_local, "", "an emptied deadline clears it");
+  assert.notEqual(rename.body.idempotency_key, clear.body.idempotency_key);
+  assert.equal(page.store.state.library.tasks.items[0].title, "Call mum");
+});
+
+test("a blank task title is not sent", async () => {
+  const page = await boot({ db: libraryDb() });
+  await act(() => page.store.actions.openSection("tasks"));
+  await tick(20);
+  act(() => page.store.actions.editLibraryItem("tasks", 5));
+  await act(() => page.store.actions.saveLibraryEdit("tasks", 5, { title: "  " }));
+
+  assert.equal(page.db.library.sent, undefined);
+  assert.match(page.store.state.library.tasks.editError, /cannot be blank/);
+});
+
+test("editing a task's title and deadline from the sidebar", async () => {
+  const due = new Date(2099, 0, 7, 17, 0); // local time
+  // No stored zone: shown in the browser's time, as the editor fills it in.
+  const page = await boot({ db: libraryDb({ tasks: [{ ...TASKS[0], timezone: "", due_at_utc: due.toISOString() }] }) });
+  await openTab(page, "Tasks");
+  page.click(page.$("#library-panel [aria-label='Edit Call mum']"));
+  assert.equal(page.$("#library-panel input[name=title]").value, "Call mum");
+  assert.equal(page.$("#library-panel input[name=due_at_local]").value, "2099-01-07T17:00");
+
+  fireEvent.change(page.$("#library-panel input[name=title]"), { target: { value: "Call dad" } });
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Save changes"));
+  await tick(20);
+  let put = page.db.library.sent.at(-1);
+  assert.equal(put.body.title, "Call dad");
+  assert.ok(!("due_at_local" in put.body));
+  assert.equal(page.$("#library-panel input[name=title]"), null, "the editor closes");
+  assert.equal(page.$("#library-panel .library-item-title").textContent, "Call dad");
+
+  page.click(page.$("#library-panel [aria-label='Edit Call dad']"));
+  fireEvent.change(page.$("#library-panel input[name=due_at_local]"), { target: { value: "2099-01-08T09:30" } });
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Save changes"));
+  await tick(20);
+  put = page.db.library.sent.at(-1);
+  assert.equal(put.body.due_at_local, "2099-01-08T09:30");
+  assert.match(page.$("#library-panel .due").textContent, /8 Jan 2099, 9:30 am/);
+});
+
+test("cancelling a task edit changes nothing", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Tasks");
+  page.click(page.$("#library-panel [aria-label='Edit Call mum']"));
+  fireEvent.change(page.$("#library-panel input[name=title]"), { target: { value: "Nope" } });
+  page.click(page.$$("#library-panel button").find((b) => b.textContent === "Cancel"));
+
+  assert.equal(page.db.library.sent, undefined);
+  assert.equal(page.$("#library-panel input[name=title]"), null);
+  assert.equal(page.$("#library-panel .library-item-title").textContent, "Call mum");
 });
 
 test("an overdue task says so", async () => {

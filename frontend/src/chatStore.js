@@ -154,7 +154,7 @@ const LIBRARY = {
   memories: { id: "memory_id", list: "/api/memories", key: "memories", paged: true, item: "memory" },
   journal: { id: "entry_id", list: "/api/journal", key: "entries", paged: true, versioned: true },
   trackers: { id: "record_id", list: "/api/trackers", key: "records", paged: true, versioned: true },
-  tasks: { id: "task_id", list: "/api/tasks", key: "tasks" },
+  tasks: { id: "task_id", list: "/api/tasks", key: "tasks", item: "task" },
 };
 
 export const libraryId = (section, item) => item[LIBRARY[section].id];
@@ -576,6 +576,14 @@ export function createChatStore() {
   /** The PUT body for an edit, or a message saying why it cannot be sent. */
   function editBody(name, item, fields) {
     if (LIBRARY[name].versioned) return { body: { fields, version: item.version } };
+    if (name === "tasks") {
+      const title = String(fields.title || "").trim();
+      if (!title) return { error: "Task title cannot be blank." };
+      const body = { title, idempotency_key: newRequestId() };
+      // Left out, the deadline stays as it is; "" clears it.
+      if (fields.due_at_local !== undefined) body.due_at_local = String(fields.due_at_local).trim();
+      return { body };
+    }
     const title = String(fields.title || "").trim();
     const content = String(fields.content || "").trim();
     if (!title || !content) return { error: "Title and text cannot be blank." };

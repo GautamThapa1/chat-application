@@ -1596,7 +1596,8 @@ a.attachment-file:hover { border-color: var(--muted); }
 
 .due.overdue { color: var(--danger); font-weight: 550; }
 
-.library-item-delete {
+.library-item-delete,
+.library-item-edit {
   display: grid;
   flex: none;
   place-items: center;
@@ -1608,10 +1609,13 @@ a.attachment-file:hover { border-color: var(--muted); }
   opacity: 0;
 }
 
-.library-item:hover .library-item-delete,
-.library-item:focus-within .library-item-delete { opacity: 1; }
-@media (hover: none) { .library-item-delete { opacity: 1; } }
+.library-item-edit { margin-right: 0; }
+.library-item:hover :is(.library-item-delete, .library-item-edit),
+.library-item:focus-within :is(.library-item-delete, .library-item-edit) { opacity: 1; }
+@media (hover: none) { :is(.library-item-delete, .library-item-edit) { opacity: 1; } }
 .library-item-delete:hover { background: var(--danger-soft); color: var(--danger); }
+.library-item-edit:hover { background: var(--accent-soft); color: var(--accent); }
+.task.open .library-item-body { padding-top: 12px; }
 
 .library-item-body {
   padding: 0 12px 12px;

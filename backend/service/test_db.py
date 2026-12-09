@@ -734,6 +734,52 @@ def test_reopen_task_does_not_resend_or_revive_past_reminders(owners_db):
         sent: False, past: False, undated: False}
 
 
+def test_edit_task_changes_title_and_keeps_or_changes_the_deadline(owners_db):
+    user_a, user_b = owners_db
+    assert db.set_user_timezone(user_a, "Asia/Kathmandu")
+    task_id = db.create_task(user_a, "Call mum", due_at_local="2099-12-01T17:00")
+    before = _reminder(task_id)
+
+    assert db.edit_task_idempotent(user_b, task_id, "Mine now", None, "") == {"found": False}
+
+    renamed = db.edit_task_idempotent(user_a, task_id, "  Call mum and dad ", None, "edit-1")
+    assert renamed["found"] is True
+    assert renamed["title"] == "Call mum and dad"
+    assert renamed["due_at_utc"] == "2099-12-01T11:15:00Z"
+    assert tuple(_reminder(task_id)) == tuple(before)
+
+    moved = db.edit_task_idempotent(user_a, task_id, None, "2099-12-02T09:00", "")
+    assert (moved["title"], moved["due_at_utc"]) == ("Call mum and dad", "2099-12-02T03:15:00Z")
+    assert _reminder(task_id)["status"] == "pending"
+
+    cleared = db.edit_task_idempotent(user_a, task_id, None, "", "")
+    assert cleared["due_at_utc"] == ""
+    assert _reminder(task_id) is None
+    assert db.get_tasks(user_b) == []
+
+
+def test_edit_task_refuses_blank_titles_and_unreadable_deadlines(owners_db):
+    user_id, _ = owners_db
+    task_id = db.create_task(user_id, "Call mum")
+    with pytest.raises(db.InvalidInput):
+        db.edit_task_idempotent(user_id, task_id, "   ", None, "")
+    with pytest.raises(db.InvalidInput):
+        db.edit_task_idempotent(user_id, task_id, "x" * 201, None, "")
+    with pytest.raises(db.InvalidInput):
+        db.edit_task_idempotent(user_id, task_id, "New", "not a date", "")
+    assert db.get_tasks(user_id)[0]["title"] == "Call mum", "nothing changed"
+
+
+def test_edit_task_keeps_a_done_task_quiet(owners_db):
+    user_id, _ = owners_db
+    task_id = db.create_task(user_id, "Done one", due_at_local="2099-12-01T17:00")
+    assert db.complete_task(user_id, task_id)
+    db.edit_task_idempotent(user_id, task_id, None, "2099-12-03T17:00", "")
+    assert _reminder(task_id) is None
+    assert db.reopen_task_idempotent(user_id, task_id, "")["success"]
+    assert _reminder(task_id)["status"] == "pending"
+
+
 def test_delete_task_and_clear_tasks_are_owner_scoped(owners_db):
     user_a, user_b = owners_db
     first = db.create_task(user_a, "First")

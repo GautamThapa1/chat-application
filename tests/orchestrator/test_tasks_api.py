@@ -28,6 +28,7 @@ def client(**overrides):
         ListTasks=AsyncMock(return_value=chat_pb2.ListTasksResponse(tasks=[TASK])),
         CompleteTask=AsyncMock(return_value=chat_pb2.CompleteTaskResponse(success=True)),
         ReopenTask=AsyncMock(return_value=chat_pb2.ReopenTaskResponse(success=True)),
+        UpdateTask=AsyncMock(return_value=chat_pb2.UpdateTaskResponse(task=TASK)),
         DeleteTask=AsyncMock(return_value=chat_pb2.DeleteTaskResponse(success=True)),
     )
     for name, value in overrides.items():
@@ -108,3 +109,52 @@ def test_reopen_task_passes_idempotency_key_and_maps_errors():
     stub.ReopenTask = AsyncMock(return_value=chat_pb2.ReopenTaskResponse(success=False))
     response = api.post("/api/tasks/5/reopen", json={"idempotency_key": "k4"})
     assert (response.status_code, response.json()["detail"]) == (404, "Task not found.")
+
+
+TASK_JSON = {
+    "task_id": 5, "title": "Call mum", "due_at_utc": "2026-12-08T11:15:00Z",
+    "timezone": "Asia/Kathmandu", "legacy_due_date": "", "completed": False, "created_at": "c",
+}
+
+
+def test_edit_task_keeps_the_deadline_unless_one_is_sent():
+    api, stub = client()
+    assert api.put("/api/tasks/5", json={"title": "x", "idempotency_key": "k"}).status_code == 401
+    stub.UpdateTask.assert_not_awaited()
+    api.cookies.set("session", "s")
+
+    response = api.put("/api/tasks/5", json={"title": " Call mum ", "idempotency_key": "k1"})
+    assert response.json() == {"task": TASK_JSON}
+    sent = stub.UpdateTask.await_args.args[0]
+    assert (sent.task_id, sent.title, sent.keep_deadline, sent.idempotency_key) == (
+        5, "Call mum", True, "k1")
+
+    api.put("/api/tasks/5", json={"title": "Call mum", "due_at_local": "2026-12-09T17:00",
+                                  "idempotency_key": "k2"})
+    sent = stub.UpdateTask.await_args.args[0]
+    assert (sent.keep_deadline, sent.due_at_local) == (False, "2026-12-09T17:00")
+
+    api.put("/api/tasks/5", json={"title": "Call mum", "due_at_local": "", "idempotency_key": "k3"})
+    sent = stub.UpdateTask.await_args.args[0]
+    assert (sent.keep_deadline, sent.due_at_local) == (False, ""), "an empty deadline clears it"
+
+
+def test_edit_task_rejects_bad_input_and_maps_errors():
+    api, stub = client()
+    api.cookies.set("session", "s")
+    for body in (
+        {"title": "  ", "idempotency_key": "k"},
+        {"title": "t" * 201, "idempotency_key": "k"},
+        {"title": "t", "idempotency_key": ""},
+        {"title": "t", "due_at_local": "d" * 101, "idempotency_key": "k"},
+    ):
+        assert api.put("/api/tasks/5", json=body).status_code == 422, body
+    assert api.put("/api/tasks/0", json={"title": "t", "idempotency_key": "k"}).status_code == 422
+    stub.UpdateTask.assert_not_awaited()
+
+    stub.UpdateTask = AsyncMock(side_effect=Failure(
+        grpc.StatusCode.INVALID_ARGUMENT, "Deadline must be an ISO 8601 date or datetime."))
+    bad = api.put("/api/tasks/5", json={"title": "t", "due_at_local": "soon", "idempotency_key": "k"})
+    assert (bad.status_code, bad.json()["detail"]) == (400, "Deadline must be an ISO 8601 date or datetime.")
+    stub.UpdateTask = AsyncMock(side_effect=Failure(grpc.StatusCode.NOT_FOUND, "Task not found."))
+    assert api.put("/api/tasks/5", json={"title": "t", "idempotency_key": "k"}).status_code == 404

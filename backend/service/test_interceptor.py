@@ -191,6 +191,12 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
         chat_pb2.ReopenTaskRequest(task_id=task.task.id),
         metadata=metadata_b,
     )).success
+    with pytest.raises(grpc.aio.AioRpcError) as bob_edit:
+        await aio_stub.UpdateTask(
+            chat_pb2.UpdateTaskRequest(task_id=task.task.id, title="Bob's", keep_deadline=True),
+            metadata=metadata_b,
+        )
+    assert bob_edit.value.code() == grpc.StatusCode.NOT_FOUND
     assert (await aio_stub.ClearTasks(
         chat_pb2.ClearTasksRequest(), metadata=metadata_b
     )).deleted_count == 0
@@ -224,6 +230,18 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
     assert (await aio_stub.ListTasks(
         chat_pb2.ListTasksRequest(), metadata=metadata_a
     )).tasks[0].id == task.task.id
+    # Alice can rename her task without touching its deadline.
+    renamed = (await aio_stub.UpdateTask(
+        chat_pb2.UpdateTaskRequest(task_id=task.task.id, title="Renamed", keep_deadline=True),
+        metadata=metadata_a,
+    )).task
+    assert (renamed.title, renamed.due_at_utc) == ("Renamed", task.task.due_at_utc)
+    with pytest.raises(grpc.aio.AioRpcError) as blank:
+        await aio_stub.UpdateTask(
+            chat_pb2.UpdateTaskRequest(task_id=task.task.id, title="  ", keep_deadline=True),
+            metadata=metadata_a,
+        )
+    assert blank.value.code() == grpc.StatusCode.INVALID_ARGUMENT
     # Alice can tick her task off and undo it.
     assert (await aio_stub.CompleteTask(
         chat_pb2.CompleteTaskRequest(task_id=task.task.id), metadata=metadata_a

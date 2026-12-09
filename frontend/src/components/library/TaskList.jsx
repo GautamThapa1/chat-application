@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useStore } from "../../StoreContext.js";
 import Icon from "../Icon.jsx";
 import { formatDay } from "../draftParts.jsx";
+import { EditForm } from "./parts.jsx";
 
 /** "Tue 8 Dec, 5 pm" in the task's own timezone. */
 function dueText(task) {
@@ -35,10 +37,56 @@ function Due({ task }) {
   );
 }
 
+const pad = (n) => String(n).padStart(2, "0");
+
+/** The deadline as a datetime-local value in the browser's time, or "". */
+function localInput(task) {
+  const due = task.due_at_utc ? new Date(task.due_at_utc) : null;
+  if (!due || Number.isNaN(due.getTime())) return "";
+  return `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}`
+    + `T${pad(due.getHours())}:${pad(due.getMinutes())}`;
+}
+
+/** Title and deadline. The server reads the deadline in the user's timezone. */
+function Editing({ task }) {
+  const { actions } = useStore();
+  const [start] = useState(() => localInput(task));
+  const [form, setForm] = useState(() => ({ title: task.title, due_at_local: start }));
+  const save = () => {
+    const fields = { title: form.title };
+    if (form.due_at_local !== start) fields.due_at_local = form.due_at_local;
+    void actions.saveLibraryEdit("tasks", task.task_id, fields);
+  };
+  return (
+    <li className="library-item task open">
+      <div className="library-item-body">
+        <EditForm section="tasks" id={task.task_id} onSave={save}>
+          <div className="journal-form">
+            <label className="form-wide">
+              Task
+              <input name="title" value={form.title} maxLength={200}
+                onChange={(event) => setForm({ ...form, title: event.target.value })} />
+            </label>
+            <label className="form-wide">
+              Due
+              <input name="due_at_local" type="datetime-local" value={form.due_at_local}
+                onChange={(event) => setForm({ ...form, due_at_local: event.target.value })} />
+            </label>
+            {!start && task.legacy_due_date && (
+              <p className="library-note">Was due {formatDay(task.legacy_due_date)}. Pick a time to change it.</p>
+            )}
+          </div>
+        </EditForm>
+      </div>
+    </li>
+  );
+}
+
 function Task({ task }) {
   const { state, actions } = useStore();
   const busy = state.library.tasks.busyId === task.task_id;
   const boxId = `task-${task.task_id}`;
+  if (state.library.tasks.editing === task.task_id) return <Editing task={task} />;
   return (
     <li className={`library-item task${task.completed ? " done" : ""}`}>
       <div className="library-item-row">
@@ -57,6 +105,16 @@ function Task({ task }) {
           <span className="library-item-title">{task.title}</span>
           <Due task={task} />
         </label>
+        <button
+          type="button"
+          className="library-item-edit"
+          title="Edit"
+          aria-label={`Edit ${task.title}`}
+          disabled={busy}
+          onClick={() => actions.editLibraryItem("tasks", task.task_id)}
+        >
+          <Icon name="edit" />
+        </button>
         <button
           type="button"
           className="library-item-delete"
