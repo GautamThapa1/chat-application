@@ -28,6 +28,7 @@ from backend.orchestrator.rate_limit import (
     default_limit_retry_after,
     limiter,
 )
+from backend.orchestrator.request_log import TRACE_HEADER, trace_requests
 from backend.orchestrator.websocket import websocket_endpoint
 from shared_common.common.log import setup_logging
 
@@ -76,6 +77,10 @@ async def default_rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
+# Outside the rate limit, so a 429 is traced and logged too.
+app.middleware("http")(trace_requests)
+
+
 # Added last = outermost, so even 429s carry CORS headers. Lets the frontend on
 # another origin (e.g. app.example.com -> api.example.com) call the API with the
 # session cookie. Same allow-list as the WebSocket origin check.
@@ -84,7 +89,8 @@ app.add_middleware(
     allow_origins=sorted(auth.ALLOWED_ORIGINS),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", TRACE_HEADER],
+    expose_headers=[TRACE_HEADER],  # so a user can quote it
 )
 
 

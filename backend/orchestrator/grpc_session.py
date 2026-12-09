@@ -6,6 +6,12 @@ SESSION_METADATA_KEY = "session-token"
 TRACE_METADATA_KEY = "x-trace-id"
 
 
+def trace_metadata() -> tuple:
+    """The current trace id as gRPC metadata, for calls made without a session."""
+    trace_id = get_trace_id()
+    return ((TRACE_METADATA_KEY, trace_id),) if trace_id != "-" else ()
+
+
 class SessionStub:
     """Wrap a gRPC stub so each call carries the caller's session token."""
 
@@ -17,10 +23,6 @@ class SessionStub:
         rpc = getattr(self.stub, name)
 
         def call(request, **kwargs):
-            metadata = self._metadata
-            trace_id = get_trace_id()
-            if trace_id != "-":
-                metadata += ((TRACE_METADATA_KEY, trace_id),)
-            return rpc(request, metadata=metadata, **kwargs)
+            return rpc(request, metadata=self._metadata + trace_metadata(), **kwargs)
 
         return call

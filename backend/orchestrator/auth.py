@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, Field
 
 from backend.generated import chat_pb2
+from backend.orchestrator.grpc_session import trace_metadata
 from backend.orchestrator.rate_limit import (
     clear_login_limit,
     limiter,
@@ -81,7 +82,8 @@ async def register(body: RegisterBody, request: Request):
             chat_pb2.RegisterRequest(
                 username=body.username,
                 password=body.password
-            )
+            ),
+            metadata=trace_metadata(),
         )
     except grpc.aio.AioRpcError as exc:
         raise _http_error(exc, "Register") from exc
@@ -100,7 +102,8 @@ async def login(body: LoginBody, request: Request, response: Response):
         )
     try:
         result = await request.app.state.grpc_stub.Login(
-            chat_pb2.LoginRequest(username=body.username, password=body.password)
+            chat_pb2.LoginRequest(username=body.username, password=body.password),
+            metadata=trace_metadata(),
         )
     except grpc.aio.AioRpcError as exc:
         raise _http_error(exc, "Login") from exc
@@ -124,7 +127,8 @@ async def logout(request: Request, response: Response):
     if token:
         try:
             await request.app.state.grpc_stub.Logout(
-                chat_pb2.LogoutRequest(session_token=token)
+                chat_pb2.LogoutRequest(session_token=token),
+                metadata=trace_metadata(),
             )
         except grpc.aio.AioRpcError as exc:
             raise _http_error(exc, "Logout") from exc
@@ -139,7 +143,8 @@ async def me(request: Request):
         raise HTTPException(status_code=401, detail="Not logged in.")
     try:
         result = await request.app.state.grpc_stub.ValidateSession(
-            chat_pb2.ValidateSessionRequest(session_token=token)
+            chat_pb2.ValidateSessionRequest(session_token=token),
+            metadata=trace_metadata(),
         )
     except grpc.aio.AioRpcError as exc:
         raise _http_error(exc, "ValidateSession") from exc

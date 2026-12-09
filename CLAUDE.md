@@ -398,8 +398,9 @@ Preserve these when changing code:
 - **Commits** use `type(scope): summary`, followed by a blank line and a short body that says what
   changed, why, and anything a reader or deployer must know (removed features, schema or setting
   changes). Wrap the body at about 72 characters. One logical change per commit.
-- **Logs** go to stdout with service name and trace ID. Chat replies propagate `x-trace-id`;
-  ordinary HTTP requests show `-`. There are no metrics or error reporting, and `/api/health`
+- **Logs** go to stdout with service name and trace ID. Every HTTP request and chat message gets a
+  trace id (`request_log.py`; the `X-Trace-Id` response header) that travels to the service as
+  `x-trace-id`, so one id finds a request's lines in both services. There are no metrics or error reporting, and `/api/health`
   does not check the service.
 
 ### Design consistency for new features
