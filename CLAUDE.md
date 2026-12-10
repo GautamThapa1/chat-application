@@ -250,16 +250,24 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   after Stop or an error, since tool writes do. After an error on a new message (nothing saved, the
   text goes back to the input) the error notice comes first, then a caption naming that message
   (`failedPrompt`), then its cards, so they do not look like the previous reply's. The card (`UndoCard.jsx`) writes the old values back through the
-  sidebar's PUT routes (last write wins; a task gets its exact old UTC time). An update that changed
+  sidebar's PUT routes (a task gets its exact old UTC time) as a compare-and-set: the body's
+  `expected` is the card's `undo.after`, and the service (`db.check_expected`, in the write
+  transaction) refuses with `db.StaleVersion` (HTTP 409) if the item differs or a task is done
+  since. The card then shows "It was changed since, so it was not undone." with no Undo (a bulk
+  row: a "Could not undo task:" notice). A sidebar edit sends no `expected`, so it still wins. An update that changed
   nothing has no card. Deleting an item also blanks `before` in stored retry records.
   **Lasting cards:** a completed reply keeps its update cards (`db.CHANGE_CARDS`; `chat_service._change_cards`
   turns a bulk `create_tasks` revision into single `update_task` cards) in `reply_changes`, written in the
   reply's save transaction (`_store_reply_changes`). `GET /api/conversations/{id}` gives each
   message its `change_cards` and `ChangeCards` in `Thread.jsx` renders them with `UndoCard`; after
-  `complete` and a successful reload the browser drops the live undoable cards, so a change shows once.
+  a reply ends and the reload succeeds, the browser drops only the live undoable cards and bulk
+  `updated` rows that match a stored card (update kind, item id, `undo.after`;
+  `withoutStoredChanges`), so a change shows once and one the server did not store (a stopped
+  reply, a task ticked since) keeps its live card.
   A card is kept only if the item still equals `undo.after` (a task also not done), one per item (the
   newest wins), and every write that changes or deletes a note, memory or task drops its rows
-  (`db.drop_reply_changes`), so Undo never writes back stale values. Regenerate keeps the
+  (`db.drop_reply_changes`); the Undo itself is compare-and-set (above), so it never writes back
+  stale values, from a live or a lasting card, in any tab. Regenerate keeps the
   message id, so the cards stay. An edit moves the cards of the replies it removes onto its new
   reply (their changes still stand), in the same transaction. A corrupt `card_json` row is skipped
   with a WARNING, so the conversation still loads. A repeat create of an item the user changed since (edited, or a
@@ -570,7 +578,8 @@ on it, and remove it once fixed.
   stopped draft).
 - Regenerating a reply removes the later replies and their lasting cards, even when those changes
   still stand (an edit moves them to its new reply).
-- An item changed twice in one turn keeps only the newest card, so the first change's Undo is lost.
+- An item changed twice in one turn keeps only the newest card, so the first change's Undo is lost
+  on reload (its live card stays until then).
 - A lasting card's undo error resets on reload.
 - Sending the same request again after a reply that finished makes new items, on purpose.
 - An attachment-only prompt resent after a Stop makes new items (no text to match).
