@@ -4228,3 +4228,94 @@ test("a change shows once after the reply completes", async () => {
   await tick(30);
   assert.equal(page.$$(".undo-card").length, 1);
 });
+
+// ---------- Hand-off from live to lasting cards ----------
+
+const TASK_FIELDS = { legacy_due_date: "", timezone: "UTC", due_at_utc: "" };
+const BULK_REVISION = {
+  position: 2, task_id: 9, title: "Pay rent today", due_at_local_display: "",
+  undo: { before: { ...TASK_FIELDS, title: "Pay rent" }, after: { ...TASK_FIELDS, title: "Pay rent today" } },
+};
+// How the server stores that bulk row as a lasting card (entry minus position).
+const bulkRevisionCard = () => {
+  const { position, ...entry } = structuredClone(BULK_REVISION);
+  return { tool: "update_task", result: { ...entry, status: "📅 Task deadline updated" } };
+};
+const savedReply = (cards) => [
+  { message_id: 10, conversation_id: 1, role: "user", content: "hello", created_at: "c" },
+  { message_id: 11, conversation_id: 1, role: "assistant", content: "Done.", created_at: "c", change_cards: cards },
+];
+const undoButtons = (page) => page.$$("button").filter((b) => b.textContent === "Undo");
+
+test("Stop after an update keeps its change card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.socket.serverSend({ type: "cancelled", conversation_id: 1, request_id });
+  await tick(30);
+  assert.equal(page.$$(".undo-card").length, 1, "a stopped reply stores no card: the live one stays");
+  assert.ok(undoButton(page));
+});
+
+test("a bulk revision shows once after the reply completes", async () => {
+  const result = bulkResult(["New one"]);
+  result.updated = [structuredClone(BULK_REVISION)];
+  result.updated_count = 1;
+  const page = await bulkLibraryPage(result);
+  page.db.messages[1] = savedReply([bulkRevisionCard()]);
+  const { request_id } = page.socket.sentOfType("message").at(-1);
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  assert.equal(undoButtons(page).length, 2, "the added task's Undo and the lasting card's");
+  assert.doesNotMatch(page.$(".task-summary").textContent, /Pay rent today/);
+  assert.equal(page.$$(".undo-card").length, 1);
+});
+
+test("a bulk summary left with no rows goes once its revision is stored", async () => {
+  const result = { ...bulkResult([]), updated: [structuredClone(BULK_REVISION)], updated_count: 1,
+    status: "📅 Task deadline updated" };
+  const page = await bulkLibraryPage(result);
+  assert.ok(page.$(".task-summary"));
+  page.db.messages[1] = savedReply([bulkRevisionCard()]);
+  const { request_id } = page.socket.sentOfType("message").at(-1);
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  // assert.ok, not equal(el, null): a failing equal would print the whole DOM node.
+  assert.ok(!page.$(".task-summary"), "the empty summary is gone");
+  assert.equal(undoButtons(page).length, 1);
+});
+
+test("a live card the server did not store stays after the reply completes", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.db.messages[1] = savedReply([]);
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  assert.equal(page.$$(".undo-card").length, 1);
+  assert.ok(undoButton(page));
+});
+
+test("a live card stays when the stored card holds another change", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  const other = structuredClone(NOTE_UPDATE);
+  other.undo.after.content = "Milk, eggs and bread";
+  page.db.messages[1] = savedReply([{ tool: "update_note", result: other }]);
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  assert.equal(page.$$(".undo-card").length, 2);
+});
+
+test("a failed reload after the reply keeps the live card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.db.messages[1] = savedReply([{ tool: "update_note", result: structuredClone(NOTE_UPDATE) }]);
+  page.db.failLoad = true;
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  assert.equal(page.$$(".undo-card").length, 1);
+  assert.ok(undoButton(page));
+});

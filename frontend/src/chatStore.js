@@ -238,6 +238,49 @@ export function describeChanges(toolResults) {
     });
 }
 
+/** Identifies one change: its update tool, item id and what it wrote (`undo.after`). */
+function changeKey(kind, id, after) {
+  if (!kind || !Number.isSafeInteger(id) || !after) return null;
+  const fields = Object.keys(after).sort();
+  return JSON.stringify([kind, id, fields.map((field) => [field, after[field] ?? ""])]);
+}
+
+const resultChangeKey = (item) => (isUndoableResult(item)
+  ? changeKey(undoKind(item), item.result[UNDO_TOOLS[undoKind(item)].id], item.result.undo.after)
+  : null);
+
+/**
+ * The live tool results minus the changes the reloaded messages now carry as
+ * lasting cards (`change_cards`): undoable cards and bulk `updated` rows whose
+ * tool kind, item id and `undo.after` match one. Anything the server did not
+ * store (a stopped reply, a task ticked since, ...) stays live. A bulk result
+ * left with nothing to show goes.
+ */
+export function withoutStoredChanges(toolResults, messages) {
+  const stored = new Set(messages
+    .flatMap((message) => message.change_cards || [])
+    .map(resultChangeKey)
+    .filter(Boolean));
+  if (!stored.size) return toolResults;
+  const kept = [];
+  for (const item of toolResults) {
+    if (stored.has(resultChangeKey(item))) continue;
+    const result = item?.tool === "create_tasks" ? item.result : null;
+    if (Array.isArray(result?.updated)) {
+      const updated = result.updated.filter(
+        (entry) => !stored.has(changeKey("update_task", entry?.task_id, entry?.undo?.after)));
+      if (updated.length !== result.updated.length) {
+        result.updated = updated;
+        const empty = !updated.length && !result.added?.length && !result.failed?.length
+          && !result.repeated?.length && !(result.not_added_count > 0);
+        if (empty) continue;
+      }
+    }
+    kept.push(item);
+  }
+  return kept;
+}
+
 /** One summary of every create_tasks result of a reply, or null if there is none. */
 export function summarizeBulkTasks(toolResults) {
   const results = toolResults
@@ -1398,8 +1441,8 @@ export function createChatStore() {
     if (result?.ok) {
       chat.messages = result.data.messages;
       chat.drafts = result.data.drafts || [];
-      // The saved reply carries its undoable changes now: do not show them twice.
-      if (finished) chat.toolResults = chat.toolResults.filter((item) => !isUndoableResult(item));
+      // The saved reply carries the changes the server stored: do not show them twice.
+      if (finished) chat.toolResults = withoutStoredChanges(chat.toolResults, chat.messages);
       void loadJournalDrafts(conversationId);
       void loadTrackerDrafts(conversationId);
       void loadClearCards(conversationId);
