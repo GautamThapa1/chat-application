@@ -401,3 +401,14 @@ def test_a_bulk_revision_is_listed_as_updated_with_before(chat):
     assert shown["undo"]["before"]["title"] == "t1"
     assert shown["undo"]["after"]["title"] == "t1 new"
 
+
+
+def test_an_unreadable_deadline_uses_no_slot(chat):
+    ctl = control(chat)
+    refused = call(chat, "create_task", {"title": "x", "due_at_local": "not a date"}, ctl)
+    assert "error" in refused.response
+    assert ctl.create_slots == {} and ctl.create_keys == {}
+    bulk = call(chat, "create_tasks",
+                {"tasks": [{"title": "y", "due_at_local": "not a date"}]}, ctl)
+    assert bulk.response["failed_count"] == 1
+    assert ctl.create_slots == {} and ctl.create_keys == {}

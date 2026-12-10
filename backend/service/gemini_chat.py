@@ -862,6 +862,20 @@ def _create_key(name: str, args: dict, control: TurnControl) -> str:
     return key
 
 
+def _release_create_key(name: str, args: dict, control: TurnControl | None) -> None:
+    """Give back the slot of a create that failed on its arguments (such as an
+    unreadable deadline), so a refused call uses no slot."""
+    if control is None:
+        return
+    key = control.create_keys.pop(_canonical_call(name, args), None)
+    slot = control.create_slots.get(name, 0) - 1
+    if key is not None and slot >= 0 and key.endswith(f":{slot}"):
+        if slot:
+            control.create_slots[name] = slot
+        else:
+            del control.create_slots[name]
+
+
 def _run_create(name: str, args: dict, user_id: int, key: str | None,
                 control: TurnControl | None) -> tuple[str, dict]:
     """(outcome, item) of a save_note, save_memory or create_task.
@@ -981,6 +995,7 @@ def _create_tasks(
     for position, item in enumerate(items, start=1):
         title = item.get("title") if isinstance(item, dict) else None
         title = title.strip() if isinstance(title, str) else ""
+        key = None
         try:
             args = _validate_arguments("create_task", item)
             entry = (args["title"], args["due_at_local"])
@@ -999,6 +1014,8 @@ def _create_tasks(
                 key = _with_idempotency_key(None)
             outcome, task = _run_create("create_task", args, user_id, key, control)
         except ValueError as exc:  # a bad entry or an unreadable deadline
+            if key and key.startswith(db.TURN_KEY_PREFIX):
+                _release_create_key("create_task", args, control)
             failed.append({"position": position, "title": title, "reason": str(exc)})
         except Exception:
             # Earlier tasks are already saved, so the user must still hear of them.
@@ -1341,6 +1358,9 @@ def _dispatch_tool_call(
         except db.IdempotencyConflict:
             raise
         except ValueError as exc:  # e.g. a deadline the server cannot read
+            if name == "create_task" and (idempotency_key or "").startswith(
+                    db.TURN_KEY_PREFIX):
+                _release_create_key(name, args, control)
             return ToolExecutionResult({"error": str(exc)})
         if name == "update_task" and not task.get("found"):
             return ToolExecutionResult({"error": "Task not found."})
