@@ -30,14 +30,24 @@ def note_card(note_id, before=("Milk", "buy milk"), after=("Milk", "buy oat milk
     }}
 
 
-def task_card(task_id):
+UNDO_TASK_FIELDS = ("title", "due_at_utc", "legacy_due_date", "timezone")
+
+
+def task_card(user, task_id):
+    """An update card whose `after` is the task as it is now."""
+    [task] = [t for t in db.get_tasks(user) if t["id"] == task_id]
     return {"tool": "update_task", "result": {
-        "task_id": task_id, "title": "Call Sam", "status": "📅 Task deadline updated",
-        "undo": {"before": {"title": "Call Sam", "due_at_utc": "", "legacy_due_date": "",
+        "task_id": task_id, "title": task["title"], "status": "📅 Task deadline updated",
+        "undo": {"before": {"title": task["title"], "due_at_utc": "", "legacy_due_date": "",
                             "timezone": "UTC"},
-                 "after": {"title": "Call Sam", "due_at_utc": "2030-01-01T09:00:00Z",
-                           "legacy_due_date": "", "timezone": "UTC"}},
+                 "after": {field: task[field] for field in UNDO_TASK_FIELDS}},
     }}
+
+
+def deadline_task(user, title="Call Sam"):
+    task_id = db.create_task(user, title)
+    db.update_task_deadline(user, task_id, "2030-01-01 09:00")
+    return task_id
 
 
 def assistant_id(user, conversation):
@@ -106,8 +116,9 @@ def test_a_memory_edit_drops_its_card_only(chat):
 
 def test_ticking_a_task_drops_its_card(chat):
     user, conversation = chat
-    task_id = db.create_task(user, "Call Sam")
-    db.save_conversation(user, conversation, "q", "a", "r1", changes=[task_card(task_id)])
+    task_id = deadline_task(user)
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[task_card(user, task_id)])
+    assert db.list_reply_changes(user, conversation)
     db.complete_task_idempotent(user, task_id, "tick-1")
     assert db.list_reply_changes(user, conversation) == {}
 
@@ -115,9 +126,9 @@ def test_ticking_a_task_drops_its_card(chat):
 @pytest.mark.parametrize("write", ["edit", "reopen", "delete", "clear"])
 def test_every_task_write_drops_its_card(chat, write):
     user, conversation = chat
-    task_id = db.create_task(user, "Call Sam")
-    db.complete_task(user, task_id)
-    db.save_conversation(user, conversation, "q", "a", "r1", changes=[task_card(task_id)])
+    task_id = deadline_task(user)
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[task_card(user, task_id)])
+    assert db.list_reply_changes(user, conversation)
     {
         "edit": lambda: db.edit_task_idempotent(user, task_id, "Call Kim", None, "k"),
         "reopen": lambda: db.reopen_task_idempotent(user, task_id, "k"),
@@ -130,12 +141,12 @@ def test_every_task_write_drops_its_card(chat, write):
 def test_clearing_notes_drops_their_cards(chat):
     user, conversation = chat
     note_id = saved_note(chat)
-    task_id = db.create_task(user, "Call Sam")
-    db.save_conversation(user, conversation, "q2", "a2", "r2", changes=[task_card(task_id)])
+    task_id = deadline_task(user)
+    db.save_conversation(user, conversation, "q2", "a2", "r2", changes=[task_card(user, task_id)])
     db.clear_notes(user)
     reply = assistant_id(user, conversation)
     # The task's card stays: only notes were cleared.
-    assert db.list_reply_changes(user, conversation) == {reply: [task_card(task_id)]}
+    assert db.list_reply_changes(user, conversation) == {reply: [task_card(user, task_id)]}
     assert note_id
 
 
@@ -161,13 +172,13 @@ def test_a_regenerated_reply_takes_over_the_cards(chat):
 def test_a_regenerated_reply_adds_its_own_cards(chat):
     user, conversation = chat
     note_id = saved_note(chat)
-    task_id = db.create_task(user, "Call Sam")
+    task_id = deadline_task(user)
     first_reply = assistant_id(user, conversation)
     assert db.replace_assistant_response(
-        user, conversation, first_reply, "A2", "r2", changes=[task_card(task_id)])
+        user, conversation, first_reply, "A2", "r2", changes=[task_card(user, task_id)])
     reply = assistant_id(user, conversation)
     assert db.list_reply_changes(user, conversation) == {
-        reply: [note_card(note_id), task_card(task_id)]}
+        reply: [note_card(note_id), task_card(user, task_id)]}
 
 
 def test_an_edited_turn_stores_its_cards(chat):
@@ -229,9 +240,11 @@ def test_a_completed_reply_stores_the_turns_update_cards(chat_setup, monkeypatch
     user_id, _, conversation_id, _ = chat_setup
     note_id = db.save_note(user_id, "Milk", "buy oat milk")
     card = note_card(note_id)
-    bulk_entry = {"position": 2, "task_id": 7, "title": "Call Sam",
+    task_id = deadline_task(user_id)
+    task = task_card(user_id, task_id)["result"]
+    bulk_entry = {"position": 2, "task_id": task_id, "title": "Call Sam",
                   "due_at_utc": "2030-01-01T09:00:00Z", "timezone": "UTC",
-                  "undo": task_card(7)["result"]["undo"]}
+                  "undo": task["undo"]}
     events = _stream(chat_setup, monkeypatch, [
         ("tool_result", "update_note", card["result"]),
         ("tool_result", "save_note", {"note_id": 3, "status": "📝 Note added"}),
@@ -245,9 +258,9 @@ def test_a_completed_reply_stores_the_turns_update_cards(chat_setup, monkeypatch
     reply = assistant_id(user_id, conversation_id)
     # A bulk revision is stored as a single update card of that one task.
     bulk_card = {"tool": "update_task", "result": {
-        "task_id": 7, "title": "Call Sam", "due_at_utc": "2030-01-01T09:00:00Z",
+        "task_id": task_id, "title": "Call Sam", "due_at_utc": "2030-01-01T09:00:00Z",
         "timezone": "UTC", "status": "📅 Task deadline updated",
-        "undo": task_card(7)["result"]["undo"]}}
+        "undo": task["undo"]}}
     assert db.list_reply_changes(user_id, conversation_id) == {reply: [card, bulk_card]}
     json.dumps(bulk_card)
 
@@ -276,3 +289,44 @@ def test_a_stopped_or_failed_reply_stores_nothing(chat_setup, monkeypatch):
     db.save_conversation(user_id, conversation_id, "Hello", "Partial", "stop-1",
                          stop_save=True)
     assert db.list_reply_changes(user_id, conversation_id) == {}
+
+
+# --------------------------------------------------------------------------- #
+# A card is stored only if the item still holds what the change wrote.
+# --------------------------------------------------------------------------- #
+def test_a_sidebar_edit_during_the_turn_stores_no_card(chat):
+    user, conversation = chat
+    note_id = db.save_note(user, "Milk", "buy milk")
+    db.update_note_idempotent(user, note_id, "Milk", "buy oat milk", "tool-1")  # the tool
+    db.update_note_idempotent(user, note_id, "Milk", "buy soy milk", "edit-1")  # the user
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[note_card(note_id)])
+    assert db.list_reply_changes(user, conversation) == {}
+
+
+def test_a_task_changed_then_ticked_in_one_turn_stores_no_card(chat):
+    user, conversation = chat
+    task_id = db.create_task(user, "Call Sam")
+    changed = db.update_task_deadline_idempotent(user, task_id, "2030-01-01 09:00", "t-1")
+    card = {"tool": "update_task", "result": {
+        "task_id": task_id, "title": "Call Sam", "status": "📅 Task deadline updated",
+        "undo": {"before": {"title": "Call Sam", "due_at_utc": "", "legacy_due_date": "",
+                            "timezone": "UTC"},
+                 "after": {field: changed[field] for field in
+                           ("title", "due_at_utc", "legacy_due_date", "timezone")}}}}
+    db.complete_task_idempotent(user, task_id, "tick-1")
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[card])
+    assert db.list_reply_changes(user, conversation) == {}
+
+
+def test_a_task_still_as_changed_keeps_its_card(chat):
+    user, conversation = chat
+    task_id = db.create_task(user, "Call Sam")
+    changed = db.update_task_deadline_idempotent(user, task_id, "2030-01-01 09:00", "t-1")
+    card = {"tool": "update_task", "result": {
+        "task_id": task_id, "title": "Call Sam", "status": "📅 Task deadline updated",
+        "undo": {"before": {"title": "Call Sam", "due_at_utc": "", "legacy_due_date": "",
+                            "timezone": "UTC"},
+                 "after": {field: changed[field] for field in
+                           ("title", "due_at_utc", "legacy_due_date", "timezone")}}}}
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[card])
+    assert list(db.list_reply_changes(user, conversation).values()) == [[card]]

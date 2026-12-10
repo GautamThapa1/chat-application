@@ -139,7 +139,7 @@ def _change_cards(tool: str, result) -> list[dict]:
             if isinstance(entry, dict) and isinstance(entry.get("undo"), dict)
             and isinstance(entry.get("task_id"), int)
         ]
-    kind = db._CHANGE_CARDS.get(tool)
+    kind = db.CHANGE_CARDS.get(tool)
     if (kind is None or result.get("changed_since")
             or not isinstance(result.get("undo"), dict)
             or not isinstance(result.get(kind[1]), int)):

@@ -1082,7 +1082,7 @@ def _drop_drafts_for(conn, message_id: int) -> None:
 
 # The cards a saved reply keeps (reply_changes): tool -> (kind, id field).
 # A rerun's revised add reads as its update (`undoKind` in chatStore.js).
-_CHANGE_CARDS = {
+CHANGE_CARDS = {
     "update_note": ("note", "note_id"),
     "save_note": ("note", "note_id"),
     "update_memory": ("memory", "memory_id"),
@@ -1105,13 +1105,27 @@ def drop_reply_changes(conn, user_id: int, kind: str, item_id: int | None = None
             (user_id, kind, item_id))
 
 
+# The create operation whose fields `_unchanged_since` compares, by kind.
+_KIND_OPERATION = {"note": "save_note", "memory": "save_memory", "task": "create_task"}
+
+
 def _store_reply_changes(conn, user_id: int, conversation_id: int, message_id: int,
                          changes) -> None:
-    """Keep a saved reply's update cards; an item keeps only its newest card."""
+    """Keep a saved reply's update cards; an item keeps only its newest card.
+
+    A card is kept only while its item still holds what the change wrote
+    (`undo.after`) and, for a task, is not done: the user may have edited it
+    (or the turn ticked it) before the reply was saved, and Undo must never
+    write old values over that."""
     for card in changes:
-        kind, id_field = _CHANGE_CARDS[card["tool"]]
+        kind, id_field = CHANGE_CARDS[card["tool"]]
         item_id = card["result"][id_field]
         drop_reply_changes(conn, user_id, kind, item_id)
+        operation = _KIND_OPERATION[kind]
+        current = _turn_item(conn, operation, user_id, item_id)
+        if current is None or not _unchanged_since(
+                operation, card["result"]["undo"]["after"], current):
+            continue
         conn.execute(
             """INSERT INTO reply_changes
                (user_id, conversation_id, message_id, kind, item_id, card_json)
