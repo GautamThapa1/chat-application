@@ -427,12 +427,20 @@ def init_db():
                     conversation_id INTEGER NOT NULL,
                     anchor          INTEGER NOT NULL,
                     seed            TEXT NOT NULL,
+                    create_anchor   INTEGER,
                     PRIMARY KEY (user_id, conversation_id, anchor),
                     FOREIGN KEY (conversation_id, user_id)
                         REFERENCES conversations(conversation_id, user_id)
                         ON DELETE CASCADE
                 )
             """)
+            # A resent stopped turn keys its creates on the stopped turn's anchor.
+            seed_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(turn_seeds)").fetchall()
+            }
+            if "create_anchor" not in seed_columns:
+                conn.execute("ALTER TABLE turn_seeds ADD COLUMN create_anchor INTEGER")
             # LangGraph checkpoints (AGENT_CHECKPOINTS=1): the agent's state for
             # each conversation's latest turn. Not a source of truth; messages
             # are. Deleting the conversation or user deletes them.
@@ -770,20 +778,26 @@ def edit_conversation_message(
         conn.close()
 
 
-def turn_seed(
+def turn_keys(
     user_id: int,
     conversation_id: int,
     anchor: int,
     prompt: str,
     attachment_ids: list[int],
     mode: str,
-) -> str:
-    """Tells apart different messages that share one turn anchor.
+    create_anchor: int | None = None,
+) -> tuple[str, int]:
+    """The (seed, create anchor) a turn's creates are keyed on.
 
     A failed or empty-stopped turn saves nothing, so the next message gets the
     same anchor. A new message stores a seed from its own text and files, so
     the same text again (a resend) revises the earlier items and a different
-    text makes new ones. Edit and regenerate use the seed already stored.
+    text makes new ones. Edit and regenerate use what is already stored.
+
+    `create_anchor` (new messages only) is the stopped turn's anchor when the
+    prompt resends a stopped reply (see create_anchor). The seed is then the
+    stopped turn's, and a row for `anchor` remembers both, so a later edit or
+    regenerate of the resent turn keys its creates the same way.
     """
     fresh = hashlib.sha256(
         json.dumps([prompt, sorted(attachment_ids)], ensure_ascii=False)
@@ -793,22 +807,47 @@ def turn_seed(
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                """SELECT seed FROM turn_seeds
-                    WHERE user_id = ? AND conversation_id = ? AND anchor = ?""",
-                (user_id, conversation_id, anchor),
-            ).fetchone()
-            if row is not None and (mode != "message" or row["seed"] == fresh):
-                return row["seed"]
-            conn.execute(
-                """INSERT OR REPLACE INTO turn_seeds
-                       (user_id, conversation_id, anchor, seed)
-                   VALUES (?, ?, ?, ?)""",
-                (user_id, conversation_id, anchor, fresh),
-            )
-            return fresh
+
+            def stored(at):
+                return conn.execute(
+                    """SELECT seed, create_anchor FROM turn_seeds
+                        WHERE user_id = ? AND conversation_id = ? AND anchor = ?""",
+                    (user_id, conversation_id, at),
+                ).fetchone()
+
+            def store(at, seed, create_at):
+                conn.execute(
+                    """INSERT OR REPLACE INTO turn_seeds
+                           (user_id, conversation_id, anchor, seed, create_anchor)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (user_id, conversation_id, at, seed, create_at),
+                )
+
+            row = stored(anchor)
+            if mode != "message":
+                if row is not None:
+                    return row["seed"], (
+                        anchor if row["create_anchor"] is None else row["create_anchor"])
+                store(anchor, fresh, None)
+                return fresh, anchor
+            at = anchor if create_anchor is None else create_anchor
+            earlier = stored(at)
+            seed = earlier["seed"] if earlier and earlier["seed"] == fresh else fresh
+            if earlier is None or earlier["seed"] != seed:
+                store(at, seed, None)
+            if at != anchor:
+                store(anchor, seed, at)
+            elif row is None or row["seed"] != seed or row["create_anchor"] is not None:
+                store(anchor, seed, None)
+            return seed, at
     finally:
         conn.close()
+
+
+def turn_seed(user_id, conversation_id, anchor, prompt, attachment_ids, mode) -> str:
+    """The seed alone (see turn_keys)."""
+    return turn_keys(
+        user_id, conversation_id, anchor, prompt, attachment_ids, mode)[0]
 
 
 def turn_anchor(

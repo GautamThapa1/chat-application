@@ -103,14 +103,15 @@ def _prepare_turn(request, user_id: int, mode: str):
         regenerating=replace_assistant_id if mode == "regenerate" else None,
     )
     # The exact prompt of a stopped reply repeats that turn: its creates are
-    # keyed on the stopped turn's anchor and seed.
-    create_anchor = anchor
-    if mode == "message":
-        create_anchor = db.create_anchor(
-            user_id, request.conversation_id, message, anchor)
-    seed = db.turn_seed(
-        user_id, request.conversation_id, create_anchor, message,
-        list(request.attachment_ids), mode,
+    # keyed on the stopped turn's anchor and seed, also when it is later
+    # edited or regenerated (turn_keys remembers both).
+    stopped_anchor = (
+        db.create_anchor(user_id, request.conversation_id, message, anchor)
+        if mode == "message" else None
+    )
+    seed, create_anchor = db.turn_keys(
+        user_id, request.conversation_id, anchor, message,
+        list(request.attachment_ids), mode, stopped_anchor,
     )
     return (revision, message, history, replace_assistant_id, anchor,
             create_anchor, seed, images)

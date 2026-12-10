@@ -1234,3 +1234,32 @@ def test_old_requests_table_gains_user_message_id(tmp_path, monkeypatch):
     finally:
         conn.close()
     assert row["kind"] == "stopped" and row["user_message_id"] is None
+
+
+def test_old_turn_seeds_table_gains_create_anchor(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "old_seeds.db"))
+    monkeypatch.setenv("DATABASE_KEY", "test-database-key")
+    db.init_db()
+    user = db.register_user("old_seeds", "correct-horse")
+    cid = db.create_conversation(user, "Old")["id"]
+    conn = db.get_connection()
+    with conn:
+        conn.execute("DROP TABLE turn_seeds")
+        conn.execute("""
+            CREATE TABLE turn_seeds (
+                user_id         INTEGER NOT NULL,
+                conversation_id INTEGER NOT NULL,
+                anchor          INTEGER NOT NULL,
+                seed            TEXT NOT NULL,
+                PRIMARY KEY (user_id, conversation_id, anchor),
+                FOREIGN KEY (conversation_id, user_id)
+                    REFERENCES conversations(conversation_id, user_id)
+                    ON DELETE CASCADE
+            )""")
+        conn.execute(
+            "INSERT INTO turn_seeds VALUES (?, ?, 3, 'old-seed')", (user, cid))
+    conn.close()
+
+    db.init_db()
+
+    assert db.turn_keys(user, cid, 3, "x", [], "regenerate") == ("old-seed", 3)

@@ -244,3 +244,57 @@ def test_a_blank_prompt_never_reuses_a_stopped_anchor(chat):
     db.save_conversation(user, cid, "  ", "Partial", request_id="r1", stop_save=True)
     anchor = db.turn_anchor(user, cid)
     assert db.create_anchor(user, cid, "  ", anchor) == anchor
+
+
+def prepared_control(chat, mode, **fields):
+    """A TurnControl built from what chat_service._prepare_turn returns."""
+    from backend.generated import chat_pb2
+    from backend.service import chat_service
+
+    user, cid = chat
+    request = chat_pb2.ChatTurnRequest(conversation_id=cid, request_id="x", **fields)
+    _, _, _, _, anchor, create_anchor, seed, _ = chat_service._prepare_turn(
+        request, user, mode)
+    return TurnControl(
+        allow_writes=mode != "regenerate", conversation_id=cid, turn_anchor=anchor,
+        create_anchor=create_anchor, create_seed=seed, editing=mode == "edit")
+
+
+def resent_turn(chat, prompt="save the boiler note"):
+    """A stopped turn, then its exact prompt resent and saved. Returns the new
+    user and assistant message ids."""
+    user, cid = chat
+    stopped_turn(chat, prompt)
+    ctl = prepared_control(chat, "message", message=prompt)
+    call(chat, "save_note", note("Boiler service", "service is due"), ctl)
+    db.save_conversation(user, cid, prompt, "Saved it.", request_id="r2")
+    ids = [m["id"] for m in db.get_conversation_messages(user, cid)]
+    assert len(notes(chat)) == 1
+    return ids[-2], ids[-1]
+
+
+def test_regenerating_a_resent_turn_returns_its_items(chat):
+    _, assistant = resent_turn(chat)
+    ctl = prepared_control(chat, "regenerate", assistant_message_id=assistant)
+    call(chat, "save_note", note("Boiler reworded", "the service is due"), ctl)
+    after = notes(chat)
+    assert len(after) == 1 and after[0]["title"] == "Boiler reworded"
+
+
+def test_editing_a_resent_message_revises_its_items(chat):
+    user_message, _ = resent_turn(chat)
+    ctl = prepared_control(
+        chat, "edit", message_id=user_message, message="save the boiler note please")
+    call(chat, "save_note", note("Boiler edited", "service due soon"), ctl)
+    after = notes(chat)
+    assert len(after) == 1 and after[0]["title"] == "Boiler edited"
+
+
+def test_a_different_message_on_a_resent_anchor_goes_back_to_its_own(chat):
+    user, cid = chat
+    stopped_turn(chat)
+    anchor = db.turn_anchor(user, cid)
+    db.turn_keys(user, cid, anchor, "save the boiler note", [], "message", 0)
+    seed, create_at = db.turn_keys(user, cid, anchor, "something else", [], "message", None)
+    assert create_at == anchor
+    assert db.turn_keys(user, cid, anchor, "x", [], "regenerate") == (seed, anchor)
