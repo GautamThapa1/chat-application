@@ -1030,3 +1030,156 @@ async def test_second_stop_does_not_claim_again():
     assert stub.order.count("claim") == 1
     websocket.disconnect()
     await asyncio.wait_for(task, timeout=1)
+
+
+async def fail_unseen(stub=None, **fields):
+    """Run a reply that fails with no socket connected."""
+    async def stream(request):
+        yield started()
+        yield chunk("partial", 0)
+        yield tool_result(0, "save_note", {"status": "saved"})
+        yield chat_error("sqlite3.OperationalError: secret")
+
+    stub = stub or FakeStub(lambda request: stream(request))
+    websocket = FakeWebSocket([create_message("my prompt", **fields)])
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+    await wait_until(lambda: hub.get(1, 3) is None)
+    return stub
+
+
+async def sync_active(user_id=1):
+    live = LiveWebSocket()
+    task = start_endpoint(live, FakeStub(), user_id=user_id)
+    live.push({"type": "sync"})
+    event = await live.next_event("active")
+    live.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+    return event
+
+
+@pytest.mark.asyncio
+async def test_failed_regeneration_is_listed_on_sync():
+    await fail_unseen(mode="regenerate", assistant_message_id=12)
+
+    active = await sync_active()
+
+    assert active["generations"] == []
+    assert active["failed"] == [{
+        "conversation_id": 3,
+        "request_id": "request-1",
+        "mode": "regenerate",
+        "prompt": "my prompt",
+        "message_id": None,
+        "assistant_message_id": 12,
+        "error": "Something went wrong. Please try again.",
+        "tool_results": [
+            {"tool": "save_note", "result": {"status": "saved"}},
+        ],
+    }]
+    assert "secret" not in json.dumps(active)
+    assert (await sync_active(user_id=2))["failed"] == []
+
+
+@pytest.mark.asyncio
+async def test_seen_failure_drops_it():
+    await fail_unseen()
+    live = LiveWebSocket()
+    task = start_endpoint(live, FakeStub())
+
+    live.push({"type": "seen_failure", "request_id": "other"})
+    live.push({"type": "seen_failure", "request_id": "request-1"})
+    live.push({"type": "seen_failure", "request_id": 5})
+    live.push({"type": "sync"})
+    active = await live.next_event("active")
+    live.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+
+    assert active["failed"] == []
+
+
+@pytest.mark.asyncio
+async def test_seen_failure_of_another_user_is_ignored():
+    await fail_unseen()
+    live = LiveWebSocket()
+    task = start_endpoint(live, FakeStub(), user_id=2)
+    live.push({"type": "seen_failure", "request_id": "request-1"})
+    live.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+
+    assert len((await sync_active())["failed"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_seen_failure_is_not_rate_limited(monkeypatch):
+    monkeypatch.setattr(
+        websocket_module, "message_limit_retry_after", lambda user_id: 30
+    )
+    await fail_unseen()
+    live = LiveWebSocket()
+    task = start_endpoint(live, FakeStub())
+    live.push({"type": "seen_failure", "request_id": "request-1"})
+    live.push({"type": "sync"})
+    active = await live.next_event()
+    live.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+
+    assert active["type"] == "active"
+    assert active["failed"] == []
+
+
+@pytest.mark.asyncio
+async def test_new_generation_drops_the_old_failure():
+    await fail_unseen()
+    assert len((await sync_active())["failed"]) == 1
+
+    release = asyncio.Event()
+
+    async def stream(request):
+        yield started()
+        await release.wait()
+        yield completed("ok")
+
+    stub = FakeStub(lambda request: stream(request))
+    live = LiveWebSocket()
+    task = start_endpoint(live, stub)
+    live.push(json.loads(create_message("again", request_id="request-2")))
+    await live.next_event("start")
+
+    active = await sync_active()
+    assert active["failed"] == []
+    assert len(active["generations"]) == 1
+
+    release.set()
+    await live.next_event("complete")
+    live.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+    assert (await sync_active())["failed"] == []
+
+
+@pytest.mark.asyncio
+async def test_failure_expires(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(websocket_module, "_clock", lambda: now[0])
+    await fail_unseen()
+
+    now[0] += 899
+    assert len((await sync_active())["failed"]) == 1
+    now[0] += 2
+    assert (await sync_active())["failed"] == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_and_completed_are_not_recorded():
+    stub = FakeStub()
+    await websocket_module.websocket_endpoint(
+        FakeWebSocket([create_message("fine", request_id="done")]),
+        stub, user_id=1,
+    )
+    await wait_until(lambda: hub.get(1, 3) is None)
+    assert (await sync_active())["failed"] == []
+
+    stub = endless_stream(started(), chunk("par", 0))
+    await stop_reply(stub, LiveWebSocket())
+    await wait_until(lambda: hub.get(1, 3) is None)
+
+    assert (await sync_active())["failed"] == []

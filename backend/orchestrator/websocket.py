@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -39,6 +40,12 @@ _GENERIC_CHAT_ERROR = "Something went wrong. Please try again."
 _SAVE_PARTIAL_TIMEOUT_SECONDS = 5
 _SAVE_PARTIAL_ATTEMPTS = 2
 _CLAIM_STOP_TIMEOUT_SECONDS = 2
+_FAILURE_TTL_SECONDS = 900  # how long a failed reply is remembered for `sync`
+
+
+def _clock() -> float:
+    """Monotonic seconds; tests patch this to move time."""
+    return time.monotonic()
 
 
 def _friendly_grpc_error(code: grpc.StatusCode) -> str:
@@ -116,12 +123,16 @@ class GenerationHub:
         self._generations: dict[tuple[int, int], Generation] = {}
         self._connections: dict[int, set[Connection]] = {}
         self._stop_tasks: set[asyncio.Task] = set()
+        # One failed reply per conversation, kept until the browser has seen it
+        # (or it expires): (user_id, conversation_id) -> (expires_at, record).
+        self._failures: dict[tuple[int, int], tuple[float, dict]] = {}
 
     def reset(self) -> None:
         """Forget everything (used by tests)."""
         self._generations.clear()
         self._connections.clear()
         self._stop_tasks.clear()
+        self._failures.clear()
 
     # ---- viewers ---------------------------------------------------- #
     def add_connection(self, user_id: int, conn: Connection) -> None:
@@ -160,11 +171,45 @@ class GenerationHub:
                 for (uid, _), gen in self._generations.items()
                 if uid == user_id
             ],
+            "failed": self._failures_for(user_id),
         }
+
+    def record_failure(self, gen: Generation, error: str) -> None:
+        """Remember a failed reply so the next `sync` can tell the browser."""
+        self._failures[(gen.user_id, gen.conversation_id)] = (
+            _clock() + _FAILURE_TTL_SECONDS,
+            {
+                "conversation_id": gen.conversation_id,
+                "request_id": gen.request_id,
+                "mode": gen.mode,
+                "prompt": gen.prompt,
+                "message_id": gen.message_id,
+                "assistant_message_id": gen.assistant_message_id,
+                "error": error,
+                "tool_results": list(gen.tool_results),
+            },
+        )
+
+    def _failures_for(self, user_id: int) -> list[dict]:
+        now = _clock()
+        for key in [k for k, (expires, _) in self._failures.items() if expires <= now]:
+            del self._failures[key]
+        return [
+            record
+            for (uid, _), (_, record) in self._failures.items()
+            if uid == user_id
+        ]
+
+    def seen_failure(self, user_id: int, request_id: object) -> None:
+        """Forget this user's failure with that request id (unknown ids are ignored)."""
+        for key, (_, record) in list(self._failures.items()):
+            if key[0] == user_id and record["request_id"] == request_id:
+                del self._failures[key]
 
     def start(self, gen: Generation, coroutine_factory) -> None:
         """Register `gen` and run it as a task that outlives any socket."""
         self._generations[(gen.user_id, gen.conversation_id)] = gen
+        self._failures.pop((gen.user_id, gen.conversation_id), None)
         gen.task = asyncio.create_task(coroutine_factory(gen))
         gen.task.add_done_callback(lambda task: self._on_done(gen, task))
 
@@ -435,6 +480,8 @@ async def _run_generation_with_trace(
         # Free the conversation first, so a client that reacts to the final
         # event by sending again is not told "still answering".
         hub.finish(gen)
+        if terminal is not None and terminal[0] == "error":
+            hub.record_failure(gen, terminal[1]["error"])
         if terminal is not None:
             with contextlib.suppress(Exception):
                 await emit(terminal[0], **terminal[1])
@@ -488,6 +535,11 @@ async def websocket_endpoint(
             # still running, so it can show the right status per conversation.
             if kind == "sync":
                 await conn.send(hub.active_event(user_id))
+                continue
+
+            # The browser showed a failed reply's notice: forget it.
+            if kind == "seen_failure":
+                hub.seen_failure(user_id, payload.get("request_id"))
                 continue
 
             # stop/cancel one generation of this user
