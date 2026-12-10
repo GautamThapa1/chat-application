@@ -1033,7 +1033,9 @@ def _create_tasks(
                 shown_updated.append({**fields, **(_undo(task, _TASK_UNDO_FIELDS) or {})})
             else:
                 changed = bool(task.pop("changed_since", False))
-                added.append(_task_fields(task))
+                # As for a single create_task: a ticked task is reported done.
+                done = {"completed": True} if changed and task.get("completed") else {}
+                added.append({**_task_fields(task), **done})
                 # The user changed or ticked a task this turn had added: the
                 # card must not offer to delete it.
                 shown_added.append({**added[-1], "changed_since": True} if changed

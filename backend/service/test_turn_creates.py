@@ -460,3 +460,12 @@ def test_a_bulk_repeat_of_a_ticked_task_is_marked_in_the_browser_only(chat):
     assert "changed_since" not in str(result.response)
     assert result.response["added_count"] == 2
     assert len(tasks(chat)) == 2
+
+
+def test_a_bulk_repeat_of_a_ticked_task_tells_the_model_it_is_done(chat):
+    first = control(chat, prompt="p")
+    items = {"tasks": [{"title": "Call Sam"}, {"title": "Pay rent"}]}
+    call(chat, "create_tasks", items, first)
+    db.complete_task(chat[0], tasks(chat)[0]["id"])
+    result = call(chat, "create_tasks", items, rerun(chat, first))
+    assert [t.get("completed") for t in result.response["added"]] == [True, None]
