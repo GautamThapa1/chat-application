@@ -528,6 +528,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     await asyncio.shield(save)
                 except asyncio.CancelledError:
                     await asyncio.wait({save})
+                    # The handler is cancelled anyway; retrieve a failed save's
+                    # error (ReplyStopped, ...) so asyncio does not log it.
+                    if not save.cancelled():
+                        save.exception()
                     raise
 
                 turn_log["outcome"] = "completed"  # saved: the reply is kept

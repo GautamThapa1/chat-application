@@ -767,6 +767,39 @@ async def test_cancel_during_save_never_half_writes(aio_chat, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_handler_retrieves_its_failed_save(aio_chat, monkeypatch):
+    """A Stop claimed first makes the shielded save raise ReplyStopped after
+    the handler was cancelled: the error is retrieved, never left for asyncio
+    to log as "Task exception was never retrieved"."""
+    import gc
+
+    aio_chat.models.scripts = [([_chunk("Whole answer")], False)]
+    save_started = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    reported = []
+    loop.set_exception_handler(lambda _loop, context: reported.append(context["message"]))
+
+    def stopped_save(*args, **kwargs):
+        loop.call_soon_threadsafe(save_started.set)
+        time.sleep(0.3)
+        raise db.ReplyStopped()
+
+    monkeypatch.setattr(db, "save_conversation", stopped_save)
+    call = aio_chat.stub.StreamMessage(
+        _request(aio_chat.conversation_id), metadata=aio_chat.metadata
+    )
+    try:
+        await asyncio.wait_for(save_started.wait(), 2.0)
+        call.cancel()
+        await asyncio.sleep(0.6)
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(None)
+    assert not [m for m in reported if "never retrieved" in m]
+
+
+@pytest.mark.asyncio
 async def test_turn_timeout_sends_error(aio_chat, monkeypatch):
     monkeypatch.setattr(chat_service, "TURN_TIMEOUT_SECONDS", 0.2)
     aio_chat.models.scripts = [([_chunk("Slow")], True)]
