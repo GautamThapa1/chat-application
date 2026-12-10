@@ -100,3 +100,34 @@ def test_pages_and_static_files_are_not_logged(caplog):
             request = SimpleNamespace(url=SimpleNamespace(path=path), method="GET", scope={})
             request_log._log_request(request, 200, time.perf_counter())
     assert caplog.records == []
+
+
+def test_no_user_text_reaches_the_logs_when_stop_is_claimed(caplog):
+    """Stop's ClaimStop path (claim, its failure, cancel, the stopped save)."""
+    import asyncio
+    import json
+    import logging
+
+    from tests.orchestrator import test_websocket as ws
+
+    marker = "zebra-umbrella-7731"
+
+    async def stop(claim_error):
+        stub = ws.endless_stream(ws.started(), ws.chunk(f"partial {marker}", 0))
+        stub.claim_error = claim_error
+        websocket = ws.LiveWebSocket()
+        task = ws.start_endpoint(websocket, stub)
+        websocket.push(json.loads(ws.create_message(f"Hello {marker}")))
+        await websocket.next_event("chunk")
+        websocket.push({"type": "cancel", "request_id": "request-1"})
+        await websocket.next_event("cancelled")
+        websocket.disconnect()
+        await asyncio.wait_for(task, timeout=1)
+        return stub
+
+    with caplog.at_level(logging.DEBUG):
+        claimed = asyncio.run(stop(None))
+        failed = asyncio.run(stop(RuntimeError(f"claim failed {marker}")))
+    assert claimed.claims and failed.claims, "both stops really claimed"
+    assert "RuntimeError" in caplog.text, "the failed claim was logged by its type"
+    assert not any(marker in r.getMessage() for r in caplog.records)

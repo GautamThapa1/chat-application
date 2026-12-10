@@ -128,3 +128,33 @@ def test_a_tool_that_returns_an_error_is_logged_as_error_without_its_text(chat_s
     tools = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Tool ")]
     assert [t.split(" ms=")[0] for t in tools] == ["Tool delete_note error"]
     assert "999" not in caplog.text and "list_notes first" not in caplog.text
+
+
+def test_no_user_text_reaches_the_logs_when_stop_is_claimed(chat_setup, caplog):
+    import asyncio
+
+    import grpc
+
+    from backend.generated import chat_pb2
+    from backend.service.auth_interceptor import AuthInterceptor
+    from backend.service.chat_service import ChatServicer
+
+    _, token, conversation_id, _ = chat_setup
+    servicer = ChatServicer(model="test-model")
+    details = type("Details", (), {"method": "/chat.ChatService/ClaimStop"})()
+
+    async def continuation(_details):
+        return grpc.unary_unary_rpc_method_handler(servicer.ClaimStop)
+
+    async def claim(conversation):
+        handler = await AuthInterceptor().intercept_service(continuation, details)
+        request = chat_pb2.ClaimStopRequest(
+            conversation_id=conversation, request_id=f"r-{SECRET}")
+        return await handler.unary_unary(request, _Context(token))
+
+    with caplog.at_level(logging.DEBUG):
+        assert asyncio.run(claim(conversation_id)).outcome == "claimed"
+        with pytest.raises(Exception):
+            asyncio.run(claim(conversation_id + 999))  # NOT_FOUND
+    assert "ClaimStop claimed" in caplog.text
+    assert SECRET not in caplog.text
