@@ -832,7 +832,7 @@ def turn_keys(
                 return fresh, anchor
             at = anchor if create_anchor is None else create_anchor
             earlier = stored(at)
-            seed = earlier["seed"] if earlier and earlier["seed"] == fresh else fresh
+            seed = fresh
             if earlier is None or earlier["seed"] != seed:
                 store(at, seed, None)
             if at != anchor:
