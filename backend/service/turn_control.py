@@ -36,11 +36,13 @@ class TurnControl:
     turn_anchor: int | None = None
     # Anchor used for create keys; None means turn_anchor.
     create_anchor: int | None = None
+    # Tells this turn's message from others on the same anchor (db.turn_seed).
+    create_seed: str = ""
     # Creates used so far this turn, by tool: the next one takes the next slot.
-    create_slots: dict = field(default_factory=dict)
+    create_slots: dict[str, int] = field(default_factory=dict)
     # Canonical [tool, arguments] -> key already used this turn, so the same
     # call twice in one turn is one item.
-    create_keys: dict = field(default_factory=dict)
+    create_keys: dict[str, str] = field(default_factory=dict)
     cancelled: threading.Event = field(default_factory=threading.Event)
     deadline: float | None = None  # time.monotonic() value
     time_context: str = ""  # "today is ..." line added to the system prompt

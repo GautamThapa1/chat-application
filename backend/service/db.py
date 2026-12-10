@@ -413,6 +413,19 @@ def init_db():
                         ON DELETE CASCADE
                 )
             """)
+            # Which message a turn's create keys belong to (see turn_seed).
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS turn_seeds (
+                    user_id         INTEGER NOT NULL,
+                    conversation_id INTEGER NOT NULL,
+                    anchor          INTEGER NOT NULL,
+                    seed            TEXT NOT NULL,
+                    PRIMARY KEY (user_id, conversation_id, anchor),
+                    FOREIGN KEY (conversation_id, user_id)
+                        REFERENCES conversations(conversation_id, user_id)
+                        ON DELETE CASCADE
+                )
+            """)
             # LangGraph checkpoints (AGENT_CHECKPOINTS=1): the agent's state for
             # each conversation's latest turn. Not a source of truth; messages
             # are. Deleting the conversation or user deletes them.
@@ -746,6 +759,47 @@ def edit_conversation_message(
                 (conversation_id, user_id),
             )
             return True, content
+    finally:
+        conn.close()
+
+
+def turn_seed(
+    user_id: int,
+    conversation_id: int,
+    anchor: int,
+    prompt: str,
+    attachment_ids: list[int],
+    mode: str,
+) -> str:
+    """Tells apart different messages that share one turn anchor.
+
+    A failed or empty-stopped turn saves nothing, so the next message gets the
+    same anchor. A new message stores a seed from its own text and files, so
+    the same text again (a resend) revises the earlier items and a different
+    text makes new ones. Edit and regenerate use the seed already stored.
+    """
+    fresh = hashlib.sha256(
+        json.dumps([prompt, sorted(attachment_ids)], ensure_ascii=False)
+        .encode("utf-8", "surrogatepass")
+    ).hexdigest()
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """SELECT seed FROM turn_seeds
+                    WHERE user_id = ? AND conversation_id = ? AND anchor = ?""",
+                (user_id, conversation_id, anchor),
+            ).fetchone()
+            if row is not None and (mode != "message" or row["seed"] == fresh):
+                return row["seed"]
+            conn.execute(
+                """INSERT OR REPLACE INTO turn_seeds
+                       (user_id, conversation_id, anchor, seed)
+                   VALUES (?, ?, ?, ?)""",
+                (user_id, conversation_id, anchor, fresh),
+            )
+            return fresh
     finally:
         conn.close()
 

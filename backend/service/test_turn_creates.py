@@ -15,8 +15,9 @@ def chat(tmp_path, monkeypatch):
     return user, db.create_conversation(user, "Creates")["id"]
 
 
-def control(chat, anchor=5):
-    return TurnControl(conversation_id=chat[1], turn_anchor=anchor)
+def control(chat, anchor=5, prompt="save it", mode="message"):
+    seed = db.turn_seed(chat[0], chat[1], anchor, prompt, [], mode)
+    return TurnControl(conversation_id=chat[1], turn_anchor=anchor, create_seed=seed)
 
 
 def call(chat, name, args, ctl):
@@ -123,3 +124,46 @@ def test_another_anchor_makes_a_new_item(chat):
     call(chat, "save_note", note("A", "a"), control(chat, 5))
     call(chat, "save_note", note("A", "a"), control(chat, 6))
     assert len(notes(chat)) == 2
+
+
+def test_a_different_message_on_the_same_anchor_makes_new_items(chat):
+    call(chat, "save_note", note("Boiler", "service due"), control(chat, prompt="boiler"))
+    call(chat, "save_note", note("Dentist", "Tuesday"), control(chat, prompt="dentist"))
+    assert sorted(n["title"] for n in notes(chat)) == ["Boiler", "Dentist"]
+
+
+def test_resending_the_same_message_after_a_failure_revises(chat):
+    call(chat, "save_note", note("Boiler", "service due"), control(chat, prompt="boiler"))
+    call(chat, "save_note", note("Boiler note", "service is due"), control(chat, prompt="boiler"))
+    after = notes(chat)
+    assert len(after) == 1 and after[0]["title"] == "Boiler note"
+
+
+def test_regenerate_and_edit_reuse_the_turns_seed(chat):
+    first = db.turn_seed(chat[0], chat[1], 5, "original", [], "message")
+    for mode in ("edit", "regenerate"):
+        assert db.turn_seed(chat[0], chat[1], 5, "other words", [], mode) == first
+    assert db.turn_seed(chat[0], chat[1], 5, "other words", [], "message") != first
+
+
+def test_an_edit_with_no_stored_seed_stores_one(chat):
+    seed = db.turn_seed(chat[0], chat[1], 9, "text", [], "edit")
+    assert db.turn_seed(chat[0], chat[1], 9, "different", [], "regenerate") == seed
+
+
+def test_other_mismatches_still_conflict(chat):
+    user = chat[0]
+    db.run_idempotent_request(user, "plain-key", "save_note", {"a": 1}, lambda c: {"id": 1})
+    with pytest.raises(db.IdempotencyConflict):
+        db.run_idempotent_request(user, "plain-key", "save_note", {"a": 2}, lambda c: {"id": 1})
+    key = "turn:abc"
+    db.run_idempotent_request(user, key, "save_note", {"a": 1}, lambda c: {"id": 1})
+    with pytest.raises(db.IdempotencyConflict):
+        db.run_idempotent_request(user, key, "save_memory", {"a": 2}, lambda c: {"id": 1})
+
+
+def test_a_refused_call_uses_no_slot(chat):
+    ctl = control(chat)
+    refused = call(chat, "save_note", {"title": "", "content": ""}, ctl)
+    assert "error" in refused.response
+    assert ctl.create_slots == {}

@@ -898,6 +898,18 @@ def test_prepare_turn_loads_the_images_of_a_new_message(chat_setup):
     assert images == [{"id": image, "mime": "image/png", "data": PNG}]
 
 
+def test_prepare_turn_gives_a_new_message_its_own_create_seed(chat_setup):
+    user_id, _, conversation_id, _ = chat_setup
+
+    def seed(text):
+        *_, seed, _images = chat_service._prepare_turn(
+            _request(conversation_id, mode="message", message=text), user_id, "message")
+        return seed
+
+    assert seed("boiler") == seed("boiler")
+    assert seed("dentist") != seed("boiler")
+
+
 def test_regenerate_reuses_message_attachments(chat_setup):
     user_id, token, conversation_id, handler_for = chat_setup
     image = _upload(user_id, conversation_id)

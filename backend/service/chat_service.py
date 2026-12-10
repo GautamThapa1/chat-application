@@ -85,7 +85,7 @@ def _prepare_turn(request, user_id: int, mode: str):
     """Everything a turn reads before generation, in one thread hop.
 
     Returns (revision, message, history, replace_assistant_id, anchor,
-    images); images are the turn's attachments, each {"id", "mime", "data"}.
+    create seed, images); images are the turn's attachments, each {"id", "mime", "data"}.
     """
     # Taken before the history is read, so a change in between makes a
     # stopped draft stale rather than wrongly current.
@@ -102,7 +102,11 @@ def _prepare_turn(request, user_id: int, mode: str):
         request.message_id if mode == "edit" else None,
         regenerating=replace_assistant_id if mode == "regenerate" else None,
     )
-    return revision, message, history, replace_assistant_id, anchor, images
+    seed = db.turn_seed(
+        user_id, request.conversation_id, anchor, message,
+        list(request.attachment_ids), mode,
+    )
+    return revision, message, history, replace_assistant_id, anchor, seed, images
 
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
@@ -388,7 +392,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         try:
             try:
                 # images: the turn's attachments, validated here, for the model.
-                revision, message, history, replace_assistant_id, anchor, images = (
+                revision, message, history, replace_assistant_id, anchor, seed, images = (
                     await asyncio.to_thread(_prepare_turn, request, user_id, mode)
                 )
             except db.ConversationNotFound:
@@ -435,6 +439,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     can_confirm=mode == "message",
                     conversation_id=request.conversation_id,
                     turn_anchor=anchor,
+                    create_seed=seed,
                     cancelled=cancelled,
                     deadline=time.monotonic() + TURN_TIMEOUT_SECONDS,
                     time_context=time_context,

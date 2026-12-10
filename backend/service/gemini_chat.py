@@ -850,7 +850,7 @@ def _create_key(name: str, args: dict, control: TurnControl) -> str:
     control.create_slots[name] = slot + 1
     anchor = (control.create_anchor if control.create_anchor is not None
               else control.turn_anchor)
-    turn = json.dumps([control.conversation_id, anchor, name, slot])
+    turn = json.dumps([control.conversation_id, anchor, control.create_seed, name, slot])
     digest = hashlib.sha256(turn.encode("utf-8", "surrogatepass")).hexdigest()
     key = f"{db.TURN_KEY_PREFIX}{digest}"
     control.create_keys[canonical] = key
@@ -1117,15 +1117,15 @@ def _dispatch_tool_call(
     if unseen:
         return ToolExecutionResult({"error": unseen})
 
-    if name in CREATE_TOOLS and control is not None and control.turn_anchor is not None:
-        idempotency_key = _create_key(name, args, control)
-
     if (name == "save_memory" and control is not None
             and control.journal_turn.get("block_memory")):
         return ToolExecutionResult({"error": (
             "Not saved to memory: this is a journal request and the user did not "
             "ask you to remember anything. The journal draft covers it."
         )})
+
+    if name in CREATE_TOOLS and control is not None and control.turn_anchor is not None:
+        idempotency_key = _create_key(name, args, control)
 
     if name in JOURNAL_TOOLS:
         return ToolExecutionResult(
