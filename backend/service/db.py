@@ -395,6 +395,13 @@ def init_db():
                     """ALTER TABLE conversation_response_requests
                        ADD COLUMN kind TEXT NOT NULL DEFAULT 'reply'"""
                 )
+            # The user message a Stop saved, so a resend of the same prompt
+            # can find the turn it repeats (create_anchor). NULL before.
+            if "user_message_id" not in request_columns:
+                conn.execute(
+                    """ALTER TABLE conversation_response_requests
+                       ADD COLUMN user_message_id INTEGER"""
+                )
             # Partial replies of stopped edits and regenerations. Kept out of
             # `messages`, so history, search, indexing and the model never see them.
             conn.execute("""
@@ -832,6 +839,48 @@ def turn_anchor(
             (conversation_id, user_id, before_message_id, before_message_id),
         ).fetchone()
         return row["anchor"] or 0
+    finally:
+        conn.close()
+
+
+def create_anchor(
+    user_id: int, conversation_id: int, message: str, turn_anchor: int,
+) -> int:
+    """The anchor the creates of a new message are keyed on.
+
+    Sending the exact prompt of a reply that Stop saved (the last user and
+    assistant messages, with a 'stopped' claim) repeats that turn, so its
+    items are revised: this returns that turn's anchor. Any other message
+    keeps `turn_anchor`.
+    """
+    if not message.strip():
+        return turn_anchor
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """SELECT message_id, role, content FROM messages
+                WHERE conversation_id = ? AND user_id = ?
+                ORDER BY message_id DESC LIMIT 2""",
+            (conversation_id, user_id),
+        ).fetchall()
+        if (len(rows) != 2 or rows[0]["role"] != "assistant"
+                or rows[1]["role"] != "user" or rows[1]["content"] != message):
+            return turn_anchor
+        user_message_id = rows[1]["message_id"]
+        stopped = conn.execute(
+            """SELECT 1 FROM conversation_response_requests
+                WHERE conversation_id = ? AND user_id = ?
+                  AND kind = 'stopped' AND user_message_id = ?""",
+            (conversation_id, user_id, user_message_id),
+        ).fetchone()
+        if stopped is None:
+            return turn_anchor
+        before = conn.execute(
+            """SELECT MAX(message_id) AS anchor FROM messages
+                WHERE conversation_id = ? AND user_id = ? AND message_id < ?""",
+            (conversation_id, user_id, user_message_id),
+        ).fetchone()
+        return before["anchor"] or 0
     finally:
         conn.close()
 
@@ -1386,6 +1435,12 @@ def save_conversation(
                     insert, (conversation_id, user_id, "user", user_content)
                 ).lastrowid
             conn.execute(insert, (conversation_id, user_id, "assistant", assistant_content))
+            if stop_save and request_id:
+                conn.execute(
+                    """UPDATE conversation_response_requests SET user_message_id = ?
+                        WHERE conversation_id = ? AND user_id = ? AND request_id = ?""",
+                    (user_message_id, conversation_id, user_id, request_id),
+                )
             attachments.link_to_message(conn, user_id, user_message_id, attachment_ids)
             if keep_drafts is not None or keep_tracker_drafts is not None:
                 from backend.service import journal, trackers

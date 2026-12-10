@@ -1197,3 +1197,40 @@ def test_an_unreadable_deadline_names_the_forms_that_work(owners_db):
     with pytest.raises(db.InvalidInput) as refused:
         db.create_task(user_id, "x", due_at_local="sometime soon")
     assert "sunday" in str(refused.value) and "tomorrow" in str(refused.value)
+
+
+def test_old_requests_table_gains_user_message_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "old_requests.db"))
+    monkeypatch.setenv("DATABASE_KEY", "test-database-key")
+    db.init_db()
+    user = db.register_user("old_requests", "correct-horse")
+    cid = db.create_conversation(user, "Old")["id"]
+    conn = db.get_connection()
+    with conn:
+        conn.execute("DROP TABLE conversation_response_requests")
+        conn.execute("""
+            CREATE TABLE conversation_response_requests (
+                conversation_id INTEGER NOT NULL,
+                user_id         INTEGER NOT NULL,
+                request_id      TEXT NOT NULL,
+                kind            TEXT NOT NULL DEFAULT 'reply',
+                PRIMARY KEY (conversation_id, user_id, request_id),
+                FOREIGN KEY (conversation_id, user_id)
+                    REFERENCES conversations(conversation_id, user_id)
+                    ON DELETE CASCADE
+            )""")
+        conn.execute(
+            """INSERT INTO conversation_response_requests
+               (conversation_id, user_id, request_id, kind)
+               VALUES (?, ?, 'old', 'stopped')""", (cid, user))
+    conn.close()
+
+    db.init_db()
+
+    conn = db.get_connection()
+    try:
+        row = conn.execute(
+            "SELECT kind, user_message_id FROM conversation_response_requests").fetchone()
+    finally:
+        conn.close()
+    assert row["kind"] == "stopped" and row["user_message_id"] is None

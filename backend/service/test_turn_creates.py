@@ -167,3 +167,80 @@ def test_a_refused_call_uses_no_slot(chat):
     refused = call(chat, "save_note", {"title": "", "content": ""}, ctl)
     assert "error" in refused.response
     assert ctl.create_slots == {}
+
+
+# ---- resending the exact prompt after a stopped reply --------------------- #
+def stopped_turn(chat, prompt="save the boiler note"):
+    """Turn 1: saves a note, then Stop saves the partial reply. Returns U's id."""
+    user, cid = chat
+    anchor = db.turn_anchor(user, cid)
+    ctl = control(chat, anchor, prompt)
+    call(chat, "save_note", note("Boiler", "service due"), ctl)
+    db.save_conversation(user, cid, prompt, "Partial", request_id="r1", stop_save=True)
+    return anchor
+
+
+def resend(chat, prompt, title, content):
+    """A new message turn built like chat_service._prepare_turn builds it."""
+    user, cid = chat
+    anchor = db.turn_anchor(user, cid)
+    create_anchor = db.create_anchor(user, cid, prompt, anchor)
+    seed = db.turn_seed(user, cid, create_anchor, prompt, [], "message")
+    ctl = TurnControl(conversation_id=cid, turn_anchor=anchor,
+                      create_anchor=create_anchor, create_seed=seed)
+    call(chat, "save_note", note(title, content), ctl)
+
+
+def test_stop_save_records_the_user_message_on_its_claim(chat):
+    user, cid = chat
+    stopped_turn(chat)
+    conn = db.get_connection()
+    try:
+        row = conn.execute(
+            """SELECT kind, user_message_id FROM conversation_response_requests
+                WHERE conversation_id = ? AND request_id = 'r1'""", (cid,)).fetchone()
+        first_user = conn.execute(
+            "SELECT MIN(message_id) FROM messages WHERE conversation_id = ?",
+            (cid,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert row["kind"] == "stopped"
+    assert row["user_message_id"] == first_user
+
+
+def test_resending_a_stopped_prompt_revises_its_items(chat):
+    stopped_turn(chat)
+    resend(chat, "save the boiler note", "Boiler service", "service is due")
+    after = notes(chat)
+    assert len(after) == 1 and after[0]["title"] == "Boiler service"
+
+
+def test_another_message_after_a_stop_makes_new_items(chat):
+    stopped_turn(chat)
+    resend(chat, "save the dentist note", "Dentist", "Tuesday")
+    assert sorted(n["title"] for n in notes(chat)) == ["Boiler", "Dentist"]
+
+
+def test_resend_after_a_finished_reply_makes_new_items(chat):
+    user, cid = chat
+    anchor = db.turn_anchor(user, cid)
+    call(chat, "save_note", note("Boiler", "service due"),
+         control(chat, anchor, "save the boiler note"))
+    db.save_conversation(user, cid, "save the boiler note", "Done", request_id="r1")
+    resend(chat, "save the boiler note", "Boiler again", "service due")
+    assert len(notes(chat)) == 2
+
+
+def test_create_anchor_needs_the_stopped_reply_to_be_last(chat):
+    user, cid = chat
+    stopped_turn(chat)
+    db.save_conversation(user, cid, "later", "reply", request_id="r2")
+    anchor = db.turn_anchor(user, cid)
+    assert db.create_anchor(user, cid, "save the boiler note", anchor) == anchor
+
+
+def test_a_blank_prompt_never_reuses_a_stopped_anchor(chat):
+    user, cid = chat
+    db.save_conversation(user, cid, "  ", "Partial", request_id="r1", stop_save=True)
+    anchor = db.turn_anchor(user, cid)
+    assert db.create_anchor(user, cid, "  ", anchor) == anchor
