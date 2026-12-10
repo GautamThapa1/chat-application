@@ -110,6 +110,8 @@ message ConversationMessage {
   string content         = 5;
   string created_at      = 6;
   repeated AttachmentInfo attachments = 7;
+  // The Undo cards of a reply's changes, each a JSON {tool, result}.
+  repeated string change_cards_json = 8;
 }
 
 message CreateConversationRequest {

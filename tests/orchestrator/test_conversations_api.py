@@ -22,6 +22,7 @@ def conversation_stub():
         content="Hello",
         created_at="created",
         attachments=[],
+        change_cards_json=[],
     )
     stub = SimpleNamespace(
         ListConversations=AsyncMock(
@@ -271,3 +272,60 @@ def test_messages_include_pdf_pages():
         {"id": 3, "mime": "application/pdf", "filename": "n.pdf", "size_bytes": 99,
          "pages": 4},
     ]
+
+
+def test_messages_include_change_cards(caplog):
+    import json
+    import logging
+
+    from backend.generated import chat_pb2
+
+    card = {"tool": "update_note", "result": {"note_id": 3, "status": "📝 Note updated"}}
+    client, stub = conversation_stub()
+    stub.GetConversation.return_value.messages = [
+        chat_pb2.ConversationMessage(message_id=5, role="user", content="Hi"),
+        chat_pb2.ConversationMessage(
+            message_id=6, role="assistant", content="Done.",
+            change_cards_json=[
+                json.dumps(card),
+                "not json {secret}",
+                json.dumps(["no", "dict"]),
+                json.dumps({"tool": 1, "result": {}}),
+                json.dumps({"tool": "update_note", "result": "x"}),
+            ],
+        ),
+    ]
+    client.cookies.set("session", "user-session")
+
+    with caplog.at_level(logging.WARNING):
+        response = client.get("/api/conversations/11")
+
+    assert response.status_code == 200
+    assert [m["change_cards"] for m in response.json()["messages"]] == [[], [card]]
+    assert "secret" not in caplog.text
+    assert "6" in caplog.text
+
+
+def test_another_users_conversation_lists_no_cards():
+    client, stub = conversation_stub()
+    stub.GetConversation.side_effect = _not_found()
+    client.cookies.set("session", "user-session")
+
+    response = client.get("/api/conversations/11")
+
+    assert response.status_code == 404
+    assert "change_cards" not in response.text
+
+
+def _not_found():
+    class NotFound(grpc.aio.AioRpcError):
+        def __init__(self):
+            pass
+
+        def code(self):
+            return grpc.StatusCode.NOT_FOUND
+
+        def details(self):
+            return "Conversation not found."
+
+    return NotFound()

@@ -932,7 +932,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def GetConversation(self, request, context):
         user_id = current_user_id()
-        conversation, messages, drafts = await asyncio.to_thread(
+        conversation, messages, drafts, cards = await asyncio.to_thread(
             _conversation_with_messages, user_id, request.conversation_id
         )
         if conversation is None:
@@ -949,6 +949,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     created_at=str(row["created_at"] or ""),
                     attachments=[
                         chat_pb2.AttachmentInfo(**info) for info in row["attachments"]
+                    ],
+                    change_cards_json=[
+                        json.dumps(card) for card in cards.get(row["id"], [])
                     ],
                 )
                 for row in messages
@@ -1543,11 +1546,12 @@ def _login(username: str, password: str) -> tuple[int | None, str | None]:
 def _conversation_with_messages(user_id: int, conversation_id: int):
     conversation = db.get_conversation(user_id, conversation_id)
     if conversation is None:
-        return None, [], []
+        return None, [], [], {}
     return (
         conversation,
         db.get_conversation_messages(user_id, conversation_id),
         db.list_stopped_drafts(user_id, conversation_id),
+        db.list_reply_changes(user_id, conversation_id),
     )
 
 

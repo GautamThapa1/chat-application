@@ -1,5 +1,8 @@
 """HTTP endpoints for the signed-in user's conversations."""
 
+import json
+import logging
+
 import grpc
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -8,6 +11,8 @@ from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
@@ -54,6 +59,28 @@ def _conversation_json(conversation) -> dict:
         "updated_at": conversation.updated_at,
     }
 
+
+
+def _change_cards(message) -> list[dict]:
+    """The message's stored cards; an entry that is not a {tool, result} is skipped."""
+    cards = []
+    for entry in message.change_cards_json:
+        try:
+            card = json.loads(entry)
+            if not (
+                isinstance(card, dict)
+                and isinstance(card.get("tool"), str)
+                and isinstance(card.get("result"), dict)
+            ):
+                raise ValueError
+        except ValueError as exc:  # JSONDecodeError is a ValueError
+            log.warning(
+                "Skipped a change card of message %s: %s",
+                message.message_id, type(exc).__name__,
+            )
+            continue
+        cards.append({"tool": card["tool"], "result": card["result"]})
+    return cards
 
 
 @router.get("")
@@ -152,6 +179,7 @@ async def get_conversation(conversation_id: int, request: Request):
                     }
                     for info in message.attachments
                 ],
+                "change_cards": _change_cards(message),
             }
             for message in result.messages
         ],

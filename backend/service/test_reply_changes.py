@@ -330,3 +330,25 @@ def test_a_task_still_as_changed_keeps_its_card(chat):
                            ("title", "due_at_utc", "legacy_due_date", "timezone")}}}}
     db.save_conversation(user, conversation, "q", "a", "r1", changes=[card])
     assert list(db.list_reply_changes(user, conversation).values()) == [[card]]
+
+
+def test_get_conversation_lists_the_cards_with_the_messages(chat, monkeypatch):
+    import asyncio
+
+    user, conversation = chat
+    note_id = saved_note(chat)
+    reply = assistant_id(user, conversation)
+    monkeypatch.setattr(chat_service, "current_user_id", lambda: user)
+    servicer = chat_service.ChatServicer(gemini_client=None, model="test-model")
+
+    response = asyncio.run(servicer.GetConversation(
+        chat_service.chat_pb2.GetConversationRequest(conversation_id=conversation),
+        None,
+    ))
+
+    cards = {m.message_id: [json.loads(c) for c in m.change_cards_json]
+             for m in response.messages}
+    assert cards == {
+        next(m.message_id for m in response.messages if m.role == "user"): [],
+        reply: [note_card(note_id)],
+    }
