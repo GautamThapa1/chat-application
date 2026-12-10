@@ -3315,6 +3315,20 @@ test("a note the assistant added shows a card that can undo it", async () => {
   assert.equal(page.$$(".note-card button").length, 0);
 });
 
+test("a repeated item the user changed shows no Undo", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "save_note", {
+    ...NOTE_ADDED, title: "Shopping", content: "Milk, my own edit", changed_since: true,
+  }));
+
+  const card = page.$(".saved-card.note-card");
+  assert.match(card.querySelector(".pending-label").textContent, /^Note added$/);
+  assert.equal(card.querySelector(".pending-text").textContent, "Milk, my own edit");
+  assert.ok(savedButton(page, "Edit"));
+  assert.equal(savedButton(page, "Undo"), undefined);
+});
+
 test("a note the assistant added can be edited on its card", async () => {
   const page = await boot({ db: libraryDb() });
   const request_id = await sendInChatA(page);

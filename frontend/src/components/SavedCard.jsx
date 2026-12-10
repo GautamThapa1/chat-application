@@ -72,10 +72,12 @@ export default function SavedCard({ chat, index, item }) {
           <button type="button" className="button secondary" disabled={busy} onClick={open}>
             Edit
           </button>
-          <button type="button" className="button secondary" disabled={busy}
-            onClick={() => void actions.undoSaved(chat, index)}>
-            {item.undoing ? "Undoing…" : "Undo"}
-          </button>
+          {!item.result.changed_since && (
+            <button type="button" className="button secondary" disabled={busy}
+              onClick={() => void actions.undoSaved(chat, index)}>
+              {item.undoing ? "Undoing…" : "Undo"}
+            </button>
+          )}
         </div>
       ))}
     </article>

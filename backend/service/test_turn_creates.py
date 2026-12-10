@@ -412,3 +412,39 @@ def test_an_unreadable_deadline_uses_no_slot(chat):
                 {"tasks": [{"title": "y", "due_at_local": "not a date"}]}, ctl)
     assert bulk.response["failed_count"] == 1
     assert ctl.create_slots == {} and ctl.create_keys == {}
+
+
+def test_repeat_after_a_sidebar_edit_returns_the_edited_note(chat):
+    first = control(chat, prompt="p")
+    call(chat, "save_note", note("Milk", "buy milk"), first)
+    note_id = notes(chat)[0]["id"]
+    db.update_note(chat[0], note_id, "Milk edited", "my own text")
+    result = call(chat, "save_note", note("Milk", "buy milk"), rerun(chat, first))
+    assert result.response["note_id"] == note_id
+    assert result.response["title"] == "Milk edited"
+    assert result.response["status"] == "📝 Note added"
+    assert result.browser["changed_since"] is True
+    assert result.browser["content"] == "my own text"
+    assert "changed_since" not in result.response
+    assert len(notes(chat)) == 1
+
+
+def test_repeat_of_a_ticked_task_returns_it_done(chat):
+    first = control(chat, prompt="p")
+    args = {"title": "Call Sam", "due_at_local": ""}
+    call(chat, "create_task", args, first)
+    db.complete_task(chat[0], tasks(chat)[0]["id"])
+    result = call(chat, "create_task", args, rerun(chat, first))
+    assert result.response["completed"] is True
+    assert result.response["status"] == "📌 Task added"
+    assert result.browser["changed_since"] is True
+    assert "changed_since" not in result.response
+    assert len(tasks(chat)) == 1
+
+
+def test_repeat_of_an_unchanged_item_has_no_flag(chat):
+    first = control(chat, prompt="p")
+    call(chat, "save_note", note("Milk", "buy milk"), first)
+    result = call(chat, "save_note", note("Milk", "buy milk"), rerun(chat, first))
+    assert "changed_since" not in (result.browser or {})
+    assert result.response["title"] == "Milk"

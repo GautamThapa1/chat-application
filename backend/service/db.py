@@ -1606,7 +1606,18 @@ def _turn_item(conn, operation: str, user_id: int, item_id) -> dict | None:
         "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
         (item_id, user_id, kind.name),
     ).fetchone()
-    return None if row is None else {"title": row["title"], "content": row["content"]}
+    return None if row is None else {
+        "id": item_id, "title": row["title"], "content": row["content"], "created_at": ""}
+
+
+def _repeat_response(operation: str, stored: dict, current: dict) -> dict:
+    """What a repeat returns: the stored response while the user has not
+    touched the item, else its current values (same shape) and
+    `changed_since`, which the caller moves to the browser only. The stored
+    response itself is never rewritten."""
+    if _unchanged_since(operation, stored, current):
+        return stored
+    return {**current, "changed_since": True}
 
 
 def _unchanged_since(operation: str, stored: dict, current: dict) -> bool:
@@ -1701,15 +1712,20 @@ def run_turn_create(
                     and own["operation"] == operation
                     and own["payload_hash"] == payload_hash):
                 stored = json.loads(own["response_json"])
-                if _turn_item(conn, operation, user_id, stored.get("id")) is not None:
-                    return ("repeated", *keep(stored, slot))
+                current = _turn_item(conn, operation, user_id, stored.get("id"))
+                if current is not None:
+                    keep(stored, slot)
+                    return ("repeated", _repeat_response(operation, stored, current),
+                            f"{prefix}{slot}")
             for at in sorted(by_slot):
                 row = by_slot[at]
                 if row["payload_hash"] != payload_hash:
                     continue
                 stored, current = usable(row)
                 if current is not None:
-                    return ("repeated", *keep(stored, at))
+                    keep(stored, at)
+                    return ("repeated", _repeat_response(operation, stored, current),
+                            f"{prefix}{at}")
 
             # 2. This slot's item, if the user has not changed it since.
             target = slot

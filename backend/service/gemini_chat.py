@@ -1203,6 +1203,7 @@ def _dispatch_tool_call(
 
     if name == "save_note":
         outcome, note = _run_create(name, args, user_id, idempotency_key, control)
+        changed = bool(note.pop("changed_since", False))
         if outcome == "revised":
             return ToolExecutionResult({
                 "note_id": note["id"],
@@ -1214,10 +1215,11 @@ def _dispatch_tool_call(
             "note_id": note["id"],
             "title": note["title"],
             "status": "📝 Note added",
-        }, browser={"content": note["content"]})
+        }, browser={"content": note["content"], **({"changed_since": True} if changed else {})})
 
     if name == "save_memory":
         outcome, memory = _run_create(name, args, user_id, idempotency_key, control)
+        changed = bool(memory.pop("changed_since", False))
         if outcome == "revised":
             return ToolExecutionResult({
                 "memory_id": memory["id"],
@@ -1230,7 +1232,7 @@ def _dispatch_tool_call(
             "title": memory["title"],
             "content": memory["content"],
             "status": "🧠 Memory saved",
-        })
+        }, browser={"changed_since": True} if changed else None)
 
     if name == "update_note":
         result = db.update_note_idempotent(
@@ -1364,8 +1366,12 @@ def _dispatch_tool_call(
             return ToolExecutionResult({"error": str(exc)})
         if name == "update_task" and not task.get("found"):
             return ToolExecutionResult({"error": "Task not found."})
+        changed = bool(task.pop("changed_since", False))
         if outcome in ("created", "repeated"):
-            return ToolExecutionResult({**_task_fields(task), "status": "📌 Task added"})
+            done = {"completed": True} if changed and task.get("completed") else {}
+            return ToolExecutionResult(
+                {**_task_fields(task), **done, "status": "📌 Task added"},
+                browser={"changed_since": True} if changed else None)
         extra = {"message": _revised_message("task")} if outcome == "revised" else {}
         return ToolExecutionResult({
             **_task_fields(task), "status": "📅 Task deadline updated", **extra,
