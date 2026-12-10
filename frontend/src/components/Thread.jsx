@@ -223,7 +223,8 @@ function TaskSummary({ chat, summary }) {
   const { added, updated, failed, repeated, refused, refusal } = summary;
   const missed = failed.length + refused;
   const removed = added.filter((task) => task.removed).length;
-  const kept = added.filter((task) => !task.removed && Number.isSafeInteger(task.task_id));
+  const kept = added.filter((task) => !task.removed && !task.changed_since
+    && Number.isSafeInteger(task.task_id));
   const allRemoved = added.length > 0 && removed === added.length;
   const busy = Boolean(chat.bulkUndoing);
   let count = added.length
@@ -246,7 +247,8 @@ function TaskSummary({ chat, summary }) {
             {item.undone && <small>Change undone</small>}
             {!item.removed && !item.undone
               && detail(item).filter(Boolean).map((line) => <small key={line}>{line}</small>)}
-            {undo && !item.removed && !item.undone && Number.isSafeInteger(item.task_id) && (
+            {undo && !item.removed && !item.undone && Number.isSafeInteger(item.task_id)
+              && !item.changed_since && (
               <button type="button" className="button ghost summary-undo"
                 disabled={busy || Boolean(item.removing)}
                 onClick={() => void undo(chat, item.task_id)}>

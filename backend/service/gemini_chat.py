@@ -992,6 +992,7 @@ def _create_tasks(
         })
 
     added, updated, shown_updated, failed, repeated, seen = [], [], [], [], [], set()
+    shown_added = []  # the browser's copy of `added`, with changed_since marks
     for position, item in enumerate(items, start=1):
         title = item.get("title") if isinstance(item, dict) else None
         title = title.strip() if isinstance(title, str) else ""
@@ -1031,7 +1032,12 @@ def _create_tasks(
                 updated.append(fields)
                 shown_updated.append({**fields, **(_undo(task, _TASK_UNDO_FIELDS) or {})})
             else:
+                changed = bool(task.pop("changed_since", False))
                 added.append(_task_fields(task))
+                # The user changed or ticked a task this turn had added: the
+                # card must not offer to delete it.
+                shown_added.append({**added[-1], "changed_since": True} if changed
+                                   else added[-1])
 
     if not failed:
         status = "📌 Tasks added" if added or not updated else "📅 Task deadline updated"
@@ -1047,15 +1053,19 @@ def _create_tasks(
         "failed_count": len(failed),
         "status": status,
     }
+    browser = {}
+    if shown_added != added:
+        browser["added"] = shown_added
     if not updated:
-        return ToolExecutionResult(response)
+        return ToolExecutionResult(response, browser=browser or None)
     response.update({
         "updated": updated,
         "updated_count": len(updated),
         "message": ("An earlier answer to this same message had added the tasks under "
                     "`updated`, so they were updated, not added again."),
     })
-    return ToolExecutionResult(response, browser={"updated": shown_updated})
+    browser["updated"] = shown_updated
+    return ToolExecutionResult(response, browser=browser)
 
 
 def _task_fields(task: dict) -> dict:
@@ -1211,11 +1221,14 @@ def _dispatch_tool_call(
                 "status": "📝 Note updated",
                 "message": _revised_message("note"),
             }, browser=_undo(note, _TEXT_FIELDS))
+        browser = {"content": note["content"]}
+        if changed:
+            browser["changed_since"] = True
         return ToolExecutionResult({
             "note_id": note["id"],
             "title": note["title"],
             "status": "📝 Note added",
-        }, browser={"content": note["content"], **({"changed_since": True} if changed else {})})
+        }, browser=browser)
 
     if name == "save_memory":
         outcome, memory = _run_create(name, args, user_id, idempotency_key, control)

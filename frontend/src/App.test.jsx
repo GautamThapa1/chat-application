@@ -2651,6 +2651,22 @@ test("undo all removes every task still on the bulk card", async () => {
   assert.equal(page.$$(".task-summary button").length, 0);
 });
 
+test("a bulk task the user changed has no Undo and Undo all leaves it", async () => {
+  const result = bulkResult(["Buy milk", "Call Sam", "Pay rent"]);
+  result.added[1].changed_since = true;
+  const page = await bulkLibraryPage(result);
+  assert.equal(summaryButtons(page, "Undo").length, 2);
+
+  page.click(summaryButtons(page, "Undo all")[0]);
+  await tick(40);
+
+  const ids = page.db.library.sent.filter((s) => s.method === "DELETE").map((s) => s.id);
+  assert.deepEqual(ids, [1, 3]);
+  const row = page.$$(".task-summary li")[1];
+  assert.match(row.textContent, /Call Sam/);
+  assert.equal(row.classList.contains("is-removed"), false);
+});
+
 test("a failed bulk undo keeps the task and says why", async () => {
   const page = await bulkLibraryPage(bulkResult(["Buy milk", "Call Sam"]),
     { writeError: [{ detail: "Service temporarily unavailable." }, 503] });

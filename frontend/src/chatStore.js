@@ -2198,7 +2198,8 @@ export function createChatStore() {
     const tasks = chat.toolResults
       .filter((item) => item?.tool === "create_tasks" && Array.isArray(item.result?.added))
       .flatMap((item) => item.result.added)
-      .filter((task) => Number.isSafeInteger(task?.task_id) && !task.removed && !task.removing);
+      .filter((task) => Number.isSafeInteger(task?.task_id) && !task.removed && !task.removing
+        && !task.changed_since);
     if (!tasks.length) return;
     const generation = userStateGeneration;
     chat.bulkUndoing = true;

@@ -448,3 +448,15 @@ def test_repeat_of_an_unchanged_item_has_no_flag(chat):
     result = call(chat, "save_note", note("Milk", "buy milk"), rerun(chat, first))
     assert "changed_since" not in (result.browser or {})
     assert result.response["title"] == "Milk"
+
+
+def test_a_bulk_repeat_of_a_ticked_task_is_marked_in_the_browser_only(chat):
+    first = control(chat, prompt="p")
+    items = {"tasks": [{"title": "Call Sam"}, {"title": "Pay rent"}]}
+    call(chat, "create_tasks", items, first)
+    db.complete_task(chat[0], tasks(chat)[0]["id"])
+    result = call(chat, "create_tasks", items, rerun(chat, first))
+    assert [t.get("changed_since") for t in result.browser["added"]] == [True, None]
+    assert "changed_since" not in str(result.response)
+    assert result.response["added_count"] == 2
+    assert len(tasks(chat)) == 2
