@@ -685,7 +685,35 @@ test("a live error also sends seen_failure, and a repeat in a sync shows no seco
   assert.doesNotMatch(page.$(".notice").textContent, /Second copy/);
 });
 
-test("a missed failure for a conversation that is running again is ignored", async () => {
+test("a failure missed while the page was open shows its own error once and is acknowledged", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page, "lost words");
+  await reconnect(page);
+  page.socket.serverSend({
+    type: "active", generations: [],
+    failed: [missedFailure({
+      request_id, mode: "message", prompt: "lost words", assistant_message_id: null,
+      error: "The assistant is busy right now.",
+    })],
+  });
+  await tick(40);
+
+  assert.match(page.$(".notice.error").textContent, /The assistant is busy right now\./);
+  assert.deepEqual(page.socket.sentOfType("seen_failure"), [{ type: "seen_failure", request_id }]);
+  assert.equal(page.$("#input").value, "lost words");
+
+  // A later sync that still carries the record shows nothing new.
+  await reconnect(page);
+  page.socket.serverSend({
+    type: "active", generations: [],
+    failed: [missedFailure({ request_id, mode: "message", prompt: "lost words", error: "Again." })],
+  });
+  await tick(40);
+  assert.equal(page.$("#input").value, "lost words", "the text comes back once");
+  assert.doesNotMatch(page.$(".notice").textContent, /Again/);
+});
+
+test("a missed failure of another request is acknowledged but not shown over a running reply", async () => {
   const page = await boot();
   await page.open("Chat A");
   page.socket.serverSend({
@@ -699,6 +727,7 @@ test("a missed failure for a conversation that is running again is ignored", asy
   await tick(20);
 
   assert.doesNotMatch(page.$(".notice")?.textContent || "", /previous answer was kept/);
+  assert.deepEqual(page.socket.sentOfType("seen_failure"), [{ type: "seen_failure", request_id: "missed-1" }]);
 });
 
 test("inline edit sends the edited text for the right message", async () => {

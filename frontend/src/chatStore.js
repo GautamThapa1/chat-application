@@ -1286,15 +1286,20 @@ export function createChatStore() {
     emit();
   }
 
-  // Replies that failed while this page was closed or offline: show each once.
+  // Replies that failed while this page was closed or offline: show each once,
+  // and always acknowledge, so the server forgets it.
   function showMissedFailures(failed) {
     for (const item of failed) {
       const chat = chatState(item.conversation_id);
-      if (chat.generation) continue; // running again: its own events decide
-      if (!shownFailures.has(item.request_id)) {
+      const gen = chat.generation;
+      // Another reply runs here now: its own events decide what is shown.
+      const other = gen && gen.requestId !== item.request_id;
+      if (!other && !shownFailures.has(item.request_id)) {
         shownFailures.add(item.request_id);
-        chat.toolResults = Array.isArray(item.tool_results) ? item.tool_results : [];
-        failGeneration(item.conversation_id, item.error, {
+        if (Array.isArray(item.tool_results)) chat.toolResults = item.tool_results;
+        // The same reply, which reconcileActive just ended as "outcome unknown"
+        // when the connection dropped: show its real error instead.
+        failGeneration(item.conversation_id, item.error, gen || {
           requestId: item.request_id,
           mode: item.mode,
           prompt: item.prompt,
