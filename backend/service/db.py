@@ -1392,6 +1392,31 @@ def _forget_stored_text(
         )
 
 
+def revise_turn_create(
+    conn, operation: str, user_id: int, stored: dict, payload: dict
+) -> dict | None:
+    """Give the item a create made earlier this turn's new values.
+
+    Returns a response shaped like the create's, with the same id, or None if
+    the item is gone. `operation` is save_note, save_memory or create_task.
+    """
+    from backend.service import text_items
+
+    item_id = stored.get("id")
+    if operation == "create_task":
+        result = edit_task_in_transaction(
+            conn, user_id, item_id, payload["title"], payload["due_at_local"]
+        )
+    else:
+        kind = text_items.NOTE if operation == "save_note" else text_items.MEMORY
+        result = text_items.update_in_transaction(
+            conn, kind, user_id, item_id, payload["title"], payload["content"]
+        )
+    if not result.get("found"):
+        return None
+    return {k: v for k, v in result.items() if k not in ("found", "before")}
+
+
 def run_idempotent_request(
     user_id: int,
     idempotency_key: str,
@@ -1430,6 +1455,29 @@ def run_idempotent_request(
                 ).fetchone()
 
                 if row is not None:
+                    if (
+                        row["payload_hash"] != payload_hash
+                        and row["status"] == "completed"
+                        and row["operation"] == operation
+                        and key.startswith(TURN_KEY_PREFIX)
+                    ):
+                        # A rerun of the turn worded the create differently:
+                        # revise the item it made, or make it again if gone.
+                        stored = json.loads(row["response_json"])
+                        response = revise_turn_create(
+                            conn, operation, user_id, stored, payload
+                        )
+                        if response is None:
+                            response = execute(conn)
+                        conn.execute(
+                            """UPDATE api_idempotency
+                                  SET payload_hash = ?, response_json = ?,
+                                      updated_at = ?
+                                WHERE user_id = ? AND idempotency_key = ?""",
+                            (payload_hash, json.dumps(response, sort_keys=True),
+                             int(time.time()), user_id, key),
+                        )
+                        return response
                     if row["operation"] != operation or row["payload_hash"] != payload_hash:
                         raise IdempotencyConflict(
                             "Idempotency key is already used for a different operation or payload."

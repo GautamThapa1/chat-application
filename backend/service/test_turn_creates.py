@@ -1,0 +1,125 @@
+"""Creates are keyed on the turn slot, so a rerun revises its own items."""
+
+import pytest
+
+from backend.service import db, gemini_chat, memory_store, text_items
+from backend.service.turn_control import TurnControl
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "creates.db"))
+    monkeypatch.setenv("DATABASE_KEY", "creates-test-key")
+    db.init_db()
+    user = db.register_user("creates_user", "correct-horse")
+    return user, db.create_conversation(user, "Creates")["id"]
+
+
+def control(chat, anchor=5):
+    return TurnControl(conversation_id=chat[1], turn_anchor=anchor)
+
+
+def call(chat, name, args, ctl):
+    return gemini_chat.dispatch_tool_call(
+        name, args, chat[0], user_message="", history=[],
+        confirmation_token="", control=ctl,
+    )
+
+
+def note(title, content):
+    return {"title": title, "content": content}
+
+
+def notes(chat):
+    return text_items.list_items(text_items.NOTE, chat[0])[0]
+
+
+def tasks(chat):
+    return db.get_tasks(chat[0])
+
+
+def test_rerun_with_new_wording_revises_the_note(chat):
+    call(chat, "save_note", note("Milk", "buy milk"), control(chat))
+    first = notes(chat)
+    call(chat, "save_note", note("Milk list", "buy oat milk"), control(chat))
+    after = notes(chat)
+    assert len(after) == 1
+    assert after[0]["title"] == "Milk list"
+    assert after[0]["content"] == "buy oat milk"
+    assert after[0]["id"] == first[0]["id"]
+
+
+def test_rerun_revises_the_task_title_and_deadline(chat):
+    call(chat, "create_task", {"title": "Call Sam", "due_at_local": "2030-01-01 09:00"},
+         control(chat))
+    first = tasks(chat)
+    result = call(chat, "create_task",
+                  {"title": "Phone Sam", "due_at_local": "2030-02-02 10:00"}, control(chat))
+    after = tasks(chat)
+    assert len(after) == 1
+    assert after[0]["id"] == first[0]["id"]
+    assert after[0]["title"] == "Phone Sam"
+    assert after[0]["due_at_utc"] != first[0]["due_at_utc"]
+    assert "2030-02-02" in after[0]["due_at_utc"]
+    assert result.response["title"] == "Phone Sam"
+    assert result.response["task_id"] == first[0]["id"]
+
+
+def test_rerun_with_new_wording_revises_the_memory(chat):
+    call(chat, "save_memory", note("Diet", "likes tea"), control(chat))
+    first = memory_store.list_memories(chat[0])[0]
+    call(chat, "save_memory", note("Drinks", "likes green tea"), control(chat))
+    after = memory_store.list_memories(chat[0])[0]
+    assert len(after) == 1
+    assert after[0]["id"] == first[0]["id"]
+    assert (after[0]["title"], after[0]["content"]) == ("Drinks", "likes green tea")
+
+
+def test_undone_item_comes_back_with_the_new_wording(chat):
+    call(chat, "save_note", note("Milk", "buy milk"), control(chat))
+    db.delete_note_idempotent(chat[0], notes(chat)[0]["id"], "undo-1")
+    assert notes(chat) == []
+    call(chat, "save_note", note("Milk list", "buy oat milk"), control(chat))
+    after = notes(chat)
+    assert len(after) == 1
+    assert after[0]["content"] == "buy oat milk"
+
+
+def test_second_create_in_one_turn_is_a_new_item(chat):
+    ctl = control(chat)
+    call(chat, "save_note", note("A", "a"), ctl)
+    call(chat, "save_note", note("B", "b"), ctl)
+    assert len(notes(chat)) == 2
+
+
+def test_same_create_twice_in_one_turn_makes_one_item(chat):
+    ctl = control(chat)
+    one = call(chat, "save_note", note("A", "a"), ctl)
+    two = call(chat, "save_note", note("A", "a"), ctl)
+    assert len(notes(chat)) == 1
+    assert one.response["note_id"] == two.response["note_id"]
+
+
+def test_rerun_in_a_different_order_leaves_no_duplicate(chat):
+    first = control(chat)
+    call(chat, "save_note", note("A", "a"), first)
+    call(chat, "save_note", note("B", "b"), first)
+    second = control(chat)
+    call(chat, "save_note", note("B", "b"), second)
+    call(chat, "save_note", note("A", "a"), second)
+    after = notes(chat)
+    assert len(after) == 2
+    assert {n["title"] for n in after} == {"A", "B"}
+
+
+def test_bulk_rerun_revises_in_order(chat):
+    call(chat, "create_tasks", {"tasks": [{"title": "t1"}, {"title": "t2"}]}, control(chat))
+    call(chat, "create_tasks", {"tasks": [{"title": "t1 new"}, {"title": "t2 new"}]},
+         control(chat))
+    assert sorted(t["title"] for t in tasks(chat)) == ["t1 new", "t2 new"]
+
+
+def test_another_anchor_makes_a_new_item(chat):
+    call(chat, "save_note", note("A", "a"), control(chat, 5))
+    call(chat, "save_note", note("A", "a"), control(chat, 6))
+    assert len(notes(chat)) == 2

@@ -34,6 +34,13 @@ class TurnControl:
     # Last saved message before this turn's prompt (0 if none). Resending or
     # editing the prompt gives the same value, so creates are not repeated.
     turn_anchor: int | None = None
+    # Anchor used for create keys; None means turn_anchor.
+    create_anchor: int | None = None
+    # Creates used so far this turn, by tool: the next one takes the next slot.
+    create_slots: dict = field(default_factory=dict)
+    # Canonical [tool, arguments] -> key already used this turn, so the same
+    # call twice in one turn is one item.
+    create_keys: dict = field(default_factory=dict)
     cancelled: threading.Event = field(default_factory=threading.Event)
     deadline: float | None = None  # time.monotonic() value
     time_context: str = ""  # "today is ..." line added to the system prompt

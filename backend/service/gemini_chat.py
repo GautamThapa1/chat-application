@@ -837,13 +837,24 @@ def _with_idempotency_key(key: str | None) -> str:
 
 
 def _create_key(name: str, args: dict, control: TurnControl) -> str:
-    """The same for the same create call whenever the same turn is run again."""
-    turn = json.dumps(
-        [control.conversation_id, control.turn_anchor, name, args],
-        sort_keys=True, ensure_ascii=False,
-    )
+    """The same for the nth create of a tool in this turn, however it is worded.
+
+    A rerun of the turn takes the same slots, so it revises the items it made
+    before (db.run_idempotent_request). The same call twice in one turn reuses
+    its first slot.
+    """
+    canonical = json.dumps([name, args], sort_keys=True, ensure_ascii=False)
+    if canonical in control.create_keys:
+        return control.create_keys[canonical]
+    slot = control.create_slots.get(name, 0)
+    control.create_slots[name] = slot + 1
+    anchor = (control.create_anchor if control.create_anchor is not None
+              else control.turn_anchor)
+    turn = json.dumps([control.conversation_id, anchor, name, slot])
     digest = hashlib.sha256(turn.encode("utf-8", "surrogatepass")).hexdigest()
-    return f"{db.TURN_KEY_PREFIX}{digest}"
+    key = f"{db.TURN_KEY_PREFIX}{digest}"
+    control.create_keys[canonical] = key
+    return key
 
 
 _CLEAR_WHAT = {"clear_notes": "notes", "clear_tasks": "tasks",

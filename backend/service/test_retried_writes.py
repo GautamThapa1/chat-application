@@ -25,12 +25,12 @@ def user(tmp_path, monkeypatch):
     return db.register_user("retry_user", "correct-horse")
 
 
-def call(user_id, name, args, anchor, conversation=1, request="r1"):
+def call(user_id, name, args, anchor, conversation=1, request="r1", control=None):
     return dispatch_tool_call(
         name, args, user_id,
         user_message="m", history=[], confirmation_token="t",
         idempotency_key=f"{request}:0:0",
-        control=TurnControl(conversation_id=conversation, turn_anchor=anchor),
+        control=control or TurnControl(conversation_id=conversation, turn_anchor=anchor),
     ).response
 
 
@@ -60,9 +60,10 @@ def test_a_new_turn_creates_again(user, name, change):
     assert count(user, name) == 2
 
 
-def test_different_arguments_create_separate_items(user):
-    call(user, "save_note", {"title": "Milk", "content": "Buy milk"}, anchor=4)
-    call(user, "save_note", {"title": "Eggs", "content": "Buy eggs"}, anchor=4)
+def test_different_arguments_in_one_turn_create_separate_items(user):
+    turn = TurnControl(conversation_id=1, turn_anchor=4)
+    call(user, "save_note", {"title": "Milk", "content": "Buy milk"}, anchor=4, control=turn)
+    call(user, "save_note", {"title": "Eggs", "content": "Buy eggs"}, anchor=4, control=turn)
     assert count(user, "save_note") == 2
 
 
