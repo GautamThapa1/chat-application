@@ -1398,6 +1398,8 @@ export function createChatStore() {
     if (result?.ok) {
       chat.messages = result.data.messages;
       chat.drafts = result.data.drafts || [];
+      // The saved reply carries its undoable changes now: do not show them twice.
+      if (finished) chat.toolResults = chat.toolResults.filter((item) => !isUndoableResult(item));
       void loadJournalDrafts(conversationId);
       void loadTrackerDrafts(conversationId);
       void loadClearCards(conversationId);
@@ -2297,9 +2299,8 @@ export function createChatStore() {
     }
   }
 
-  /** Write back what one of the assistant's updates replaced. Last write wins. */
-  async function undoChange(chat, index) {
-    const item = chat.toolResults[index];
+  /** Write back what one update replaced, marking the card's own state. Last write wins. */
+  async function writeBackUndo(item) {
     if (!isUndoableResult(item) || item.undone || item.undoing || item.gone) return;
     const kind = undoKind(item);
     const spec = UNDO_TOOLS[kind];
@@ -2332,6 +2333,17 @@ export function createChatStore() {
         emit();
       }
     }
+  }
+
+  /** Undo one of the live reply's updates. */
+  async function undoChange(chat, index) {
+    await writeBackUndo(chat.toolResults[index]);
+  }
+
+  /** Undo a change card kept under a saved reply. */
+  async function undoLastingChange(conversationId, messageId, cardIndex) {
+    const message = chatState(conversationId).messages.find((m) => m.message_id === messageId);
+    await writeBackUndo(message?.change_cards?.[cardIndex]);
   }
 
   /** Open (true) or close (false) the editor on a saved item's card. */
@@ -2730,6 +2742,7 @@ export function createChatStore() {
       regenerate,
       undoSaved,
       undoChange,
+      undoLastingChange,
       undoDone,
       undoBulkTask,
       undoBulkTasks,

@@ -1,4 +1,3 @@
-import { useStore } from "../StoreContext.js";
 import { undoKind } from "../chatStore.js";
 import { CardLabel } from "./draftParts.jsx";
 import { dueText } from "./library/TaskList.jsx";
@@ -56,8 +55,7 @@ function DeadlineChange({ before, after }) {
 }
 
 /** One of the assistant's updates, already made; Undo writes back what it replaced. */
-export default function UndoCard({ chat, index, item }) {
-  const { actions } = useStore();
+export default function UndoCard({ item, onUndo }) {
   const { before, after } = item.result.undo;
   const kind = undoKind(item);
   const Change = kind === "update_task" ? DeadlineChange : TextChange;
@@ -69,7 +67,7 @@ export default function UndoCard({ chat, index, item }) {
       {!item.undone && !item.gone && (
         <div className="pending-actions">
           <button type="button" className="button secondary" disabled={Boolean(item.undoing)}
-            onClick={() => void actions.undoChange(chat, index)}>
+            onClick={() => void onUndo()}>
             {item.undoing ? "Undoing…" : "Undo"}
           </button>
         </div>

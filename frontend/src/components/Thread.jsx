@@ -174,6 +174,7 @@ function Message({ chat, message, busy, isLast, live = false }) {
                 </>
               )}
             </div>
+            {!isUser && Boolean(message.change_cards?.length) && <ChangeCards chat={chat} message={message} />}
           </>
         )}
       </div>
@@ -204,13 +205,31 @@ function StreamingMessage({ gen }) {
   );
 }
 
+function LiveUndoCard({ chat, index, item }) {
+  const { actions } = useStore();
+  return <UndoCard item={item} onUndo={() => actions.undoChange(chat, index)} />;
+}
+
+// The changes a saved reply made, kept after a reload while the item is as changed.
+function ChangeCards({ chat, message }) {
+  const { actions } = useStore();
+  return (
+    <div className="tool-results" aria-label="Changes">
+      {message.change_cards.map((item, index) => (
+        <UndoCard key={index} item={item}
+          onUndo={() => actions.undoLastingChange(chat.conversationId, message.message_id, index)} />
+      ))}
+    </div>
+  );
+}
+
 function ToolResults({ chat }) {
   return (
     <div className="tool-results" aria-label="Tool results">
       {chat.toolResults.map((item, index) => {
         if (isSavedResult(item)) return <SavedCard key={index} chat={chat} index={index} item={item} />;
         if (isDoneResult(item)) return <DoneCard key={index} chat={chat} index={index} item={item} />;
-        if (isCardResult(item)) return <UndoCard key={index} chat={chat} index={index} item={item} />;
+        if (isCardResult(item)) return <LiveUndoCard key={index} chat={chat} index={index} item={item} />;
         return null;
       })}
     </div>

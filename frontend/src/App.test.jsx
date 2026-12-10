@@ -4170,3 +4170,61 @@ test("trackers show more beyond the first page", async () => {
   assert.ok(page.db.calls.includes("GET /api/trackers?limit=20&offset=20"));
   assert.equal(page.$$("#library-panel .library-item").length, 25);
 });
+
+// ---------- Lasting change cards under a saved reply ----------
+
+const chatWithChangeCard = () => {
+  const db = libraryDb();
+  const created_at = new Date().toISOString();
+  db.messages[1] = [
+    { message_id: 10, conversation_id: 1, role: "user", content: "add eggs", created_at },
+    {
+      message_id: 11, conversation_id: 1, role: "assistant", content: "Added eggs.", created_at,
+      change_cards: [{ tool: "update_note", result: structuredClone(NOTE_UPDATE) }],
+    },
+  ];
+  return db;
+};
+
+test("a reply's change card is still there after a reload", async () => {
+  const page = await boot({ db: chatWithChangeCard() });
+  await page.open("Chat A");
+  await tick(20);
+  assert.equal(page.$$(".undo-card").length, 1);
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /Note updated/);
+  assert.match(undoCard(page).querySelector(".pending-text").textContent, /Milk and eggs/);
+});
+
+test("a reply that finished while the page was closed shows its change card", async () => {
+  const page = await boot({ db: chatWithChangeCard() });
+  await page.open("Chat A");
+  await tick(20);
+  assert.ok(page.$(".message.assistant .undo-card"), "the card sits under its reply");
+  assert.ok(undoButton(page));
+});
+
+test("undoing a lasting card writes the old values back", async () => {
+  const page = await boot({ db: chatWithChangeCard() });
+  await page.open("Chat A");
+  await tick(20);
+  page.click(undoButton(page));
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk" }]);
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /Change undone/);
+  assert.equal(undoButton(page), undefined);
+});
+
+test("a change shows once after the reply completes", async () => {
+  const db = chatWithChangeCard();
+  const saved = db.messages[1];
+  db.messages[1] = [];
+  const page = await boot({ db });
+  const request_id = await sendInChatA(page, "add eggs");
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  assert.equal(page.$$(".undo-card").length, 1);
+  page.db.messages[1] = saved;
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  assert.equal(page.$$(".undo-card").length, 1);
+});
