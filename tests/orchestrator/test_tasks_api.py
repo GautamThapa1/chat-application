@@ -158,3 +158,24 @@ def test_edit_task_rejects_bad_input_and_maps_errors():
     assert (bad.status_code, bad.json()["detail"]) == (400, "Deadline must be an ISO 8601 date or datetime.")
     stub.UpdateTask = AsyncMock(side_effect=Failure(grpc.StatusCode.NOT_FOUND, "Task not found."))
     assert api.put("/api/tasks/5", json={"title": "t", "idempotency_key": "k"}).status_code == 404
+
+
+def test_an_undo_sends_what_it_expects_and_a_change_since_is_409():
+    api, stub = client()
+    api.cookies.set("session", "s")
+    api.put("/api/tasks/5", json={"title": "Call mum", "idempotency_key": "k0"})
+    assert not stub.UpdateTask.await_args.args[0].HasField("expected"), "a sidebar edit"
+
+    body = {"title": "Call mum", "due_at_local": "", "idempotency_key": "k1",
+            "expected": {"title": "Call mum", "due_at_utc": "2026-12-08T11:15:00Z",
+                         "legacy_due_date": None}}
+    assert api.put("/api/tasks/5", json=body).status_code == 200
+    sent = stub.UpdateTask.await_args.args[0].expected
+    assert (sent.title, sent.due_at_utc, sent.legacy_due_date) == (
+        "Call mum", "2026-12-08T11:15:00Z", "")
+
+    stub.UpdateTask = AsyncMock(side_effect=Failure(
+        grpc.StatusCode.FAILED_PRECONDITION, "It was changed since, so it was not undone."))
+    stale = api.put("/api/tasks/5", json=body)
+    assert (stale.status_code, stale.json()["detail"]) == (
+        409, "It was changed since, so it was not undone.")

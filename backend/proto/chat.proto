@@ -404,11 +404,22 @@ message SaveNoteResponse {
   Note note = 1;
 }
 
+// What an Undo expects the item to hold now (its card's `undo.after`).
+// Sent only by an Undo: the service refuses (FAILED_PRECONDITION) if the
+// item differs, or if a task is done. Without it the last write wins.
+message UndoExpected {
+  string title = 1;
+  string content = 2;          // notes and memories
+  string due_at_utc = 3;       // tasks; "" for none
+  string legacy_due_date = 4;  // tasks; "" for none
+}
+
 message UpdateNoteRequest {
   int64  note_id = 1;
   string title   = 2;
   string content = 3;
   string idempotency_key = 4;
+  UndoExpected expected = 5;
 }
 
 message UpdateNoteResponse {
@@ -475,6 +486,7 @@ message UpdateMemoryRequest {
   string title   = 2;
   string content = 3;
   string idempotency_key = 4;
+  UndoExpected expected = 5;
 }
 
 message UpdateMemoryResponse {
@@ -548,6 +560,7 @@ message UpdateTaskRequest {
   string idempotency_key = 3;
   string title = 4;         // "" keeps the title
   bool keep_deadline = 5;   // true ignores due_at_local
+  UndoExpected expected = 6;
 }
 
 message UpdateTaskResponse {

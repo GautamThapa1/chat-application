@@ -157,15 +157,21 @@ def save_idempotent(
 
 
 def update_in_transaction(
-    conn, kind: ItemKind, user_id: int, item_id: int, title: str, content: str
+    conn, kind: ItemKind, user_id: int, item_id: int, title: str, content: str,
+    expected: dict | None = None,
 ) -> dict:
-    """Replace an item's text. `before` holds the text it replaced, for an undo."""
+    """Replace an item's text. `before` holds the text it replaced, for an undo.
+
+    `expected` (an Undo's) refuses the write unless the item still holds it
+    (`db.check_expected`)."""
     old = conn.execute(
         "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
         (item_id, user_id, kind.name),
     ).fetchone()
     if old is None:
         return {"found": False}
+    db.check_expected(
+        "save_note", expected, {"title": old["title"], "content": old["content"]})
     conn.execute(
         """UPDATE items SET title = ?, content = ?
             WHERE id = ? AND user_id = ? AND kind = ?""",
@@ -202,6 +208,7 @@ def update_idempotent(
     title: str,
     content: str,
     idempotency_key: str,
+    expected: dict | None = None,
 ) -> dict:
     def execute(conn) -> dict:
         if conn is None:
@@ -209,18 +216,17 @@ def update_idempotent(
             try:
                 with conn:
                     conn.execute("BEGIN IMMEDIATE")
-                    return update_in_transaction(conn, kind, user_id, item_id, title, content)
+                    return update_in_transaction(
+                        conn, kind, user_id, item_id, title, content, expected)
             finally:
                 conn.close()
-        return update_in_transaction(conn, kind, user_id, item_id, title, content)
+        return update_in_transaction(conn, kind, user_id, item_id, title, content, expected)
 
+    payload = {kind.id_field: item_id, "title": title, "content": content}
+    if expected is not None:
+        payload["expected"] = expected
     return db.run_idempotent_request(
-        user_id,
-        idempotency_key,
-        kind.write_ops[1],
-        {kind.id_field: item_id, "title": title, "content": content},
-        execute,
-    )
+        user_id, idempotency_key, kind.write_ops[1], payload, execute)
 
 
 def title_of(kind: ItemKind, user_id: int, item_id: int) -> str | None:

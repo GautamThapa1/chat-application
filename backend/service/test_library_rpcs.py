@@ -284,3 +284,55 @@ def test_stale_journal_delete_is_failed_precondition(grpc_runtime):
         entry_id=entry_id, version="stale"), metadata)
     assert code == grpc.StatusCode.FAILED_PRECONDITION
     assert journal.get_entry(user_id, entry_id) is not None
+
+
+def test_an_undo_refuses_a_note_changed_since(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    note_id = db.save_note(user_id, "Milk", "buy oat milk")
+    db.update_note(user_id, note_id, "Milk", "my own text")
+    expected = chat_pb2.UndoExpected(title="Milk", content="buy oat milk")
+
+    with pytest.raises(grpc.RpcError) as error:
+        stub.UpdateNote(chat_pb2.UpdateNoteRequest(
+            note_id=note_id, title="Milk", content="buy milk", expected=expected),
+            metadata=metadata)
+
+    assert error.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+    assert error.value.details() == db.CHANGED_SINCE
+    assert [n["content"] for n in db.search_notes(user_id, "")] == ["my own text"]
+    # The sidebar's edit sends no `expected`: the last write wins.
+    stub.UpdateNote(chat_pb2.UpdateNoteRequest(
+        note_id=note_id, title="Milk", content="mine"), metadata=metadata)
+
+
+def test_an_undo_writes_back_a_memory_still_as_changed(grpc_runtime):
+    from backend.service import memory_store
+
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    memory_id = memory_store.save_memory(user_id, "Style", "long answers")
+    expected = chat_pb2.UndoExpected(title="Style", content="short answers")
+    code = _abort_code(stub.UpdateMemory, chat_pb2.UpdateMemoryRequest(
+        memory_id=memory_id, title="Style", content="x", expected=expected), metadata)
+    assert code == grpc.StatusCode.FAILED_PRECONDITION
+
+    expected = chat_pb2.UndoExpected(title="Style", content="long answers")
+    saved = stub.UpdateMemory(chat_pb2.UpdateMemoryRequest(
+        memory_id=memory_id, title="Style", content="short", expected=expected),
+        metadata=metadata)
+    assert saved.memory.content == "short"
+
+
+def test_an_undo_refuses_a_task_done_since(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    task_id = db.create_task(user_id, "Call Sam")
+    expected = chat_pb2.UndoExpected(title="Call Sam")
+    undo = chat_pb2.UpdateTaskRequest(task_id=task_id, title="Call Bo", keep_deadline=True,
+                                      idempotency_key="undo-1", expected=expected)
+    db.complete_task(user_id, task_id)
+    assert _abort_code(stub.UpdateTask, undo, metadata) == grpc.StatusCode.FAILED_PRECONDITION
+
+    db.reopen_task_idempotent(user_id, task_id, "reopen-1")
+    assert stub.UpdateTask(undo, metadata=metadata).task.title == "Call Bo"

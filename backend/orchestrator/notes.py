@@ -8,6 +8,7 @@ from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
+from backend.orchestrator.undo import ExpectedText, text_expected
 
 router = APIRouter(prefix="/api/notes", tags=["notes"])
 
@@ -15,6 +16,8 @@ router = APIRouter(prefix="/api/notes", tags=["notes"])
 class NoteBody(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     content: str = Field(min_length=1, max_length=10000)
+    # Sent by an Undo only: refused (409) if the note changed since.
+    expected: ExpectedText | None = None
 
 
 async def _call(request: Request, method: str, message):
@@ -30,6 +33,7 @@ async def _call(request: Request, method: str, message):
             grpc.StatusCode.INVALID_ARGUMENT: 400,
             grpc.StatusCode.UNAUTHENTICATED: 401,
             grpc.StatusCode.NOT_FOUND: 404,
+            grpc.StatusCode.FAILED_PRECONDITION: 409,  # an Undo: changed since
         }.get(exc.code(), 503)
         detail = exc.details() if status != 503 else "Service temporarily unavailable."
         raise HTTPException(status_code=status, detail=detail) from exc
@@ -55,12 +59,14 @@ async def list_notes(
 
 @router.put("/{note_id}")
 async def update_note(request: Request, body: NoteBody, note_id: int = Path(gt=0)):
-    """The user's own edit from the sidebar. The last write wins."""
+    """The user's own edit from the sidebar (the last write wins), or an
+    Undo, which sends `expected` and is refused if the note changed since."""
     title, content = body.title.strip(), body.content.strip()
     if not title or not content:
         raise HTTPException(status_code=422, detail="Title and text cannot be blank.")
     result = await _call(request, "UpdateNote", chat_pb2.UpdateNoteRequest(
-        note_id=note_id, title=title, content=content))
+        note_id=note_id, title=title, content=content,
+        expected=text_expected(body.expected)))
     return {"note": _note_json(result.note)}
 
 

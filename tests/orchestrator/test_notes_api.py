@@ -145,3 +145,25 @@ def test_an_unexpected_service_failure_is_logged_but_an_expected_answer_is_not(c
     with caplog.at_level(logging.INFO):
         assert client.delete("/api/notes/4").status_code == 404
     assert not [r for r in caplog.records if r.levelno >= logging.INFO and r.name.startswith("backend")]
+
+
+def test_an_undo_sends_what_it_expects_and_a_change_since_is_409():
+    client, stub = notes_client()
+    stub.UpdateNote = AsyncMock(return_value=chat_pb2.UpdateNoteResponse(note=chat_pb2.Note(
+        id=42, title="Milk", content="buy milk", created_at="c")))
+    client.cookies.set("session", "user-session")
+
+    client.put("/api/notes/42", json={"title": "Milk", "content": "buy milk"})
+    assert not stub.UpdateNote.await_args.args[0].HasField("expected"), "a sidebar edit"
+
+    body = {"title": "Milk", "content": "buy milk",
+            "expected": {"title": " Milk ", "content": "buy oat milk\n"}}
+    assert client.put("/api/notes/42", json=body).status_code == 200
+    sent = stub.UpdateNote.await_args.args[0].expected
+    assert (sent.title, sent.content) == (" Milk ", "buy oat milk\n"), "compared as stored"
+
+    stub.UpdateNote = AsyncMock(side_effect=Failure(
+        grpc.StatusCode.FAILED_PRECONDITION, "It was changed since, so it was not undone."))
+    stale = client.put("/api/notes/42", json=body)
+    assert (stale.status_code, stale.json()["detail"]) == (
+        409, "It was changed since, so it was not undone.")

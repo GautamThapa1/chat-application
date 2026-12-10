@@ -8,6 +8,7 @@ from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
+from backend.orchestrator.undo import ExpectedText, text_expected
 
 router = APIRouter(prefix="/api/memories", tags=["memories"])
 
@@ -15,6 +16,11 @@ router = APIRouter(prefix="/api/memories", tags=["memories"])
 class MemoryBody(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     content: str = Field(min_length=1, max_length=10000)
+
+
+class MemoryEdit(MemoryBody):
+    # Sent by an Undo only: refused (409) if the memory changed since.
+    expected: ExpectedText | None = None
 
 
 def _session_stub(request: Request) -> SessionStub:
@@ -34,6 +40,7 @@ async def _call(request: Request, method: str, message):
             grpc.StatusCode.INVALID_ARGUMENT: 400,
             grpc.StatusCode.UNAUTHENTICATED: 401,
             grpc.StatusCode.NOT_FOUND: 404,
+            grpc.StatusCode.FAILED_PRECONDITION: 409,  # an Undo: changed since
         }.get(exc.code(), 503)
         detail = exc.details() if status != 503 else "Service temporarily unavailable."
         raise HTTPException(status_code=status, detail=detail) from exc
@@ -106,7 +113,7 @@ async def create_memory(body: MemoryBody, request: Request):
 @router.put("/{memory_id}")
 async def update_memory(
     request: Request,
-    body: MemoryBody,
+    body: MemoryEdit,
     memory_id: int = Path(gt=0),
 ):
     title, content = _validated_body(body)
@@ -117,6 +124,7 @@ async def update_memory(
             memory_id=memory_id,
             title=title,
             content=content,
+            expected=text_expected(body.expected),
         ),
     )
     return {"memory": _memory_json(result.memory)}

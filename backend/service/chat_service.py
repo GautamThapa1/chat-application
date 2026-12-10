@@ -339,6 +339,22 @@ def _log_turn(turn_log: dict, usage: "TurnUsage") -> None:
     )
 
 
+def _text_expected(request) -> dict | None:
+    """An Undo's `expected` note or memory text (compare-and-set), else None."""
+    if not request.HasField("expected"):
+        return None
+    return {"title": request.expected.title, "content": request.expected.content}
+
+
+def _task_expected(request) -> dict | None:
+    """An Undo's `expected` task fields (compare-and-set), else None."""
+    if not request.HasField("expected"):
+        return None
+    expected = request.expected
+    return {"title": expected.title, "due_at_utc": expected.due_at_utc,
+            "legacy_due_date": expected.legacy_due_date}
+
+
 class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
     def __init__(
         self,
@@ -1129,7 +1145,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.title,
                 request.content,
                 request.idempotency_key,
+                _text_expected(request),
             )
+        except db.StaleVersion as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except db.IdempotencyConflict as exc:
             await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
@@ -1266,7 +1285,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.title,
                 request.content,
                 request.idempotency_key,
+                _text_expected(request),
             )
+        except db.StaleVersion as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except db.IdempotencyConflict as exc:
             await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:
@@ -1407,7 +1429,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.title or None,
                 None if request.keep_deadline else request.due_at_local,
                 request.idempotency_key,
+                _task_expected(request),
             )
+        except db.StaleVersion as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except db.IdempotencyConflict as exc:
             await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
         except db.IdempotencyInProgress as exc:

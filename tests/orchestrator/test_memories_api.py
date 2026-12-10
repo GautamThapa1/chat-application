@@ -102,3 +102,31 @@ def test_memory_settings_api_rejects_blank_and_missing_memories():
     stub.SearchMemories.assert_not_awaited()
     assert missing.status_code == 404
     stub.SaveMemory.assert_not_awaited()
+
+
+def test_an_undo_sends_what_it_expects_and_a_change_since_is_409():
+    import grpc
+
+    class Failure(grpc.aio.AioRpcError):
+        def __init__(self, code, details):
+            self._c, self._d = code, details
+
+        def code(self):
+            return self._c
+
+        def details(self):
+            return self._d
+
+    client, stub = memories_client()
+    client.cookies.set("session", "user-session")
+    body = {"title": "Style", "content": "short",
+            "expected": {"title": "Style", "content": "long"}}
+    client.put("/api/memories/42", json=body)
+    sent = stub.UpdateMemory.await_args.args[0].expected
+    assert (sent.title, sent.content) == ("Style", "long")
+
+    stub.UpdateMemory = AsyncMock(side_effect=Failure(
+        grpc.StatusCode.FAILED_PRECONDITION, "It was changed since, so it was not undone."))
+    stale = client.put("/api/memories/42", json=body)
+    assert (stale.status_code, stale.json()["detail"]) == (
+        409, "It was changed since, so it was not undone.")

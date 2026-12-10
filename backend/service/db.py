@@ -648,6 +648,23 @@ class StaleVersion(Exception):
     """The item changed since the user read it; the message is for the user."""
 
 
+# An Undo found its item no longer as its card left it (`expected`).
+CHANGED_SINCE = "It was changed since, so it was not undone."
+
+
+def check_expected(operation: str, expected: dict | None, current: dict) -> None:
+    """Refuse an Undo (StaleVersion) whose item no longer holds what the
+    change wrote: `expected` is the card's `undo.after`. A done task is
+    refused too. None (a sidebar edit) checks nothing: the last write wins.
+    Call it inside the write transaction, before writing."""
+    if expected is None:
+        return
+    blank = {field: expected.get(field) or "" for field in expected}
+    now = {field: current.get(field) or "" for field in current}
+    if not _unchanged_since(operation, blank, now):
+        raise StaleVersion(CHANGED_SINCE)
+
+
 class InvalidInput(ValueError):
     """Bad input, with a message written for the user.
 
@@ -2030,11 +2047,12 @@ def update_note(user_id: int, note_id: int, title: str, content: str) -> bool:
 
 
 def update_note_idempotent(
-    user_id: int, note_id: int, title: str, content: str, idempotency_key: str
+    user_id: int, note_id: int, title: str, content: str, idempotency_key: str,
+    expected: dict | None = None,
 ) -> dict:
     from backend.service import text_items
     return text_items.update_idempotent(
-        text_items.NOTE, user_id, note_id, title, content, idempotency_key
+        text_items.NOTE, user_id, note_id, title, content, idempotency_key, expected
     )
 
 
@@ -2561,17 +2579,21 @@ MAX_TASK_TITLE = 200
 
 
 def edit_task_in_transaction(
-    conn, user_id: int, task_id: int, title: str | None, due_at_local: str | None
+    conn, user_id: int, task_id: int, title: str | None, due_at_local: str | None,
+    expected: dict | None = None,
 ) -> dict:
     """Change a task's title and/or deadline; None keeps that part as it is.
 
     An empty deadline clears it. A done task gets no reminder until reopened.
+    `expected` (an Undo's) refuses the write unless the task still holds it
+    (`check_expected`).
     """
     if conn is None:
         conn = get_connection()
         try:
             with conn:
-                return edit_task_in_transaction(conn, user_id, task_id, title, due_at_local)
+                return edit_task_in_transaction(
+                    conn, user_id, task_id, title, due_at_local, expected)
         finally:
             conn.close()
     if title is not None:
@@ -2587,6 +2609,7 @@ def edit_task_in_transaction(
     if task is None:
         return {"found": False}
     old = _task_from_row(task)
+    check_expected("create_task", expected, old)
     before = {key: old[key] for key in ("title", "due_at_utc", "legacy_due_date", "timezone")}
     drop_reply_changes(conn, user_id, "task", task_id)
     if title is not None:
@@ -2628,14 +2651,20 @@ def edit_task_idempotent(
     title: str | None,
     due_at_local: str | None,
     idempotency_key: str,
+    expected: dict | None = None,
 ) -> dict:
-    """The user's own edit from the sidebar (UpdateTask). The last write wins."""
+    """The user's own edit from the sidebar (UpdateTask). The last write wins,
+    unless an Undo sends `expected` (compare-and-set, `check_expected`)."""
+    payload = {"task_id": task_id, "title": title, "due_at_local": due_at_local}
+    if expected is not None:
+        payload["expected"] = expected
     return run_idempotent_request(
         user_id,
         idempotency_key,
         "edit_task",
-        {"task_id": task_id, "title": title, "due_at_local": due_at_local},
-        lambda conn: edit_task_in_transaction(conn, user_id, task_id, title, due_at_local),
+        payload,
+        lambda conn: edit_task_in_transaction(
+            conn, user_id, task_id, title, due_at_local, expected),
     )
 
 

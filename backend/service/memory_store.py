@@ -31,10 +31,11 @@ def update_memory(user_id: int, memory_id: int, title: str, content: str) -> boo
 
 
 def update_memory_idempotent(
-    user_id: int, memory_id: int, title: str, content: str, idempotency_key: str
+    user_id: int, memory_id: int, title: str, content: str, idempotency_key: str,
+    expected: dict | None = None,
 ) -> dict:
     return text_items.update_idempotent(
-        MEMORY, user_id, memory_id, title, content, idempotency_key
+        MEMORY, user_id, memory_id, title, content, idempotency_key, expected
     )
 
 

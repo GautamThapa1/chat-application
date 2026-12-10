@@ -399,3 +399,98 @@ def test_an_edit_keeps_its_own_newer_card_for_a_moved_item(chat):
                                   changes=[newer])
     reply = assistant_id(user, conversation)
     assert db.list_reply_changes(user, conversation) == {reply: [newer]}
+
+
+# --------------------------------------------------------------------------- #
+# Undo is compare-and-set: it carries the card's `undo.after` as `expected`.
+# --------------------------------------------------------------------------- #
+def test_an_undo_with_the_expected_text_writes_back(chat):
+    user, _ = chat
+    note_id = db.save_note(user, "Milk", "buy oat milk")
+    result = db.update_note_idempotent(user, note_id, "Milk", "buy milk", "",
+                                       expected={"title": "Milk", "content": "buy oat milk"})
+    assert result["found"] and result["content"] == "buy milk"
+
+
+def test_an_undo_refuses_a_note_changed_since(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    db.update_note(user, note_id, "Milk", "my own text")
+    with pytest.raises(db.StaleVersion) as error:
+        db.update_note_idempotent(user, note_id, "Milk", "buy milk", "undo-1",
+                                  expected={"title": "Milk", "content": "buy oat milk"})
+    assert str(error.value) == db.CHANGED_SINCE
+    [note] = [n for n in db.search_notes(user, "") if n["id"] == note_id]
+    assert note["content"] == "my own text"
+
+
+def test_an_undo_refuses_a_memory_changed_since(chat):
+    user, _ = chat
+    memory_id = memory_store.save_memory(user, "Style", "short answers")
+    memory_store.update_memory(user, memory_id, "Style", "long answers")
+    with pytest.raises(db.StaleVersion):
+        memory_store.update_memory_idempotent(
+            user, memory_id, "Style", "medium", "",
+            expected={"title": "Style", "content": "short answers"})
+    assert memory_store.update_memory_idempotent(
+        user, memory_id, "Style", "medium", "",
+        expected={"title": "Style", "content": "long answers"})["found"]
+
+
+def test_a_sidebar_edit_without_expected_still_wins(chat):
+    user, _ = chat
+    note_id = db.save_note(user, "Milk", "buy oat milk")
+    db.update_note(user, note_id, "Milk", "changed")
+    assert db.update_note_idempotent(user, note_id, "Milk", "mine", "")["found"]
+
+
+def _expected_task(user, task_id):
+    [task] = [t for t in db.get_tasks(user) if t["id"] == task_id]
+    return {field: task[field] for field in UNDO_TASK_FIELDS}
+
+
+def test_an_undo_with_the_expected_task_writes_back(chat):
+    user, _ = chat
+    task_id = deadline_task(user)
+    result = db.edit_task_idempotent(user, task_id, "Call Sam", "", "undo-1",
+                                     expected=_expected_task(user, task_id))
+    assert result["found"] and not result["due_at_utc"]
+
+
+def test_an_undo_with_no_deadline_expected_matches_a_task_without_one(chat):
+    user, _ = chat
+    task_id = db.create_task(user, "Call Sam")
+    expected = {"title": "Call Sam", "due_at_utc": "", "legacy_due_date": ""}
+    assert db.edit_task_idempotent(user, task_id, "Call Bo", None, "u1",
+                                   expected=expected)["found"]
+
+
+def test_an_undo_refuses_a_task_changed_since(chat):
+    user, _ = chat
+    task_id = deadline_task(user)
+    expected = _expected_task(user, task_id)
+    db.update_task_deadline(user, task_id, "2031-05-05 10:00")
+    with pytest.raises(db.StaleVersion):
+        db.edit_task_idempotent(user, task_id, "Call Sam", "", "undo-1", expected=expected)
+    assert _expected_task(user, task_id)["due_at_utc"].startswith("2031")
+
+
+def test_an_undo_refuses_a_task_done_since(chat):
+    user, _ = chat
+    task_id = deadline_task(user)
+    expected = _expected_task(user, task_id)
+    db.complete_task(user, task_id)
+    with pytest.raises(db.StaleVersion):
+        db.edit_task_idempotent(user, task_id, "Call Sam", "", "undo-1", expected=expected)
+    assert _expected_task(user, task_id)["due_at_utc"]
+
+
+def test_a_refused_undo_writes_nothing_and_frees_its_key(chat):
+    """A refusal rolls back: nothing is written, the retry key stays free."""
+    user, _ = chat
+    note_id = db.save_note(user, "Milk", "changed")
+    with pytest.raises(db.StaleVersion):
+        db.update_note_idempotent(user, note_id, "Milk", "old", "undo-k",
+                                  expected={"title": "Milk", "content": "buy oat milk"})
+    assert db.update_note_idempotent(user, note_id, "Milk", "old", "undo-k",
+                                     expected={"title": "Milk", "content": "changed"})["found"]

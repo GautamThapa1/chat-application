@@ -8,6 +8,7 @@ from backend.generated import chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
+from backend.orchestrator.undo import ExpectedTask, task_expected
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
@@ -23,6 +24,8 @@ class TaskEdit(BaseModel):
     # Left out: the deadline stays as it is. "" clears it.
     due_at_local: str | None = Field(default=None, max_length=100)
     idempotency_key: str = Field(min_length=1, max_length=100)
+    # Sent by an Undo only: refused (409) if the task changed or was done since.
+    expected: ExpectedTask | None = None
 
 
 async def _call(request: Request, method: str, message):
@@ -39,6 +42,7 @@ async def _call(request: Request, method: str, message):
             grpc.StatusCode.UNAUTHENTICATED: 401,
             grpc.StatusCode.NOT_FOUND: 404,
             grpc.StatusCode.ALREADY_EXISTS: 409,
+            grpc.StatusCode.FAILED_PRECONDITION: 409,  # an Undo: changed since
         }.get(exc.code(), 503)
         detail = exc.details() if status != 503 else "Service temporarily unavailable."
         if status == 404:
@@ -62,7 +66,8 @@ async def list_tasks(request: Request):
 
 @router.put("/{task_id}")
 async def edit_task(body: TaskEdit, request: Request, task_id: int = Path(gt=0)):
-    """The user's own edit of a title and deadline. The last write wins."""
+    """The user's own edit of a title and deadline (the last write wins), or
+    an Undo, which sends `expected` and is refused if the task changed since."""
     title = body.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="Task title cannot be blank.")
@@ -70,7 +75,7 @@ async def edit_task(body: TaskEdit, request: Request, task_id: int = Path(gt=0))
     result = await _call(request, "UpdateTask", chat_pb2.UpdateTaskRequest(
         task_id=task_id, title=title, keep_deadline=keep,
         due_at_local="" if keep else body.due_at_local.strip(),
-        idempotency_key=body.idempotency_key))
+        idempotency_key=body.idempotency_key, expected=task_expected(body.expected)))
     return {"task": _task_json(result.task)}
 
 
