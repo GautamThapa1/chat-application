@@ -553,8 +553,10 @@ on it, and remove it once fixed.
 - An attachment-only prompt resent after a Stop makes new items (no text to match).
 - Missed-failure records are in memory: a web app restart loses them, and they are pruned only on
   sync.
-- An orchestrator crash between `ClaimStop` and the stop save loses both the partial and the full
-  reply.
+- If the stop save fails or the orchestrator crashes after `ClaimStop`, both the partial and the
+  full reply are lost (the `stopping` claim blocks the service's save).
+- Stop waits for the `ClaimStop` round trip (up to 2 s, `_CLAIM_STOP_TIMEOUT_SECONDS`) before
+  cancelling; meanwhile the model may keep streaming or start a tool.
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in
   [search_text.py](backend/service/search_text.py) is unset until measured with
   `scripts/measure_memory_search.py --live`.
