@@ -3543,7 +3543,8 @@ test("a note the assistant updated shows a card that can undo it", async () => {
   await tick(20);
 
   const put = page.db.library.sent.find((s) => s.method === "PUT");
-  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk" }]);
+  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk",
+    expected: { title: "Groceries", content: "Milk and eggs" } }]);
   assert.match(undoCard(page).querySelector(".pending-label").textContent, /Change undone/);
   assert.ok(undoCard(page).classList.contains("is-done"));
   assert.equal(undoButton(page), undefined);
@@ -3562,7 +3563,8 @@ test("a memory update can be undone", async () => {
   await tick(20);
 
   const put = page.db.library.sent.find((s) => s.method === "PUT");
-  assert.deepEqual([put.section, put.id, put.body], ["memories", 3, { title: "Style", content: "Long" }]);
+  assert.deepEqual([put.section, put.id, put.body], ["memories", 3, { title: "Style", content: "Long",
+    expected: { title: "Style", content: "Short" } }]);
 });
 
 test("a deadline change can be undone to the exact old deadline", async () => {
@@ -3612,7 +3614,8 @@ test("a rerun that revised its own note shows an undo card, not an added card", 
   page.click(undoButton(page));
   await tick(20);
   const put = page.db.library.sent.find((s) => s.method === "PUT");
-  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk" }]);
+  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk",
+    expected: { title: "Groceries", content: "Milk and eggs" } }]);
 });
 
 test("a rerun that revised its own task shows the old title and undoes both", async () => {
@@ -4210,7 +4213,8 @@ test("undoing a lasting card writes the old values back", async () => {
   page.click(undoButton(page));
   await tick(20);
   const put = page.db.library.sent.find((s) => s.method === "PUT");
-  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk" }]);
+  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk",
+    expected: { title: "Groceries", content: "Milk and eggs" } }]);
   assert.match(undoCard(page).querySelector(".pending-label").textContent, /Change undone/);
   assert.equal(undoButton(page), undefined);
 });
@@ -4229,7 +4233,7 @@ test("a change shows once after the reply completes", async () => {
   assert.equal(page.$$(".undo-card").length, 1);
 });
 
-// ---------- Hand-off from live to lasting cards ----------
+// ---------- Hand-off from live to lasting cards, and compare-and-set Undo ----------
 
 const TASK_FIELDS = { legacy_due_date: "", timezone: "UTC", due_at_utc: "" };
 const BULK_REVISION = {
@@ -4318,4 +4322,65 @@ test("a failed reload after the reply keeps the live card", async () => {
   await tick(30);
   assert.equal(page.$$(".undo-card").length, 1);
   assert.ok(undoButton(page));
+});
+
+test("an undo sends the values it expects the item to hold", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.click(undoButton(page));
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual(put.body.expected, { title: "Groceries", content: "Milk and eggs" });
+});
+
+test("a task undo sends the deadline fields it expects", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  const task = { title: "Call mum", legacy_due_date: "", timezone: "UTC" };
+  page.socket.serverSend(updateEvent(request_id, "update_task", {
+    task_id: 5, title: "Call mum", due_at_utc: "2099-01-08T04:00:00Z", status: "📅 Task deadline updated",
+    undo: { before: { ...task, due_at_utc: "" }, after: { ...task, due_at_utc: "2099-01-08T04:00:00Z" } },
+  }));
+  page.click(undoButton(page));
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual(put.body.expected,
+    { title: "Call mum", due_at_utc: "2099-01-08T04:00:00Z", legacy_due_date: "" });
+});
+
+const CHANGED = [{ detail: "It was changed since, so it was not undone." }, 409];
+
+test("undoing a change the user changed since says so and offers no Undo", async () => {
+  const page = await boot({ db: libraryDb({ writeError: CHANGED }) });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.click(undoButton(page));
+  await tick(20);
+  assert.match(undoCard(page).querySelector(".pending-error").textContent, /changed since/);
+  assert.ok(!undoButton(page), "no Undo button");
+  assert.doesNotMatch(undoCard(page).textContent, /Change undone/);
+});
+
+test("a lasting card whose item changed since says so and offers no Undo", async () => {
+  const db = chatWithChangeCard();
+  db.library.writeError = CHANGED;
+  const page = await boot({ db });
+  await page.open("Chat A");
+  await tick(20);
+  page.click(undoButton(page));
+  await tick(20);
+  assert.match(undoCard(page).querySelector(".pending-error").textContent, /changed since/);
+  assert.ok(!undoButton(page), "no Undo button");
+});
+
+test("a bulk revision changed since says so and offers no Undo", async () => {
+  const result = { ...bulkResult([]), updated: [structuredClone(BULK_REVISION)], updated_count: 1 };
+  const page = await bulkLibraryPage(result, { writeError: CHANGED });
+  page.click(summaryButtons(page, "Undo")[0]);
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual(put.body.expected, { title: "Pay rent today", due_at_utc: "", legacy_due_date: "" });
+  assert.match(page.threadText(), /Could not undo task: It was changed since/);
+  assert.equal(summaryButtons(page, "Undo").length, 0);
 });

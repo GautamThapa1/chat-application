@@ -2299,17 +2299,32 @@ export function createChatStore() {
     }
   }
 
-  /** The PUT body that writes back what an update replaced. */
-  function undoBody(kind, before) {
+  /**
+   * The PUT body that writes back what an update replaced. `expected` is what
+   * the update wrote: the server refuses (409) if the item no longer holds it.
+   */
+  function undoBody(kind, { before, after }) {
     return kind === "update_task"
       ? {
         title: before.title,
         // The exact old moment (an ISO time in UTC), a date-only deadline, or none.
         due_at_local: before.due_at_utc || before.legacy_due_date || "",
         idempotency_key: newRequestId(),
+        expected: {
+          title: after.title,
+          due_at_utc: after.due_at_utc || "",
+          legacy_due_date: after.legacy_due_date || "",
+        },
       }
-      : { title: before.title, content: before.content };
+      : {
+        title: before.title,
+        content: before.content,
+        expected: { title: after.title, content: after.content },
+      };
   }
+
+  // A 409 on an Undo: the item changed since, so the old values were not written.
+  const CHANGED_SINCE = "It was changed since, so it was not undone.";
 
   /** Undo one task the bulk card lists as updated: write its old values back. */
   async function undoBulkUpdate(chat, taskId) {
@@ -2317,15 +2332,21 @@ export function createChatStore() {
       .filter((item) => item?.tool === "create_tasks" && Array.isArray(item.result?.updated))
       .flatMap((item) => item.result.updated)
       .find((entry) => entry?.task_id === taskId);
-    if (!task?.undo?.before || task.undone || task.removing || chat.bulkUndoing) return;
+    if (!task?.undo?.before || !task.undo.after || task.undone || task.removing
+      || task.changed_since || chat.bulkUndoing) return;
     const generation = userStateGeneration;
     task.removing = true;
     emit();
     try {
-      const response = await api(`/api/tasks/${taskId}`, "PUT", undoBody("update_task", task.undo.before));
+      const response = await api(`/api/tasks/${taskId}`, "PUT", undoBody("update_task", task.undo));
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         sessionEnded();
+        return;
+      }
+      if (response.status === 409) {
+        task.changed_since = true; // no Undo on the row any more
+        setNotice(chat, `Could not undo task: ${CHANGED_SINCE}`, true);
         return;
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
@@ -2342,7 +2363,7 @@ export function createChatStore() {
     }
   }
 
-  /** Write back what one update replaced, marking the card's own state. Last write wins. */
+  /** Write back what one update replaced, marking the card's own state. Refused if changed since. */
   async function writeBackUndo(item) {
     if (!isUndoableResult(item) || item.undone || item.undoing || item.gone) return;
     const kind = undoKind(item);
@@ -2353,7 +2374,7 @@ export function createChatStore() {
     emit();
     try {
       const response = await api(`${LIBRARY[spec.section].list}/${item.result[spec.id]}`, "PUT",
-        undoBody(kind, item.result.undo.before));
+        undoBody(kind, item.result.undo));
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         sessionEnded();
@@ -2362,6 +2383,11 @@ export function createChatStore() {
       if (response.status === 404) {
         item.gone = true;
         item.undoError = "It was deleted since, so there is nothing to undo.";
+        return;
+      }
+      if (response.status === 409) {
+        item.gone = true;
+        item.undoError = CHANGED_SINCE;
         return;
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
