@@ -101,6 +101,7 @@ class Generation:
     tool_results: list[dict] = field(default_factory=list)
     task: asyncio.Task | None = None
     stopping: bool = False  # Stop was accepted; later ones are ignored
+    saving_stopped: bool = False  # saving the partial text; never cancel now
 
     @property
     def text(self) -> str:
@@ -173,20 +174,14 @@ class GenerationHub:
         if self._generations.get(key) is gen:
             del self._generations[key]
 
-    def cancel(
-        self, user_id: int, request_id: object, conversation_id: object = None
-    ) -> bool:
-        for (uid, conv_id), gen in list(self._generations.items()):
-            if uid != user_id or gen.request_id != request_id:
-                continue
-            if conversation_id is not None and conversation_id != conv_id:
-                continue
-            # Cancelling twice would interrupt the save of the stopped reply.
-            if gen.task is not None and not gen.task.done() and not gen.stopping:
-                gen.stopping = True
-                gen.task.cancel()
-                return True
-        return False
+    @staticmethod
+    def _cancel_task(gen: Generation) -> None:
+        """Cancel the task unless it is done or already saving a stopped reply.
+
+        Cancelling during that save would abandon it and lose the text.
+        """
+        if gen.task is not None and not gen.task.done() and not gen.saving_stopped:
+            gen.task.cancel()
 
     async def stop(
         self, user_id: int, request_id: object, conversation_id: object, stub
@@ -223,8 +218,7 @@ class GenerationHub:
                 return
         except Exception as exc:
             log.warning("Could not claim the stop: %s", type(exc).__name__)
-        if gen.task is not None and not gen.task.done():
-            gen.task.cancel()
+        self._cancel_task(gen)
 
     def start_stop(
         self, user_id: int, request_id: object, conversation_id: object, stub
@@ -429,6 +423,7 @@ async def _run_generation_with_trace(
 
     except asyncio.CancelledError:
         cancelled = True
+        gen.saving_stopped = True
         draft = await _save_stopped_reply(gen, stub)
         terminal = ("cancelled", {"draft": draft} if draft else {})
 

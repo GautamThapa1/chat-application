@@ -976,6 +976,7 @@ async def test_stop_still_cancels_when_the_claim_fails():
 @pytest.mark.asyncio
 async def test_stream_ending_quietly_after_a_claimed_stop_saves_the_partial():
     release = asyncio.Event()
+    save_started = asyncio.Event()
 
     async def stream(request):
         yield started()
@@ -984,12 +985,19 @@ async def test_stream_ending_quietly_after_a_claimed_stop_saves_the_partial():
 
     stub = FakeStub(lambda request: stream(request))
 
+    async def slow_save(request, timeout=None):
+        save_started.set()
+        await asyncio.sleep(0.1)
+        stub.saved.append(request)
+        return chat_pb2.SaveConversationResponse(outcome="saved")
+
     async def claim(request, timeout=None):
         stub.order.append("claim")
-        release.set()
-        await asyncio.sleep(0.05)
+        release.set()  # the service's save sees the claim and ends the stream
+        await save_started.wait()  # the claim answer arrives during our save
         return chat_pb2.ClaimStopResponse(outcome="claimed")
 
+    stub.SaveConversation = slow_save
     stub.ClaimStop = claim
     websocket = LiveWebSocket()
     task = start_endpoint(websocket, stub)
