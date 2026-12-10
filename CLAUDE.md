@@ -260,7 +260,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   A card is kept only if the item still equals `undo.after` (a task also not done), one per item (the
   newest wins), and every write that changes or deletes a note, memory or task drops its rows
   (`db.drop_reply_changes`), so Undo never writes back stale values. Regenerate keeps the
-  message id, so the cards stay. A repeat create of an item the user changed since (edited, or a
+  message id, so the cards stay. An edit moves the cards of the replies it removes onto its new
+  reply (their changes still stand), in the same transaction. A corrupt `card_json` row is skipped
+  with a WARNING, so the conversation still loads. A repeat create of an item the user changed since (edited, or a
   task ticked done) returns its current values and the browser part gets `changed_since`: `SavedCard`
   shows Edit and no Undo, and a bulk row has no Undo and Undo all skips it.
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
@@ -566,8 +568,8 @@ on it, and remove it once fixed.
 - Saved, done and bulk-add cards are still live-only (lost on reload); only update cards last.
 - A stopped reply stores no lasting cards (neither a stopped new message's partial save nor a
   stopped draft).
-- Editing a message removes later replies and their lasting cards, even when those changes still
-  stand.
+- Regenerating a reply removes the later replies and their lasting cards, even when those changes
+  still stand (an edit moves them to its new reply).
 - An item changed twice in one turn keeps only the newest card, so the first change's Undo is lost.
 - A lasting card's undo error resets on reload.
 - Sending the same request again after a reply that finished makes new items, on purpose.

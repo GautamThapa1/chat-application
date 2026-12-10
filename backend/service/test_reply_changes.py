@@ -352,3 +352,50 @@ def test_get_conversation_lists_the_cards_with_the_messages(chat, monkeypatch):
         next(m.message_id for m in response.messages if m.role == "user"): [],
         reply: [note_card(note_id)],
     }
+
+
+def test_a_corrupt_card_row_is_skipped_with_a_warning(chat, caplog):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    second = db.save_note(user, "Bread", "rye")
+    db.save_conversation(user, conversation, "more", "Done.", "r2",
+                         changes=[note_card(second, ("Bread", "white"), ("Bread", "rye"))])
+    conn = db.get_connection()
+    try:
+        with conn:
+            conn.execute("UPDATE reply_changes SET card_json = '{not json' WHERE item_id = ?",
+                         (note_id,))
+    finally:
+        conn.close()
+    with caplog.at_level("WARNING", logger="backend.service.db"):
+        cards = db.list_reply_changes(user, conversation)
+    assert [card["result"]["note_id"] for found in cards.values() for card in found] == [second]
+    [record] = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "JSONDecodeError" in record.getMessage()
+    assert "not json" not in record.getMessage()
+
+
+def test_an_edit_moves_the_standing_cards_of_removed_replies_to_the_new_reply(chat):
+    user, conversation = chat
+    db.save_conversation(user, conversation, "q", "a", "r0")
+    question = db.get_conversation_messages(user, conversation)[0]["id"]
+    note_id = saved_note(chat)  # a later turn, which the edit removes
+    task_id = deadline_task(user)
+    assert db.replace_edited_turn(user, conversation, question, "q2", "a2", "r3",
+                                  changes=[task_card(user, task_id)])
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {
+        reply: [note_card(note_id), task_card(user, task_id)]}
+
+
+def test_an_edit_keeps_its_own_newer_card_for_a_moved_item(chat):
+    user, conversation = chat
+    db.save_conversation(user, conversation, "q", "a", "r0")
+    question = db.get_conversation_messages(user, conversation)[0]["id"]
+    note_id = saved_note(chat)
+    db.update_note(user, note_id, "Milk", "buy goat milk")
+    newer = note_card(note_id, ("Milk", "buy oat milk"), ("Milk", "buy goat milk"))
+    assert db.replace_edited_turn(user, conversation, question, "q2", "a2", "r3",
+                                  changes=[newer])
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {reply: [newer]}

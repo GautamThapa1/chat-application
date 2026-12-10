@@ -1148,7 +1148,14 @@ def list_reply_changes(user_id: int, conversation_id: int) -> dict[int, list[dic
         conn.close()
     cards: dict[int, list[dict]] = {}
     for row in rows:
-        cards.setdefault(row["message_id"], []).append(json.loads(row["card_json"]))
+        try:
+            card = json.loads(row["card_json"])
+        except ValueError as exc:
+            # One bad row must not stop the conversation from loading.
+            logger.warning("Skipped an unreadable change card: message %s, %s",
+                           row["message_id"], type(exc).__name__)
+            continue
+        cards.setdefault(row["message_id"], []).append(card)
     return cards
 
 
@@ -1324,6 +1331,15 @@ def replace_edited_turn(
             if target is None:
                 return False
 
+            # The removed replies' changes still stand: park their cards on
+            # the edited message (kept), then give them to the new reply.
+            # An item has one card at most, so none needs a tie-break here;
+            # the new reply's own card for an item replaces a moved one.
+            conn.execute(
+                """UPDATE reply_changes SET message_id = ?
+                  WHERE conversation_id = ? AND user_id = ? AND message_id > ?""",
+                (message_id, conversation_id, user_id, message_id),
+            )
             conn.execute(
                 """DELETE FROM messages
                   WHERE conversation_id = ? AND user_id = ?
@@ -1352,6 +1368,11 @@ def replace_edited_turn(
                    VALUES (?, ?, 'assistant', ?)""",
                 (conversation_id, user_id, response),
             ).lastrowid
+            conn.execute(
+                """UPDATE reply_changes SET message_id = ?
+                  WHERE conversation_id = ? AND user_id = ? AND message_id = ?""",
+                (reply_id, conversation_id, user_id, message_id),
+            )
             _store_reply_changes(conn, user_id, conversation_id, reply_id, changes)
             if request_id:
                 conn.execute(
