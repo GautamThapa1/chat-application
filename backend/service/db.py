@@ -902,11 +902,12 @@ def preceding_user_message_id(
 # Stopped drafts
 # --------------------------------------------------------------------------- #
 class ReplyStopped(Exception):
-    """Stop saved this request as a draft first, so the reply must not replace anything."""
+    """Stop claimed or saved this request first, so the reply must not replace anything."""
 
 
 def _request_kind(conn, user_id, conversation_id, request_id) -> str | None:
-    """None if the request saved nothing yet, else 'reply' or 'draft'."""
+    """None if the request saved nothing yet, else its kind: 'reply', 'draft',
+    'stopping' (a Stop claimed it), or 'stopped' (a Stop saved the partial reply)."""
     row = conn.execute(
         """SELECT kind FROM conversation_response_requests
             WHERE conversation_id = ? AND user_id = ? AND request_id = ?""",
@@ -921,6 +922,45 @@ def _claim_draft_request(conn, user_id, conversation_id, request_id) -> None:
            (conversation_id, user_id, request_id, kind)
            VALUES (?, ?, ?, 'draft')""",
         (conversation_id, user_id, request_id),
+    )
+
+
+def claim_stop(user_id: int, conversation_id: int, request_id: str) -> str:
+    """Mark a request as being stopped, before its reply is cancelled.
+
+    The service's own save of the full reply then finds the claim and saves
+    nothing; the Stop's save of the partial text takes the claim over.
+    Returns "claimed", or "already_completed" if the full reply was saved first.
+    """
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            owned = conn.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id = ? AND user_id = ?",
+                (conversation_id, user_id),
+            ).fetchone()
+            if owned is None:
+                raise ConversationNotFound
+            kind = _request_kind(conn, user_id, conversation_id, request_id)
+            if kind is None:
+                conn.execute(
+                    """INSERT INTO conversation_response_requests
+                       (conversation_id, user_id, request_id, kind)
+                       VALUES (?, ?, ?, 'stopping')""",
+                    (conversation_id, user_id, request_id),
+                )
+                return "claimed"
+            return "already_completed" if kind == "reply" else "claimed"
+    finally:
+        conn.close()
+
+
+def _set_request_kind(conn, user_id, conversation_id, request_id, kind) -> None:
+    conn.execute(
+        """UPDATE conversation_response_requests SET kind = ?
+            WHERE conversation_id = ? AND user_id = ? AND request_id = ?""",
+        (kind, conversation_id, user_id, request_id),
     )
 
 
@@ -977,7 +1017,7 @@ def save_stopped_draft(
             if owned is None:
                 raise ConversationNotFound
             kind = _request_kind(conn, user_id, conversation_id, request_id)
-            if kind is not None:
+            if kind is not None and kind != "stopping":
                 return "saved" if kind == "draft" else "already_completed"
             target = conn.execute(
                 """SELECT 1 FROM messages
@@ -995,7 +1035,10 @@ def save_stopped_draft(
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (conversation_id, user_id, mode, target_message_id, prompt, content),
             )
-            _claim_draft_request(conn, user_id, conversation_id, request_id)
+            if kind == "stopping":  # the Stop's own claim
+                _set_request_kind(conn, user_id, conversation_id, request_id, "draft")
+            else:
+                _claim_draft_request(conn, user_id, conversation_id, request_id)
             return "saved"
     finally:
         conn.close()
@@ -1079,7 +1122,7 @@ def replace_edited_turn(
             conn.execute("BEGIN IMMEDIATE")
             if request_id:
                 kind = _request_kind(conn, user_id, conversation_id, request_id)
-                if kind == "draft":
+                if kind in ("draft", "stopping"):
                     raise ReplyStopped
                 if kind is not None:
                     return True
@@ -1152,7 +1195,7 @@ def replace_assistant_response(
             conn.execute("BEGIN IMMEDIATE")  # the duplicate check is part of the write
             if request_id:
                 kind = _request_kind(conn, user_id, conversation_id, request_id)
-                if kind == "draft":
+                if kind in ("draft", "stopping"):
                     raise ReplyStopped
                 if kind is not None:
                     return True
@@ -1258,8 +1301,13 @@ def save_conversation(
     keep_drafts: list[int] | None = None,
     keep_tracker_drafts: list[int] | None = None,
     keep_clear_cards: list[str] | None = None,
+    stop_save: bool = False,
 ) -> str:
     """Save one question and reply, once per request_id.
+
+    `stop_save` is the Stop's save of the partial text. It takes over a Stop's
+    claim ('stopping'); the service's own save of the full reply raises
+    ReplyStopped when it finds one.
 
     `attachment_ids` (pending uploads) are linked to the user message in the
     same transaction; an unusable one raises InvalidInput and saves nothing.
@@ -1289,12 +1337,11 @@ def save_conversation(
             # A request ID prevents duplicate response pairs when a WebSocket
             # completion/retry is delivered more than once.
             if request_id:
-                existing = conn.execute(
-                    """SELECT 1 FROM conversation_response_requests
-                        WHERE conversation_id = ? AND user_id = ? AND request_id = ?""",
-                    (conversation_id, user_id, request_id),
-                ).fetchone()
-                if existing is not None:
+                existing_kind = _request_kind(conn, user_id, conversation_id, request_id)
+                if existing_kind == "stopping" and not stop_save:
+                    raise ReplyStopped
+                claimed = existing_kind == "stopping"
+                if existing_kind is not None and not claimed:
                     # The same text again is a retry of this very save.
                     same = conn.execute(
                         """SELECT 1 FROM messages
@@ -1303,12 +1350,17 @@ def save_conversation(
                         (conversation_id, user_id, assistant_content),
                     ).fetchone()
                     return "saved" if same else "already_completed"
-                conn.execute(
-                    """INSERT INTO conversation_response_requests
-                       (conversation_id, user_id, request_id)
-                       VALUES (?, ?, ?)""",
-                    (conversation_id, user_id, request_id),
-                )
+                if claimed:
+                    _set_request_kind(
+                        conn, user_id, conversation_id, request_id, "stopped")
+                else:
+                    conn.execute(
+                        """INSERT INTO conversation_response_requests
+                           (conversation_id, user_id, request_id, kind)
+                           VALUES (?, ?, ?, ?)""",
+                        (conversation_id, user_id, request_id,
+                         "stopped" if stop_save else "reply"),
+                    )
 
             # After an edit the (edited) user message is already stored and has
             # no answer yet. Saving it again would show the prompt twice, so in

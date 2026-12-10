@@ -361,3 +361,13 @@ def test_rpc_rejects_invalid_drafts(chat, changes):
     with pytest.raises(_Abort, match="INVALID_ARGUMENT"):
         call(user_id, "SaveStoppedDraft", rpc_request(user_id, cid, **changes))
     assert drafts(user_id, cid) == []
+
+
+def test_claimed_stop_blocks_regenerate_and_edit(chat):
+    user_id, _, cid, _ = chat
+    for mode in MODES:
+        args = draft_args(user_id, cid, mode, request_id=f"claim-{mode}")
+        assert db.claim_stop(user_id, cid, args["request_id"]) == "claimed"
+        with pytest.raises(db.ReplyStopped):
+            complete(args)
+        assert db.save_stopped_draft(**args) == "saved"

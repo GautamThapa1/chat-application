@@ -752,6 +752,19 @@ async def test_validate_session_uses_one_database_lookup(aio_stub, monkeypatch, 
     )
 
 
+@pytest.mark.asyncio
+async def test_claim_stop_needs_a_session_and_claims(aio_stub):
+    user_id = db.register_user("claimer", "correct-horse")
+    cid = db.create_conversation(user_id, "Claim")["id"]
+    request = chat_pb2.ClaimStopRequest(conversation_id=cid, request_id="r1")
+    with pytest.raises(grpc.RpcError) as missing:
+        await aio_stub.ClaimStop(request)
+    assert missing.value.code() == grpc.StatusCode.UNAUTHENTICATED
+    metadata = ((SESSION_METADATA_KEY, db.create_session(user_id)),)
+    assert (await aio_stub.ClaimStop(request, metadata=metadata)).outcome == "claimed"
+    assert "/chat.ChatService/ClaimStop" not in auth_interceptor.PUBLIC_METHODS
+
+
 # ---------- Unexpected handler failures are logged with their method and trace ----------
 
 @pytest.mark.asyncio

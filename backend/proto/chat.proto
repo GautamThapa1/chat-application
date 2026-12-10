@@ -84,6 +84,16 @@ message SaveConversationResponse {
   string outcome = 2;
 }
 
+message ClaimStopRequest {
+  int64  conversation_id = 1;
+  string request_id      = 2;
+}
+
+message ClaimStopResponse {
+  // "claimed", or "already_completed" when the full reply was saved first.
+  string outcome = 1;
+}
+
 message Conversation {
   int64  conversation_id = 1;
   int64  user_id         = 2;
@@ -772,6 +782,7 @@ service ChatService {
   rpc Logout(LogoutRequest)                     returns (LogoutResponse);
   rpc ValidateSession(ValidateSessionRequest)   returns (ValidateSessionResponse);
   rpc SaveConversation(SaveConversationRequest) returns (SaveConversationResponse);
+  rpc ClaimStop(ClaimStopRequest) returns (ClaimStopResponse);
   rpc SaveStoppedDraft(SaveStoppedDraftRequest) returns (SaveStoppedDraftResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
   rpc ListJournalDrafts(ListJournalDraftsRequest) returns (ListJournalDraftsResponse);

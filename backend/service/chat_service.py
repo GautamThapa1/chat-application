@@ -617,12 +617,29 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 request.assistant_content,
                 request.request_id,
                 attachment_ids=list(request.attachment_ids),
+                stop_save=True,  # only the orchestrator's Stop path calls this RPC
             )
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         except ValueError as exc:
             await _abort_invalid(context, exc)
         return chat_pb2.SaveConversationResponse(success=True, outcome=outcome)
+
+    async def ClaimStop(self, request, context):
+        await _require_text(context, request.request_id)
+        await _require_within_limits(context, request_id=request.request_id)
+        user_id = current_user_id()
+        try:
+            outcome = await asyncio.to_thread(
+                db.claim_stop, user_id, request.conversation_id, request.request_id
+            )
+        except db.ConversationNotFound:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+        logger.info(
+            "ClaimStop %s user=%s conversation=%s",
+            outcome, user_id, request.conversation_id,
+        )
+        return chat_pb2.ClaimStopResponse(outcome=outcome)
 
     async def SaveStoppedDraft(self, request, context):
         if request.mode not in {"edit", "regenerate"}:

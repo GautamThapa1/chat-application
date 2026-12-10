@@ -38,3 +38,31 @@ def test_repeating_the_same_save_is_still_saved(chat):
     save(chat, "partial")
     assert save(chat, "partial") == "saved"
     assert replies(chat) == ["partial"]
+
+
+def test_claimed_stop_blocks_the_full_reply(chat):
+    user, conversation = chat
+    assert db.claim_stop(user, conversation, "r1") == "claimed"
+    with pytest.raises(db.ReplyStopped):
+        save(chat, "partial and the rest")
+    assert db.save_conversation(
+        user, conversation, "question", "partial", "r1", stop_save=True) == "saved"
+    assert replies(chat) == ["partial"]
+
+
+def test_claim_after_the_full_reply_says_completed(chat):
+    user, conversation = chat
+    assert save(chat, "partial and the rest") == "saved"
+    assert db.claim_stop(user, conversation, "r1") == "already_completed"
+
+
+def test_claiming_twice_is_still_claimed(chat):
+    user, conversation = chat
+    assert db.claim_stop(user, conversation, "r1") == "claimed"
+    assert db.claim_stop(user, conversation, "r1") == "claimed"
+
+
+def test_claim_in_an_unknown_conversation_is_not_found(chat):
+    user, conversation = chat
+    with pytest.raises(db.ConversationNotFound):
+        db.claim_stop(user, conversation + 99, "r1")
