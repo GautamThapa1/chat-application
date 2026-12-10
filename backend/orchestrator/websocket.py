@@ -38,6 +38,7 @@ MAX_IMAGES_PER_MESSAGE = 3  # MAX_IMAGES_PER_MESSAGE in backend/service/attachme
 _GENERIC_CHAT_ERROR = "Something went wrong. Please try again."
 _SAVE_PARTIAL_TIMEOUT_SECONDS = 5
 _SAVE_PARTIAL_ATTEMPTS = 2
+_CLAIM_STOP_TIMEOUT_SECONDS = 2
 
 
 def _friendly_grpc_error(code: grpc.StatusCode) -> str:
@@ -113,11 +114,13 @@ class GenerationHub:
         # stores users generations and connections
         self._generations: dict[tuple[int, int], Generation] = {}
         self._connections: dict[int, set[Connection]] = {}
+        self._stop_tasks: set[asyncio.Task] = set()
 
     def reset(self) -> None:
         """Forget everything (used by tests)."""
         self._generations.clear()
         self._connections.clear()
+        self._stop_tasks.clear()
 
     # ---- viewers ---------------------------------------------------- #
     def add_connection(self, user_id: int, conn: Connection) -> None:
@@ -184,6 +187,61 @@ class GenerationHub:
                 gen.task.cancel()
                 return True
         return False
+
+    async def stop(
+        self, user_id: int, request_id: object, conversation_id: object, stub
+    ) -> None:
+        """Stop a reply: claim it in the service first, then cancel the task.
+
+        The claim makes the service's own final save lose, so a Stop that lands
+        during that save keeps the stopped text. "already_completed" means the
+        full reply committed first, so the task is left to deliver `completed`.
+        A failed claim falls back to cancelling alone.
+        """
+        gen = next(
+            (
+                g
+                for (uid, conv_id), g in self._generations.items()
+                if uid == user_id
+                and g.request_id == request_id
+                and (conversation_id is None or conversation_id == conv_id)
+            ),
+            None,
+        )
+        if gen is None or gen.task is None or gen.task.done() or gen.stopping:
+            return
+        gen.stopping = True
+        try:
+            response = await stub.ClaimStop(
+                chat_pb2.ClaimStopRequest(
+                    conversation_id=gen.conversation_id,
+                    request_id=gen.request_id,
+                ),
+                timeout=_CLAIM_STOP_TIMEOUT_SECONDS,
+            )
+            if response.outcome == "already_completed":
+                return
+        except Exception as exc:
+            log.warning("Could not claim the stop: %s", type(exc).__name__)
+        if gen.task is not None and not gen.task.done():
+            gen.task.cancel()
+
+    def start_stop(
+        self, user_id: int, request_id: object, conversation_id: object, stub
+    ) -> None:
+        """Run `stop` as a task the hub keeps, so the socket keeps reading."""
+        task = asyncio.create_task(
+            self.stop(user_id, request_id, conversation_id, stub)
+        )
+        self._stop_tasks.add(task)
+        task.add_done_callback(self._stop_done)
+
+    def _stop_done(self, task: asyncio.Task) -> None:
+        self._stop_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            log.warning(
+                "Stop task failed: %s", type(task.exception()).__name__
+            )
 
     def _on_done(self, gen: Generation, task: asyncio.Task) -> None:
         self.finish(gen)  # safety net: never leave a "busy" ghost behind
@@ -362,6 +420,10 @@ async def _run_generation_with_trace(
             terminal = ("error", {"error": error})
             saw_terminal = True
 
+        if not saw_terminal and gen.stopping:
+            # A claimed Stop makes the service's save end the stream with no
+            # terminal event; treat it as a stop and save the partial text.
+            raise asyncio.CancelledError
         if not saw_terminal:
             raise ValueError("Chat stream ended without a terminal event.")
 
@@ -435,10 +497,11 @@ async def websocket_endpoint(
 
             # stop/cancel one generation of this user
             if kind == "cancel":
-                hub.cancel(
+                hub.start_stop(
                     user_id,
                     payload.get("request_id"),
                     payload.get("conversation_id"),
+                    stub,
                 )
                 continue
 

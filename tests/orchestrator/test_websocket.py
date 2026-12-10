@@ -66,15 +66,18 @@ class LiveWebSocket:
 
 
 class FakeCall:
-    def __init__(self, events):
+    def __init__(self, events, order=None):
         self._events = events
         self.cancelled = False
+        self._order = order
 
     def __aiter__(self):
         return self._events.__aiter__()
 
     def cancel(self):
         self.cancelled = True
+        if self._order is not None:
+            self._order.append("cancel")
 
 
 class FakeStub:
@@ -87,10 +90,15 @@ class FakeStub:
                 started(), chunk("ok", 0), completed("ok")
             )
 
+        self.order = []
+        self.claims = []
+        self.claim_outcome = "claimed"
+        self.claim_error = None
+
         def stream_message(request):
             self.requests.append(request)
             self.trace_ids.append(get_trace_id())
-            call = FakeCall(stream_factory(request))
+            call = FakeCall(stream_factory(request), self.order)
             self.calls.append(call)
             return call
 
@@ -104,6 +112,13 @@ class FakeStub:
         self.draft_attempts = 0
         self.draft_failures = 0
         self.draft_outcome = "saved"
+
+    async def ClaimStop(self, request, timeout=None):
+        self.order.append("claim")
+        self.claims.append((request, timeout))
+        if self.claim_error is not None:
+            raise self.claim_error
+        return chat_pb2.ClaimStopResponse(outcome=self.claim_outcome)
 
     async def SaveStoppedDraft(self, request, timeout=None):
         self.draft_attempts += 1
@@ -901,3 +916,109 @@ async def test_stop_saves_the_attachment_ids_with_the_partial_reply():
     saved = await stop_reply(stub, LiveWebSocket(), attachment_ids=[4, 5])
 
     assert [list(r.attachment_ids) for r in saved] == [[4, 5]]
+
+
+STOP = {"type": "cancel", "request_id": "request-1"}
+
+
+@pytest.mark.asyncio
+async def test_stop_claims_before_cancelling():
+    stub = endless_stream(started(), chunk("partial", 0))
+
+    saved = await stop_reply(stub, LiveWebSocket())
+
+    assert stub.order == ["claim", "cancel"]
+    request, timeout = stub.claims[0]
+    assert (request.conversation_id, request.request_id) == (3, "request-1")
+    assert timeout == websocket_module._CLAIM_STOP_TIMEOUT_SECONDS == 2
+    assert [r.assistant_content for r in saved] == ["partial"]
+
+
+@pytest.mark.asyncio
+async def test_stop_after_the_reply_saved_lets_it_complete():
+    release = asyncio.Event()
+
+    async def stream(request):
+        yield started()
+        yield chunk("done", 0)
+        await release.wait()
+        yield completed("done")
+
+    stub = FakeStub(lambda request: stream(request))
+    stub.claim_outcome = "already_completed"
+    websocket = LiveWebSocket()
+    task = start_endpoint(websocket, stub)
+    websocket.push(json.loads(create_message("Hello")))
+    await websocket.next_event("chunk")
+    websocket.push(STOP)
+    await wait_until(lambda: stub.claims)
+    await asyncio.sleep(0.05)
+    release.set()
+
+    await websocket.next_event("complete")
+    assert not stub.calls[0].cancelled
+    assert stub.saved == []
+    websocket.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_stop_still_cancels_when_the_claim_fails():
+    stub = endless_stream(started(), chunk("partial", 0))
+    stub.claim_error = RuntimeError("secret detail")
+
+    saved = await stop_reply(stub, LiveWebSocket())
+
+    assert stub.order == ["claim", "cancel"]
+    assert [r.assistant_content for r in saved] == ["partial"]
+
+
+@pytest.mark.asyncio
+async def test_stream_ending_quietly_after_a_claimed_stop_saves_the_partial():
+    release = asyncio.Event()
+
+    async def stream(request):
+        yield started()
+        yield chunk("partial", 0)
+        await release.wait()  # then ends with no terminal event
+
+    stub = FakeStub(lambda request: stream(request))
+
+    async def claim(request, timeout=None):
+        stub.order.append("claim")
+        release.set()
+        await asyncio.sleep(0.05)
+        return chat_pb2.ClaimStopResponse(outcome="claimed")
+
+    stub.ClaimStop = claim
+    websocket = LiveWebSocket()
+    task = start_endpoint(websocket, stub)
+    websocket.push(json.loads(create_message("Hello")))
+    await websocket.next_event("chunk")
+    websocket.push(STOP)
+
+    event = await websocket.next_event()
+    while event["type"] not in ("cancelled", "error", "complete"):
+        event = await websocket.next_event()
+    assert event["type"] == "cancelled"
+    assert [r.assistant_content for r in stub.saved] == ["partial"]
+    websocket.disconnect()
+    await asyncio.wait_for(task, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_second_stop_does_not_claim_again():
+    stub = endless_stream(started(), chunk("partial", 0))
+    websocket = LiveWebSocket()
+    task = start_endpoint(websocket, stub)
+    websocket.push(json.loads(create_message("Hello")))
+    await websocket.next_event("chunk")
+    websocket.push(STOP)
+    websocket.push(STOP)
+    websocket.push({"type": "ping"})
+    await websocket.next_event("pong")
+    await websocket.next_event("cancelled")
+
+    assert stub.order.count("claim") == 1
+    websocket.disconnect()
+    await asyncio.wait_for(task, timeout=1)
