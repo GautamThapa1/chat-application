@@ -87,7 +87,6 @@ function Editing({ task }) {
 /** A task: the checkbox ticks it; the title opens it (Edit inside), like every library row. */
 function Task({ task }) {
   const { state, actions } = useStore();
-  const busy = state.library.tasks.busyId === task.task_id;
   const editing = state.library.tasks.editing === task.task_id;
   return (
     <ItemRow
@@ -100,7 +99,6 @@ function Task({ task }) {
           className="task-box"
           aria-label={task.title}
           checked={task.completed}
-          disabled={busy}
           onChange={() => void (task.completed
             ? actions.reopenTask(task.task_id)
             : actions.completeTask(task.task_id))}

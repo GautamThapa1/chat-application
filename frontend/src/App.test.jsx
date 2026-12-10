@@ -3170,21 +3170,20 @@ test("a section changed while closed reloads when it opens", async () => {
   assert.equal(libraryCalls(page, "GET /api/tasks").length, 2);
 });
 
-test("completeTask sends a fresh idempotency key and reloads tasks", async () => {
+test("completeTask and reopenTask send fresh idempotency keys without reloading tasks", async () => {
   const page = await boot({ db: libraryDb() });
   await act(() => page.store.actions.openSection("tasks"));
   await tick(20);
   await act(() => page.store.actions.completeTask(5));
   await tick(20);
-  await act(() => page.store.actions.completeTask(5));
+  await act(() => page.store.actions.reopenTask(5));
   await tick(20);
 
-  const sent = page.db.library.sent.filter((s) => s.complete);
-  assert.equal(sent.length, 2);
-  assert.equal(sent[0].id, 5);
+  const sent = page.db.library.sent;
+  assert.deepEqual(sent.map((s) => [s.id, s.complete, s.reopen]), [[5, true, false], [5, false, true]]);
   assert.ok(sent[0].body.idempotency_key);
   assert.notEqual(sent[0].body.idempotency_key, sent[1].body.idempotency_key);
-  assert.equal(libraryCalls(page, "GET /api/tasks").length, 3);
+  assert.equal(libraryCalls(page, "GET /api/tasks").length, 1);
 });
 
 test("deleteLibraryItem asks first", async () => {
@@ -3838,6 +3837,40 @@ test("unticking a done task opens it again", async () => {
   assert.ok(sent[0].body.idempotency_key);
   assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Pay rent']").checked, false);
   assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["Open"]);
+});
+
+test("a ticked task shows done at once, before the server answers, with no list reload", async () => {
+  const save = deferred();
+  const page = await boot({ db: libraryDb(), holds: { "/api/tasks/5/complete": save.promise } });
+  await tick(20);
+  await openTab(page, "Tasks");
+  const loads = libraryCalls(page, "GET /api/tasks").length;
+
+  page.click(page.$("#library-panel input[type=checkbox][aria-label='Call mum']"));
+  await tick(5);
+  const box = page.$("#library-panel input[type=checkbox][aria-label='Call mum']");
+  assert.equal(box.checked, true, "ticked before the reply");
+  assert.equal(box.disabled, false, "not greyed out while saving");
+  // Another task can be ticked while the first save is in flight.
+  page.click(page.$("#library-panel input[type=checkbox][aria-label='Pay rent']"));
+  await tick(5);
+  assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Pay rent']").checked, false);
+
+  save.release();
+  await tick(20);
+  assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Call mum']").checked, true);
+  assert.equal(libraryCalls(page, "GET /api/tasks").length, loads, "no reload after a tick");
+});
+
+test("a tick the server refuses goes back and shows the error", async () => {
+  const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
+  await openTab(page, "Tasks");
+
+  page.click(page.$("#library-panel input[type=checkbox][aria-label='Call mum']"));
+  await tick(20);
+
+  assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Call mum']").checked, false);
+  assert.equal(page.store.state.library.tasks.error, "Service temporarily unavailable.");
 });
 
 /** Open a task in the sidebar and press its Edit. */

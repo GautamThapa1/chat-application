@@ -709,15 +709,57 @@ export function createChatStore() {
     });
   }
 
+  const savingTasks = new Set();
+
+  function setTaskCompleted(id, completed) {
+    const section = state.library.tasks;
+    section.items = section.items.map((task) => (task.task_id === id ? { ...task, completed } : task));
+  }
+
+  /**
+   * Tick or untick a sidebar task. The row changes at once and goes back only if the
+   * server refuses, so a tick feels instant; other tasks stay clickable meanwhile.
+   */
+  async function setTaskDone(id, done) {
+    const section = state.library.tasks;
+    const task = section.items.find((item) => item.task_id === id);
+    if (savingTasks.has(id) || (task && task.completed === done)) return;
+    const generation = userStateGeneration;
+    savingTasks.add(id);
+    section.error = "";
+    section.notice = "";
+    if (task) setTaskCompleted(id, done);
+    emit();
+    try {
+      const response = await api(`/api/tasks/${id}/${done ? "complete" : "reopen"}`, "POST",
+        { idempotency_key: newRequestId() });
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        sessionEnded();
+        return;
+      }
+      if (response.status === 404) {
+        dropItem("tasks", id); // already gone: show what is really there
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+    } catch (error) {
+      if (generation !== userStateGeneration) return;
+      if (task) setTaskCompleted(id, !done);
+      section.error = failureText(error);
+    } finally {
+      savingTasks.delete(id);
+      if (generation === userStateGeneration) emit();
+    }
+  }
+
   async function completeTask(id) {
-    await libraryWrite("tasks", id, `/api/tasks/${id}/complete`, "POST",
-      { idempotency_key: newRequestId() }, () => markLibraryStale(["tasks"]));
+    await setTaskDone(id, true);
   }
 
   /** Undo a completion: the task is open again. */
   async function reopenTask(id) {
-    await libraryWrite("tasks", id, `/api/tasks/${id}/reopen`, "POST",
-      { idempotency_key: newRequestId() }, () => markLibraryStale(["tasks"]));
+    await setTaskDone(id, false);
   }
 
   async function deleteTask(id) {
