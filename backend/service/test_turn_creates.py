@@ -298,3 +298,106 @@ def test_a_different_message_on_a_resent_anchor_goes_back_to_its_own(chat):
     seed, create_at = db.turn_keys(user, cid, anchor, "something else", [], "message", None)
     assert create_at == anchor
     assert db.turn_keys(user, cid, anchor, "x", [], "regenerate") == (seed, anchor)
+
+
+# ---- a rerun never silently overwrites (final review) --------------------- #
+def rerun(chat, ctl, mode="regenerate"):
+    """A fresh TurnControl for the same turn, as a regenerate builds it."""
+    return TurnControl(allow_writes=mode != "regenerate", conversation_id=chat[1],
+                       turn_anchor=ctl.turn_anchor, create_seed=ctl.create_seed)
+
+
+def test_a_rerun_with_fewer_items_keeps_the_others(chat):
+    first = control(chat, prompt="p")
+    call(chat, "save_note", note("Groceries", "eggs"), first)
+    call(chat, "save_note", note("Boiler", "due"), first)
+    result = call(chat, "save_note", note("Boiler", "due"), rerun(chat, first))
+    assert sorted(n["title"] for n in notes(chat)) == ["Boiler", "Groceries"]
+    assert result.response["status"] == "📝 Note added"
+
+
+def test_a_sidebar_edit_survives_a_regenerate(chat):
+    first = control(chat, prompt="p")
+    call(chat, "save_note", note("Milk", "buy milk"), first)
+    note_id = notes(chat)[0]["id"]
+    db.update_note(chat[0], note_id, "Milk", "buy milk AND my own notes")
+    result = call(chat, "save_note", note("Milk list", "buy milk"), rerun(chat, first))
+    after = {n["id"]: n for n in notes(chat)}
+    assert after[note_id]["content"] == "buy milk AND my own notes"
+    assert len(after) == 2
+    assert result.response["status"] == "📝 Note added"
+    assert result.response["note_id"] != note_id
+
+
+def test_an_edit_to_a_different_request_is_an_undoable_update(chat):
+    first = control(chat, prompt="remember peanuts")
+    call(chat, "save_memory", note("Allergy", "allergic to peanuts"), first)
+    edited = control(chat, prompt="remember birthday", mode="edit")
+    result = call(chat, "save_memory", note("Birthday", "birthday May 3"), edited)
+    assert result.response["status"] == "🧠 Memory updated"
+    assert "added" not in result.response["status"]
+    assert result.browser["undo"]["before"] == {
+        "title": "Allergy", "content": "allergic to peanuts"}
+    assert result.browser["undo"]["after"] == {
+        "title": "Birthday", "content": "birthday May 3"}
+
+
+def test_a_revision_reads_as_an_update_with_before(chat):
+    call(chat, "save_note", note("Milk", "buy milk"), control(chat))
+    note_id = notes(chat)[0]["id"]
+    result = call(chat, "save_note", note("Milk list", "buy oat milk"), control(chat))
+    assert result.response["status"] == "📝 Note updated"
+    assert result.response["note_id"] == note_id
+    assert result.browser["undo"]["before"] == {"title": "Milk", "content": "buy milk"}
+
+
+def test_a_task_revision_reads_as_an_update_with_before(chat):
+    call(chat, "create_task", {"title": "Call Sam", "due_at_local": "2030-01-01 09:00"},
+         control(chat))
+    result = call(chat, "create_task",
+                  {"title": "Phone Sam", "due_at_local": "2030-02-02 10:00"}, control(chat))
+    assert result.response["status"] == "📅 Task deadline updated"
+    before = result.browser["undo"]["before"]
+    assert before["title"] == "Call Sam" and "2030-01-01" in before["due_at_utc"]
+
+
+def test_a_ticked_task_is_not_revised(chat):
+    call(chat, "create_task", {"title": "Call Sam", "due_at_local": ""}, control(chat))
+    task_id = tasks(chat)[0]["id"]
+    db.complete_task(chat[0], task_id)
+    result = call(chat, "create_task", {"title": "Phone Sam", "due_at_local": ""},
+                  control(chat))
+    assert result.response["status"] == "📌 Task added"
+    assert {t["title"] for t in tasks(chat)} == {"Call Sam", "Phone Sam"}
+
+
+def test_a_rerun_never_revises_an_item_it_already_returned(chat):
+    first = control(chat)
+    call(chat, "save_note", note("A", "a"), first)
+    call(chat, "save_note", note("B", "b"), first)
+    again = rerun(chat, first)
+    call(chat, "save_note", note("B", "b"), again)      # slot 0 -> B (slot 1)
+    call(chat, "save_note", note("C", "c"), again)      # slot 1 holds B: claimed
+    assert sorted(n["title"] for n in notes(chat)) == ["A", "B", "C"]
+
+
+def test_the_same_call_twice_after_an_exact_match_stays_one_item(chat):
+    first = control(chat)
+    call(chat, "save_note", note("A", "a"), first)
+    call(chat, "save_note", note("B", "b"), first)
+    again = rerun(chat, first)
+    one = call(chat, "save_note", note("B", "b"), again)
+    two = call(chat, "save_note", note("B", "b"), again)
+    assert one.response["note_id"] == two.response["note_id"]
+    assert sorted(n["title"] for n in notes(chat)) == ["A", "B"]
+
+
+def test_a_bulk_revision_is_listed_as_updated_with_before(chat):
+    call(chat, "create_tasks", {"tasks": [{"title": "t1"}]}, control(chat))
+    result = call(chat, "create_tasks", {"tasks": [{"title": "t1 new"}]}, control(chat))
+    assert result.response["added"] == []
+    assert [t["title"] for t in result.response["updated"]] == ["t1 new"]
+    shown = result.browser["updated"][0]
+    assert shown["undo"]["before"]["title"] == "t1"
+    assert shown["undo"]["after"]["title"] == "t1 new"
+

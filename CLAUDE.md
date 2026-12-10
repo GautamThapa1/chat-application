@@ -270,12 +270,18 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   fails. Keyword search for memories and notes matches individual words and ranks by how
   many match.
 - The system prompt includes the user's current date and timezone.
-- **Create keys** (`_create_key` in `gemini_chat.py`): the hash of `[conversation_id, anchor,
-  create_seed, name, slot]`. The slot is the Nth create of that tool in the turn (`create_tasks`
-  entries count as `create_task`); identical arguments in one turn reuse their key
-  (`TurnControl.create_keys`); a refused call uses no slot. A rerun whose payload differs on a
-  turn key revises the earlier item in the same transaction (`db.revise_turn_create`, called from
-  `run_idempotent_request`), or creates it again if it was deleted. Seeds live in `turn_seeds`
+- **Create keys** (`_create_key` in `gemini_chat.py`): `turn:<hash of [conversation_id, anchor,
+  create_seed, name]>:<slot>`. The slot is the Nth create of that tool in the turn (`create_tasks`
+  entries count as `create_task`); identical arguments in one turn reuse the key they resolved to
+  (`TurnControl.create_keys`); a refused call uses no slot. `db.run_turn_create` decides in one
+  transaction: (1) a slot of this turn and tool that stored the same values, whose item exists
+  and was not returned this turn (`TurnControl.claimed_items`), is returned as it is; (2) else
+  the slot's item is revised, only if it exists, is not claimed and the user has not changed it
+  since (stored fields equal the current ones; a task also not done). A revision is an update:
+  the result has the update tool's status ("📝 Note updated", "🧠 Memory updated", "📅 Task
+  deadline updated"; `create_tasks` lists it under `updated`) and a browser `undo` with `before`,
+  so the chat shows an `UndoCard` (`undoKind` in `chatStore.js`); (3) else a new item at the next
+  free slot, a normal add. Deleting an item drops its turn keys. Seeds live in `turn_seeds`
   (`db.turn_keys`, `db.turn_seed`): mode `message` seeds from the prompt text and attachment ids,
   so a different message on the same anchor gets new keys; edit and regenerate reuse the stored
   seed. A message that resends a stopped prompt exactly (`db.create_anchor`: the last two messages
@@ -388,8 +394,9 @@ Preserve these when changing code:
 - Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
   regenerate changes no data except adds (`REGENERATE_ADDS`: notes, memories, tasks), which run
   only when keyed on the turn: the regeneration shares the original's keys, so items still there
-  are returned as they are and only ones the user undid come back. Edits, deletes and clears stay
-  blocked; the refusal (`_WRITES_BLOCKED_MESSAGE`) has the model check the current state, since an
+  with the same values are returned as they are and only ones the user undid come back. Reworded,
+  it may also update an item its own original turn made, if the user has not changed it since,
+  with an Undo card (see Create keys). Edits, deletes and clears stay blocked; the refusal (`_WRITES_BLOCKED_MESSAGE`) has the model check the current state, since an
   undo may have reverted the original change. No model or tool call starts after Stop or after the 180 s
   turn limit. The limit is a fixed
   deadline applied to each await of the turn (`asyncio.timeout_at`); the shielded final save is
@@ -450,7 +457,8 @@ the running app (screenshots), not only in tests.
   delete, delete-all): the tool only records a pending request and a card waits for the user's
   Delete / Delete all over a route the model cannot reach (`clear_cards.py`, `ClearCard`).
   Content the assistant composes for the user (journal entries, tracker records) waits for Save.
-  Regenerate may redo adds only (`REGENERATE_ADDS`).
+  Regenerate may redo adds only (`REGENERATE_ADDS`), or update an item its own original turn
+  made if the user has not changed it since (an Undo card, never an "added" one).
 - **Cards** are `pending-card` articles built from `draftParts.jsx`: `CardLabel` (hollow dot while
   waiting, filled once done), a `pending-title`, `pending-text` or `pending-meta`, an optional
   "Was"/`pending-before` block, `pending-error`, then `CardActions` (one primary or danger button
@@ -486,7 +494,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
-| Tool result shown in UI | Only added items (`isSavedResult`, `SAVED_TOOLS`: `save_memory`, `save_note`, `create_task`, each with an exact status; a note needs its `content`), `create_tasks` results (`summarizeBulkTasks`) updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`) and a task this call marked done (`isDoneResult`: `complete_task` with a browser-only `title`, sent only if the task was open; Undo reopens it) render. Journal, tracker and delete-all cards come from `journal-drafts` / `tracker-drafts` /
+| Tool result shown in UI | Only added items (`isSavedResult`, `SAVED_TOOLS`: `save_memory`, `save_note`, `create_task`, each with an exact status; a note needs its `content`), `create_tasks` results (`summarizeBulkTasks`) updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`; an add a rerun revised reads as its update, `undoKind`) and a task this call marked done (`isDoneResult`: `complete_task` with a browser-only `title`, sent only if the task was open; Undo reopens it) render. Journal, tracker and delete-all cards come from `journal-drafts` / `tracker-drafts` /
   `clear-cards`, not tool results |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
@@ -538,8 +546,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 These are **not** intended behavior. Don't copy these patterns. Re-check an entry before relying
 on it, and remove it once fixed.
 
-- A rerun that makes fewer items keeps the extras. One that writes the same text with different
-  attachments after a Stop reseeds the stopped turn.
+- A rerun that makes fewer items keeps the ones it did not make again (they are not deleted);
+  one that rewords a create the user has edited since adds a second item instead. A rerun that
+  writes the same text with different attachments after a Stop reseeds the stopped turn.
 - Sending the same request again after a reply that finished makes new items, on purpose.
 - An attachment-only prompt resent after a Stop makes new items (no text to match).
 - Missed-failure records are in memory: a web app restart loses them, and they are pruned only on

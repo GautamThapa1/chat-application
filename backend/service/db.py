@@ -1592,17 +1592,38 @@ def _forget_stored_text(
         )
 
 
-def revise_turn_create(
-    conn, operation: str, user_id: int, stored: dict, payload: dict
-) -> dict | None:
-    """Give the item a create made earlier this turn's new values.
-
-    Returns a response shaped like the create's, with the same id, or None if
-    the item is gone. `operation` is save_note, save_memory or create_task.
-    """
+def _turn_item(conn, operation: str, user_id: int, item_id) -> dict | None:
+    """The current fields of the item a turn create made, or None if gone."""
     from backend.service import text_items
 
-    item_id = stored.get("id")
+    if operation == "create_task":
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (item_id, user_id)
+        ).fetchone()
+        return None if row is None else _task_from_row(row)
+    kind = text_items.NOTE if operation == "save_note" else text_items.MEMORY
+    row = conn.execute(
+        "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
+        (item_id, user_id, kind.name),
+    ).fetchone()
+    return None if row is None else {"title": row["title"], "content": row["content"]}
+
+
+def _unchanged_since(operation: str, stored: dict, current: dict) -> bool:
+    """True if the user has not changed (or ticked) the item since it was stored."""
+    if operation == "create_task":
+        fields = ("title", "due_at_utc", "legacy_due_date")
+        if current["completed"]:
+            return False
+    else:
+        fields = ("title", "content")
+    return all(stored.get(field) == current.get(field) for field in fields)
+
+
+def _revise_turn_item(conn, operation: str, user_id: int, item_id: int, payload: dict) -> dict:
+    """Give the item the payload's values. The result keeps `before`, for Undo."""
+    from backend.service import text_items
+
     if operation == "create_task":
         result = edit_task_in_transaction(
             conn, user_id, item_id, payload["title"], payload["due_at_local"]
@@ -1612,9 +1633,121 @@ def revise_turn_create(
         result = text_items.update_in_transaction(
             conn, kind, user_id, item_id, payload["title"], payload["content"]
         )
-    if not result.get("found"):
-        return None
-    return {k: v for k, v in result.items() if k not in ("found", "before")}
+    return {k: v for k, v in result.items() if k != "found"}
+
+
+def run_turn_create(
+    user_id: int,
+    key: str,
+    operation: str,
+    payload: dict,
+    execute,
+    claimed: set,
+) -> tuple[str, dict, str]:
+    """Run a create keyed on a turn slot ("turn:<turn>:<slot>", gemini_chat).
+
+    A rerun of a turn (resend, edit, regenerate) takes the same slots, so it
+    must not add its items again, nor overwrite anything the user kept:
+    1. A slot of this turn and tool that stored the same values, whose item
+       still exists and was not returned this turn, is returned as it is.
+    2. Else this slot's item is revised to the new values, only if it still
+       exists, the user has not changed (or ticked) it since, and it was not
+       returned this turn. The response keeps `before`, for an Undo card.
+    3. Else a new item is made at the next free slot.
+    `claimed` holds (operation, id) of the items this turn returned; the one
+    returned here is added. Returns (outcome, response, key used), outcome
+    being "repeated", "revised" or "created".
+    """
+    prefix, _, slot_text = key.rpartition(":")
+    prefix += ":"
+    slot = int(slot_text)
+    payload_hash = _payload_hash(payload)
+
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = int(time.time())
+            rows = conn.execute(
+                """SELECT idempotency_key, operation, payload_hash, status,
+                          response_json
+                     FROM api_idempotency
+                    WHERE user_id = ? AND idempotency_key >= ?
+                      AND idempotency_key < ?""",
+                (user_id, prefix, prefix[:-1] + ";"),
+            ).fetchall()
+            by_slot = {}
+            for row in rows:
+                tail = row["idempotency_key"][len(prefix):]
+                if tail.isdigit():
+                    by_slot[int(tail)] = row
+
+            def usable(row):
+                """The stored response if its item exists and is unclaimed."""
+                if row["status"] != "completed" or row["operation"] != operation:
+                    return None, None
+                stored = json.loads(row["response_json"])
+                if (operation, stored.get("id")) in claimed:
+                    return None, None
+                return stored, _turn_item(conn, operation, user_id, stored.get("id"))
+
+            def keep(stored, at):
+                claimed.add((operation, stored.get("id")))
+                return stored, f"{prefix}{at}"
+
+            # 1. The same values stored on any slot: this slot first.
+            own = by_slot.get(slot)
+            if (own is not None and own["status"] == "completed"
+                    and own["operation"] == operation
+                    and own["payload_hash"] == payload_hash):
+                stored = json.loads(own["response_json"])
+                if _turn_item(conn, operation, user_id, stored.get("id")) is not None:
+                    return ("repeated", *keep(stored, slot))
+            for at in sorted(by_slot):
+                row = by_slot[at]
+                if row["payload_hash"] != payload_hash:
+                    continue
+                stored, current = usable(row)
+                if current is not None:
+                    return ("repeated", *keep(stored, at))
+
+            # 2. This slot's item, if the user has not changed it since.
+            target = slot
+            if own is not None:
+                stored, current = usable(own)
+                if current is not None and _unchanged_since(operation, stored, current):
+                    response = _revise_turn_item(
+                        conn, operation, user_id, stored["id"], payload)
+                    saved = {k: v for k, v in response.items() if k != "before"}
+                    conn.execute(
+                        """UPDATE api_idempotency
+                              SET payload_hash = ?, response_json = ?, updated_at = ?
+                            WHERE user_id = ? AND idempotency_key = ?""",
+                        (payload_hash, json.dumps(saved, sort_keys=True), now,
+                         user_id, own["idempotency_key"]),
+                    )
+                    claimed.add((operation, response["id"]))
+                    return "revised", response, own["idempotency_key"]
+                gone = (own["status"] == "completed" and stored is not None
+                        and current is None)
+                if not gone:
+                    # 3. Kept by the user or by this turn: a new slot.
+                    target = max(by_slot) + 1
+
+            response = execute(conn)
+            if not isinstance(response, dict):
+                raise TypeError("Idempotent mutation responses must be dictionaries.")
+            conn.execute(
+                """INSERT OR REPLACE INTO api_idempotency
+                       (user_id, idempotency_key, operation, payload_hash,
+                        status, response_json, lease_until, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'completed', ?, 0, ?, ?)""",
+                (user_id, f"{prefix}{target}", operation, payload_hash,
+                 json.dumps(response, sort_keys=True), now, now),
+            )
+            return ("created", *keep(response, target))
+    finally:
+        conn.close()
 
 
 def run_idempotent_request(
@@ -1655,29 +1788,6 @@ def run_idempotent_request(
                 ).fetchone()
 
                 if row is not None:
-                    if (
-                        row["payload_hash"] != payload_hash
-                        and row["status"] == "completed"
-                        and row["operation"] == operation
-                        and key.startswith(TURN_KEY_PREFIX)
-                    ):
-                        # A rerun of the turn worded the create differently:
-                        # revise the item it made, or make it again if gone.
-                        stored = json.loads(row["response_json"])
-                        response = revise_turn_create(
-                            conn, operation, user_id, stored, payload
-                        )
-                        if response is None:
-                            response = execute(conn)
-                        conn.execute(
-                            """UPDATE api_idempotency
-                                  SET payload_hash = ?, response_json = ?,
-                                      updated_at = ?
-                                WHERE user_id = ? AND idempotency_key = ?""",
-                            (payload_hash, json.dumps(response, sort_keys=True),
-                             int(time.time()), user_id, key),
-                        )
-                        return response
                     if row["operation"] != operation or row["payload_hash"] != payload_hash:
                         raise IdempotencyConflict(
                             "Idempotency key is already used for a different operation or payload."
@@ -2235,21 +2345,23 @@ def create_task(user_id: int, title: str, due_at_local: str = "") -> int:
         conn.close()
 
 
+def create_task_request(user_id: int, title: str, due_at_local: str) -> tuple:
+    """(operation, payload, execute) of a create_task, for an idempotent runner."""
+    return (
+        "create_task",
+        {"title": title, "due_at_local": due_at_local},
+        lambda conn: create_task_in_transaction(conn, user_id, title, due_at_local),
+    )
+
+
 def create_task_idempotent(
     user_id: int,
     title: str,
     due_at_local: str,
     idempotency_key: str,
 ) -> dict:
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "create_task",
-        {"title": title, "due_at_local": due_at_local},
-        lambda conn: create_task_in_transaction(
-            conn, user_id, title, due_at_local
-        ),
-    )
+    operation, payload, execute = create_task_request(user_id, title, due_at_local)
+    return run_idempotent_request(user_id, idempotency_key, operation, payload, execute)
 
 
 def create_task_in_transaction(

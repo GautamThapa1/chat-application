@@ -562,7 +562,8 @@ WRITE_TOOLS = frozenset({
 })
 # Adds a regenerated reply may make. They are keyed on the turn (_create_key),
 # which a regeneration shares with the original, so an item still there is
-# returned as it is and only one the user undid (deleted) is added again.
+# returned as it is, or updated (with an Undo card) if reworded and unchanged
+# by the user since, and only one the user undid (deleted) is added again.
 REGENERATE_ADDS = frozenset({"save_note", "save_memory", "create_task", "create_tasks"})
 
 
@@ -836,25 +837,59 @@ def _with_idempotency_key(key: str | None) -> str:
     return key or secrets.token_urlsafe(24)
 
 
-def _create_key(name: str, args: dict, control: TurnControl) -> str:
-    """The same for the nth create of a tool in this turn, however it is worded.
+def _canonical_call(name: str, args: dict) -> str:
+    return json.dumps([name, args], sort_keys=True, ensure_ascii=False)
 
-    A rerun of the turn takes the same slots, so it revises the items it made
-    before (db.run_idempotent_request). The same call twice in one turn reuses
-    its first slot.
+
+def _create_key(name: str, args: dict, control: TurnControl) -> str:
+    """The key of the nth create of a tool in this turn, however it is worded.
+
+    "turn:<turn>:<slot>": a rerun of the turn takes the same slots, and
+    db.run_turn_create decides whether it returns, revises or adds an item.
+    The same call twice in one turn reuses the key it resolved to.
     """
-    canonical = json.dumps([name, args], sort_keys=True, ensure_ascii=False)
+    canonical = _canonical_call(name, args)
     if canonical in control.create_keys:
         return control.create_keys[canonical]
     slot = control.create_slots.get(name, 0)
     control.create_slots[name] = slot + 1
     anchor = (control.create_anchor if control.create_anchor is not None
               else control.turn_anchor)
-    turn = json.dumps([control.conversation_id, anchor, control.create_seed, name, slot])
+    turn = json.dumps([control.conversation_id, anchor, control.create_seed, name])
     digest = hashlib.sha256(turn.encode("utf-8", "surrogatepass")).hexdigest()
-    key = f"{db.TURN_KEY_PREFIX}{digest}"
+    key = f"{db.TURN_KEY_PREFIX}{digest}:{slot}"
     control.create_keys[canonical] = key
     return key
+
+
+def _run_create(name: str, args: dict, user_id: int, key: str | None,
+                control: TurnControl | None) -> tuple[str, dict]:
+    """(outcome, item) of a save_note, save_memory or create_task.
+
+    The outcome is "created", "repeated" (an item this turn made before) or
+    "revised" (that item given the new values; `before` holds the old ones).
+    """
+    if control is None or not key or not key.startswith(db.TURN_KEY_PREFIX):
+        write = {"save_note": db.save_note_idempotent,
+                 "save_memory": memory_store.save_memory_idempotent}.get(name)
+        if write is None:
+            return "created", db.create_task_idempotent(
+                user_id, args["title"], args["due_at_local"], _with_idempotency_key(key))
+        return "created", write(
+            user_id, args["title"], args["content"], _with_idempotency_key(key))
+    if name == "create_task":
+        request = db.create_task_request(user_id, args["title"], args["due_at_local"])
+    else:
+        kind = text_items.NOTE if name == "save_note" else text_items.MEMORY
+        request = text_items.save_request(kind, user_id, args["title"], args["content"])
+    outcome, item, used = db.run_turn_create(user_id, key, *request, control.claimed_items)
+    control.create_keys[_canonical_call(name, args)] = used
+    return outcome, item
+
+
+def _revised_message(noun: str) -> str:
+    return (f"An earlier answer to this same message had added this {noun}, so it was "
+            "updated to these values instead of being added again.")
 
 
 _CLEAR_WHAT = {"clear_notes": "notes", "clear_tasks": "tasks",
@@ -942,7 +977,7 @@ def _create_tasks(
             "not_added_count": len(items),
         })
 
-    added, failed, repeated, seen = [], [], [], set()
+    added, updated, shown_updated, failed, repeated, seen = [], [], [], [], [], set()
     for position, item in enumerate(items, start=1):
         title = item.get("title") if isinstance(item, dict) else None
         title = title.strip() if isinstance(title, str) else ""
@@ -962,9 +997,7 @@ def _create_tasks(
                 ).hexdigest()
             else:
                 key = _with_idempotency_key(None)
-            task = db.create_task_idempotent(
-                user_id, args["title"], args["due_at_local"], key
-            )
+            outcome, task = _run_create("create_task", args, user_id, key, control)
         except ValueError as exc:  # a bad entry or an unreadable deadline
             failed.append({"position": position, "title": title, "reason": str(exc)})
         except Exception:
@@ -974,22 +1007,38 @@ def _create_tasks(
                 {"position": position, "title": title, "reason": "Could not be saved."}
             )
         else:
-            added.append(_task_fields(task))
+            if outcome == "revised":
+                # A rerun of this turn revised the task it had added: an
+                # update, which the card can undo by writing `before` back.
+                fields = {"position": position, **_task_fields(task)}
+                updated.append(fields)
+                shown_updated.append({**fields, **(_undo(task, _TASK_UNDO_FIELDS) or {})})
+            else:
+                added.append(_task_fields(task))
 
     if not failed:
-        status = "📌 Tasks added"
-    elif added:
+        status = "📌 Tasks added" if added or not updated else "📅 Task deadline updated"
+    elif added or updated:
         status = "⚠️ Some tasks were not added"
     else:
         status = "⚠️ No tasks were added"
-    return ToolExecutionResult({
+    response = {
         "added": added,
         "failed": failed,
         "repeated": repeated,
         "added_count": len(added),
         "failed_count": len(failed),
         "status": status,
+    }
+    if not updated:
+        return ToolExecutionResult(response)
+    response.update({
+        "updated": updated,
+        "updated_count": len(updated),
+        "message": ("An earlier answer to this same message had added the tasks under "
+                    "`updated`, so they were updated, not added again."),
     })
+    return ToolExecutionResult(response, browser={"updated": shown_updated})
 
 
 def _task_fields(task: dict) -> dict:
@@ -1136,12 +1185,14 @@ def _dispatch_tool_call(
             tracker_tools.run(name, args, user_id, control, user_message))
 
     if name == "save_note":
-        note = db.save_note_idempotent(
-            user_id,
-            args["title"],
-            args["content"],
-            _with_idempotency_key(idempotency_key),
-        )
+        outcome, note = _run_create(name, args, user_id, idempotency_key, control)
+        if outcome == "revised":
+            return ToolExecutionResult({
+                "note_id": note["id"],
+                "title": note["title"],
+                "status": "📝 Note updated",
+                "message": _revised_message("note"),
+            }, browser=_undo(note, _TEXT_FIELDS))
         return ToolExecutionResult({
             "note_id": note["id"],
             "title": note["title"],
@@ -1149,12 +1200,14 @@ def _dispatch_tool_call(
         }, browser={"content": note["content"]})
 
     if name == "save_memory":
-        memory = memory_store.save_memory_idempotent(
-            user_id,
-            args["title"],
-            args["content"],
-            _with_idempotency_key(idempotency_key),
-        )
+        outcome, memory = _run_create(name, args, user_id, idempotency_key, control)
+        if outcome == "revised":
+            return ToolExecutionResult({
+                "memory_id": memory["id"],
+                "title": memory["title"],
+                "status": "🧠 Memory updated",
+                "message": _revised_message("memory"),
+            }, browser=_undo(memory, _TEXT_FIELDS))
         return ToolExecutionResult({
             "memory_id": memory["id"],
             "title": memory["title"],
@@ -1275,31 +1328,28 @@ def _dispatch_tool_call(
         return _create_tasks(user_id, args["tasks"], idempotency_key, control)
 
     if name in {"create_task", "update_task"}:
-        write, first = (
-            (db.create_task_idempotent, args["title"])
-            if name == "create_task"
-            else (db.update_task_deadline_idempotent, args["task_id"])
-        )
+        outcome = "updated"
         try:
-            task = write(
-                user_id,
-                first,
-                args["due_at_local"],
-                _with_idempotency_key(idempotency_key),
-            )
+            if name == "create_task":
+                outcome, task = _run_create(
+                    name, args, user_id, idempotency_key, control)
+            else:
+                task = db.update_task_deadline_idempotent(
+                    user_id, args["task_id"], args["due_at_local"],
+                    _with_idempotency_key(idempotency_key),
+                )
         except db.IdempotencyConflict:
             raise
         except ValueError as exc:  # e.g. a deadline the server cannot read
             return ToolExecutionResult({"error": str(exc)})
         if name == "update_task" and not task.get("found"):
             return ToolExecutionResult({"error": "Task not found."})
+        if outcome in ("created", "repeated"):
+            return ToolExecutionResult({**_task_fields(task), "status": "📌 Task added"})
+        extra = {"message": _revised_message("task")} if outcome == "revised" else {}
         return ToolExecutionResult({
-            **_task_fields(task),
-            "status": (
-                "📌 Task added" if name == "create_task"
-                else "📅 Task deadline updated"
-            ),
-        }, browser=_undo(task, _TASK_UNDO_FIELDS) if name == "update_task" else None)
+            **_task_fields(task), "status": "📅 Task deadline updated", **extra,
+        }, browser=_undo(task, _TASK_UNDO_FIELDS))
 
     if name == "list_tasks":
         tasks = db.get_tasks(user_id)

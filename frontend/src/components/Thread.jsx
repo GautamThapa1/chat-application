@@ -220,7 +220,7 @@ function ToolResults({ chat }) {
 // What create_tasks saved and what it did not, from its result, not the reply text.
 function TaskSummary({ chat, summary }) {
   const { actions } = useStore();
-  const { added, failed, repeated, refused, refusal } = summary;
+  const { added, updated, failed, repeated, refused, refusal } = summary;
   const missed = failed.length + refused;
   const removed = added.filter((task) => task.removed).length;
   const kept = added.filter((task) => !task.removed && Number.isSafeInteger(task.task_id));
@@ -230,20 +230,26 @@ function TaskSummary({ chat, summary }) {
     ? `${added.length} task${added.length === 1 ? "" : "s"} added`
     : "No tasks added";
   if (removed) count += `, ${removed} removed`;
-  const section = (title, items, detail, kind, undoable = false) => items.length > 0 && (
+  if (updated.length) {
+    count = added.length ? `${count}, ${updated.length} updated`
+      : `${updated.length} task${updated.length === 1 ? "" : "s"} updated`;
+  }
+  // `undo`: the action that undoes one row (Undo of an added task deletes it).
+  const section = (title, items, detail, kind, undo = null) => items.length > 0 && (
     <section className={`summary-section${kind ? ` is-${kind}` : ""}`}>
       <p className="summary-heading">{title}</p>
       <ul className="summary-list">
         {items.map((item, index) => (
           <li key={index} className={item.removed ? "is-removed" : undefined}>
             <span className="summary-item">{item.title || `Task ${item.position}`}</span>
-            {item.removed
-              ? <small>Removed</small>
-              : detail(item).filter(Boolean).map((line) => <small key={line}>{line}</small>)}
-            {undoable && !item.removed && Number.isSafeInteger(item.task_id) && (
+            {item.removed && <small>Removed</small>}
+            {item.undone && <small>Change undone</small>}
+            {!item.removed && !item.undone
+              && detail(item).filter(Boolean).map((line) => <small key={line}>{line}</small>)}
+            {undo && !item.removed && !item.undone && Number.isSafeInteger(item.task_id) && (
               <button type="button" className="button ghost summary-undo"
                 disabled={busy || Boolean(item.removing)}
-                onClick={() => void actions.undoBulkTask(chat, item.task_id)}>
+                onClick={() => void undo(chat, item.task_id)}>
                 {item.removing ? "Undoing…" : "Undo"}
               </button>
             )}
@@ -259,7 +265,10 @@ function TaskSummary({ chat, summary }) {
         <h3 className="pending-title">{missed ? `${count}, ${missed} not added` : count}</h3>
         {refusal && <p className="pending-error">{refusal}</p>}
         {section("Not added", failed, (item) => [item.reason], "missed")}
-        {section("Added", added, (item) => [item.due_at_local_display, item.warning], "", true)}
+        {section("Added", added, (item) => [item.due_at_local_display, item.warning], "",
+          actions.undoBulkTask)}
+        {section("Updated", updated, (item) => [item.due_at_local_display, item.warning], "",
+          actions.undoBulkUpdate)}
         {section("Listed twice, saved once", repeated, () => [])}
         {kept.length > 1 && (
           <div className="pending-actions">

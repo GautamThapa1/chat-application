@@ -3543,6 +3543,57 @@ test("undoing a change to a deadline that did not exist clears it", async () => 
   assert.equal(page.db.library.sent.find((s) => s.method === "PUT").body.due_at_local, "");
 });
 
+test("a rerun that revised its own note shows an undo card, not an added card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "save_note", { ...NOTE_UPDATE }));
+
+  assert.equal(page.$$(".saved-card").length, 0);
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /^Note updated$/);
+  page.click(undoButton(page));
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body], ["notes", 7, { title: "Groceries", content: "Milk" }]);
+});
+
+test("a rerun that revised its own task shows the old title and undoes both", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  const task = { legacy_due_date: "", timezone: "UTC", due_at_utc: "" };
+  page.socket.serverSend(updateEvent(request_id, "create_task", {
+    task_id: 5, title: "Phone Sam", due_at_utc: "", status: "📅 Task deadline updated",
+    undo: { before: { ...task, title: "Call Sam" }, after: { ...task, title: "Phone Sam" } },
+  }));
+
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /^Task deadline updated$/);
+  assert.match(undoCard(page).querySelector(".pending-before").textContent, /Was\s*Call Sam/);
+  page.click(undoButton(page));
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body.title, put.body.due_at_local], ["tasks", 5, "Call Sam", ""]);
+});
+
+test("tasks a bulk rerun revised are listed as updated and can be undone", async () => {
+  const result = bulkResult(["New one"]);
+  const task = { legacy_due_date: "", timezone: "UTC", due_at_utc: "" };
+  result.updated = [{
+    position: 2, task_id: 9, title: "Pay rent today", due_at_local_display: "",
+    undo: { before: { ...task, title: "Pay rent" }, after: { ...task, title: "Pay rent today" } },
+  }];
+  result.updated_count = 1;
+  const page = await bulkLibraryPage(result);
+
+  const text = page.$(".task-summary").textContent;
+  assert.match(page.$(".task-summary .pending-title").textContent, /1 task added, 1 updated/);
+  assert.ok(text.includes("Updated") && text.includes("Pay rent today"));
+  page.click(summaryButtons(page, "Undo")[1]);
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body.title], ["tasks", 9, "Pay rent"]);
+  assert.ok(!page.db.library.sent.some((s) => s.method === "DELETE"));
+  assert.match(page.$$(".task-summary li")[1].textContent, /Change undone/);
+});
+
 test("a failed undo says why and can be tried again", async () => {
   const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
   const request_id = await sendInChatA(page);

@@ -1,4 +1,5 @@
 import { useStore } from "../StoreContext.js";
+import { undoKind } from "../chatStore.js";
 import { CardLabel } from "./draftParts.jsx";
 import { dueText } from "./library/TaskList.jsx";
 
@@ -33,6 +34,13 @@ function TextChange({ before, after }) {
 /** A task: its title, and the old deadline struck out before the new one. */
 function DeadlineChange({ before, after }) {
   return (
+    <>
+    {before.title !== after.title && (
+      <div className="pending-before">
+        <span className="pending-before-label">Was</span>
+        <span className="pending-before-title">{before.title}</span>
+      </div>
+    )}
     <div className="pending-body">
       <h3 className="pending-title">{after.title}</h3>
       <div className="pending-meta">
@@ -43,6 +51,7 @@ function DeadlineChange({ before, after }) {
         </span>
       </div>
     </div>
+    </>
   );
 }
 
@@ -50,10 +59,11 @@ function DeadlineChange({ before, after }) {
 export default function UndoCard({ chat, index, item }) {
   const { actions } = useStore();
   const { before, after } = item.result.undo;
-  const Change = item.tool === "update_task" ? DeadlineChange : TextChange;
+  const kind = undoKind(item);
+  const Change = kind === "update_task" ? DeadlineChange : TextChange;
   return (
     <article className={`pending-card undo-card${item.undone ? " is-done" : ""}`}>
-      <CardLabel done>{item.undone ? "Change undone" : LABELS[item.tool]}</CardLabel>
+      <CardLabel done>{item.undone ? "Change undone" : LABELS[kind]}</CardLabel>
       <Change before={before} after={after} />
       {item.undoError && <p className="pending-error" role="alert">{item.undoError}</p>}
       {!item.undone && !item.gone && (

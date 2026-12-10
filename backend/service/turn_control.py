@@ -43,6 +43,9 @@ class TurnControl:
     # Canonical [tool, arguments] -> key already used this turn, so the same
     # call twice in one turn is one item.
     create_keys: dict[str, str] = field(default_factory=dict)
+    # (operation, item id) of every item a create returned this turn: a rerun
+    # never revises one twice (db.run_turn_create).
+    claimed_items: set = field(default_factory=set)
     cancelled: threading.Event = field(default_factory=threading.Event)
     deadline: float | None = None  # time.monotonic() value
     time_context: str = ""  # "today is ..." line added to the system prompt

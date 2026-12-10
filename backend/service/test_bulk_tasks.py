@@ -123,14 +123,16 @@ def test_without_a_turn_anchor(user):
 
 
 def test_database_failure_part_way(user, monkeypatch):
-    real = db.create_task_idempotent
+    real = db.create_task_request
 
-    def flaky(user_id, title, due, key):
+    def flaky(user_id, title, due):
+        operation, payload, execute = real(user_id, title, due)
         if title == "B":
-            raise sqlite3.OperationalError("secret detail")
-        return real(user_id, title, due, key)
+            def execute(conn):
+                raise sqlite3.OperationalError("secret detail")
+        return operation, payload, execute
 
-    monkeypatch.setattr(db, "create_task_idempotent", flaky)
+    monkeypatch.setattr(db, "create_task_request", flaky)
     result = call(user, [{"title": "A"}, {"title": "B"}, {"title": "C"}])
     assert result["added_count"] == 2
     assert result["failed"][0]["reason"] == "Could not be saved."

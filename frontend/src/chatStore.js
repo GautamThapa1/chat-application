@@ -116,8 +116,15 @@ export const UNDO_TOOLS = {
   update_task: { status: "📅 Task deadline updated", id: "task_id", section: "tasks" },
 };
 
+// A rerun of a turn (resend, edit, regenerate) may revise an item that turn
+// had added: the add tool's result then reads as its update tool's.
+const REVISED_BY = { save_note: "update_note", save_memory: "update_memory", create_task: "update_task" };
+
+/** The update tool whose card shows this result: its own, or the one it revised as. */
+export const undoKind = (item) => (UNDO_TOOLS[item?.tool] ? item.tool : REVISED_BY[item?.tool]);
+
 export function isUndoableResult(item) {
-  const spec = UNDO_TOOLS[item?.tool];
+  const spec = UNDO_TOOLS[undoKind(item)];
   const undo = item?.result?.undo;
   return Boolean(spec)
     && item.result.status === spec.status
@@ -242,6 +249,8 @@ export function summarizeBulkTasks(toolResults) {
     added: results.flatMap((result) => result.added || []),
     failed: results.flatMap((result) => result.failed || []),
     repeated: results.flatMap((result) => result.repeated || []),
+    // Tasks a rerun of the turn revised: their Undo writes `undo.before` back.
+    updated: results.flatMap((result) => result.updated || []),
     refused: results.reduce((total, result) => total + (result.not_added_count || 0), 0),
     refusal: results.find((result) => result.not_added_count > 0)?.error || "",
   };
@@ -2239,13 +2248,9 @@ export function createChatStore() {
     }
   }
 
-  /** Write back what one of the assistant's updates replaced. Last write wins. */
-  async function undoChange(chat, index) {
-    const item = chat.toolResults[index];
-    if (!isUndoableResult(item) || item.undone || item.undoing || item.gone) return;
-    const spec = UNDO_TOOLS[item.tool];
-    const { before } = item.result.undo;
-    const body = item.tool === "update_task"
+  /** The PUT body that writes back what an update replaced. */
+  function undoBody(kind, before) {
+    return kind === "update_task"
       ? {
         title: before.title,
         // The exact old moment (an ISO time in UTC), a date-only deadline, or none.
@@ -2253,12 +2258,52 @@ export function createChatStore() {
         idempotency_key: newRequestId(),
       }
       : { title: before.title, content: before.content };
+  }
+
+  /** Undo one task the bulk card lists as updated: write its old values back. */
+  async function undoBulkUpdate(chat, taskId) {
+    const task = chat.toolResults
+      .filter((item) => item?.tool === "create_tasks" && Array.isArray(item.result?.updated))
+      .flatMap((item) => item.result.updated)
+      .find((entry) => entry?.task_id === taskId);
+    if (!task?.undo?.before || task.undone || task.removing || chat.bulkUndoing) return;
+    const generation = userStateGeneration;
+    task.removing = true;
+    emit();
+    try {
+      const response = await api(`/api/tasks/${taskId}`, "PUT", undoBody("update_task", task.undo.before));
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        sessionEnded();
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      task.undone = true;
+      markLibraryStale(["tasks"]);
+    } catch (error) {
+      if (generation !== userStateGeneration) return;
+      setNotice(chat, `Could not undo task: ${failureText(error)}`, true);
+    } finally {
+      if (generation === userStateGeneration) {
+        task.removing = false;
+        emit();
+      }
+    }
+  }
+
+  /** Write back what one of the assistant's updates replaced. Last write wins. */
+  async function undoChange(chat, index) {
+    const item = chat.toolResults[index];
+    if (!isUndoableResult(item) || item.undone || item.undoing || item.gone) return;
+    const kind = undoKind(item);
+    const spec = UNDO_TOOLS[kind];
     const generation = userStateGeneration;
     item.undoing = true;
     item.undoError = "";
     emit();
     try {
-      const response = await api(`${LIBRARY[spec.section].list}/${item.result[spec.id]}`, "PUT", body);
+      const response = await api(`${LIBRARY[spec.section].list}/${item.result[spec.id]}`, "PUT",
+        undoBody(kind, item.result.undo.before));
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         sessionEnded();
@@ -2682,6 +2727,7 @@ export function createChatStore() {
       undoDone,
       undoBulkTask,
       undoBulkTasks,
+      undoBulkUpdate,
       editSaved,
       saveSaved,
       discardDraft,

@@ -137,18 +137,23 @@ def save(kind: ItemKind, user_id: int, title: str, content: str) -> int:
         conn.close()
 
 
+def save_request(kind: ItemKind, user_id: int, title: str, content: str) -> tuple:
+    """(operation, payload, execute) of a save, for an idempotent runner."""
+    return (
+        kind.write_ops[0],
+        {"title": title, "content": content},
+        lambda conn: save_in_transaction(conn, kind, user_id, title, content),
+    )
+
+
 def save_idempotent(
     kind: ItemKind, user_id: int, title: str, content: str, idempotency_key: str
 ) -> dict:
     # The payload hash is part of the key claim, preventing accidental reuse
     # for a different item while preserving the exact first response.
+    operation, payload, execute = save_request(kind, user_id, title, content)
     return db.run_idempotent_request(
-        user_id,
-        idempotency_key,
-        kind.write_ops[0],
-        {"title": title, "content": content},
-        lambda conn: save_in_transaction(conn, kind, user_id, title, content),
-    )
+        user_id, idempotency_key, operation, payload, execute)
 
 
 def update_in_transaction(
