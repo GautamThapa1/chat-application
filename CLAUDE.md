@@ -81,11 +81,11 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 1. **Socket auth:** a session cookie, or a 30 s single-use ticket from `POST /api/ws-ticket`.
    The Origin header is checked ([auth.py](backend/orchestrator/auth.py)).
 2. **Frames:** [websocket.py](backend/orchestrator/websocket.py) revalidates the session on every
-   frame and handles `ping`, `sync`, `seen_failure`, `cancel` and `message`. Limits: one reply per conversation,
-   10 messages per minute per user.
+   frame and handles `ping`, `sync`, `seen_failure`, `cancel` and `message`. Limits: one reply per
+   conversation, 10 messages per minute per user.
 3. **Generation:** `GenerationHub` runs each reply as an asyncio task that survives socket
-   disconnects. `sync` returns `active` (running replies, each with a `failed` error if one was kept);
-   `ping` returns `pong`. The hub keeps one error terminal per user and conversation for 900 s
+   disconnects. `sync` returns `active`: `generations` (running replies) and
+   `failed` (kept error records); `ping` returns `pong`. The hub keeps one error terminal per user and conversation for 900 s
    (`_FAILURE_TTL_SECONDS`), so a page that missed it still shows it. The frame `seen_failure`
    drops it (handled before the rate limit) and a new generation drops it. The browser
    (`showMissedFailures`) shows it through `failGeneration`, dedupes by request id and acks.
