@@ -636,6 +636,71 @@ test("a failed regeneration says the previous answer was kept", async () => {
   assert.doesNotMatch(page.threadText(), /Half/);
 });
 
+function missedFailure(extra = {}) {
+  return {
+    conversation_id: 1, request_id: "missed-1", mode: "regenerate", prompt: "",
+    message_id: null, assistant_message_id: 12,
+    error: "Something went wrong. Please try again.", tool_results: [], ...extra,
+  };
+}
+
+test("a regeneration that failed while the page was closed shows its error on load", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.socket.serverSend({ type: "active", generations: [], failed: [missedFailure()] });
+  await tick(20);
+
+  assert.match(page.$(".notice.error").textContent, /The previous answer was kept\./);
+  assert.deepEqual(page.socket.sentOfType("seen_failure"), [{ type: "seen_failure", request_id: "missed-1" }]);
+});
+
+test("a missed failed message puts its text back in the input", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.socket.serverSend({
+    type: "active", generations: [],
+    failed: [missedFailure({ mode: "message", prompt: "lost words", assistant_message_id: null })],
+  });
+  await tick(20);
+
+  assert.equal(page.$("#input").value, "lost words");
+  assert.equal(page.socket.sentOfType("seen_failure").length, 1);
+});
+
+test("a live error also sends seen_failure, and a repeat in a sync shows no second notice", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.click(page.buttons("Regenerate")[0]);
+  await tick();
+  const { request_id } = page.socket.sentOfType("message").pop();
+  page.socket.serverSend({ type: "error", conversation_id: 1, request_id, error: "Boom." });
+  await tick(20);
+  assert.deepEqual(page.socket.sentOfType("seen_failure"), [{ type: "seen_failure", request_id }]);
+
+  page.socket.serverSend({
+    type: "active", generations: [], failed: [missedFailure({ request_id, error: "Second copy." })],
+  });
+  await tick(20);
+  assert.equal(page.socket.sentOfType("seen_failure").length, 2, "acknowledged again");
+  assert.doesNotMatch(page.$(".notice").textContent, /Second copy/);
+});
+
+test("a missed failure for a conversation that is running again is ignored", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.socket.serverSend({
+    type: "active",
+    generations: [{
+      conversation_id: 1, request_id: "running-2", mode: "message", prompt: "again",
+      assistant_message_id: null, content: "", tool_results: [],
+    }],
+    failed: [missedFailure()],
+  });
+  await tick(20);
+
+  assert.doesNotMatch(page.$(".notice")?.textContent || "", /previous answer was kept/);
+});
+
 test("inline edit sends the edited text for the right message", async () => {
   const page = await boot();
   await page.open("Chat A");

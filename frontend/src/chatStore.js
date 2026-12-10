@@ -376,6 +376,7 @@ export function createChatStore() {
   let signedIn = false;
   let pushRegistration = null;
   let pushSubscription = null;
+  const shownFailures = new Set(); // request ids of failures already shown in this page
   let userStateGeneration = 0; // bumped on login/logout so late responses are dropped
   let conversationSearchSequence = 0;
   let searchTimer = null;
@@ -797,6 +798,7 @@ export function createChatStore() {
 
   function clearUserState() {
     userStateGeneration += 1;
+    shownFailures.clear();
     answerConfirm(false);
     closeSocket();
     state.chats.clear();
@@ -1160,6 +1162,7 @@ export function createChatStore() {
     }
     if (msg.type === "active") {
       reconcileActive(msg.generations || []);
+      showMissedFailures(msg.failed || []);
       return;
     }
 
@@ -1230,6 +1233,10 @@ export function createChatStore() {
       case "error":
         if (gen !== null && !isCurrent) break;
         failGeneration(conversationId, msg.error);
+        if (msg.request_id) {
+          shownFailures.add(msg.request_id);
+          wsSend({ type: "seen_failure", request_id: msg.request_id });
+        }
         break;
 
       default:
@@ -1270,6 +1277,27 @@ export function createChatStore() {
     emit();
   }
 
+  // Replies that failed while this page was closed or offline: show each once.
+  function showMissedFailures(failed) {
+    for (const item of failed) {
+      const chat = chatState(item.conversation_id);
+      if (chat.generation) continue; // running again: its own events decide
+      if (!shownFailures.has(item.request_id)) {
+        shownFailures.add(item.request_id);
+        chat.toolResults = Array.isArray(item.tool_results) ? item.tool_results : [];
+        failGeneration(item.conversation_id, item.error, {
+          requestId: item.request_id,
+          mode: item.mode,
+          prompt: item.prompt,
+          attachments: [],
+          editMessageId: item.message_id ?? undefined,
+          assistantMessageId: item.assistant_message_id,
+        });
+      }
+      wsSend({ type: "seen_failure", request_id: item.request_id });
+    }
+  }
+
   // A reply is over. Keep showing its text until the saved messages arrive, so
   // the screen does not flicker; then swap in the database version in one step.
   function finishGeneration(conversationId) {
@@ -1295,10 +1323,9 @@ export function createChatStore() {
     else chat.draft = join(chat.draft);
   }
 
-  function failGeneration(conversationId, error) {
+  function failGeneration(conversationId, error, gen = chatState(conversationId).generation) {
     const chat = chatState(conversationId);
-    refreshLibraryAfter(chat.toolResults, chat.generation); // tool writes stay even when the reply fails
-    const gen = chat.generation;
+    refreshLibraryAfter(chat.toolResults, gen); // tool writes stay even when the reply fails
     chat.generation = null;
     const changes = gen ? describeChanges(chat.toolResults) : [];
     const done = changes.length ? ` Done before the error: ${changes.join("; ")}.` : "";
