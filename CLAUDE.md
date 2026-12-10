@@ -81,10 +81,14 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 1. **Socket auth:** a session cookie, or a 30 s single-use ticket from `POST /api/ws-ticket`.
    The Origin header is checked ([auth.py](backend/orchestrator/auth.py)).
 2. **Frames:** [websocket.py](backend/orchestrator/websocket.py) revalidates the session on every
-   frame and handles `ping`, `sync`, `cancel` and `message`. Limits: one reply per conversation,
+   frame and handles `ping`, `sync`, `seen_failure`, `cancel` and `message`. Limits: one reply per conversation,
    10 messages per minute per user.
 3. **Generation:** `GenerationHub` runs each reply as an asyncio task that survives socket
-   disconnects. `sync` returns `active` (running replies); `ping` returns `pong`.
+   disconnects. `sync` returns `active` (running replies, each with a `failed` error if one was kept);
+   `ping` returns `pong`. The hub keeps one error terminal per user and conversation for 900 s
+   (`_FAILURE_TTL_SECONDS`), so a page that missed it still shows it. The frame `seen_failure`
+   drops it (handled before the rate limit) and a new generation drops it. The browser
+   (`showMissedFailures`) shows it through `failGeneration`, dedupes by request id and acks.
 4. **Service:** `StreamMessage` loads history for mode `message`, `edit` or `regenerate` and runs
    the agent. Text is optional when files are attached (`attachment_ids`, at most 3, new
    messages only). The files (images or PDFs) are loaded and validated at the start of the turn and
@@ -101,9 +105,15 @@ rate limits and in-flight replies. The agent and all data access live in the ser
      (`stopped_drafts`, `SaveStoppedDraft`) that never enter history, search, indexing or model
      context. A draft is refused if the history changed since the reply started (`Started.revision`).
      Whichever of draft and full reply commits first claims the `request_id` (`kind`) and wins.
-   - On Stop only the orchestrator saves, by calling `SaveConversation` or
-     `SaveStoppedDraft` (2 attempts); the service
-     writes nothing for a cancelled stream, so an orchestrator crash mid-reply loses the partial text.
+   - On Stop the orchestrator first calls the unary RPC `ClaimStop`, which records kind `stopping`
+     in `conversation_response_requests`; then it cancels through the guarded `_cancel_task` (never
+     while a stopped reply is being saved: `Generation.saving_stopped`). The service's final save
+     raises `ReplyStopped` on `stopping` and ends the stream with no terminal event, which the
+     orchestrator treats as stopped. If the claim answers `already_completed`, the reply finishes
+     normally; if the claim RPC fails, it cancels anyway. Then only the orchestrator saves, by
+     calling `SaveConversation` (`stop_save=True`, sets kind `stopped` and `user_message_id`) or
+     `SaveStoppedDraft` (kind `draft`), 2 attempts; the service
+     writes nothing for a cancelled stream.
      Stop cancels the handler (grpc.aio) and abandons the in-flight Gemini request. A tool already
      running in its thread finishes and its write stays; `TurnControl` starts no new model or tool
      call. The final save is shielded, so a cancel landing mid-save still commits. A client cancel
@@ -260,6 +270,18 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   fails. Keyword search for memories and notes matches individual words and ranks by how
   many match.
 - The system prompt includes the user's current date and timezone.
+- **Create keys** (`_create_key` in `gemini_chat.py`): the hash of `[conversation_id, anchor,
+  create_seed, name, slot]`. The slot is the Nth create of that tool in the turn (`create_tasks`
+  entries count as `create_task`); identical arguments in one turn reuse their key
+  (`TurnControl.create_keys`); a refused call uses no slot. A rerun whose payload differs on a
+  turn key revises the earlier item in the same transaction (`db.revise_turn_create`, called from
+  `run_idempotent_request`), or creates it again if it was deleted. Seeds live in `turn_seeds`
+  (`db.turn_keys`, `db.turn_seed`): mode `message` seeds from the prompt text and attachment ids,
+  so a different message on the same anchor gets new keys; edit and regenerate reuse the stored
+  seed. A message that resends a stopped prompt exactly (`db.create_anchor`: the last two messages
+  are that user message and its stopped reply, claim kind `stopped` with `user_message_id`) keys
+  its creates on the stopped turn's anchor, and stores an alias (`create_anchor`) so edit and
+  regenerate of it do too.
 - List and search tools return at most 50 items, with content cut to 2,000 characters.
 - `create_tasks` adds up to 50 tasks (`MAX_BULK_TASKS`) in one call; a longer list saves
   nothing. Each task is its own transaction with the same retry key as a single
@@ -292,7 +314,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 
 ### Persistence and background work
 
-- Schema and migrations live in `init_db()`. There is no version table.
+- Schema and migrations live in `init_db()`. There is no version table. `turn_seeds` holds each
+  turn's create seed and a nullable `create_anchor` (see Create keys).
 - Journal entries are `items` rows of kind `journal` plus `journal_details`; pending changes are
   `journal_drafts` (24 h). `init_db` rebuilds an `items` table made before journals.
 - Tracker records are `tracker_records` plus 1–3 `tracker_amounts` (one per unit, exact hundredths
@@ -515,15 +538,14 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 These are **not** intended behavior. Don't copy these patterns. Re-check an entry before relying
 on it, and remove it once fixed.
 
-- Resending, editing or regenerating a request can still create a second item if the model words
-  the arguments differently, or if a stopped reply was saved first. Creates (`CREATE_TOOLS`) are keyed on the
-  conversation, the last message before the prompt, the tool and its arguments; other writes still
-  use `request_id`.
-- A Stop that arrives between the last cancel check and the database commit still saves the full
-  reply. `SaveConversation` / `SaveStoppedDraft` then answer `already_completed` and the browser
-  says the reply had finished.
-- If a regeneration fails while the page is closed or reloaded, the old answer reappears with no
-  error notice (a dropped connection on an open page does show one).
+- A rerun that makes fewer items keeps the extras. One that writes the same text with different
+  attachments after a Stop reseeds the stopped turn.
+- Sending the same request again after a reply that finished makes new items, on purpose.
+- An attachment-only prompt resent after a Stop makes new items (no text to match).
+- Missed-failure records are in memory: a web app restart loses them, and they are pruned only on
+  sync.
+- An orchestrator crash between `ClaimStop` and the stop save loses both the partial and the full
+  reply.
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in
   [search_text.py](backend/service/search_text.py) is unset until measured with
   `scripts/measure_memory_search.py --live`.

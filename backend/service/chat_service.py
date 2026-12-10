@@ -537,7 +537,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 )
             except db.ReplyStopped:
                 turn_log["outcome"] = "stopped"
-                return  # Stop saved this reply as a draft; the caller is gone
+                return  # Stop claimed this reply (saved as a draft or stopped reply); the caller is gone
             except asyncio.CancelledError:
                 # The client cancelled (Stop): gRPC cancelled this task, which
                 # aborts the in-flight Gemini read. Nothing is saved here; the
