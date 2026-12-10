@@ -252,6 +252,17 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   (`failedPrompt`), then its cards, so they do not look like the previous reply's. The card (`UndoCard.jsx`) writes the old values back through the
   sidebar's PUT routes (last write wins; a task gets its exact old UTC time). An update that changed
   nothing has no card. Deleting an item also blanks `before` in stored retry records.
+  **Lasting cards:** a completed reply keeps its update cards (`db.CHANGE_CARDS`; `chat_service._change_cards`
+  turns a bulk `create_tasks` revision into single `update_task` cards) in `reply_changes`, written in the
+  reply's save transaction (`_store_reply_changes`). `GET /api/conversations/{id}` gives each
+  message its `change_cards` and `ChangeCards` in `Thread.jsx` renders them with `UndoCard`; after
+  `complete` and a successful reload the browser drops the live undoable cards, so a change shows once.
+  A card is kept only if the item still equals `undo.after` (a task also not done), one per item (the
+  newest wins), and every write that changes or deletes a note, memory or task drops its rows
+  (`db.drop_reply_changes`), so Undo never writes back stale values. Regenerate keeps the
+  message id, so the cards stay. A repeat create of an item the user changed since (edited, or a
+  task ticked done) returns its current values and the browser part gets `changed_since`: `SavedCard`
+  shows Edit and no Undo, and a bulk row has no Undo and Undo all skips it.
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
   → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and
   unreadable deadlines go back to the model; any other exception fails the turn (`handle_tool_errors=False`).
@@ -275,7 +286,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   entries count as `create_task`); identical arguments in one turn reuse the key they resolved to
   (`TurnControl.create_keys`); a refused call uses no slot. `db.run_turn_create` decides in one
   transaction: (1) a slot of this turn and tool that stored the same values, whose item exists
-  and was not returned this turn (`TurnControl.claimed_items`), is returned as it is; (2) else
+  and was not returned this turn (`TurnControl.claimed_items`), is returned as it is, or with its
+  current values and a browser-only `changed_since` (no Undo) if the user changed it since; (2) else
   the slot's item is revised, only if it exists, is not claimed and the user has not changed it
   since (stored fields equal the current ones; a task also not done). A revision is an update:
   the result has the update tool's status ("📝 Note updated", "🧠 Memory updated", "📅 Task
@@ -322,6 +334,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 
 - Schema and migrations live in `init_db()`. There is no version table. `turn_seeds` holds each
   turn's create seed and a nullable `create_anchor` (see Create keys).
+- `reply_changes` holds the update cards of saved replies (`message_id` cascades with the message;
+  `kind` note, memory or task; `item_id`; `card_json`), see Cards under a reply.
 - Journal entries are `items` rows of kind `journal` plus `journal_details`; pending changes are
   `journal_drafts` (24 h). `init_db` rebuilds an `items` table made before journals.
 - Tracker records are `tracker_records` plus 1–3 `tracker_amounts` (one per unit, exact hundredths
@@ -495,7 +509,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
 | Tool result shown in UI | Only added items (`isSavedResult`, `SAVED_TOOLS`: `save_memory`, `save_note`, `create_task`, each with an exact status; a note needs its `content`), `create_tasks` results (`summarizeBulkTasks`) updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`; an add a rerun revised reads as its update, `undoKind`) and a task this call marked done (`isDoneResult`: `complete_task` with a browser-only `title`, sent only if the task was open; Undo reopens it) render. Journal, tracker and delete-all cards come from `journal-drafts` / `tracker-drafts` /
-  `clear-cards`, not tool results |
+  `clear-cards`, not tool results. A saved reply's updates come back as `change_cards` on its messages (`GET /api/conversations/{id}`, from `reply_changes`); a repeat of a changed item has `changed_since` and no Undo |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
@@ -549,6 +563,13 @@ on it, and remove it once fixed.
 - A rerun that makes fewer items keeps the ones it did not make again (they are not deleted);
   one that rewords a create the user has edited since adds a second item instead. A rerun that
   writes the same text with different attachments after a Stop reseeds the stopped turn.
+- Saved, done and bulk-add cards are still live-only (lost on reload); only update cards last.
+- A stopped reply stores no lasting cards (neither a stopped new message's partial save nor a
+  stopped draft).
+- Editing a message removes later replies and their lasting cards, even when those changes still
+  stand.
+- An item changed twice in one turn keeps only the newest card, so the first change's Undo is lost.
+- A lasting card's undo error resets on reload.
 - Sending the same request again after a reply that finished makes new items, on purpose.
 - An attachment-only prompt resent after a Stop makes new items (no text to match).
 - Missed-failure records are in memory: a web app restart loses them, and they are pruned only on
