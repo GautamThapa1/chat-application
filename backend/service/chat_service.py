@@ -117,10 +117,43 @@ def _prepare_turn(request, user_id: int, mode: str):
             create_anchor, seed, images)
 
 
+_BULK_UPDATE_STATUS = "📅 Task deadline updated"
+
+
+def _change_cards(tool: str, result) -> list[dict]:
+    """The Undo cards a saved reply keeps from one streamed tool result.
+
+    An update with an `undo` is kept as streamed. A create_tasks revision is
+    kept per task, as the single update_task card of that task, so the
+    browser renders it like any other. A result marked `changed_since`
+    carries no undo and is never kept.
+    """
+    if not isinstance(result, dict):
+        return []
+    if tool == "create_tasks":
+        return [
+            {"tool": "update_task", "result": {
+                **{k: v for k, v in entry.items() if k != "position"},
+                "status": _BULK_UPDATE_STATUS}}
+            for entry in result.get("updated") or []
+            if isinstance(entry, dict) and isinstance(entry.get("undo"), dict)
+            and isinstance(entry.get("task_id"), int)
+        ]
+    kind = db._CHANGE_CARDS.get(tool)
+    if (kind is None or result.get("changed_since")
+            or not isinstance(result.get("undo"), dict)
+            or not isinstance(result.get(kind[1]), int)):
+        return []
+    return [{"tool": tool, "result": result}]
+
+
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
                replace_assistant_id: int | None, drafts: list[int],
-               tracker_drafts: list[int] = (), clear_cards_asked: list[str] = ()) -> None:
-    """Commit a finished reply (one complete sync unit, run in a thread)."""
+               tracker_drafts: list[int] = (), clear_cards_asked: list[str] = (),
+               changes: list[dict] = ()) -> None:
+    """Commit a finished reply (one complete sync unit, run in a thread).
+
+    `changes` (the turn's update cards) are kept with the saved reply."""
     if mode == "edit":
         if not db.replace_edited_turn(
             user_id,
@@ -131,6 +164,7 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             request.request_id,
             keep_drafts=drafts,
             keep_tracker_drafts=list(tracker_drafts),
+            changes=list(changes),
         ):
             raise ValueError("Could not save the edited message.")
     elif replace_assistant_id is not None:
@@ -140,6 +174,7 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             replace_assistant_id,
             full_text,
             request.request_id,
+            changes=list(changes),
         )
         if not replaced:
             raise ValueError("Could not replace the assistant response.")
@@ -154,6 +189,7 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             keep_drafts=list(drafts),
             keep_tracker_drafts=list(tracker_drafts),
             keep_clear_cards=list(clear_cards_asked),
+            changes=list(changes),
         )
 
 
@@ -427,6 +463,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             chunks = []
             offset = 0
             tool_result_index = 0
+            changes = []  # the turn's Undo cards, saved with a finished reply
             try:
                 yield chat_pb2.ChatEvent(
                     request_id=request.request_id,
@@ -492,6 +529,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                         elif kind == "tool_result":
                             tool, result = payload
                             turn_log["tools"].append(tool)
+                            changes.extend(_change_cards(tool, result))
                             yield chat_pb2.ChatEvent(
                                 request_id=request.request_id,
                                 tool_result=chat_pb2.ToolResult(
@@ -523,6 +561,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     _save_turn, request, user_id, mode, message, full_text,
                     replace_assistant_id, [made[0] for made in control.journal_drafts],
                     list(control.tracker_drafts), list(control.clear_cards),
+                    changes,
                 ))
                 try:
                     await asyncio.shield(save)

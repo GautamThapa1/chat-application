@@ -597,6 +597,30 @@ def init_db():
                 "CREATE INDEX IF NOT EXISTS idx_tasks_user_status "
                 "ON tasks(user_id, completed, id)"
             )
+            # The Undo cards of what a saved reply changed: each row is the
+            # browser's tool_result ({"tool", "result"}) as streamed. A write
+            # that changes or deletes the item drops its row
+            # (drop_reply_changes), so a card never writes back stale values.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS reply_changes (
+                    change_id       INTEGER PRIMARY KEY,
+                    user_id         INTEGER NOT NULL,
+                    conversation_id INTEGER NOT NULL,
+                    message_id      INTEGER NOT NULL
+                        REFERENCES messages(message_id) ON DELETE CASCADE,
+                    kind            TEXT NOT NULL CHECK (kind IN ('note','memory','task')),
+                    item_id         INTEGER NOT NULL,
+                    card_json       TEXT NOT NULL
+                )
+            """)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reply_changes_item "
+                "ON reply_changes(user_id, kind, item_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reply_changes_message "
+                "ON reply_changes(message_id)"
+            )
             from backend.service import attachments, journal, text_items, trackers
 
             attachments.create_tables(conn)
@@ -1056,6 +1080,64 @@ def _drop_drafts_for(conn, message_id: int) -> None:
     conn.execute("DELETE FROM stopped_drafts WHERE target_message_id = ?", (message_id,))
 
 
+# The cards a saved reply keeps (reply_changes): tool -> (kind, id field).
+# A rerun's revised add reads as its update (`undoKind` in chatStore.js).
+_CHANGE_CARDS = {
+    "update_note": ("note", "note_id"),
+    "save_note": ("note", "note_id"),
+    "update_memory": ("memory", "memory_id"),
+    "save_memory": ("memory", "memory_id"),
+    "update_task": ("task", "task_id"),
+    "create_task": ("task", "task_id"),
+}
+
+
+def drop_reply_changes(conn, user_id: int, kind: str, item_id: int | None = None) -> None:
+    """Forget the Undo cards of an item (or, with no id, of every item of the
+    kind): it changed or went, so their `before` must not be written back.
+    Call it inside the transaction that changes the item."""
+    if item_id is None:
+        conn.execute(
+            "DELETE FROM reply_changes WHERE user_id = ? AND kind = ?", (user_id, kind))
+    else:
+        conn.execute(
+            "DELETE FROM reply_changes WHERE user_id = ? AND kind = ? AND item_id = ?",
+            (user_id, kind, item_id))
+
+
+def _store_reply_changes(conn, user_id: int, conversation_id: int, message_id: int,
+                         changes) -> None:
+    """Keep a saved reply's update cards; an item keeps only its newest card."""
+    for card in changes:
+        kind, id_field = _CHANGE_CARDS[card["tool"]]
+        item_id = card["result"][id_field]
+        drop_reply_changes(conn, user_id, kind, item_id)
+        conn.execute(
+            """INSERT INTO reply_changes
+               (user_id, conversation_id, message_id, kind, item_id, card_json)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (user_id, conversation_id, message_id, kind, item_id, json.dumps(card)),
+        )
+
+
+def list_reply_changes(user_id: int, conversation_id: int) -> dict[int, list[dict]]:
+    """The update cards of a conversation's replies, by message id, oldest first."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """SELECT message_id, card_json FROM reply_changes
+                WHERE user_id = ? AND conversation_id = ?
+                ORDER BY change_id""",
+            (user_id, conversation_id),
+        ).fetchall()
+    finally:
+        conn.close()
+    cards: dict[int, list[dict]] = {}
+    for row in rows:
+        cards.setdefault(row["message_id"], []).append(json.loads(row["card_json"]))
+    return cards
+
+
 def _revision(conn, user_id: int, conversation_id: int) -> str:
     rows = conn.execute(
         """SELECT message_id, role, content, created_at FROM messages
@@ -1198,8 +1280,12 @@ def replace_edited_turn(
     request_id: str = "",
     keep_drafts: list[int] | None = None,
     keep_tracker_drafts: list[int] | None = None,
+    changes=(),
 ) -> bool:
     """Save a finished edit: new text, new reply, later messages removed.
+
+    `changes` are the reply's update cards (tool_result objects with an
+    `undo`), kept with the new reply (reply_changes).
 
     Journal drafts from the replaced turns go too, except `keep_drafts`
     (the ones the edited message's new reply made).
@@ -1246,12 +1332,13 @@ def replace_edited_turn(
             journal.drop_drafts_from(conn, user_id, conversation_id, before, keep_drafts)
             trackers.drop_drafts_from(
                 conn, user_id, conversation_id, before, keep_tracker_drafts)
-            conn.execute(
+            reply_id = conn.execute(
                 """INSERT INTO messages
                    (conversation_id, user_id, role, content)
                    VALUES (?, ?, 'assistant', ?)""",
                 (conversation_id, user_id, response),
-            )
+            ).lastrowid
+            _store_reply_changes(conn, user_id, conversation_id, reply_id, changes)
             if request_id:
                 conn.execute(
                     """INSERT INTO conversation_response_requests
@@ -1275,8 +1362,13 @@ def replace_assistant_response(
     assistant_message_id: int,
     response: str,
     request_id: str = "",
+    changes=(),
 ) -> bool:
-    """Replace one assistant response atomically and prevent duplicate retries."""
+    """Replace one assistant response atomically and prevent duplicate retries.
+
+    The message keeps its id, so the cards of the replaced reply stay with
+    the new one; `changes` adds the new reply's own (newest per item).
+    """
     conn = get_connection()
     try:
         with conn:
@@ -1313,6 +1405,8 @@ def replace_assistant_response(
                 (response, assistant_message_id, conversation_id, user_id),
             )
             _drop_drafts_for(conn, assistant_message_id)
+            _store_reply_changes(
+                conn, user_id, conversation_id, assistant_message_id, changes)
             from backend.service import journal, trackers
 
             # Later turns are gone; this prompt's own drafts still fit it.
@@ -1390,8 +1484,13 @@ def save_conversation(
     keep_tracker_drafts: list[int] | None = None,
     keep_clear_cards: list[str] | None = None,
     stop_save: bool = False,
+    changes=(),
 ) -> str:
     """Save one question and reply, once per request_id.
+
+    `changes` are the reply's update cards (tool_result objects with an
+    `undo`), kept with the saved reply (reply_changes). A stopped reply's
+    save passes none.
 
     `stop_save` is the Stop's save of the partial text. It takes over a Stop's
     claim ('stopping'); the service's own save of the full reply raises
@@ -1473,7 +1572,10 @@ def save_conversation(
                 user_message_id = conn.execute(
                     insert, (conversation_id, user_id, "user", user_content)
                 ).lastrowid
-            conn.execute(insert, (conversation_id, user_id, "assistant", assistant_content))
+            reply_id = conn.execute(
+                insert, (conversation_id, user_id, "assistant", assistant_content)
+            ).lastrowid
+            _store_reply_changes(conn, user_id, conversation_id, reply_id, changes)
             if stop_save and request_id:
                 conn.execute(
                     """UPDATE conversation_response_requests SET user_message_id = ?
@@ -2328,6 +2430,7 @@ def set_user_timezone(user_id: int, timezone_name: str) -> bool:
                         WHERE id = ? AND user_id = ?""",
                     (due_at_utc, timezone_name, task["id"], user_id),
                 )
+                drop_reply_changes(conn, user_id, "task", task["id"])
                 if not task["completed"]:
                     _schedule_task_reminder(
                         conn, task["id"], user_id, due_at_utc
@@ -2450,6 +2553,7 @@ def edit_task_in_transaction(
         return {"found": False}
     old = _task_from_row(task)
     before = {key: old[key] for key in ("title", "due_at_utc", "legacy_due_date", "timezone")}
+    drop_reply_changes(conn, user_id, "task", task_id)
     if title is not None:
         conn.execute(
             "UPDATE tasks SET title = ? WHERE id = ? AND user_id = ?",
@@ -2560,6 +2664,7 @@ def complete_task(user_id: int, task_id: int) -> bool:
                 "UPDATE tasks SET completed = 1 WHERE id = ? AND user_id = ?",
                 (task_id, user_id),
             )
+            drop_reply_changes(conn, user_id, "task", task_id)
             if cur.rowcount:
                 conn.execute(
                     """UPDATE task_reminders
@@ -2585,6 +2690,7 @@ def complete_task_idempotent(
             "UPDATE tasks SET completed = 1 WHERE id = ? AND user_id = ?",
             (task_id, user_id),
         )
+        drop_reply_changes(conn, user_id, "task", task_id)
         if updated.rowcount:
             conn.execute(
                 """UPDATE task_reminders
@@ -2628,6 +2734,7 @@ def reopen_task_in_transaction(conn, user_id: int, task_id: int) -> dict:
         "UPDATE tasks SET completed = 0 WHERE id = ? AND user_id = ?",
         (task_id, user_id),
     )
+    drop_reply_changes(conn, user_id, "task", task_id)
     reminder = conn.execute(
         "SELECT status FROM task_reminders WHERE task_id = ?", (task_id,)
     ).fetchone()
@@ -2690,6 +2797,7 @@ def delete_task(user_id: int, task_id: int) -> bool:
                 (task_id, user_id),
             )
             _forget_stored_text(conn, user_id, TASK_WRITES, task_id)
+            drop_reply_changes(conn, user_id, "task", task_id)
             return cur.rowcount > 0
     finally:
         conn.close()
@@ -2705,6 +2813,7 @@ def delete_task_in_transaction(conn, user_id: int, task_id: int) -> dict:
         (task_id, user_id),
     ).rowcount
     _forget_stored_text(conn, user_id, TASK_WRITES, task_id)
+    drop_reply_changes(conn, user_id, "task", task_id)
     return {"success": deleted > 0}
 
 
@@ -2739,6 +2848,7 @@ def clear_tasks(user_id: int) -> int:
                 "DELETE FROM tasks WHERE user_id = ?", (user_id,)
             ).rowcount
             _forget_stored_text(conn, user_id, TASK_WRITES)
+            drop_reply_changes(conn, user_id, "task")
             return deleted
     finally:
         conn.close()
@@ -2766,6 +2876,7 @@ def clear_tasks_idempotent(
             "DELETE FROM tasks WHERE user_id = ?", (user_id,)
         ).rowcount
         _forget_stored_text(conn, user_id, TASK_WRITES)
+        drop_reply_changes(conn, user_id, "task")
         return {"deleted_count": deleted}
 
     return run_idempotent_request(

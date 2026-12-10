@@ -171,6 +171,8 @@ def update_in_transaction(
             WHERE id = ? AND user_id = ? AND kind = ?""",
         (title, content, item_id, user_id, kind.name),
     )
+    # An earlier reply's Undo card would write back text this replaced.
+    db.drop_reply_changes(conn, user_id, kind.name, item_id)
     # The old vector describes the old text; the queue makes the new one.
     conn.execute("DELETE FROM item_vectors WHERE item_id = ?", (item_id,))
     queue_embedding(conn, item_id, user_id, title, content)
@@ -242,6 +244,7 @@ def delete_in_transaction(conn, kind: ItemKind, user_id: int, item_id: int) -> d
     if not deleted.rowcount:
         return {"success": False}
     db._forget_stored_text(conn, user_id, kind.write_ops, item_id)
+    db.drop_reply_changes(conn, user_id, kind.name, item_id)
     return {"success": True}
 
 
@@ -278,6 +281,7 @@ def clear_in_transaction(conn, kind: ItemKind, user_id: int) -> int:
         "DELETE FROM items WHERE user_id = ? AND kind = ?", (user_id, kind.name)
     )
     db._forget_stored_text(conn, user_id, kind.write_ops)
+    db.drop_reply_changes(conn, user_id, kind.name)
     return cur.rowcount
 
 

@@ -1,0 +1,278 @@
+"""A reply keeps the Undo cards of what it changed, until the item changes."""
+
+import json
+
+import pytest
+
+from backend.service import chat_service, db, memory_store, text_items
+from backend.service.test_chat_stream import (  # noqa: F401 (the fixture)
+    _Context,
+    _GeminiClient,
+    _request,
+    chat_setup,
+)
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "changes.db"))
+    monkeypatch.setenv("DATABASE_KEY", "changes-test-key")
+    db.init_db()
+    user = db.register_user("changes_user", "correct-horse")
+    return user, db.create_conversation(user, "Changes")["id"]
+
+
+def note_card(note_id, before=("Milk", "buy milk"), after=("Milk", "buy oat milk")):
+    return {"tool": "update_note", "result": {
+        "note_id": note_id, "title": after[0], "status": "📝 Note updated",
+        "undo": {"before": {"title": before[0], "content": before[1]},
+                 "after": {"title": after[0], "content": after[1]}},
+    }}
+
+
+def task_card(task_id):
+    return {"tool": "update_task", "result": {
+        "task_id": task_id, "title": "Call Sam", "status": "📅 Task deadline updated",
+        "undo": {"before": {"title": "Call Sam", "due_at_utc": "", "legacy_due_date": "",
+                            "timezone": "UTC"},
+                 "after": {"title": "Call Sam", "due_at_utc": "2030-01-01T09:00:00Z",
+                           "legacy_due_date": "", "timezone": "UTC"}},
+    }}
+
+
+def assistant_id(user, conversation):
+    return [m for m in db.get_conversation_messages(user, conversation)
+            if m["role"] == "assistant"][-1]["id"]
+
+
+def saved_note(chat):
+    user, conversation = chat
+    note_id = db.save_note(user, "Milk", "buy oat milk")
+    db.save_conversation(user, conversation, "change it", "Changed.", "r1",
+                         changes=[note_card(note_id)])
+    return note_id
+
+
+def test_a_saved_reply_keeps_its_update_card(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {reply: [note_card(note_id)]}
+
+
+def test_another_user_lists_no_cards(chat):
+    user, conversation = chat
+    saved_note(chat)
+    other = db.register_user("other_user", "correct-horse")
+    assert db.list_reply_changes(other, conversation) == {}
+
+
+def test_a_sidebar_edit_drops_the_card(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    db.update_note_idempotent(user, note_id, "Milk", "buy soy milk", "edit-1")
+    assert db.list_reply_changes(user, conversation) == {}
+
+
+def test_undo_drops_the_card(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    # The card's Undo is the same PUT, with the old values.
+    db.update_note_idempotent(user, note_id, "Milk", "buy milk", "undo-1")
+    assert db.list_reply_changes(user, conversation) == {}
+
+
+def test_deleting_the_item_drops_the_card(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    db.delete_note(user, note_id)
+    assert db.list_reply_changes(user, conversation) == {}
+
+
+def test_a_memory_edit_drops_its_card_only(chat):
+    user, conversation = chat
+    note_id = db.save_note(user, "Milk", "buy oat milk")
+    memory_id = memory_store.save_memory(user, "Diet", "vegan")
+    memory_card = {"tool": "update_memory", "result": {
+        "memory_id": memory_id, "status": "🧠 Memory updated",
+        "undo": {"before": {"title": "Diet", "content": "vegetarian"},
+                 "after": {"title": "Diet", "content": "vegan"}}}}
+    db.save_conversation(user, conversation, "q", "a", "r1",
+                         changes=[note_card(note_id), memory_card])
+    memory_store.update_memory(user, memory_id, "Diet", "omnivore")
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {reply: [note_card(note_id)]}
+
+
+def test_ticking_a_task_drops_its_card(chat):
+    user, conversation = chat
+    task_id = db.create_task(user, "Call Sam")
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[task_card(task_id)])
+    db.complete_task_idempotent(user, task_id, "tick-1")
+    assert db.list_reply_changes(user, conversation) == {}
+
+
+@pytest.mark.parametrize("write", ["edit", "reopen", "delete", "clear"])
+def test_every_task_write_drops_its_card(chat, write):
+    user, conversation = chat
+    task_id = db.create_task(user, "Call Sam")
+    db.complete_task(user, task_id)
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[task_card(task_id)])
+    {
+        "edit": lambda: db.edit_task_idempotent(user, task_id, "Call Kim", None, "k"),
+        "reopen": lambda: db.reopen_task_idempotent(user, task_id, "k"),
+        "delete": lambda: db.delete_task_idempotent(user, task_id, "k"),
+        "clear": lambda: db.clear_tasks_idempotent(user, "k"),
+    }[write]()
+    assert db.list_reply_changes(user, conversation) == {}
+
+
+def test_clearing_notes_drops_their_cards(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    task_id = db.create_task(user, "Call Sam")
+    db.save_conversation(user, conversation, "q2", "a2", "r2", changes=[task_card(task_id)])
+    db.clear_notes(user)
+    reply = assistant_id(user, conversation)
+    # The task's card stays: only notes were cleared.
+    assert db.list_reply_changes(user, conversation) == {reply: [task_card(task_id)]}
+    assert note_id
+
+
+def test_one_item_keeps_only_its_newest_card(chat):
+    user, conversation = chat
+    note_id = db.save_note(user, "Milk", "buy rice milk")
+    first = note_card(note_id)
+    second = note_card(note_id, before=("Milk", "buy oat milk"), after=("Milk", "buy rice milk"))
+    db.save_conversation(user, conversation, "q", "a", "r1", changes=[first, second])
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {reply: [second]}
+
+
+def test_a_regenerated_reply_takes_over_the_cards(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    first_reply = assistant_id(user, conversation)
+    assert db.replace_assistant_response(user, conversation, first_reply, "A2", "r2")
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {reply: [note_card(note_id)]}
+
+
+def test_a_regenerated_reply_adds_its_own_cards(chat):
+    user, conversation = chat
+    note_id = saved_note(chat)
+    task_id = db.create_task(user, "Call Sam")
+    first_reply = assistant_id(user, conversation)
+    assert db.replace_assistant_response(
+        user, conversation, first_reply, "A2", "r2", changes=[task_card(task_id)])
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {
+        reply: [note_card(note_id), task_card(task_id)]}
+
+
+def test_an_edited_turn_stores_its_cards(chat):
+    user, conversation = chat
+    db.save_conversation(user, conversation, "q", "a", "r1")
+    question = db.get_conversation_messages(user, conversation)[0]["id"]
+    note_id = db.save_note(user, "Milk", "buy oat milk")
+    assert db.replace_edited_turn(user, conversation, question, "q2", "a2", "r2",
+                                  changes=[note_card(note_id)])
+    reply = assistant_id(user, conversation)
+    assert db.list_reply_changes(user, conversation) == {reply: [note_card(note_id)]}
+
+
+def test_deleting_the_conversation_drops_the_cards(chat):
+    user, conversation = chat
+    saved_note(chat)
+    db.delete_conversation(user, conversation)
+    conn = db.get_connection()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM reply_changes").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_existing_database_gets_the_table(chat):
+    user, conversation = chat
+    conn = db.get_connection()
+    try:
+        with conn:
+            conn.execute("DROP TABLE reply_changes")
+    finally:
+        conn.close()
+    db.init_db()
+    note_id = saved_note(chat)
+    assert list(db.list_reply_changes(user, conversation).values()) == [[note_card(note_id)]]
+
+
+# --------------------------------------------------------------------------- #
+# The stream collects the turn's changes and saves them with the reply.
+# --------------------------------------------------------------------------- #
+def _turn(events, failure=None):
+    async def run_turn_async(*args, **kwargs):
+        for event in events:
+            yield event
+        if failure is not None:
+            raise failure
+    return run_turn_async
+
+
+def _stream(chat_setup, monkeypatch, events, failure=None, **request):
+    user_id, token, conversation_id, handler_for = chat_setup
+    monkeypatch.setattr(chat_service.gemini_chat, "run_turn_async", _turn(events, failure))
+    handler = handler_for(_GeminiClient([]))
+    return list(handler.unary_stream(
+        _request(conversation_id, mode="message", **request), _Context(token)))
+
+
+def test_a_completed_reply_stores_the_turns_update_cards(chat_setup, monkeypatch):
+    user_id, _, conversation_id, _ = chat_setup
+    note_id = db.save_note(user_id, "Milk", "buy oat milk")
+    card = note_card(note_id)
+    bulk_entry = {"position": 2, "task_id": 7, "title": "Call Sam",
+                  "due_at_utc": "2030-01-01T09:00:00Z", "timezone": "UTC",
+                  "undo": task_card(7)["result"]["undo"]}
+    events = _stream(chat_setup, monkeypatch, [
+        ("tool_result", "update_note", card["result"]),
+        ("tool_result", "save_note", {"note_id": 3, "status": "📝 Note added"}),
+        # A repeat of an item the user changed since: no Undo, never stored.
+        ("tool_result", "save_memory", {"memory_id": 4, "changed_since": True}),
+        ("tool_result", "create_tasks", {"added": [], "updated": [
+            {"position": 1, "task_id": 6, "title": "Unchanged"}, bulk_entry]}),
+        ("final", "Done."),
+    ])
+    assert events[-1].WhichOneof("payload") == "completed"
+    reply = assistant_id(user_id, conversation_id)
+    # A bulk revision is stored as a single update card of that one task.
+    bulk_card = {"tool": "update_task", "result": {
+        "task_id": 7, "title": "Call Sam", "due_at_utc": "2030-01-01T09:00:00Z",
+        "timezone": "UTC", "status": "📅 Task deadline updated",
+        "undo": task_card(7)["result"]["undo"]}}
+    assert db.list_reply_changes(user_id, conversation_id) == {reply: [card, bulk_card]}
+    json.dumps(bulk_card)
+
+
+def test_a_stopped_or_failed_reply_stores_nothing(chat_setup, monkeypatch):
+    user_id, token, conversation_id, handler_for = chat_setup
+    note_id = db.save_note(user_id, "Milk", "buy oat milk")
+    card = note_card(note_id)
+    events = _stream(chat_setup, monkeypatch, [
+        ("tool_result", "update_note", card["result"]), ("chunk", "Partial")],
+        failure=RuntimeError("model unavailable"))
+    assert events[-1].WhichOneof("payload") == "error"
+    assert db.list_reply_changes(user_id, conversation_id) == {}
+
+    # Stop: the stream ends quietly and the orchestrator saves the partial text.
+    monkeypatch.setattr(chat_service.gemini_chat, "run_turn_async", _turn([
+        ("tool_result", "update_note", card["result"]), ("chunk", "Partial"),
+        ("chunk", "more")]))
+    context = _Context(token)
+    stream = handler_for(_GeminiClient([])).unary_stream(
+        _request(conversation_id, mode="message", request_id="stop-1"), context)
+    assert next(stream).WhichOneof("payload") == "started"
+    assert next(stream).WhichOneof("payload") == "tool_result"
+    context.cancel()
+    assert list(stream) == []
+    db.save_conversation(user_id, conversation_id, "Hello", "Partial", "stop-1",
+                         stop_save=True)
+    assert db.list_reply_changes(user_id, conversation_id) == {}
