@@ -123,9 +123,12 @@ saves wait for Save (Task 7).
    `test_normalize_task_reads_local_time_in_the_users_timezone`.
 3. **A card under an old reply whose task has since changed** shows no Undo after a reload.
    Task 6: `test_conversation_hides_cards_whose_item_changed_in_records`.
-4. **A reminder that is due** is claimed once, even with two senders, and is re-offered if not
+4. **A question about a task changed since it was mentioned** ("when is my meeting" after the
+   meeting moved) answers with the new value. Task 6b:
+   `test_snapshot_reflects_a_change_made_after_the_earlier_reply`.
+5. **A reminder that is due** is claimed once, even with two senders, and is re-offered if not
    acknowledged within its lease. Task 3: `test_due_reminder_claimed_once_and_released_on_timeout`.
-5. **Books switched off after a proposal was made**: Save is refused and nothing is written.
+6. **Books switched off after a proposal was made**: Save is refused and nothing is written.
    Task 8: `test_book_proposal_after_switch_off_is_refused`.
 
 ---
@@ -308,6 +311,54 @@ saves wait for Save (Task 7).
   real database, run the migration, sign in, and check that the notes, tasks, journal and
   trackers are all there.
 - [ ] Commit: `refactor(records): every saved item lives in records`.
+
+### Task 6b: Questions about tasks always read the latest tasks from records
+
+Decided by the user on 2026-12-11: questions about existing tasks must use data fetched now from
+records, through whoever runs the LLM (the chat service in this plan, the orchestrator after plan
+3), never the conversation history.
+
+**Files:**
+- Create: `backend/llm/graph/task_snapshot.py`
+- Modify:
+  - `backend/llm/graph/nodes.py`: the tasks specialist gets the snapshot before its first call
+  - `backend/llm/graph/state.py`: `task_snapshot`
+  - `backend/llm/prompts/agents/tasks.txt`: Rules: "Answer questions about tasks only from
+    `current_tasks`; earlier replies may be out of date"
+  - `scripts/agent_cases.json`: a core case
+- Test: `backend/llm/test_task_snapshot.py`
+
+**Interfaces:**
+- `task_snapshot.fetch(records: RecordsPort, user_id: int) -> dict`. It calls
+  `records.list_tasks(user_id, include_done=True, limit=50)` and returns `{"current_tasks":
+  [...], "fetched_at": iso}` in the same shape as the `list_tasks` tool result.
+- On every turn routed to `tasks`, before the specialist's first Gemini call, code runs `fetch`
+  and adds the result to the specialist's input:
+  - It's a function call `list_tasks` plus its response, as if the model had called it, so the
+    model reads it as tool data, not as instructions.
+  - It also counts as listing for the "change or delete by id" rule (`TurnControl.seen_ids`).
+  - It's added to the specialist's working copy only, never to `contents`, history or a
+    checkpoint.
+- If records is unavailable, the specialist gets
+  `{"error": "Could not load your tasks right now."}` in place of the list, and its prompt tells
+  it to say so rather than answer from history.
+- The snapshot is logged as `Tool list_tasks ok|error ms` with no content, as any tool call is.
+
+- [ ] Write the failing tests:
+  - `test_tasks_turn_fetches_the_snapshot_before_the_first_call` (fake Gemini; asserts
+    `list_tasks` ran first and its response is in the first request's contents)
+  - `test_snapshot_reflects_a_change_made_after_the_earlier_reply`: history holds "📅 Task added:
+    Meeting, tomorrow 11:00 AM", then the task is moved to 15:00 in records; the snapshot sent to
+    the model has 15:00
+  - `test_snapshot_ids_allow_change_by_id_without_listing`
+  - `test_records_down_gives_the_error_not_history`
+  - `test_snapshot_never_enters_history_or_checkpoint`
+  - `test_turn_logging` marker case for the snapshot
+- [ ] Run: FAIL. Implement. Run: PASS.
+- [ ] Add the agent case `task_question_after_change` (`core`): a task changed after its reply,
+  then "when is my meeting"; the reply must hold the new time. Run `evaluate_agents.py --core
+  --repeats 1` before and after, and `compare`.
+- [ ] Commit: `feat(agent): questions about tasks read the latest tasks`.
 
 ### Task 7: Journal, tracker and book saves wait at an interrupt
 
