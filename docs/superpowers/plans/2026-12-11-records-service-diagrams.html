@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Records service plan</title>
-<meta name="claude:search" content="Architecture diagrams for a planned change to a chat app: journal, tracker and book records move into their own gRPC service with its own contract. Shows the three processes and their connections, the agent graph that pauses at a confirm step, and a sequence diagram of one book being proposed, saved and asked about. There are two services, chat and records, and two libraries, auth and the LLM. A technical design explainer with box-and-arrow and sequence diagrams.">
+<meta name="claude:search" content="Architecture diagrams for a planned change to a chat app: journal, tracker and book records move into their own gRPC service with its own contract. Shows the three processes and their connections, the agent graph that pauses at a confirm step, and a sequence diagram of one book being proposed, saved and asked about. There are three services, auth, chat and records, and the LLM is a library. A technical design explainer with box-and-arrow and sequence diagrams.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -67,16 +67,16 @@ td.next{color:var(--new)}
 <body>
 <header class="band"><div class="wrap">
 <h1>Records get their own service, and the assistant waits for your Save</h1>
-<p class="lede">Journal entries, tracker records and the new books list move out of the service process into a records service with its own contract, used by both the orchestrator and the chat service. Auth and the LLM become libraries that both services import. The assistant can only propose a record. Its run pauses until you answer, and only then does it write through the contract.</p>
+<p class="lede">Journal entries, tracker records and the new books list move out of the service process into a records service with its own contract, used by the orchestrator and the chat service. Sign-in moves into its own auth service, and the LLM becomes a library. The assistant can only propose a record. Its run pauses until you answer, and only then does it write through the contract.</p>
 <div class="key"><span><i class="sw" style="background:#5fd0a8"></i>New in this plan</span><span><i class="sw" style="background:#ff8a73"></i>Where the assistant pauses</span><span><i class="sw" style="background:#cfd9d5"></i>Stays as it is</span></div>
 </div></header>
 
 <section class="band"><div class="wrap">
-<h2>1. Two services with their own databases; auth and the LLM are libraries</h2>
-<p class="claim">Chat and records are the only services: each is a process with its own contract and database, both reached by the orchestrator, and they call each other when needed. Auth and the LLM are libraries that both import; they have no port and no data.</p>
+<h2>1. Three services, each with its own database; the LLM is a library</h2>
+<p class="claim">Auth, chat and records are the services: each is a process with its own contract and database, and the orchestrator reaches all three. Calls between them go one way: chat asks records for data, and both ask auth whose session a token is. The LLM is a library with no port and no data.</p>
 <figure>
 <div class="scroll">
-<svg viewBox="0 0 1160 640" role="img" aria-label="System map: the orchestrator calls two services, chat over chat.proto and records over records.proto. Each service has its own database. Chat calls records for the agent's reads, confirmed writes and clears; records calls chat to check a forwarded session. Below them, two libraries with no port or data: auth and the LLM, imported by both services. The LLM library calls the Gemini API.">
+<svg viewBox="0 0 1160 650" role="img" aria-label="System map: the orchestrator calls three services, each with its own database: auth over auth.proto for sign-in, chat over chat.proto, and records over records.proto for the sidebar. Chat calls records for the agent's reads and saves; chat and records both ask auth whose session a token is. Below, libraries with no process or data: the LLM library, which calls the Gemini API, and the auth client.">
 <defs>
 <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0L10,5L0,10z"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0,0L10,5L0,10z"/></marker>
@@ -86,66 +86,82 @@ td.next{color:var(--new)}
 <text class="s" x="130" y="73" text-anchor="middle">cards, sidebar</text>
 <rect class="bx" x="470" y="28" width="220" height="60" rx="8"/>
 <text class="b" x="580" y="54" text-anchor="middle">Orchestrator</text>
-<text class="s" x="580" y="73" text-anchor="middle">FastAPI, calls both services</text>
+<text class="s" x="580" y="73" text-anchor="middle">FastAPI, calls all three</text>
 <line class="ln" x1="200" y1="58" x2="468" y2="58" marker-start="url(#a)" marker-end="url(#a)"/>
 <text class="s lbl" x="334" y="48" text-anchor="middle">HTTP, /ws</text>
-<path class="ln" d="M540,88 V118 H300 V148" marker-end="url(#a)"/>
-<text class="s lbl" x="420" y="111" text-anchor="middle">chat.proto: chat, cards, sign-in</text>
-<path class="lg" d="M620,88 V118 H880 V148" marker-end="url(#ag)"/>
-<text class="s tn lbl" x="750" y="111" text-anchor="middle">records.proto: sidebar + session</text>
-<rect class="zone" x="60" y="150" width="480" height="290" rx="14"/>
-<text class="b" x="80" y="176">Chat service</text>
-<text class="s" x="520" y="176" text-anchor="end">backend/chat, :50051</text>
-<rect class="bx" x="80" y="192" width="440" height="56" rx="8"/>
-<text class="b" x="96" y="216">ChatService</text>
-<text class="s" x="96" y="236">chats, cards, proposals, sign-in; runs each turn</text>
-<rect class="bx" x="80" y="262" width="440" height="122" rx="8"/>
-<text class="b" x="96" y="286">Chat DB</text>
-<text class="s" x="504" y="286" text-anchor="end">its own SQLCipher file</text>
-<text x="96" y="312">users, sessions, chats, messages</text>
-<text x="96" y="334">notes, tasks, memories, files</text>
-<text class="tp" x="96" y="358">checkpoints: pending proposals wait here</text>
-<text class="s" x="80" y="414">passes its data and a records client to the LLM library</text>
-<rect class="zn" x="660" y="150" width="440" height="290" rx="14"/>
-<text class="b tn" x="680" y="176">Records service</text>
-<text class="s" x="1080" y="176" text-anchor="end">backend/records, :50052</text>
-<rect class="new" x="680" y="192" width="400" height="56" rx="8"/>
-<text class="b" x="696" y="216">RecordsService</text>
-<text class="s" x="696" y="236">journal, trackers, books; default deny</text>
-<rect class="new" x="680" y="262" width="400" height="122" rx="8"/>
-<text class="b" x="696" y="286">Records DB</text>
-<text class="s" x="1064" y="286" text-anchor="end">its own SQLCipher file</text>
-<text x="696" y="312">journal entries, tracker records</text>
-<text x="696" y="334">books (on/off switch)</text>
-<text class="s" x="696" y="358">vectors, idempotency keys</text>
-<text class="s" x="680" y="414">embedding worker, backup (S3 prefix records/)</text>
-<line class="lg" x1="540" y1="230" x2="658" y2="230" marker-end="url(#ag)"/>
-<text class="s tn lbl" x="599" y="220" text-anchor="middle">records.proto</text>
-<text class="s lbl" x="599" y="248" text-anchor="middle">reads, saves</text>
-<line class="ln" x1="660" y1="320" x2="542" y2="320" marker-end="url(#a)"/>
-<text class="s lbl" x="601" y="310" text-anchor="middle">session check</text>
-<text class="s lbl" x="601" y="338" text-anchor="middle">chat.proto</text>
-<line class="ln ret" x1="300" y1="440" x2="300" y2="500" marker-end="url(#a)"/>
-<text class="s lbl" x="308" y="476">imports</text>
-<line class="ln ret" x1="880" y1="440" x2="880" y2="500" marker-end="url(#a)"/>
-<text class="s lbl" x="888" y="476">imports</text>
-<rect class="bx" x="60" y="500" width="930" height="126" rx="14" style="stroke-dasharray:6 5"/>
-<text class="s" x="80" y="522">Libraries: folders the services import. No process, no port, no database.</text>
-<rect class="bx" x="80" y="534" width="420" height="80" rx="8"/>
-<text class="b" x="96" y="558">backend/auth</text>
-<text x="96" y="580">password hashing, session rules, interceptor</text>
-<text class="s" x="96" y="600">chat: sign-in. records: checks a forwarded session</text>
-<rect class="bx" x="540" y="534" width="430" height="80" rx="8"/>
-<text class="b" x="556" y="558">backend/llm</text>
-<text x="556" y="580">agent graph, prompts, tools, embeddings</text>
-<text class="s tp" x="556" y="600">confirm_records pauses: interrupt()</text>
-<rect class="bx" x="1010" y="546" width="130" height="56" rx="8"/>
-<text class="b" x="1075" y="570" text-anchor="middle">Gemini API</text>
-<text class="s" x="1075" y="590" text-anchor="middle">outside</text>
-<line class="ln" x1="970" y1="574" x2="1008" y2="574" marker-end="url(#a)"/>
+<path class="lg" d="M500,88 V120 H190 V158" marker-end="url(#ag)"/>
+<text class="s tn lbl" x="345" y="113" text-anchor="middle">auth.proto: sign-in, sessions</text>
+<line class="ln" x1="590" y1="88" x2="590" y2="158" marker-end="url(#a)"/>
+<text class="s lbl" x="598" y="140">chat.proto</text>
+<path class="lg" d="M680,88 V120 H990 V158" marker-end="url(#ag)"/>
+<text class="s tn lbl" x="835" y="113" text-anchor="middle">records.proto: sidebar + session</text>
+<rect class="zn" x="40" y="160" width="300" height="260" rx="14"/>
+<text class="b tn" x="56" y="186">Auth service</text>
+<text class="s" x="324" y="186" text-anchor="end">backend/auth, :50053</text>
+<rect class="new" x="56" y="202" width="268" height="56" rx="8"/>
+<text class="b" x="72" y="226">AuthService</text>
+<text class="s" x="72" y="246">register, login, sessions</text>
+<rect class="new" x="56" y="272" width="268" height="100" rx="8"/>
+<text class="b" x="72" y="296">Auth DB</text>
+<text class="s" x="308" y="296" text-anchor="end">own SQLCipher file</text>
+<text x="72" y="322">users, passwords</text>
+<text x="72" y="344">sessions, timezones</text>
+<text class="s" x="56" y="400">15-minute idle limit, 7-day maximum</text>
+<rect class="zone" x="420" y="160" width="340" height="260" rx="14"/>
+<text class="b" x="436" y="186">Chat service</text>
+<text class="s" x="744" y="186" text-anchor="end">backend/chat, :50051</text>
+<rect class="bx" x="436" y="202" width="308" height="56" rx="8"/>
+<text class="b" x="452" y="226">ChatService</text>
+<text class="s" x="452" y="246">chats, cards, proposals; runs turns</text>
+<rect class="bx" x="436" y="272" width="308" height="100" rx="8"/>
+<text class="b" x="452" y="296">Chat DB</text>
+<text class="s" x="728" y="296" text-anchor="end">own SQLCipher file</text>
+<text x="452" y="322">chats, notes, tasks, memories</text>
+<text class="tp" x="452" y="344">checkpoints: pending proposals</text>
+<text class="s" x="452" y="363">user ids and timezones only</text>
+<text class="s" x="436" y="400">passes its data to the LLM library</text>
+<rect class="zn" x="840" y="160" width="300" height="260" rx="14"/>
+<text class="b tn" x="856" y="186">Records service</text>
+<text class="s" x="1124" y="186" text-anchor="end">backend/records, :50052</text>
+<rect class="new" x="856" y="202" width="268" height="56" rx="8"/>
+<text class="b" x="872" y="226">RecordsService</text>
+<text class="s" x="872" y="246">journal, trackers, books</text>
+<rect class="new" x="856" y="272" width="268" height="100" rx="8"/>
+<text class="b" x="872" y="296">Records DB</text>
+<text class="s" x="1108" y="296" text-anchor="end">own SQLCipher file</text>
+<text x="872" y="322">journal, trackers</text>
+<text x="872" y="344">books (on/off switch)</text>
+<text class="s" x="872" y="363">vectors, idempotency keys</text>
+<text class="s" x="856" y="400">embedding worker, backup</text>
+<line class="ln" x1="420" y1="230" x2="342" y2="230" marker-end="url(#a)"/>
+<text class="s lbl" x="381" y="220" text-anchor="middle">session</text>
+<text class="s lbl" x="381" y="248" text-anchor="middle">check</text>
+<line class="lg" x1="760" y1="230" x2="838" y2="230" marker-end="url(#ag)"/>
+<text class="s tn lbl" x="799" y="220" text-anchor="middle">records.proto</text>
+<text class="s lbl" x="799" y="248" text-anchor="middle">reads, saves</text>
+<path class="ln" d="M960,420 V446 H190 V422" marker-end="url(#a)"/>
+<text class="s lbl" x="300" y="462" text-anchor="middle">records → auth: session check</text>
+<line class="ln ret" x1="590" y1="420" x2="590" y2="532" marker-end="url(#a)"/>
+<text class="s lbl" x="598" y="490">imports</text>
+<line class="ln ret" x1="880" y1="420" x2="880" y2="532" marker-end="url(#a)"/>
+<text class="s lbl" x="888" y="490">imports</text>
+<rect class="bx" x="40" y="500" width="910" height="134" rx="14" style="stroke-dasharray:6 5"/>
+<text class="s" x="60" y="522">Libraries: folders the services import. No process, no port, no database.</text>
+<rect class="bx" x="60" y="534" width="400" height="86" rx="8"/>
+<text class="b" x="76" y="558">backend/auth_client</text>
+<text x="76" y="580">AuthClient, SessionInterceptor</text>
+<text class="s" x="76" y="600">chat and records ask auth whose session it is</text>
+<rect class="bx" x="490" y="534" width="440" height="86" rx="8"/>
+<text class="b" x="506" y="558">backend/llm</text>
+<text x="506" y="580">agent graph, prompts, tools, embeddings</text>
+<text class="s tp" x="506" y="600">confirm_records pauses: interrupt()</text>
+<rect class="bx" x="990" y="549" width="140" height="56" rx="8"/>
+<text class="b" x="1060" y="573" text-anchor="middle">Gemini API</text>
+<text class="s" x="1060" y="593" text-anchor="middle">outside</text>
+<line class="ln" x1="930" y1="577" x2="988" y2="577" marker-end="url(#a)"/>
 </svg>
 </div>
-<figcaption>Chat calls records for the agent's reads and confirmed saves; records calls chat only to check a session the orchestrator forwarded, because users and sessions live in the chat DB. Neither calls the other from inside a call the other made. The LLM library reaches data only through interfaces the chat service passes in, so it never imports chat.</figcaption>
+<figcaption>Passwords and sessions live only in the auth service, away from the process that runs the LLM and reads uploaded files. Chat keeps a row per user id and timezone so its own data and background jobs keep working. No service calls back into the one that called it, and none waits for another to start.</figcaption>
 </figure>
 </div></section>
 
@@ -270,7 +286,8 @@ td.next{color:var(--new)}
 <tr><td data-l="Part">Journal entries</td><td class="now" data-l="Today">Chat DB, shared items table</td><td class="next" data-l="With the plan">Records DB, through records.proto</td></tr>
 <tr><td data-l="Part">Tracker records</td><td class="now" data-l="Today">Chat DB tables</td><td class="next" data-l="With the plan">Records DB, through records.proto</td></tr>
 <tr><td data-l="Part">Books read</td><td class="now" data-l="Today">Not there</td><td class="next" data-l="With the plan">Records DB, behind RECORDS_BOOKS_ENABLED (off by default)</td></tr>
-<tr><td data-l="Part">Auth and LLM code</td><td class="now" data-l="Today">Inside backend/service</td><td class="next" data-l="With the plan">Libraries in their own folders: backend/auth, backend/llm; the service is renamed backend/chat</td></tr>
+<tr><td data-l="Part">Sign-in</td><td class="now" data-l="Today">Inside the chat service and its database</td><td class="next" data-l="With the plan">The auth service, with its own database (users, passwords, sessions)</td></tr>
+<tr><td data-l="Part">LLM code</td><td class="now" data-l="Today">Inside backend/service</td><td class="next" data-l="With the plan">The backend/llm library; the chat service is renamed backend/chat</td></tr>
 <tr><td data-l="Part">Sidebar record routes</td><td class="now" data-l="Today">Chat service RPCs</td><td class="next" data-l="With the plan">Orchestrator calls records.proto directly</td></tr>
 <tr><td data-l="Part">Pending drafts</td><td class="now" data-l="Today">journal_drafts, tracker_drafts tables</td><td class="next" data-l="With the plan">The paused graph's checkpoint</td></tr>
 <tr><td data-l="Part">Pressing Save</td><td class="now" data-l="Today">The route writes the row directly</td><td class="next" data-l="With the plan">Resumes the agent, which calls Create*</td></tr>
