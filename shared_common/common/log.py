@@ -139,7 +139,10 @@ def trace_context(trace_id: str | None = None) -> Iterator[str]:
     try:
         yield value
     finally:
-        _request_id.reset(token)
+        try:
+            _request_id.reset(token)
+        except ValueError:  # closed from another context (gRPC cleanup): nothing to restore
+            pass
 
 
 def set_request_id(value: str | None = None) -> str:

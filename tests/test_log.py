@@ -129,3 +129,13 @@ def test_morning_and_midnight_read_as_12_hour_times(monkeypatch):
     first, second = buffer.getvalue().splitlines()
     assert first.startswith("2025-12-09 12:00:00.000 AM +05:45")
     assert second.startswith("2025-12-09 08:00:00.000 AM +05:45")
+
+
+def test_trace_context_closed_from_another_context_does_not_raise():
+    # A stream holding a trace context may be closed by gRPC from another
+    # context; resetting must not raise there (it would surface at cleanup).
+    import contextvars
+
+    manager = log.trace_context("t-2")
+    contextvars.copy_context().run(manager.__enter__)
+    contextvars.copy_context().run(manager.__exit__, None, None, None)
