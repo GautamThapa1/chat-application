@@ -158,3 +158,29 @@ def test_no_user_text_reaches_the_logs_when_stop_is_claimed(chat_setup, caplog):
             asyncio.run(claim(conversation_id + 999))  # NOT_FOUND
     assert "ClaimStop claimed" in caplog.text
     assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_no_user_text_reaches_the_logs_when_the_service_saves_a_stop(
+    chat_setup, caplog, monkeypatch, fails,
+):
+    from backend.service import db
+
+    user_id, token, conversation_id, handler_for = chat_setup
+    if fails:
+        def broken(*args, **kwargs):
+            raise ValueError(f"cannot save {SECRET}")
+        monkeypatch.setattr(db, "save_conversation", broken)
+    client = _GeminiClient([_chunk(f"Partial {SECRET}"), _chunk("ignored")])
+    context = _Context(token)
+    with caplog.at_level(logging.DEBUG):
+        events = handler_for(client).unary_stream(
+            _request(conversation_id, message=f"Hello {SECRET}"), context)
+        next(events)
+        next(events)
+        db.claim_stop(user_id, conversation_id, "request-1")
+        context.cancel()
+        assert list(events) == []
+    expected = "Stop save failed: ValueError" if fails else "Stop saved by the service: saved"
+    assert expected in caplog.text
+    assert SECRET not in caplog.text

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import socket
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -348,8 +349,48 @@ def test_stream_message_leaves_saving_a_stopped_reply_to_the_caller(chat_setup):
     # Stop ends the stream quietly: no completed event, nothing saved.
     assert list(events) == []
 
-    # The orchestrator saves it through SaveConversation: one save, one owner.
+    # No Stop was claimed (a plain disconnect): nothing is saved.
     assert db.get_conversation_messages(user_id, conversation_id) == []
+
+
+def test_a_claimed_stop_seen_between_events_saves_the_partial_reply(chat_setup):
+    user_id, token, conversation_id, handler_for = chat_setup
+    handler = handler_for(_GeminiClient([_chunk("Partial text"), _chunk("ignored")]))
+    context = _Context(token)
+    events = handler.unary_stream(
+        _request(conversation_id, mode="message", message="Hello  "), context,
+    )
+
+    assert next(events).WhichOneof("payload") == "started"
+    assert next(events).chunk.content == "Partial text"
+    db.claim_stop(user_id, conversation_id, "request-1")
+    context.cancel()
+    assert list(events) == []
+
+    # The prompt as sent (the browser compares it), and the text so far.
+    assert [(m["role"], m["content"]) for m in db.get_conversation_messages(
+        user_id, conversation_id)] == [("user", "Hello  "), ("assistant", "Partial text")]
+
+
+@pytest.mark.parametrize("claim, expected", [
+    (True, [("user", "Hello"), ("assistant", "Partial text")]),
+    (False, []),
+])
+def test_a_stream_closed_at_a_yield_keeps_only_a_claimed_stop(chat_setup, claim, expected):
+    # gRPC may cancel while the handler waits at a yield: aclose() throws
+    # GeneratorExit there, not CancelledError.
+    user_id, token, conversation_id, handler_for = chat_setup
+    handler = handler_for(_GeminiClient([_chunk("Partial text"), _chunk("ignored")]))
+    events = handler.unary_stream(_request(conversation_id), _Context(token))
+
+    assert next(events).WhichOneof("payload") == "started"
+    assert next(events).chunk.content == "Partial text"
+    if claim:
+        db.claim_stop(user_id, conversation_id, "request-1")
+    events.close()
+
+    assert [(m["role"], m["content"]) for m in db.get_conversation_messages(
+        user_id, conversation_id)] == expected
 
 
 def test_stream_message_edit_reuses_the_existing_user_row(chat_setup):
@@ -797,6 +838,124 @@ async def test_a_cancelled_handler_retrieves_its_failed_save(aio_chat, monkeypat
     finally:
         loop.set_exception_handler(None)
     assert not [m for m in reported if "never retrieved" in m]
+
+
+def _messages(aio_chat):
+    return [(m["role"], m["content"]) for m in db.get_conversation_messages(
+        aio_chat.user_id, aio_chat.conversation_id)]
+
+
+async def _claim_and_cancel(aio_chat, request):
+    """Stop as the orchestrator does: claim, then cancel the stream."""
+    call = aio_chat.stub.StreamMessage(request, metadata=aio_chat.metadata)
+    assert _payload(await call.read()) == "started"
+    assert _payload(await call.read()) == "chunk"
+    db.claim_stop(aio_chat.user_id, aio_chat.conversation_id, request.request_id)
+    call.cancel()
+    await asyncio.wait_for(aio_chat.models.finished.wait(), 1.0)
+    await asyncio.sleep(0.3)  # the service's shielded save commits
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_stop_is_saved_by_the_service(aio_chat):
+    # The orchestrator may crash right after its claim: the service keeps the text.
+    image = _upload(aio_chat.user_id, aio_chat.conversation_id)
+    aio_chat.models.scripts = [([_chunk("Partial")], True)]
+
+    await _claim_and_cancel(aio_chat, _request(
+        aio_chat.conversation_id, attachment_ids=[image]))
+
+    assert _linked(aio_chat.user_id, aio_chat.conversation_id) == [
+        ("user", "Hello", [image]), ("assistant", "Partial", []),
+    ]
+    # The orchestrator's backup save then finds the stop already saved.
+    response = await aio_chat.stub.SaveConversation(chat_pb2.SaveConversationRequest(
+        conversation_id=aio_chat.conversation_id, user_content="Hello",
+        assistant_content="Parti", request_id="request-1", attachment_ids=[image],
+    ), metadata=aio_chat.metadata)
+    assert response.outcome == "saved"
+    assert _messages(aio_chat) == [("user", "Hello"), ("assistant", "Partial")]
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_stop_of_a_regeneration_is_saved_as_a_draft(aio_chat):
+    db.save_conversation(aio_chat.user_id, aio_chat.conversation_id,
+                         "Hello", "Old answer", "first")
+    answer = _messages_with_ids(aio_chat)[-1]
+    aio_chat.models.scripts = [([_chunk("New partial")], True)]
+
+    await _claim_and_cancel(aio_chat, _request(
+        aio_chat.conversation_id, mode="regenerate", request_id="again",
+        assistant_message_id=answer))
+
+    assert _messages(aio_chat) == [("user", "Hello"), ("assistant", "Old answer")]
+    drafts = db.list_stopped_drafts(aio_chat.user_id, aio_chat.conversation_id)
+    assert [(d["mode"], d["target_message_id"], d["content"]) for d in drafts] == [
+        ("regenerate", answer, "New partial")]
+
+
+def _messages_with_ids(aio_chat):
+    return [m["id"] for m in db.get_conversation_messages(
+        aio_chat.user_id, aio_chat.conversation_id)]
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_stop_of_an_edit_is_saved_as_a_draft(aio_chat):
+    db.save_conversation(aio_chat.user_id, aio_chat.conversation_id,
+                         "Hello", "Old answer", "first")
+    question = _messages_with_ids(aio_chat)[0]
+    aio_chat.models.scripts = [([_chunk("New partial")], True)]
+
+    await _claim_and_cancel(aio_chat, _request(
+        aio_chat.conversation_id, mode="edit", request_id="again",
+        message="Hello again ", message_id=question))
+
+    assert _messages(aio_chat) == [("user", "Hello"), ("assistant", "Old answer")]
+    drafts = db.list_stopped_drafts(aio_chat.user_id, aio_chat.conversation_id)
+    assert [(d["mode"], d["prompt"], d["content"]) for d in drafts] == [
+        ("edit", "Hello again", "New partial")]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_claimed_during_the_final_save_keeps_the_full_reply(
+    aio_chat, monkeypatch,
+):
+    # The claim beats the service's save of the finished reply (ReplyStopped):
+    # the whole text is kept as the stopped reply.
+    aio_chat.models.scripts = [([_chunk("Whole answer")], False)]
+    real_save = db.save_conversation
+    claimed = []
+
+    def claim_first(user_id, conversation_id, *args, **kwargs):
+        if not claimed:
+            claimed.append(True)
+            db.claim_stop(user_id, conversation_id, "request-1")
+        return real_save(user_id, conversation_id, *args, **kwargs)
+
+    monkeypatch.setattr(db, "save_conversation", claim_first)
+    events = [
+        _payload(event) async for event in aio_chat.stub.StreamMessage(
+            _request(aio_chat.conversation_id), metadata=aio_chat.metadata, timeout=3)
+    ]
+
+    assert "completed" not in events  # the Stop's own ending, not a completion
+    assert _messages(aio_chat) == [("user", "Hello"), ("assistant", "Whole answer")]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_service_stop_save_leaves_the_backup_to_the_orchestrator(
+    aio_chat, monkeypatch, caplog,
+):
+    aio_chat.models.scripts = [([_chunk("Partial")], True)]
+
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(db, "save_conversation", broken)
+    await _claim_and_cancel(aio_chat, _request(aio_chat.conversation_id))
+
+    assert "Stop save failed: OperationalError" in caplog.text
+    assert _messages(aio_chat) == []
 
 
 @pytest.mark.asyncio

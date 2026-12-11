@@ -193,6 +193,31 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
         )
 
 
+def _save_claimed_stop(request, user_id: int, mode: str, text: str,
+                       revision: str) -> str:
+    """Keep a stopped reply's text, only if a Stop claimed it (a thread hop).
+
+    The same saves the orchestrator makes after a Stop (SaveConversation,
+    SaveStoppedDraft), so whichever commits first wins and the other is a
+    no-op. The prompt is kept as sent, as the orchestrator does: the browser
+    compares it. Returns the outcome; "not_claimed" when no Stop claimed it
+    (a plain disconnect), which writes nothing.
+    """
+    if mode == "message":
+        return db.save_conversation(
+            user_id, request.conversation_id, request.message, text,
+            request.request_id, attachment_ids=list(request.attachment_ids),
+            stop_save=True, require_claim=True,
+        )
+    is_edit = mode == "edit"
+    return db.save_stopped_draft(
+        user_id, request.conversation_id, mode,
+        request.message_id if is_edit else request.assistant_message_id,
+        text, request.message.strip() if is_edit else "",
+        request.request_id, revision, require_claim=True,
+    )
+
+
 async def _fixed_turn(reply: str):
     """A reply the application wrote itself, with no model call."""
     yield ("chunk", reply)
@@ -314,6 +339,17 @@ def _load_history_for_mode(
         for row in db.get_conversation_messages(user_id, request.conversation_id)
     ]
     return request.message, history, None, images
+
+
+def _report_stop_save(save: "asyncio.Future") -> None:
+    """Log how the service's save of a claimed Stop went: never its text."""
+    if save.cancelled():
+        return
+    error = save.exception()
+    if error is not None:
+        logger.warning("Stop save failed: %s", type(error).__name__)
+    elif save.result() != "not_claimed":
+        logger.info("Stop saved by the service: %s", save.result())
 
 
 def _log_turn(turn_log: dict, usage: "TurnUsage") -> None:
@@ -480,6 +516,28 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             offset = 0
             tool_result_index = 0
             changes = []  # the turn's Undo cards, saved with a finished reply
+            ended = False  # a terminal event was sent, or the stop is handled
+
+            async def save_stop(text: str) -> None:
+                """After a claimed Stop, keep `text` here, not only in the
+                orchestrator, whose save is lost if it crashes after the claim.
+                Shielded like the final save; a failure leaves its backup."""
+                nonlocal ended
+                ended = True
+                if not text.strip():
+                    return
+                save = asyncio.ensure_future(asyncio.to_thread(
+                    _save_claimed_stop, request, user_id, mode, text, revision))
+                try:
+                    await asyncio.shield(save)
+                except asyncio.CancelledError:
+                    await asyncio.wait({save})
+                    _report_stop_save(save)
+                    raise
+                except Exception:
+                    pass  # reported below; the orchestrator's save remains
+                _report_stop_save(save)
+
             try:
                 yield chat_pb2.ChatEvent(
                     request_id=request.request_id,
@@ -487,7 +545,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 )
                 if cancelled.is_set():
                     turn_log["outcome"] = "stopped"
-                    return  # Stop: end quietly, nothing saved
+                    return  # Stop: end quietly, no text to keep
                 time_context = await asyncio.to_thread(_time_context, user_id)
                 answered = None
                 if mode == "message" and not request.attachment_ids:
@@ -530,7 +588,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                                 break
                         if cancelled.is_set():
                             turn_log["outcome"] = "stopped"
-                            return  # Stop: end quietly, nothing saved
+                            await save_stop("".join(chunks))
+                            return  # Stop: end quietly
                         if kind == "chunk":
                             text = payload[0]
                             chunks.append(text)
@@ -565,6 +624,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 # Stop may arrive while the last read is still in flight.
                 if cancelled.is_set():
                     turn_log["outcome"] = "stopped"
+                    await save_stop("".join(chunks))
                     return
 
                 full_text = "".join(chunks)
@@ -585,32 +645,41 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     await asyncio.wait({save})
                     # The handler is cancelled anyway; retrieve a failed save's
                     # error (ReplyStopped, ...) so asyncio does not log it.
-                    if not save.cancelled():
-                        save.exception()
+                    if not save.cancelled() and save.exception() is None:
+                        ended = True  # the full reply is saved: no stop save
                     raise
 
                 turn_log["outcome"] = "completed"  # saved: the reply is kept
+                ended = True
                 yield chat_pb2.ChatEvent(
                     request_id=request.request_id,
                     completed=chat_pb2.Completed(full_text=full_text),
                 )
             except db.ReplyStopped:
+                # A Stop claimed this reply during its final save: the whole
+                # text is kept as the stopped reply (or draft), not lost.
                 turn_log["outcome"] = "stopped"
-                return  # Stop claimed this reply (saved as a draft or stopped reply); the caller is gone
-            except asyncio.CancelledError:
+                await save_stop(full_text)
+                return
+            except (asyncio.CancelledError, GeneratorExit):
                 # The client cancelled (Stop): gRPC cancelled this task, which
-                # aborts the in-flight Gemini read. Nothing is saved here; the
-                # orchestrator saves a stopped reply itself. Tool code in threads
-                # sees the flag, so no new model or tool call starts.
+                # aborts the in-flight Gemini read (GeneratorExit: it was
+                # cancelled while this generator waited at a yield). Tool code
+                # in threads sees the flag, so no new model or tool call
+                # starts. A claimed Stop keeps the text so far; the
+                # orchestrator's own save is the backup. A plain disconnect
+                # (no claim) saves nothing.
                 cancelled.set()
                 turn_log["outcome"] = "stopped"
+                if not ended:
+                    await save_stop("".join(chunks))
                 raise
             except TurnStopped:
-                # Stop seen by the agent: end quietly with nothing saved. The
-                # orchestrator saves a stopped reply (SaveConversation or
-                # SaveStoppedDraft) before it tells the browser.
+                # Stop seen by the agent: end quietly, keeping the text so far
+                # if the Stop was claimed (the orchestrator saves it too).
                 cancelled.set()
                 turn_log["outcome"] = "stopped"
+                await save_stop("".join(chunks))
                 return
             except Exception as exc:
                 if isinstance(exc, genai_errors.APIError) and exc.code == _GEMINI_RATE_LIMITED:

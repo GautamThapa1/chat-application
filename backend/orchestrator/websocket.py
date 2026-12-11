@@ -234,7 +234,8 @@ class GenerationHub:
         """Stop a reply: claim it in the service first, then cancel the task.
 
         The claim makes the service's own final save lose, so a Stop that lands
-        during that save keeps the stopped text. "already_completed" means the
+        during that save keeps the text as stopped, and it tells the service to
+        save the stopped text itself when its stream is cancelled. "already_completed" means the
         full reply committed first, so the task is left to deliver `completed`.
         A failed claim falls back to cancelling alone.
         """
@@ -296,8 +297,10 @@ hub = GenerationHub()
 async def _save_stopped_reply(gen: Generation, stub) -> str | None:
     """Save what a stopped reply had produced, before the browser reloads.
 
-    This is the only save of a stopped reply: the service does not save when its
-    stream is cancelled. A normal message is added to the conversation. An edit
+    After a claimed Stop the service saves the stopped text itself; this is
+    the backup, for when the service could not (or the claim failed, so it
+    did not try). Whichever commits first wins: the other gets "saved". A
+    normal message is added to the conversation. An edit
     or regeneration becomes a draft, so the earlier messages stay; for those the
     result is returned: "saved", "completed" or "failed". "completed" means the
     full reply was saved first; a normal message reports it too, and "failed"

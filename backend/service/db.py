@@ -1058,7 +1058,8 @@ def claim_stop(user_id: int, conversation_id: int, request_id: str) -> str:
     """Mark a request as being stopped, before its reply is cancelled.
 
     The service's own save of the full reply then finds the claim and saves
-    nothing; the Stop's save of the partial text takes the claim over.
+    nothing; the Stop's save of the text so far takes the claim over (the
+    service's and the orchestrator's: the first wins, the other is a no-op).
     Returns "claimed", or "already_completed" if the full reply was saved first.
     """
     conn = get_connection()
@@ -1207,12 +1208,15 @@ def save_stopped_draft(
     prompt: str,
     request_id: str,
     revision: str,
+    require_claim: bool = False,
 ) -> str:
     """Keep a stopped edit or regeneration without touching any message.
 
     Returns "saved", "already_completed" (the full reply was committed first) or
     "stale" (the history changed since the reply started). The first save of a
     request wins; repeating it changes nothing, even after the draft is gone.
+    `require_claim` is the service's own save of a stopped reply: with no
+    Stop claim ('stopping') it writes nothing and returns "not_claimed".
     """
     conn = get_connection()
     try:
@@ -1225,6 +1229,8 @@ def save_stopped_draft(
             if owned is None:
                 raise ConversationNotFound
             kind = _request_kind(conn, user_id, conversation_id, request_id)
+            if require_claim and kind is None:
+                return "not_claimed"
             if kind is not None and kind != "stopping":
                 return "saved" if kind == "draft" else "already_completed"
             target = conn.execute(
@@ -1537,6 +1543,7 @@ def save_conversation(
     keep_clear_cards: list[str] | None = None,
     stop_save: bool = False,
     changes=(),
+    require_claim: bool = False,
 ) -> str:
     """Save one question and reply, once per request_id.
 
@@ -1546,7 +1553,10 @@ def save_conversation(
 
     `stop_save` is the Stop's save of the partial text. It takes over a Stop's
     claim ('stopping'); the service's own save of the full reply raises
-    ReplyStopped when it finds one.
+    ReplyStopped when it finds one. Both the service and the orchestrator
+    make a stop save: whichever commits first wins, and the other gets
+    "saved" (kind 'stopped'), even with other text. `require_claim` (the
+    service's) writes nothing without a claim and returns "not_claimed".
 
     `attachment_ids` (pending uploads) are linked to the user message in the
     same transaction; an unusable one raises InvalidInput and saves nothing.
@@ -1560,6 +1570,8 @@ def save_conversation(
     """
     from backend.service import attachments  # it imports this module
 
+    if require_claim and not request_id:
+        return "not_claimed"  # a claim is found by its request id
     conn = get_connection()
     try:
         with conn:
@@ -1577,8 +1589,12 @@ def save_conversation(
             # completion/retry is delivered more than once.
             if request_id:
                 existing_kind = _request_kind(conn, user_id, conversation_id, request_id)
+                if require_claim and existing_kind is None:
+                    return "not_claimed"
                 if existing_kind == "stopping" and not stop_save:
                     raise ReplyStopped
+                if stop_save and existing_kind == "stopped":
+                    return "saved"  # the other side's stop save came first
                 claimed = existing_kind == "stopping"
                 if existing_kind is not None and not claimed:
                     # The same text again is a retry of this very save.

@@ -1,6 +1,7 @@
 """Authenticate every gRPC call using session-token metadata (default deny)."""
 
 import asyncio
+import contextlib
 import logging
 from contextvars import ContextVar
 
@@ -105,8 +106,13 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                     user_id = await _authenticate(context)
                     reset = _current_user.set(user_id)
                     try:
-                        async for response in inner_stream(request, context):
-                            yield response
+                        # aclosing: closing this stream closes the handler now,
+                        # in this context, not later at garbage collection.
+                        async with contextlib.aclosing(
+                            inner_stream(request, context)
+                        ) as responses:
+                            async for response in responses:
+                                yield response
                     finally:
                         _current_user.reset(reset)
 

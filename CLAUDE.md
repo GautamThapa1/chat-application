@@ -110,14 +110,21 @@ rate limits and in-flight replies. The agent and all data access live in the ser
      while a stopped reply is being saved: `Generation.saving_stopped`). The service's final save
      raises `ReplyStopped` on `stopping` and ends the stream with no terminal event, which the
      orchestrator treats as stopped. If the claim answers `already_completed`, the reply finishes
-     normally; if the claim RPC fails, it cancels anyway. Then only the orchestrator saves, by
-     calling `SaveConversation` (`stop_save=True`, sets kind `stopped` and `user_message_id`) or
-     `SaveStoppedDraft` (kind `draft`), 2 attempts; the service
-     writes nothing for a cancelled stream.
+     normally; if the claim RPC fails, it cancels anyway. Both sides then save the stopped text
+     (`stop_save=True` sets kind `stopped` and `user_message_id`; a draft sets kind `draft`): the
+     service itself, on every stop path (cancel, `GeneratorExit` at a yield, `TurnStopped`, and
+     `ReplyStopped`, which keeps the whole reply), through `_save_claimed_stop` with
+     `require_claim=True`, which writes nothing without a `stopping` claim (a plain disconnect saves
+     nothing); and the orchestrator as a backup, `SaveConversation` or `SaveStoppedDraft`, 2
+     attempts. The first to commit wins; the other gets `saved`. So a crash of the orchestrator
+     after its claim loses nothing. A failed backup on a new message is reported (`draft:
+     "failed"`); the browser adds that to the stop notice. The prompt is saved as sent, not
+     stripped: the browser compares it. The auth interceptor closes the handler with its stream
+     (`aclosing`), so a close at a yield runs the save in the request's own context.
      Stop cancels the handler (grpc.aio) and abandons the in-flight Gemini request. A tool already
      running in its thread finishes and its write stays; `TurnControl` starts no new model or tool
      call. The final save is shielded, so a cancel landing mid-save still commits. A client cancel
-     re-raises `CancelledError` and saves nothing. At most 40 streams run at once.
+     re-raises `CancelledError`, saving only a claimed Stop's text. At most 40 streams run at once.
    - Tool writes (notes, tasks, memories) happen during the turn and stay even if the reply fails.
 7. **Browser:** routes events by conversation and request ID, then reloads the saved messages.
 
@@ -585,8 +592,10 @@ on it, and remove it once fixed.
 - An attachment-only prompt resent after a Stop makes new items (no text to match).
 - Missed-failure records are in memory: a web app restart loses them, and they are pruned only on
   sync.
-- If the stop save fails or the orchestrator crashes after `ClaimStop`, both the partial and the
-  full reply are lost (the `stopping` claim blocks the service's save).
+- If the `ClaimStop` RPC fails, the service does not save the stopped text (no claim): only the
+  orchestrator's save is left, and its failure loses the text (reported to the browser).
+- After a claimed Stop the saved reply may be a few words longer than what was shown: the service
+  saves what it had generated, some of which had not reached the browser.
 - Stop waits for the `ClaimStop` round trip (up to 2 s, `_CLAIM_STOP_TIMEOUT_SECONDS`) before
   cancelling; meanwhile the model may keep streaming or start a tool.
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in
