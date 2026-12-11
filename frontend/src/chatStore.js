@@ -1496,9 +1496,12 @@ export function createChatStore() {
         && m.message_id > finished.afterId;
       if (finished?.mode === "message" && !chat.messages.some(saved)) {
         returnPrompt(conversationId, finished.prompt, finished.attachments);
+        // "failed": the stop's save of the partial answer was lost too.
+        const lost = finished.stopped && finished.draft === "failed";
         setNotice(chat, finished.stopped
-          ? stopNotice(finished.changes, true)
-          : "Your message was not saved. It is back in the box.");
+          ? [stopNotice(finished.changes, true), lost ? DRAFT_NOTICES.failed : ""]
+            .filter(Boolean).join(" ")
+          : "Your message was not saved. It is back in the box.", lost);
       }
       // A regeneration whose ending we missed may have failed: if the old
       // answer is still saved, say so instead of letting it reappear silently.

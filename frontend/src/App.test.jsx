@@ -1108,6 +1108,20 @@ test("stopping before anything is saved puts the message back in the box", async
   assert.match(page.$(".notice").textContent, /Stopped\. Your message is back in the box/);
 });
 
+test("a stopped message whose partial answer could not be saved says so", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page, "keep me");
+  page.socket.serverSend({
+    type: "cancelled", conversation_id: 1, request_id, draft: "failed",
+  });
+  await tick(20);
+
+  assert.equal(page.$("#input").value, "keep me");
+  const notice = page.$(".notice");
+  assert.match(notice.textContent, /back in the box.*The partial answer could not be saved\./);
+  assert.ok(notice.classList.contains("error"), "shown as an error");
+});
+
 test("a message lost with the connection is put back in the box", async () => {
   const page = await boot();
   await sendInChatA(page, "keep me");

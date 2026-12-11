@@ -300,7 +300,8 @@ async def _save_stopped_reply(gen: Generation, stub) -> str | None:
     stream is cancelled. A normal message is added to the conversation. An edit
     or regeneration becomes a draft, so the earlier messages stay; for those the
     result is returned: "saved", "completed" or "failed". "completed" means the
-    full reply was saved first, which is also reported for a normal message. A
+    full reply was saved first; a normal message reports it too, and "failed"
+    when its partial text could not be saved (None once it is saved). A
     retry is safe because the request_id makes a repeated save a no-op.
     """
     if gen.mode == "message":
@@ -312,7 +313,9 @@ async def _save_stopped_reply(gen: Generation, stub) -> str | None:
                 request_id=gen.request_id,
                 attachment_ids=gen.attachment_ids,
             ))
-            if saved is not None and saved.outcome == "already_completed":
+            if saved is None:
+                return "failed"  # the partial text is lost: say so
+            if saved.outcome == "already_completed":
                 return "completed"
         return None
     if not gen.text.strip():

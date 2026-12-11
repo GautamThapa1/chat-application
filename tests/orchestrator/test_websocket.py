@@ -498,6 +498,27 @@ async def test_cancel_is_announced_even_if_saving_fails():
 
 
 @pytest.mark.asyncio
+async def test_a_stopped_message_whose_save_failed_says_so():
+    # The partial text is gone: the browser must not show a plain "Stopped".
+    stub = endless_stream(started(), chunk("partial", 0))
+    stub.save_error = RuntimeError("database is down")
+    socket = LiveWebSocket()
+    sent = []
+    send_json = socket.send_json
+
+    async def record(data):
+        sent.append(data)
+        await send_json(data)
+
+    socket.send_json = record
+
+    await stop_reply(stub, socket)
+
+    cancelled = [m for m in sent if m["type"] == "cancelled"]
+    assert [m.get("draft") for m in cancelled] == ["failed"]
+
+
+@pytest.mark.asyncio
 async def test_a_failed_stop_save_is_retried():
     # This is the only save of a stopped reply, so one failure must not lose it.
     stub = endless_stream(started(), chunk("partial", 0))
