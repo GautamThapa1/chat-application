@@ -11,9 +11,9 @@ from google.genai import types
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.chat import db
 from backend.chat.auth_interceptor import SESSION_METADATA_KEY
-from backend.chat.gemini.fake_async import as_async_client
+from backend.llm.fake_async import as_async_client
 from backend.chat.chat_service import create_server
-from backend.chat.gemini.fake_async import router_handoff
+from backend.llm.fake_async import router_handoff
 from backend.chat.grpc_test_support import ThreadedServer
 
 

@@ -51,7 +51,7 @@ def startup_summary() -> str:
 
     Names, models and on/off only: a secret is never printed, only whether
     the feature it enables is on."""
-    from backend.embeddings import embedding_model
+    from backend.llm.embeddings import embedding_model
 
     def on(name: str) -> str:
         return "on" if os.getenv(name) else "off"

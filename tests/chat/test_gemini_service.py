@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 from google.genai import types
 
-from backend.chat import gemini_chat
+from backend.llm import gemini_chat
 
 
 def _response(*parts):

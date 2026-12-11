@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from backend.embeddings import note_content_hash
+from backend.llm.embeddings import note_content_hash
 import backend.chat.db as db
 from backend.chat import memory_store
 

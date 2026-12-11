@@ -8,7 +8,7 @@ import uuid
 from google import genai
 from google.genai import types
 
-from backend.embeddings import (
+from backend.llm.embeddings import (
     DOCUMENT_TASK_TYPE,
     embedding_model,
     embed_text,

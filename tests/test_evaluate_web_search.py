@@ -6,9 +6,10 @@ from types import SimpleNamespace
 
 from google.genai import types
 
-from backend.chat import db, web_search
-from backend.chat.gemini.fake_async import as_async_client
-from backend.chat.web_search import Result
+from backend.chat import db
+from backend.llm import web_search
+from backend.llm.fake_async import as_async_client
+from backend.llm.web_search import Result
 from scripts import evaluate_web_search as ev
 
 QUOTE = "The library shipped version three today and users noticed."

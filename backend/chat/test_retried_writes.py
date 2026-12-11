@@ -4,11 +4,11 @@ import pytest
 from google.genai import types
 
 from backend.chat import db, memory_store
-from backend.chat.gemini_chat import dispatch_tool_call
+from backend.llm.gemini_chat import dispatch_tool_call
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, chat_setup,
 )
-from backend.chat.turn_control import TurnControl
+from backend.llm.turn_control import TurnControl
 
 CREATES = {
     "save_note": {"title": "Milk", "content": "Buy milk"},

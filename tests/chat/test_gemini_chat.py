@@ -5,8 +5,8 @@ import pytest
 from google.genai import types
 
 from backend.chat import db
-from backend.chat import gemini_chat
-from backend.chat.turn_control import TurnControl
+from backend.llm import gemini_chat
+from backend.llm.turn_control import TurnControl
 
 
 def _response(*calls, text=None):
@@ -373,7 +373,7 @@ def test_current_turn_contents_include_image_parts():
 
 
 def test_first_model_call_sent_to_the_router_contains_the_images(monkeypatch):
-    from backend.chat.gemini.fake_async import collect_turn
+    from backend.llm.fake_async import collect_turn
 
     client = _client(_response(text="A cat."))
     events = collect_turn(
@@ -491,7 +491,7 @@ def test_pdf_part_is_sent_with_application_pdf_mime():
 
 
 def test_mixed_pdf_and_images_reach_the_model_in_order(monkeypatch):
-    from backend.chat.gemini.fake_async import collect_turn
+    from backend.llm.fake_async import collect_turn
 
     client = _client(_response(text="Got them."))
     collect_turn("look", client, "m", [], 1, "req-mixed", images=[PDF, PNG, JPG])

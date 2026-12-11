@@ -11,7 +11,7 @@ from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, chat_setup,
 )
 from backend.chat.test_chat_stream_integration import _Client, grpc_runtime  # noqa: F401
-from backend.chat.turn_control import journal_offer
+from backend.llm.turn_control import journal_offer
 
 FIELDS = {"title": "Proposal", "content": "Done.", "event_date": "2026-12-04",
           "category": "work", "tags": ["client"]}

@@ -8,10 +8,10 @@ import pytest
 from google.genai import types
 
 from backend.chat import db
-from backend.chat.gemini.fake_async import collect_turn
+from backend.llm.fake_async import collect_turn
 from backend.chat.main import build_http_options
-from backend.chat.gemini.fake_async import router_handoff
-from backend.chat.turn_control import TurnControl, TurnStopped, TurnTimedOut
+from backend.llm.fake_async import router_handoff
+from backend.llm.turn_control import TurnControl, TurnStopped, TurnTimedOut
 
 
 def _response(*calls, text=None):

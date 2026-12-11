@@ -14,15 +14,21 @@ import grpc
 from google.genai import errors as genai_errors
 
 from backend.generated import chat_pb2, chat_pb2_grpc
-from backend.chat import clear_cards, journal, journal_replies
+from backend.chat import clear_cards, journal
+from backend.llm import journal_replies
 from backend.chat import attachments, db, memory_store, text_items, trackers
-from backend.chat.tracker_units import to_x100
-from backend.chat.gemini import runner as gemini_chat
+from backend.chat.checkpoint_store import turn_checkpoint
+from backend.chat.llm_data import ChatDataAdapter
+from backend.llm.tracker_units import to_x100
+from backend.llm import runner as gemini_chat
 from backend.chat.auth_interceptor import AuthInterceptor, current_user_id
-from backend.chat.gemini.usage import TurnUsage, metered
-from backend.chat.turn_control import TurnControl, TurnStopped
+from backend.llm.usage import TurnUsage, metered
+from backend.llm.turn_control import TurnControl, TurnStopped
 
 logger = logging.getLogger(__name__)
+
+# Chat's data for the LLM library: every turn reads and writes through it.
+_CHAT_DATA = ChatDataAdapter()
 
 
 class _ConversationMessageNotFound(LookupError):
@@ -565,6 +571,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     time_context=time_context,
                     editing=mode == "edit",
                 )
+                saver, thread = turn_checkpoint(user_id, request.conversation_id)
                 turn = _fixed_turn(answered) if answered else gemini_chat.run_turn_async(
                     message,
                     self._gemini_client,
@@ -575,6 +582,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     request.request_id,
                     images=images,
                     control=control,
+                    data=_CHAT_DATA,
+                    checkpointer=saver,
+                    thread_id=thread,
                 )
                 # The limit covers each await on the turn, never a yield: the
                 # consumer of this generator may resume it from another task.

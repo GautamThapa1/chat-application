@@ -5,10 +5,11 @@ import sqlite3
 
 import pytest
 
-from backend.chat import db, gemini_chat
-from backend.chat.gemini.agent.supervisor import agent_prompt
-from backend.chat.gemini_chat import dispatch_tool_call
-from backend.chat.turn_control import TurnControl
+from backend.chat import db
+from backend.llm import gemini_chat
+from backend.llm.graph.supervisor import agent_prompt
+from backend.llm.gemini_chat import dispatch_tool_call
+from backend.llm.turn_control import TurnControl
 
 
 @pytest.fixture

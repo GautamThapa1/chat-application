@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.chat import db
-from backend.chat.gemini.agent.nodes import EMPTY_REPLY
-from backend.chat.turn_control import TurnStopped
+from backend.llm.graph.nodes import EMPTY_REPLY
+from backend.llm.turn_control import TurnStopped
 from tests.chat.test_supervisor import Models, call, response, text, turn
 
 

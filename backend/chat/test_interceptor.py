@@ -8,7 +8,7 @@ import grpc
 import pytest
 import pytest_asyncio
 
-from backend.embeddings import note_content_hash
+from backend.llm.embeddings import note_content_hash
 from backend.orchestrator.grpc_session import SessionStub
 import backend.chat.db as db
 from backend.generated import chat_pb2, chat_pb2_grpc

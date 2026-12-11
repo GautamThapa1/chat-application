@@ -8,7 +8,7 @@ lives only in this module.
 import time
 from dataclasses import dataclass
 
-from backend.embeddings import (
+from backend.llm.embeddings import (
     embedding_model,
     note_content_hash,
     validate_embedding_vector,

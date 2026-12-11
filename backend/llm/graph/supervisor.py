@@ -1,0 +1,419 @@
+"""The supervisor: a router hands off to specialists.
+
+The router makes one streamed Gemini call. It either answers directly, or
+calls one or more ``transfer_to_*`` functions, which become an ordered route
+of at most MAX_HANDOFFS specialists. Each specialist then runs the usual
+Gemini -> tools loop with only its own tools, starting from the conversation
+(never another agent's tool calls), and the turn ends after the last one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+from google.genai import types
+from langchain_core.messages import AIMessage, RemoveMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_stream_writer
+from langgraph.graph import END
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
+from langgraph.prebuilt import tools_condition
+
+from backend.llm import ports
+from backend.llm import journal_tools
+from backend.llm.graph.nodes import (
+    EMPTY_REPLY,
+    AgentSpec,
+    _incomplete_note,
+    _with_time,
+    app_context_from,
+    stream_model_call,
+)
+from backend.llm.graph.state import AgentState
+from backend.llm.config import SYSTEM_INSTRUCTION
+from backend.llm.tools.registry import declarations_for
+
+logger = logging.getLogger(__name__)
+
+MAX_HANDOFFS = 3
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts" / "agents"
+
+COMMON = ("Role", "Formatting", "Dates and time", "Attachments")
+CARE = ("Health, legal, and money questions", "Wellbeing", "Safety")
+
+# Which sections of prompts/system_prompt.txt each agent gets, and its tools.
+AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "router": (COMMON + CARE, ()),
+    "notes": (
+        COMMON + ("Using tools", "Notes") + CARE,
+        ("save_note", "update_note", "delete_note", "list_notes", "clear_notes"),
+    ),
+    "tasks": (
+        COMMON + ("Using tools", "Tasks") + CARE,
+        ("create_task", "create_tasks", "update_task", "complete_task",
+         "delete_task", "list_tasks", "clear_tasks"),
+    ),
+    "search": (
+        COMMON + ("Using tools", "Notes", "Memories") + CARE,
+        ("search_notes", "search_memories", "list_memories", "save_memory",
+         "update_memory", "delete_memory", "clear_memories"),
+    ),
+    "journal": (
+        COMMON + ("Using tools", "Journal") + CARE,
+        ("propose_journal_entry", "list_journal_entries", "update_journal_entry",
+         "delete_journal_entry", "clear_journal"),
+    ),
+    "trackers": (
+        COMMON + ("Using tools",) + CARE,
+        ("propose_tracker_record", "correct_tracker_record", "list_tracker_records",
+         "delete_tracker_record", "clear_tracker_records"),
+    ),
+    # Not a tool loop (see journal_question.py).
+    "journal_question": (("Formatting",) + CARE, ()),
+    # Not a tool loop (see web.py): one reading call that can call nothing.
+    "web": (("Formatting",) + CARE, ()),
+}
+SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers")  # the agents that run tools
+WEB = "web"
+QUESTION = "journal_question"
+JOURNAL_AGENTS = ("journal", QUESTION)
+TRACKER_QUESTION = "tracker_question"  # code only: no model call (tracker_question.py)
+ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION)
+ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION)
+_PAGE_WORDS = {"more", "show more", "next page"}
+# How a part that did not fit is named to the user.
+_LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question",
+           TRACKER_QUESTION: "totals question"}
+_SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
+_QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
+_TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
+
+
+def prompt_sections(prompt: str) -> dict[str, str]:
+    """Split a prompt into its '# Heading' sections, keyed by heading."""
+    sections: dict[str, list[str]] = {}
+    current = None
+    for line in prompt.splitlines():
+        if line.startswith("# "):
+            current = line[2:].strip()
+            sections[current] = []
+        if current is not None:
+            sections[current].append(line)
+    return {name: "\n".join(lines).strip() for name, lines in sections.items()}
+
+
+def agent_prompt(name: str) -> str:
+    """The shared prompt sections this agent needs, then its own file."""
+    sections = prompt_sections(SYSTEM_INSTRUCTION)
+    wanted, _ = AGENTS[name]
+    missing = [heading for heading in wanted if heading not in sections]
+    if missing:
+        raise RuntimeError(f"System prompt is missing sections: {missing}.")
+    own = (PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8").strip()
+    if not own:
+        raise RuntimeError(f"Agent prompt is empty: {name}.")
+    return "\n\n".join([*(sections[heading] for heading in wanted), own])
+
+
+def _transfer(agent: str, purpose: str) -> types.FunctionDeclaration:
+    return types.FunctionDeclaration(
+        name=f"transfer_to_{agent}",
+        description=f"Hand the request to the {agent} specialist, which can {purpose}.",
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={"instruction": types.Schema(
+                type="STRING",
+                description="What the specialist should do, with every detail it needs.",
+            )},
+            required=["instruction"],
+        ),
+    )
+
+
+TRANSFERS = [
+    _transfer("notes", "create, edit, delete, list, or clear notes"),
+    _transfer("tasks", "create, update, complete, delete, list, or clear tasks"),
+    _transfer("search", "search notes and memories and manage memories"),
+    _transfer("journal", "draft, list, edit, or delete the user's journal entries"),
+    _transfer("trackers", "log, correct or delete records of measured amounts: money "
+                          "spent, distance, time, pages or counts"),
+    types.FunctionDeclaration(
+        name=f"transfer_to_{QUESTION}",
+        description=(
+            "Answer a question from the user's journal entries, including a "
+            "follow-up to the last journal answer."
+        ),
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "instruction": types.Schema(type="STRING"),
+                "period": types.Schema(type="STRING", description=(
+                    "today, yesterday, this_week, last_week, this_month, last_month, "
+                    "this_year, all or custom. Omit in a follow-up that keeps it.")),
+                "start": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "end": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "category": types.Schema(type="STRING", description="work or personal."),
+                "topic": types.Schema(type="STRING", description="The subject asked about."),
+                "follow_up": types.Schema(type="BOOLEAN", description=(
+                    "True if it builds on the previous journal question.")),
+            },
+            required=["instruction"],
+        ),
+    ),
+    types.FunctionDeclaration(
+        name=f"transfer_to_{TRACKER_QUESTION}",
+        description=(
+            "Answer a question about totals or lists of amounts the user logged "
+            "(money spent, distance, time, pages, counts). Code adds them up."
+        ),
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "instruction": types.Schema(type="STRING"),
+                "period": types.Schema(type="STRING", description=(
+                    "today, yesterday, this_week, last_week, this_month, last_month, "
+                    "this_year, all or custom.")),
+                "start": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "end": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "category": types.Schema(type="STRING", description=(
+                    "food, transport, shopping, bills, health, entertainment, workout, "
+                    "reading or other. Omit for every category.")),
+                "unit": types.Schema(type="STRING", description=(
+                    "money, km, min, pages or count. Omit for every unit.")),
+            },
+            required=["instruction"],
+        ),
+    ),
+    _transfer(WEB, "look up current information on the web; the instruction is "
+                   "one self-contained search question with no private details"),
+]
+
+
+def _specialist_spec(name: str) -> AgentSpec:
+    prompt = agent_prompt(name)
+    _, tool_names = AGENTS[name]
+    return AgentSpec(
+        name=name,
+        tool_names=tool_names,
+        tool_config=types.GenerateContentConfig(
+            system_instruction=prompt,
+            tools=[types.Tool(function_declarations=declarations_for(tool_names))],
+            tool_config=types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(mode="AUTO")
+            ),
+        ),
+        final_config=types.GenerateContentConfig(system_instruction=prompt),
+    )
+
+
+SPECIALIST_SPECS = {name: _specialist_spec(name) for name in SPECIALISTS}
+ROUTER_CONFIG = types.GenerateContentConfig(
+    system_instruction=agent_prompt("router"),
+    tools=[types.Tool(function_declarations=TRANSFERS)],
+    tool_config=types.ToolConfig(
+        function_calling_config=types.FunctionCallingConfig(mode="AUTO")
+    ),
+)
+
+
+def known_agent(name: str) -> str | None:
+    """The agent a transfer names, also when the model adds words to the name.
+
+    The router sometimes invents names such as transfer_to_tasks_specialist;
+    the longest agent name it starts with (then "_") wins.
+    """
+    agent = (name or "").removeprefix("transfer_to_")
+    if agent in ROUTABLE:
+        return agent
+    for known in sorted(ROUTABLE, key=len, reverse=True):
+        if agent.startswith(known + "_"):
+            return known
+    return None
+
+
+def log_route(route: list[dict], *, skipped=(), rerouted=(), unknown=(),
+              page: bool = False) -> dict:
+    """Log which agents a turn went to: names only, never text the model wrote."""
+    summary = {"agents": [step["agent"] for step in route], "skipped": list(skipped),
+               "rerouted": list(rerouted), "unknown": list(unknown), "page": page}
+    logger.info(
+        "Route agents=%s skipped=%s rerouted=%s unknown=%s page=%s",
+        *(",".join(summary[k]) or "-" for k in ("agents", "skipped", "rerouted", "unknown")),
+        page, extra={"route": summary},
+    )
+    return summary
+
+
+def _reroutes(before: list[dict], after: list[dict]) -> list[str]:
+    """Journal questions that the code check turned into a web search or dropped."""
+    kept = sum(step["agent"] == QUESTION for step in after)
+    changed = sum(step["agent"] == QUESTION for step in before) - kept
+    target = WEB if any(step["agent"] == WEB for step in after) else "dropped"
+    return [f"{QUESTION}->{target}"] * changed
+
+
+def about_the_user(message: str) -> bool:
+    """Whether a message speaks of the user or their journal."""
+    return _SELF.search(re.sub(r"\bU\.?S\b\.?", " ", message)) is not None
+
+
+_JOURNAL_WORD = re.compile(r"\bjournal\b", re.IGNORECASE)
+
+
+def _amounts_not_journal(route: list[dict], message: str) -> tuple[list[dict], list[str]]:
+    """A message the trackers specialist logs gets no journal draft too.
+
+    Seen live: "i walked for 20 min today" made a tracker card and a journal
+    draft; the router prompt alone did not stop it. The journal stays when
+    the message asks for it by name.
+    """
+    if (not any(step["agent"] == "trackers" for step in route)
+            or _JOURNAL_WORD.search(message)):
+        return route, []
+    kept = [step for step in route if step["agent"] != "journal"]
+    return kept, ["journal->dropped"] * (len(route) - len(kept))
+
+
+async def _keep_to_the_user(route: list[dict], app_context) -> list[dict]:
+    """A journal question about someone else becomes a web search.
+
+    The router's judgement alone let "did <name> get married?" answer "no
+    journal entries". A follow-up counts only after a real journal question.
+    """
+    if about_the_user(app_context["user_message"]):
+        return route
+    chat = app_context["control"].conversation_id
+    kept = []
+    for step in route:
+        if step["agent"] == QUESTION:
+            if step["query"].get("follow_up") and chat is not None and (
+                    await asyncio.to_thread(
+                        ports.data().journal_load_question, app_context["user_id"], chat)):
+                kept.append(step)
+            elif not any(other["agent"] == WEB for other in route):
+                kept.append({"agent": WEB, "instruction": step["instruction"]})
+        else:
+            kept.append(step)
+    return kept
+
+
+async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Answer directly (streamed), or plan the hand-offs for this turn."""
+    writer = get_stream_writer()
+    app_context = app_context_from(config)
+    control = app_context["control"]
+    control.checkpoint()  # no new model call after Stop
+
+    word = app_context["user_message"].strip().rstrip(".!").strip().lower()
+    history = app_context["history"]
+    # Only right after a journal reply offered it: "more" can mean anything else.
+    offered = bool(history) and history[-1]["role"] == "assistant" and (
+        journal_tools.MORE_OFFER in history[-1]["content"])
+    if word in _PAGE_WORDS and offered and control.conversation_id is not None:
+        if await asyncio.to_thread(
+                ports.data().journal_load_question, app_context["user_id"], control.conversation_id):
+            route = [{"agent": QUESTION, "instruction": "", "query": {"page": True}}]
+            log_route(route, page=True)
+            return {"route": route}
+
+    _, calls, streamed_text, finish_reason, empty = await stream_model_call(
+        app_context, contents=list(state.get("contents", [])),
+        config=_with_time(ROUTER_CONFIG, control.time_context), writer=writer, agent="router",
+    )
+    if empty:  # answered directly with the fixed reply
+        streamed_text, finish_reason = EMPTY_REPLY, None
+        writer({"kind": "chunk", "text": streamed_text})
+
+    route, unknown, renamed = [], [], []
+    for call in calls:
+        agent = known_agent(call.name or "")
+        if agent is None:
+            unknown.append(call.name or "")
+        elif agent != (call.name or "").removeprefix("transfer_to_"):
+            renamed.append(f"{(call.name or '').removeprefix('transfer_to_')}->{agent}")
+        if agent in ONCE_PER_TURN and any(step["agent"] == agent for step in route):
+            continue  # one web search and one journal question per turn
+        if agent in ROUTABLE and len(route) >= MAX_HANDOFFS:
+            label = _LABELS.get(agent, agent)
+            if label not in control.skipped:
+                control.skipped.append(label)
+        elif agent in ROUTABLE:
+            instruction = str((call.args or {}).get("instruction", "")).strip()
+            step = {"agent": agent, "instruction": instruction}
+            if agent in (QUESTION, TRACKER_QUESTION):
+                args = call.args or {}
+                fields = _QUERY_FIELDS if agent == QUESTION else _TRACKER_QUERY_FIELDS
+                step["query"] = {name: args[name] for name in fields if name in args}
+            route.append(step)
+    if calls and not route:
+        log_route(route, skipped=control.skipped, unknown=unknown)
+        raise ValueError("The router asked for an unknown specialist.")
+    route, dropped = _amounts_not_journal(route, app_context["user_message"])
+    asked = route
+    route = await _keep_to_the_user(route, app_context)
+    log_route(route, skipped=control.skipped,
+              rerouted=[*renamed, *dropped, *_reroutes(asked, route)], unknown=unknown)
+
+    asked_to_remember = re.search(
+        r"remember|memory", app_context["user_message"], re.IGNORECASE)
+    if any(step["agent"] in JOURNAL_AGENTS for step in route) and not asked_to_remember:
+        control.journal_turn["block_memory"] = True
+
+    if not route:  # a direct answer
+        note = _incomplete_note(finish_reason)
+        if note:
+            note = f"\n\n{note}" if streamed_text else note
+            writer({"kind": "chunk", "text": note})
+            streamed_text += note
+        return {
+            "messages": [AIMessage(content=streamed_text)],
+            "route": [],
+            "emitted_text": bool(streamed_text),
+        }
+    return {"route": route, "emitted_text": bool(streamed_text)}
+
+
+def handoff_node(state: AgentState) -> dict[str, Any]:
+    """Start the next specialist on a clean copy of the conversation."""
+    route = list(state.get("route", []))
+    step = route.pop(0)
+    return {
+        "route": route,
+        "active_agent": step["agent"],
+        "handoff_note": step["instruction"],
+        "journal_query": step.get("query", {}),
+        "agent_contents": list(state.get("contents", [])),
+        "agent_calls": 0,
+        "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)],
+    }
+
+
+def after_router(state: AgentState) -> str:
+    return "handoff" if state.get("route") else END
+
+
+def after_handoff(state: AgentState) -> str:
+    return state["active_agent"]
+
+
+def after_specialist(state: AgentState) -> str:
+    if tools_condition(state) == "tools":
+        return f"{state['active_agent']}_tools"
+    return "handoff" if state.get("route") else END
+
+
+__all__ = [
+    "AGENTS",
+    "MAX_HANDOFFS",
+    "SPECIALIST_SPECS",
+    "after_handoff",
+    "after_router",
+    "after_specialist",
+    "agent_prompt",
+    "handoff_node",
+    "router_node",
+]

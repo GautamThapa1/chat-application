@@ -10,13 +10,14 @@ import pytest
 from google.genai import types
 
 from backend.generated import chat_pb2
-from backend.chat import auth_interceptor, clear_cards, db, gemini_chat, memory_store
+from backend.chat import auth_interceptor, clear_cards, db, memory_store
+from backend.llm import gemini_chat
 from backend.chat.chat_service import ChatServicer
 from backend.chat.grpc_test_support import call_async
-from backend.chat.gemini.fake_async import collect_turn
-from backend.chat.gemini.fake_async import router_handoff
+from backend.llm.fake_async import collect_turn
+from backend.llm.fake_async import router_handoff
 from backend.chat.main import build_http_options
-from backend.chat.turn_control import TurnControl
+from backend.llm.turn_control import TurnControl
 
 
 @pytest.fixture

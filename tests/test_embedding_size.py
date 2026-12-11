@@ -3,7 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 
-from backend import embeddings
+from backend.llm import embeddings
 
 
 class _Models:

@@ -8,8 +8,9 @@ import threading
 import httpx
 import pytest
 
-from backend.chat import db, web_search, web_weather
-from backend.chat.web_search import Result
+from backend.chat import db
+from backend.llm import web_search, web_weather
+from backend.llm.web_search import Result
 
 
 @pytest.fixture

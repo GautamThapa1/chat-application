@@ -40,23 +40,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.chat import db, web_search  # noqa: E402
+from backend.chat import db  # noqa: E402
+from backend.llm import web_search
 from backend.chat.chat_service import _time_context  # noqa: E402
-from backend.chat.gemini.agent import web  # noqa: E402
-from backend.chat.gemini.runner import run_turn_async  # noqa: E402
-from backend.chat.turn_control import TurnControl  # noqa: E402
+from backend.llm.graph import web  # noqa: E402
+from backend.llm.runner import run_turn_async  # noqa: E402
+from backend.llm.turn_control import TurnControl  # noqa: E402
 
 QUESTIONS_PATH = Path(__file__).with_name("web_search_questions.json")
 RESULTS_DIR = ROOT / "eval_results"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # A change in any of these can change the scores.
 FINGERPRINT_FILES = (
-    "backend/chat/web_search.py",
-    "backend/chat/gemini/agent/web.py",
-    "backend/chat/gemini/agent/supervisor.py",
-    "backend/chat/prompts/agents/web.txt",
-    "backend/chat/prompts/agents/router.txt",
-    "backend/chat/prompts/system_prompt.txt",
+    "backend/llm/web_search.py",
+    "backend/llm/graph/web.py",
+    "backend/llm/graph/supervisor.py",
+    "backend/llm/prompts/agents/web.txt",
+    "backend/llm/prompts/agents/router.txt",
+    "backend/llm/prompts/system_prompt.txt",
 )
 SHEET_FIELDS = ("id", "type", "question", "expected", "kind", "shown", "text",
                 "quote", "url", "grade")
@@ -137,7 +138,7 @@ def _recording(record: dict, pages):
             record["warnings"].append(entry.getMessage())
 
     handler = Warnings(logging.WARNING)
-    log = logging.getLogger("backend.chat")
+    log = logging.getLogger("backend.llm")
     log.addHandler(handler)
     web_search.search, web_search.compose_reply = recorded_search, recorded_compose
     try:

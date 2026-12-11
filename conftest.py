@@ -1,6 +1,10 @@
-"""Shared test setup for tests/ and backend/chat/test_*.py."""
+"""Shared test setup for tests/, backend/chat/test_*.py and backend/llm/test_*.py."""
 
 import pytest
+
+# Chat's data and checkpoints, registered as the LLM library's defaults, as the
+# chat service does at startup: tests call library code directly too.
+import backend.chat.llm_data  # noqa: F401
 
 
 @pytest.fixture(autouse=True)

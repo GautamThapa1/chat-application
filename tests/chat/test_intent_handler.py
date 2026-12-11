@@ -4,8 +4,9 @@ from unittest.mock import Mock
 import pytest
 from google.genai import types
 
-from backend.chat import db, gemini_chat, memory_store
-from backend.chat.turn_control import TurnControl
+from backend.chat import db, memory_store, text_items
+from backend.llm import gemini_chat
+from backend.llm.turn_control import TurnControl
 
 
 def _response(*calls, text=None):
@@ -154,7 +155,7 @@ def test_memory_save_and_delete_use_the_memory_store(monkeypatch):
 
     monkeypatch.setattr(memory_store, "save_memory_idempotent", save_memory)
     monkeypatch.setattr(memory_store, "delete_memory_idempotent", delete_memory)
-    monkeypatch.setattr(gemini_chat.text_items, "title_of", lambda kind, user, item: "Style")
+    monkeypatch.setattr(text_items, "title_of", lambda kind, user, item: "Style")
 
     saved = gemini_chat.dispatch_tool_call(
         "save_memory",

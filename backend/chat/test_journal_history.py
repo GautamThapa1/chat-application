@@ -3,11 +3,11 @@
 import pytest
 
 from backend.chat import db, journal, trackers
-from backend.chat.gemini_chat import dispatch_tool_call
+from backend.llm.gemini_chat import dispatch_tool_call
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, _tool_call_chunk, chat_setup,
 )
-from backend.chat.turn_control import TurnControl
+from backend.llm.turn_control import TurnControl
 
 ENTRY = {"title": "Run", "content": "Ran 5km.", "category": "personal"}
 

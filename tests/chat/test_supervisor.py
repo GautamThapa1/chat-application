@@ -6,12 +6,12 @@ import pytest
 from google.genai import types
 
 from backend.chat import db
-from backend.chat.checkpoint_store import thread_id_for
-from backend.chat.gemini.fake_async import collect_turn
-from backend.chat.gemini.agent import supervisor
-from backend.chat.gemini.agent.graph import get_agent_graph
-from backend.chat.gemini.tools import ALL_TOOL_NAMES
-from backend.chat.turn_control import TurnControl, TurnStopped
+from backend.chat.checkpoint_store import agent_saver, thread_id_for
+from backend.llm.fake_async import collect_turn
+from backend.llm.graph import supervisor
+from backend.llm.graph.graph import get_agent_graph
+from backend.llm.tools import ALL_TOOL_NAMES
+from backend.llm.turn_control import TurnControl, TurnStopped
 
 
 @pytest.fixture
@@ -274,7 +274,7 @@ def test_saved_state_shows_the_route(user, monkeypatch):
 
     turn(user, models, conversation_id=chat)
 
-    state = get_agent_graph().get_state(
+    state = get_agent_graph(agent_saver()).get_state(
         {"configurable": {"thread_id": thread_id_for(user, chat)}}).values
     assert state["active_agent"] == "tasks"
     assert state["handoff_note"] == "list them"

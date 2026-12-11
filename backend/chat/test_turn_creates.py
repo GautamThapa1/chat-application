@@ -2,8 +2,9 @@
 
 import pytest
 
-from backend.chat import db, gemini_chat, memory_store, text_items
-from backend.chat.turn_control import TurnControl
+from backend.chat import db, memory_store, text_items
+from backend.llm import gemini_chat
+from backend.llm.turn_control import TurnControl
 
 
 @pytest.fixture

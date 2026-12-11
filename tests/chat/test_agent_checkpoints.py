@@ -11,11 +11,11 @@ from google.genai import types
 from langchain_core.messages import AIMessage, ToolMessage
 
 from backend.chat import db
-from backend.chat.checkpoint_store import SqlCipherSaver, thread_id_for
-from backend.chat.gemini.fake_async import collect_turn
-from backend.chat.gemini.agent.graph import get_agent_graph
-from backend.chat.gemini.fake_async import router_handoff
-from backend.chat.turn_control import TurnControl
+from backend.chat.checkpoint_store import SqlCipherSaver, agent_saver, thread_id_for
+from backend.llm.fake_async import collect_turn
+from backend.llm.graph.graph import get_agent_graph
+from backend.llm.fake_async import router_handoff
+from backend.llm.turn_control import TurnControl
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ def turn(user_id, conversation_id, message, models, history=(), request_id="req"
 
 
 def saved_state(user_id, conversation_id):
-    graph = get_agent_graph()
+    graph = get_agent_graph(agent_saver())
     return graph.get_state({"configurable": {"thread_id": thread_id_for(user_id, conversation_id)}})
 
 
@@ -132,7 +132,7 @@ def test_only_the_latest_checkpoint_is_kept(user):
     models = Models(streams=[[response(call("list_tasks"))]], replies=[response(text("done"))])
     turn(user, chat, "tasks", models)
 
-    history = list(get_agent_graph().get_state_history(
+    history = list(get_agent_graph(agent_saver()).get_state_history(
         {"configurable": {"thread_id": thread_id_for(user, chat)}}))
     assert len(history) == 1
 

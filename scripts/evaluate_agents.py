@@ -37,14 +37,14 @@ sys.path.insert(0, str(ROOT))
 
 from backend.chat import db, journal, memory_store, text_items, trackers  # noqa: E402
 from backend.chat.chat_service import _time_context  # noqa: E402
-from backend.chat.gemini.fake_async import as_async_client  # noqa: E402
-from backend.chat.gemini.runner import run_turn_async  # noqa: E402
-from backend.chat.gemini.tools import ALL_TOOL_NAMES  # noqa: E402
-from backend.chat.gemini_chat import WRITE_TOOLS  # noqa: E402
-from backend.chat.journal_tools import today_for  # noqa: E402
-from backend.chat.tracker_tools import _source_hash  # noqa: E402
-from backend.chat.tracker_units import to_x100  # noqa: E402
-from backend.chat.turn_control import TurnControl  # noqa: E402
+from backend.llm.fake_async import as_async_client  # noqa: E402
+from backend.llm.runner import run_turn_async  # noqa: E402
+from backend.llm.tools import ALL_TOOL_NAMES  # noqa: E402
+from backend.llm.gemini_chat import WRITE_TOOLS  # noqa: E402
+from backend.llm.journal_tools import today_for  # noqa: E402
+from backend.llm.tracker_tools import _source_hash  # noqa: E402
+from backend.llm.tracker_units import to_x100  # noqa: E402
+from backend.llm.turn_control import TurnControl  # noqa: E402
 from scripts.eval_budget import Budget, is_quota_error, pick, print_compare  # noqa: E402
 from scripts.evaluate_web_search import (  # noqa: E402
     _git, _isolated_app, _redact, _write_csv, read_csv,
@@ -54,8 +54,8 @@ CASES_PATH = Path(__file__).with_name("agent_cases.json")
 RESULTS_DIR = ROOT / "eval_results" / "agents"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 FINGERPRINT_FILES = (
-    "backend/chat/gemini/agent/supervisor.py",
-    *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "backend/chat/prompts").rglob("*.txt")),
+    "backend/llm/graph/supervisor.py",
+    *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "backend/llm/prompts").rglob("*.txt")),
 )
 # Checks, in the order failures are reported.
 CHECKS = (

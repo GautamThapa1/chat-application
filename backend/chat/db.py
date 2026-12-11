@@ -24,7 +24,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import sqlcipher3
 from dotenv import load_dotenv
 
-from backend.embeddings import (
+from backend.llm import ports
+from backend.llm.embeddings import (
     embedding_model,
     note_content_hash,
     validate_embedding_vector,
@@ -665,12 +666,8 @@ def check_expected(operation: str, expected: dict | None, current: dict) -> None
         raise StaleVersion(CHANGED_SINCE)
 
 
-class InvalidInput(ValueError):
-    """Bad input, with a message written for the user.
-
-    The service shows this message to the browser. Any other ValueError may
-    carry internal detail, so it is logged and replaced with a generic message.
-    """
+# The LLM library's error classes, so the library and chat catch the same ones.
+InvalidInput = ports.InvalidInput  # bad input, with a message written for the user
 
 
 # --------------------------------------------------------------------------- #
@@ -1687,8 +1684,7 @@ def save_conversation(
 # --------------------------------------------------------------------------- #
 # Notes
 # --------------------------------------------------------------------------- #
-class IdempotencyConflict(InvalidInput):
-    """Raised when an idempotency key is reused for a different request."""
+IdempotencyConflict = ports.IdempotencyConflict  # a retry key reused for another request
 
 
 class IdempotencyInProgress(TimeoutError):
@@ -1702,7 +1698,7 @@ def _payload_hash(payload: dict) -> str:
 
 IDEMPOTENCY_TTL_SECONDS = 7 * 24 * 3600
 # Keys made from a chat turn and a tool call's arguments (see gemini_chat).
-TURN_KEY_PREFIX = "turn:"
+TURN_KEY_PREFIX = ports.TURN_KEY_PREFIX
 NOTE_WRITES = ("save_note", "update_note")
 TASK_WRITES = ("create_task", "update_task", "edit_task")
 

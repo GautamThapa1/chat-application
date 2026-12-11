@@ -13,7 +13,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from backend.chat import db, search_text, text_items, vectors
-from backend.embeddings import note_content_hash, validate_embedding_vector
+from backend.llm.embeddings import note_content_hash, validate_embedding_vector
 
 JOURNAL = text_items.JOURNAL
 CATEGORIES = ("work", "personal")
@@ -412,7 +412,7 @@ def _pending(conn, user_id: int, draft_id: int):
 
 def _refuse_future(user_id: int, event_date: str) -> None:
     """The user's edits obey the same date rule as the model's drafts."""
-    from backend.chat.journal_dates import resolve_event_date
+    from backend.llm.journal_dates import resolve_event_date
 
     today = datetime.now(ZoneInfo(db.get_user_timezone(user_id))).date()
     resolve_event_date(event_date, today)

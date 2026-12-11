@@ -294,3 +294,28 @@ class SqlCipherSaver(BaseCheckpointSaver[str]):
 
 
 __all__ = ["SqlCipherSaver", "thread_id_for"]
+
+
+def checkpoints_enabled() -> bool:
+    """AGENT_CHECKPOINTS=1 saves the agent's graph state per conversation."""
+    import os
+
+    return os.environ.get("AGENT_CHECKPOINTS", "0").strip().lower() in {"1", "true", "yes"}
+
+
+_saver: SqlCipherSaver | None = None
+
+
+def agent_saver() -> SqlCipherSaver:
+    """The one saver the agent's graph is compiled with (it holds no state)."""
+    global _saver
+    if _saver is None:
+        _saver = SqlCipherSaver()
+    return _saver
+
+
+def turn_checkpoint(user_id: int, conversation_id: int | None):
+    """(checkpointer, thread id) for a turn, or (None, None) when not saved."""
+    if conversation_id is None or not checkpoints_enabled():
+        return None, None
+    return agent_saver(), thread_id_for(user_id, conversation_id)

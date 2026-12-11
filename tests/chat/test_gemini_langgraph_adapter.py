@@ -4,13 +4,13 @@ from types import SimpleNamespace
 from google.genai import types
 from langchain_core.messages import ToolMessage
 
-from backend.chat.gemini.adapter import (
+from backend.llm.adapter import (
     gemini_content_to_ai_message,
     tool_messages_to_gemini_content,
 )
-from backend.chat.gemini.schemas import DECLARATIONS_BY_NAME
-from backend.chat.gemini_chat import _tool_idempotency_key
-from backend.chat.gemini.tools.registry import ALL_TOOL_NAMES
+from backend.llm.schemas import DECLARATIONS_BY_NAME
+from backend.llm.gemini_chat import _tool_idempotency_key
+from backend.llm.tools.registry import ALL_TOOL_NAMES
 
 
 def test_langgraph_registry_matches_all_existing_gemini_declarations():

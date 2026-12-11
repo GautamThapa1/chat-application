@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.chat import gemini_chat
+from backend.llm import gemini_chat
 
 PROMPT_FILE = Path(gemini_chat.__file__).parent / "prompts" / "system_prompt.txt"
 

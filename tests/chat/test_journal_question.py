@@ -5,10 +5,10 @@ import json
 import pytest
 
 from backend.chat import db, journal, memory_store
-from backend.chat import journal_tools, web_search
-from backend.chat.gemini.agent import supervisor
-from backend.chat.gemini.fake_async import collect_turn
-from backend.chat.turn_control import TurnControl
+from backend.llm import journal_tools, web_search
+from backend.llm.graph import supervisor
+from backend.llm.fake_async import collect_turn
+from backend.llm.turn_control import TurnControl
 from tests.chat import test_supervisor as sup
 from datetime import date
 from types import SimpleNamespace

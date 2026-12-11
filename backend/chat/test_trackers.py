@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from backend.chat import db, trackers
-from backend.chat.tracker_units import normalize_unit, numbers_in, to_x100, format_amount
+from backend.llm.tracker_units import normalize_unit, numbers_in, to_x100, format_amount
 
 LUNCH = {"category": "food", "event_date": "2026-12-07", "note": "lunch",
          "amounts": [{"unit": "money", "amount_x100": 45000}]}

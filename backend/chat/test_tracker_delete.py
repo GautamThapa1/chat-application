@@ -4,8 +4,9 @@ import json
 
 import pytest
 
-from backend.chat import db, gemini_chat, trackers
-from backend.chat.turn_control import TurnControl
+from backend.chat import db, trackers
+from backend.llm import gemini_chat
+from backend.llm.turn_control import TurnControl
 
 WALK = {"category": "workout", "event_date": "2026-12-07", "note": "walking",
         "amounts": [{"unit": "min", "amount_x100": 2000}]}
@@ -130,7 +131,7 @@ def test_a_regenerated_reply_cannot_offer_a_delete(user, chat):
 
 
 def test_the_delete_tools_belong_to_the_trackers_specialist():
-    from backend.chat.gemini.agent.supervisor import AGENTS
+    from backend.llm.graph.supervisor import AGENTS
     assert {"list_tracker_records", "delete_tracker_record"} <= set(AGENTS["trackers"][1])
     assert "delete_tracker_record" in gemini_chat.WRITE_TOOLS
     assert "list_tracker_records" not in gemini_chat.WRITE_TOOLS
@@ -175,6 +176,6 @@ def test_an_older_confirmations_table_is_rebuilt_for_trackers(user, chat):
 
 
 def test_clearing_belongs_to_the_trackers_specialist():
-    from backend.chat.gemini.agent.supervisor import AGENTS
+    from backend.llm.graph.supervisor import AGENTS
     assert "clear_tracker_records" in AGENTS["trackers"][1]
     assert "clear_tracker_records" in gemini_chat.WRITE_TOOLS

@@ -14,7 +14,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from backend.chat import db
-from backend.chat.tracker_units import (
+from backend.llm.tracker_units import (
     CATEGORIES, MAX_AMOUNT, MAX_AMOUNTS, MAX_NOTE_CHARS, UNITS,
 )
 

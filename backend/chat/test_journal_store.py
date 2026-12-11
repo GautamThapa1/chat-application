@@ -152,7 +152,7 @@ def test_another_user_sees_nothing(user):
 
 
 def test_topic_search_keeps_entries_that_have_no_current_embedding(user):
-    from backend.embeddings import note_content_hash
+    from backend.llm.embeddings import note_content_hash
 
     def embed(entry_id, vector):
         entry = journal.get_entry(user, entry_id)

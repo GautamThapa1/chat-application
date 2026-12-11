@@ -8,12 +8,13 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 
-from backend.chat import db, web_search
-from backend.chat.gemini.agent import supervisor
-from backend.chat.gemini.agent.graph import build_graph
-from backend.chat.gemini.fake_async import collect_turn
-from backend.chat.turn_control import TurnControl, TurnStopped
-from backend.chat.web_search import Result
+from backend.chat import db
+from backend.llm import web_search
+from backend.llm.graph import supervisor
+from backend.llm.graph.graph import build_graph
+from backend.llm.fake_async import collect_turn
+from backend.llm.turn_control import TurnControl, TurnStopped
+from backend.llm.web_search import Result
 
 UNAVAILABLE = "Web search is unavailable right now."
 LIMIT = "You have reached the web search limit. Try again later."
@@ -322,7 +323,7 @@ def test_two_news_items_asked_for_means_two_bullets(user, searches):
 
 
 def test_today_and_the_time_range_use_the_users_date(user, searches, monkeypatch):
-    from backend.chat.gemini.agent import web
+    from backend.llm.graph import web
 
     seen = {}
 

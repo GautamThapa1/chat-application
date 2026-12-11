@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from backend.chat import db, trackers
-from backend.chat.journal_tools import today_for
+from backend.llm.journal_tools import today_for
 from tests.chat.test_supervisor import Models, call, response, turn
 
 

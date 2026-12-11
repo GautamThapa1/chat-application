@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.embeddings import note_content_hash
+from backend.llm.embeddings import note_content_hash
 from backend.chat import db, memory_store
 
 MODEL = "test-model"

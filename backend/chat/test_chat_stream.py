@@ -12,12 +12,13 @@ import pytest_asyncio
 from google.genai import types
 
 from backend.generated import chat_pb2, chat_pb2_grpc
-from backend.chat import chat_service, db, gemini_chat
+from backend.chat import chat_service, db
+from backend.llm import gemini_chat
 from backend.chat.auth_interceptor import AuthInterceptor, SESSION_METADATA_KEY
 from backend.chat.chat_service import ChatServicer
-from backend.chat.gemini.fake_async import router_handoff, as_async_client
+from backend.llm.fake_async import router_handoff, as_async_client
 from backend.chat.grpc_test_support import iterate_async
-from backend.chat.turn_control import TurnControl
+from backend.llm.turn_control import TurnControl
 
 
 class _Abort(Exception):
@@ -621,7 +622,7 @@ def _turn_calls():
 
 @pytest.mark.asyncio
 async def test_run_turn_async_yields_turn_events(chat_setup):
-    from backend.chat.gemini import runner
+    from backend.llm import runner
 
     user_id, _, conversation_id, _ = chat_setup
 
@@ -1224,7 +1225,7 @@ async def test_stopped_edit_draft_allows_blank_prompt_only_with_linked_images(ai
 
 @pytest.mark.asyncio
 async def test_an_update_streams_its_undo_to_the_browser_but_not_to_the_model(chat_setup):
-    from backend.chat.gemini import runner
+    from backend.llm import runner
 
     user_id, _, conversation_id, _ = chat_setup
     note_id = db.save_note(user_id, "Pet", "Dog Miso")
@@ -1258,7 +1259,7 @@ async def test_an_update_streams_its_undo_to_the_browser_but_not_to_the_model(ch
 
 @pytest.mark.asyncio
 async def test_a_saved_note_shows_its_text_to_the_browser_only(chat_setup):
-    from backend.chat.gemini import runner
+    from backend.llm import runner
 
     user_id, _, conversation_id, _ = chat_setup
     fake = _GeminiClient([], calls=[

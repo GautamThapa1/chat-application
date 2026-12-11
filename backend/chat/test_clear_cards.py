@@ -4,9 +4,10 @@ import grpc
 import pytest
 
 from backend.generated import chat_pb2
-from backend.chat import clear_cards, db, gemini_chat, trackers
+from backend.chat import clear_cards, db, trackers
+from backend.llm import gemini_chat
 from backend.chat.test_chat_stream_integration import _Client, grpc_runtime  # noqa: F401
-from backend.chat.turn_control import TurnControl
+from backend.llm.turn_control import TurnControl
 from tests.chat import test_supervisor as sup
 
 LUNCH = {"category": "food", "event_date": "2026-12-06", "note": "lunch",
@@ -268,7 +269,7 @@ def test_a_regenerated_reply_cannot_ask_to_clear_memories_or_the_journal(user, c
 
 
 def test_the_memory_and_journal_agents_know_their_delete_all():
-    from backend.chat.gemini.agent.supervisor import AGENTS, agent_prompt
+    from backend.llm.graph.supervisor import AGENTS, agent_prompt
 
     assert "clear_memories" in AGENTS["search"][1] and "clear_memories" in agent_prompt("search")
     assert "clear_journal" in AGENTS["journal"][1] and "clear_journal" in agent_prompt("journal")
