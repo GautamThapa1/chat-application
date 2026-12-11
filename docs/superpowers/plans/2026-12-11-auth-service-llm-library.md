@@ -1,43 +1,52 @@
-# Auth Service and LLM Library Implementation Plan
+# Plan 1 of 3: Auth Service and LLM Library
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Rename `backend/service/` to `backend/chat/`, move the LLM agent into a library
-(`backend/llm/`), and move sign-in into its own **auth service** with its own database. Chat
-keeps behaving the same.
+(`backend/llm/`), move sign-in into its own auth service, and have the orchestrator authenticate
+every request so services trust only the orchestrator. Behavior stays the same.
 
-**Architecture:** There are two kinds of thing.
-- **Services** are processes, each with a port, a contract and a database. After this plan
-  there are two; the records plan adds the third:
+**Where this leads (all three plans):**
+- The orchestrator is the only process that talks to anything outside: Gemini, Tavily, Web Push
+  and S3. It runs the LLM library.
+- Three services sit on an internal network with no internet access and never call each other:
+  - **auth:** users, passwords, sessions;
+  - **chat:** conversations, messages, replies;
+  - **records:** everything the user saves, and the rules for extracting and checking it.
 
-  | Service | Folder | Port | Contract | Database |
-  |---|---|---|---|---|
-  | auth | `backend/auth/` | :50053 | `auth.proto` | `AUTH_DB_PATH`: users, passwords, sessions, timezones |
-  | chat | `backend/chat/` | :50051 | `chat.proto` | `DB_PATH`: chats, notes, tasks, memories, files, checkpoints |
-  | records (next plan) | `backend/records/` | :50052 | `records.proto` | `RECORDS_DB_PATH` |
+| Plan | What it does |
+|---|---|
+| **1 (this one)** | Rename; the LLM library; the auth service; the orchestrator authenticates and passes a trusted identity |
+| 2: [records service](2026-12-11-records-service.md) | Notes, tasks, memories, journal, trackers and books move to records, with the extraction rules, confirmation by interrupt, books behind a switch, and a proven round trip |
+| 3: [orchestrator is the only outside caller](2026-12-11-orchestrator-outside-calls.md) | Turns run in the orchestrator; chat keeps only the conversation; embeddings, reminders, web search and backups move to the orchestrator; services lose network access |
 
-- **Libraries** are folders that services import. They have no process, no port and no data:
-  - `backend/llm/` is the LangGraph agent, the Gemini adapter, prompts, tools, web search and
-    embeddings. It reaches data only through interfaces (`backend/llm/ports.py`) that the
-    service running it passes in.
-  - `backend/auth_client/` is the client side of auth: `AuthClient` and a default-deny
-    `SessionInterceptor` that asks the auth service whose session a token is.
-  - `backend/sqlcipher.py` is the shared SQLCipher connection helper.
+In this plan the chat service still runs the LLM library. Plan 3 moves it.
 
-The orchestrator calls auth directly for register, login, logout and session checks, and chat
-as before for everything else.
+**Architecture after this plan:**
+- **Auth service** (`backend/auth/`, :50053, `auth.proto`, `AUTH_DB_PATH`): users, password
+  hashes, sessions and timezones.
+- **Chat service** (`backend/chat/`, :50051, `chat.proto`, `DB_PATH`): everything else, as
+  today.
+- **The orchestrator authenticates each request once.**
+  - It calls `AuthService.AuthenticateSession`, which moves the idle end as any authenticated RPC
+    does today.
+  - It then calls the service with `x-internal-token`, `x-user-id` and `x-user-tz`.
+  - Services check the internal token and take the user from the metadata. They never see a
+    session token.
+- **Libraries:**
+  - `backend/llm/` (agent, Gemini adapter, prompts, tools, embeddings; data only through
+    `ports.py`)
+  - `backend/internal_auth.py` (`InternalInterceptor` and the identity ContextVar)
+  - `backend/sqlcipher.py` (connection helper)
 
 **Tech Stack:** Python 3.12, grpc.aio, SQLCipher, LangGraph, google-genai, FastAPI.
 
-**Spec:** the user's design of 2026-12-11:
-- three services, auth, chat and records, each with its own database;
-- all reachable from the orchestrator, and they call each other when needed;
-- the LLM is a library, not a service.
+**Spec:** the user's design of 2026-12-11. The orchestrator is the only process that calls
+outside APIs. Auth, chat and records are services, each with its own database. Chat handles
+chatting and replies; records extracts and saves information. The LLM is a library, not a
+service.
 
-This plan comes first. [2026-12-11-records-service.md](2026-12-11-records-service.md) builds on
-it.
-
-**Diagrams:** `docs/records-service-architecture.svg` (the target) and
+**Diagrams:** `docs/records-service-architecture.svg` (the end state) and
 [2026-12-11-records-service-diagrams.html](2026-12-11-records-service-diagrams.html).
 
 ---
@@ -46,132 +55,84 @@ it.
 
 ```text
 backend/
-  auth/          auth SERVICE: main.py, server.py, servicer.py (AuthService), store.py (users,
-                 sessions, passwords, timezones; its own DB), interceptor.py (internal-token
-                 check for AuthenticateSession)
-  chat/          chat SERVICE (was service/): main.py, chat_service.py, db.py, text_items.py,
-                 memory_store.py, journal.py, trackers.py, tracker_units.py, clear_cards.py,
-                 attachments.py, workers, checkpoint_store.py, llm_data.py (new: implements
-                 backend/llm/ports.py on chat's data), local_users.py (new: the local user list)
-  llm/           LIBRARY: runner.py, adapter.py, client.py, config.py, flow.py, usage.py,
-                 schemas.py, fake_async.py, testing.py; graph/; tools/; gemini_chat.py,
-                 turn_control.py, web_search.py, web_weather.py, journal_tools.py,
-                 tracker_tools.py, journal_replies.py, journal_dates.py, embeddings.py, prompts/,
-                 ports.py
-  auth_client/   LIBRARY: client.py (AuthClient), interceptor.py (SessionInterceptor),
-                 identity.py (current_user ContextVar)
-  sqlcipher.py   LIBRARY: connect(path) with today's key derivation and caching
-  orchestrator/  calls auth (auth.proto) and chat (chat.proto)
-  proto/         chat.proto, auth.proto (new)
+  auth/            SERVICE: main.py, server.py, servicer.py (AuthService), store.py (users,
+                   sessions, passwords, timezones)
+  chat/            SERVICE (was service/), plus llm_data.py (implements backend/llm/ports.py) and
+                   local_users.py (user ids and timezones, for chat's foreign keys and workers)
+  llm/             LIBRARY: the agent (was service/gemini/*, gemini_chat.py, turn_control.py,
+                   web_search.py, web_weather.py, journal_*.py, tracker_tools.py, prompts/,
+                   backend/embeddings.py) and ports.py
+  internal_auth.py LIBRARY: InternalInterceptor, current_user_id(), current_timezone()
+  sqlcipher.py     LIBRARY: connect(path), today's key derivation and caching
+  orchestrator/    authenticates with auth, then calls chat with the internal identity
 ```
 
-### Who may import whom (enforced by `tests/test_layout.py`)
+### Who may import whom (`tests/test_layout.py`)
 
 | Package | May import from `backend` |
 |---|---|
-| `backend.llm` | nothing |
-| `backend.auth_client` | `backend.generated` |
-| `backend.sqlcipher` | nothing |
-| `backend.auth` (service) | `backend.sqlcipher`, `backend.generated` |
-| `backend.chat` (service) | `backend.llm`, `backend.auth_client`, `backend.sqlcipher`, `backend.generated` |
-| `backend.orchestrator` | `backend.generated` |
+| `backend.llm`, `backend.sqlcipher` | nothing |
+| `backend.internal_auth` | nothing |
+| `backend.auth` | `backend.sqlcipher`, `backend.internal_auth`, `backend.generated` |
+| `backend.chat` | `backend.llm`, `backend.sqlcipher`, `backend.internal_auth`, `backend.generated` |
+| `backend.orchestrator` | `backend.generated` (plan 3 adds `backend.llm`) |
 
-No service imports another service's code. Libraries may also use `shared_common` and
-third-party packages.
+### Auth's contract (`auth.proto`, `package auth; service AuthService`)
 
-### Auth's contract (`backend/proto/auth.proto`, `package auth; service AuthService`)
-
-| RPC | Caller | Access | What it does |
-|---|---|---|---|
-| `Register(username, password) → user_id` | orchestrator | public | Today's rules and messages |
-| `Login(username, password) → session_token, user_id` | orchestrator | public | Also purges expired sessions (only sessions) |
-| `Logout(session_token)` | orchestrator | public | |
-| `ValidateSession(session_token) → valid, user_id, username` | orchestrator (`/api/me`, each socket frame) | public | Checks only; does not move the idle end (today's `get_session_identity`) |
-| `AuthenticateSession(session_token) → user_id, timezone` | chat, records | internal: `x-internal-token` | Moves the idle end at most once a minute (today's `get_session_user`) |
-| `SetUserTimezone(timezone)` | orchestrator, with the session token | session | Today's `SetUserTimezone`, moved from chat |
-
-The messages are copied from `chat.proto`, so the orchestrator changes only its stub and module.
-`AUTH_INTERNAL_METHODS = {"/auth.AuthService/AuthenticateSession"}`.
-
-### How chat keeps working without the users table's owner
-
-- **Local user list.** Chat keeps its `users` table, because 12 chat tables have foreign keys to
-  `users(user_id)` and rely on its cascades. Its rows become a local list: `user_id` and
-  `timezone` only.
-  - `local_users.ensure(user_id: int, timezone: str) -> None` inserts or refreshes the row from
-    each `AuthenticateSession` answer.
-  - The migration sets `username` to `user-<id>` and `password_hash` to `''` (both columns are
-    NOT NULL and the username is UNIQUE).
-- **Timezone reads stay local.** `db.get_user_timezone(user_id)` keeps reading chat's row. This
-  matters for background code with no session, such as the reminder worker and `today_for`.
-- **Session checks are remote.** Chat's interceptor is `auth_client.SessionInterceptor(lookup=
-  AuthClient.authenticate_session, public_methods=frozenset())`. Every chat RPC needs a session,
-  since register and login now live in auth.
-- **Purges.** Login used to purge chat data too. Expired confirmations, idempotency records
-  older than 7 days and stale or unsent attachments are now purged by chat at startup, on upload
-  as today, and every hour (`PURGE_INTERVAL_SECONDS = 3600`).
+| RPC | Access | Behavior |
+|---|---|---|
+| `Register(username, password) → user_id` | public | today's rules and messages |
+| `Login(username, password) → session_token, user_id` | public | purges expired sessions only |
+| `Logout(session_token)` | public | |
+| `ValidateSession(session_token) → valid, user_id, username` | public | checks only (each socket frame, `/api/me`) |
+| `AuthenticateSession(session_token) → user_id, timezone` | internal | moves the idle end at most once a minute |
+| `SetUserTimezone(user_id, timezone)` | internal | |
 
 ## Global Constraints
 
-- The browser sees no change. Same routes, cookies, status codes and session lifetimes:
-  `SESSION_TTL_SECONDS` (15 min idle) and `SESSION_MAX_LIFETIME_SECONDS` (7 days) are now read
-  by the auth service only.
-- Move every file with `git mv`, so history follows. A move and its import fixes go in one
-  commit.
+- The browser sees no change: same routes, cookies, status codes, and the 15-minute idle and
+  7-day limits (`SESSION_TTL_SECONDS` and `SESSION_MAX_LIFETIME_SECONDS`, now read by auth).
+- `git mv` for every move; a move and its import fixes are one commit.
+- Services are default-deny. Every RPC except auth's four public ones needs `x-internal-token`
+  equal to `INTERNAL_SERVICE_TOKEN` (`hmac.compare_digest`). Any RPC that uses a user needs a
+  positive `x-user-id`. Only the orchestrator holds the token.
 - New settings, each in its reader, `compose.yaml`, `render.yaml`, README and `CLAUDE.md`:
-  - `AUTH_DB_PATH` (default `/data/auth.db`)
-  - `AUTH_BIND` (default `127.0.0.1:50053`)
-  - `AUTH_TARGET` (chat, orchestrator and later records; default `127.0.0.1:50053`)
-  - `INTERNAL_SERVICE_TOKEN` (secret, required by auth and every caller of
-    `AuthenticateSession`)
-
-  `DATABASE_KEY` keys every database; the key is derived per file.
-- `deploy/start.sh` starts auth and chat and waits until both accept connections before the
-  web app starts. If any process exits, the container exits. Neither service waits for the other
-  at startup. A chat request while auth is down answers `UNAVAILABLE` (HTTP 503), never 401.
-- `make proto` builds `chat.proto` and `auth.proto`. Never reuse a field number. The RPCs that
-  leave `chat.proto` are deleted with their messages.
-- Logger names change with the paths. The log format and the never-log-content rule are
-  unchanged: no usernames or passwords, and session tokens never in logs.
+  - `AUTH_DB_PATH` (`/data/auth.db`)
+  - `AUTH_BIND` and `AUTH_TARGET` (`127.0.0.1:50053`)
+  - `INTERNAL_SERVICE_TOKEN` (secret, held by the orchestrator and every service)
+- `deploy/start.sh` starts auth and chat and waits for both before the web app. If any process
+  exits, the container exits. No service waits for another. Auth down means 503 and the user
+  stays signed in.
+- `make proto` builds every proto. Never reuse a field number.
+- Never log content, usernames, passwords or tokens.
 
 ## Review Focus
 
-1. **The browser's sign-in flow end to end:** register, login, cookie, `/api/me`, a chat
-   message, logout, and after logout a 401. Task 4:
-   `tests/orchestrator/test_auth_routes.py::test_login_message_logout_round_trip` (real auth and
-   chat servers on random ports).
-2. **The idle limit still works across services.** An RPC to chat moves the idle end through
-   auth at most once a minute, and `/api/me` and socket frames never move it. Task 3:
-   `test_authenticate_moves_idle_end_once_a_minute`; Task 4:
-   `test_socket_frames_do_not_extend_the_session`.
-3. **Auth down:** a chat RPC answers 503 and the user stays signed in; once auth is back, the
-   same cookie works. Task 4: `test_chat_with_auth_down_is_503_then_recovers`.
-4. **Existing users after the migration** can sign in with their old password, keep their
-   chats, and their reminders fire in their own timezone. Task 3:
-   `test_migration_moves_users_and_sessions_and_keeps_chats`.
-5. **A tool that writes during a turn** behaves the same through `ChatData`, including retries
-   and Undo data. Task 2: `test_turn_creates.py`, `test_retried_writes.py`,
-   `test_reply_changes.py` and `test_bulk_tasks.py` pass, with only their imports changed.
+1. **The sign-in flow end to end** (register, login, cookie, `/api/me`, a chat message, logout,
+   then 401). Task 4: `test_login_message_logout_round_trip`.
+2. **Activity still extends the session, and only real activity does.** An HTTP call or a sent
+   message moves the idle end through `AuthenticateSession`; socket frames and `/api/me` don't.
+   Task 4: `test_requests_extend_and_frames_do_not`.
+3. **A call that bypasses the orchestrator is refused.** No internal token means
+   `UNAUTHENTICATED`; a wrong user id never reaches another user's data. Task 4:
+   `test_chat_refuses_calls_without_the_internal_token`.
+4. **Existing users after the migration** sign in with their old password and keep their chats
+   and reminder timezones. Task 3: `test_migration_moves_users_and_sessions_and_keeps_chats`.
+5. **Tools writing during a turn** behave the same through `ChatData`. Task 2: the existing
+   `test_turn_creates.py`, `test_retried_writes.py`, `test_reply_changes.py` and
+   `test_bulk_tasks.py` pass with only their imports changed.
 
 ---
 
 ### Task 1: Rename `backend/service/` to `backend/chat/`
 
-**Files:**
-- Move: `backend/service/` → `backend/chat/`, `tests/service/` → `tests/chat/` (`git mv`)
-- Modify: every `backend.service` import (code, tests, scripts), `Makefile`, `Dockerfile`,
-  `compose.yaml`, `deploy/start.sh`, `render.yaml` comments, `.github/workflows/ci.yml`,
-  `CLAUDE.md`, `README.md`
-
-**Interfaces:**
-- Produces: `backend.chat.*`, with the same module names `backend.service.*` had. The compose
-  service and Render keep the name `service`.
+**Files:** `git mv backend/service backend/chat` and `tests/service tests/chat`; imports in
+code, tests and scripts; `Makefile`, `Dockerfile`, `compose.yaml`, `deploy/start.sh`,
+`render.yaml`, `.github/workflows/ci.yml`, `CLAUDE.md`, `README.md`.
 
 - [ ] Write the failing test `tests/test_layout.py::test_no_backend_service_package_remains`. It
-  asserts no `backend/service` folder and no mention of the old path outside
-  `docs/superpowers/plans/`.
-- [ ] Run `DATABASE_KEY=test-key uv run pytest tests/test_layout.py -q`: FAIL.
-- [ ] `git mv`, then replace the paths.
+  asserts no folder and no mention of the old path outside `docs/superpowers/plans/`.
+- [ ] Run it: FAIL. Move and fix the paths.
 - [ ] Run `DATABASE_KEY=test-key make test`, `cd frontend && npm test && npm run build`, and
   `docker compose up --build` (healthy): PASS.
 - [ ] Commit: `refactor: rename backend/service to backend/chat`.
@@ -179,189 +140,136 @@ The messages are copied from `chat.proto`, so the orchestrator changes only its 
 ### Task 2: The LLM library
 
 **Files:**
-- Move (`git mv`):
-  - `backend/chat/gemini/*` → `backend/llm/`
-  - `backend/chat/gemini/agent/*` → `backend/llm/graph/`
-  - `backend/chat/gemini/tools/*` → `backend/llm/tools/`
+- Move to `backend/llm/`:
+  - `backend/chat/gemini/*` (agent → `graph/`, tools → `tools/`)
   - `gemini_chat.py`, `turn_control.py`, `web_search.py`, `web_weather.py`, `journal_tools.py`,
-    `tracker_tools.py`, `journal_replies.py`, `journal_dates.py` and `prompts/` →
-    `backend/llm/`
-  - `backend/embeddings.py` → `backend/llm/embeddings.py`
-  - The tests of moved modules move beside them.
-- Create: `backend/llm/ports.py`, `backend/llm/testing.py` (`FakeChatData`, in memory),
+    `tracker_tools.py`, `journal_replies.py`, `journal_dates.py`, `prompts/`
+  - `backend/embeddings.py`
+  - their tests
+- Create: `backend/llm/ports.py`, `backend/llm/testing.py` (`FakeChatData`),
   `backend/chat/llm_data.py` (`ChatDataAdapter`)
-- Stays in chat: `checkpoint_store.py` (storage), passed in as `checkpointer`
-- Modify:
-  - every `db.*` / `memory_store.*` / `text_items.*` / `clear_cards.*` call in the moved code
-    becomes a call on `data` (`app_context["data"]`)
-  - `chat_service.py` passes `data=ChatDataAdapter()`, the saver and the thread id
-  - `main.py` checks `backend/llm/prompts/system_prompt.txt`
-  - `scripts/*.py`
-  - `Dockerfile`
+- Stays in chat: `checkpoint_store.py`, passed in as `checkpointer`.
 
 **Interfaces:**
-- `backend/llm/ports.py`, as `typing.Protocol` classes. Method names and arguments match the
-  chat functions they stand for today:
-  - `ChatData`:
-    - notes: `save_note_idempotent`, `update_note_idempotent`, `search_notes`,
-      `search_notes_hybrid`
-    - memories: `save_memory_idempotent`, `update_memory_idempotent`, `search_memories`,
-      `search_memories_hybrid`, `list_memories`, `title_of`, `save_request`
-    - tasks: `create_task_idempotent`, `create_task_request`,
-      `update_task_deadline_idempotent`, `complete_task_idempotent`, `get_tasks`, `task_title`,
-      `open_task_title`
-    - turn creates: `run_turn_create`, `turn_seed`
-    - web quota: `reserve_web_search`
-    - cards: `clear_card_request`, `clear_card_confirm`, `clear_card_append`
-    - user: `user_timezone`
-    - journal and trackers: today's `journal.*` and `trackers.*` calls; the records plan moves
-      these to `RecordsPort`
-  - Errors defined in the library: `InvalidInput`, `IdempotencyConflict`, `TURN_KEY_PREFIX`.
-    Chat's `db.InvalidInput` subclasses the library's, so `except db.InvalidInput` still works.
-- `backend.llm.runner.run_turn_async(message, gemini_client, gemini_aio, model, history,
-  user_id, request_id, *, images, control, data: ChatData, checkpointer: BaseCheckpointSaver |
-  None, thread_id: str | None)`
+- `ports.ChatData` (a `typing.Protocol`). Method names and arguments match today's chat
+  functions:
+  - notes: `save_note_idempotent`, `update_note_idempotent`, `search_notes`,
+    `search_notes_hybrid`
+  - memories: `save_memory_idempotent`, `update_memory_idempotent`, `search_memories`,
+    `search_memories_hybrid`, `list_memories`, `title_of`, `save_request`
+  - tasks: `create_task_idempotent`, `create_task_request`, `update_task_deadline_idempotent`,
+    `complete_task_idempotent`, `get_tasks`, `task_title`, `open_task_title`
+  - turn creates: `run_turn_create`, `turn_seed`
+  - web quota: `reserve_web_search`
+  - cards: `clear_card_request`, `clear_card_confirm`, `clear_card_append`
+  - user: `user_timezone`
+  - journal and trackers: today's `journal.*` and `trackers.*` calls
+  - Plan 2 moves the data methods to a `RecordsPort`.
+- Errors defined in the library: `InvalidInput`, `IdempotencyConflict`, `TURN_KEY_PREFIX`.
+  Chat's `db.InvalidInput` subclasses the library's.
+- `runner.run_turn_async(..., data: ChatData, checkpointer, thread_id)`. The rest of the
+  signature is today's.
 
 - [ ] Write the failing tests:
-  - `tests/test_layout.py::test_llm_imports_nothing_from_backend`
-  - `backend/llm/test_ports.py::test_chat_data_adapter_implements_every_port_method`
-  - `backend/llm/test_ports.py::test_a_turn_runs_on_fake_chat_data` (a fake Gemini saves a
-    note into `FakeChatData`; the chat DB is untouched)
-- [ ] Run them: FAIL.
-- [ ] Move the files, write `ports.py` and `llm_data.py`, and route the calls through `data`.
-- [ ] Run the full backend suite, explicitly including `test_turn_logging.py` and
-  `test_request_trace.py`, then the frontend tests and the build: PASS.
-- [ ] Run `uv run python scripts/evaluate_routing.py run --label llm-library --core --repeats 2`
-  and `compare` with the last saved run. The routes must be the same.
-- [ ] Commit: `refactor(llm): the agent is a library the chat service runs`.
+  - `test_llm_imports_nothing_from_backend`
+  - `test_chat_data_adapter_implements_every_port_method`
+  - `test_a_turn_runs_on_fake_chat_data`
+- [ ] Run them: FAIL. Move the files and route every data call through `data`.
+- [ ] Run the full backend suite (with `test_turn_logging.py` and `test_request_trace.py`), the
+  frontend tests and the build: PASS. Run `evaluate_routing.py --core --repeats 2` and
+  `compare`: the same routes.
+- [ ] Commit: `refactor(llm): the agent is a library`.
 
-### Task 3: The auth service, its database and the migration
+### Task 3: The auth service and the migration
 
 **Files:**
 - Create:
   - `backend/proto/auth.proto`
-  - the service: `backend/auth/__init__.py`, `main.py`, `server.py`, `servicer.py`,
-    `store.py`, `interceptor.py`
-  - `backend/sqlcipher.py`
-  - the library: `backend/auth_client/__init__.py`, `client.py`, `interceptor.py`,
-    `identity.py`
+  - `backend/auth/` (`main.py`, `server.py`, `servicer.py`, `store.py`)
+  - `backend/internal_auth.py`, `backend/sqlcipher.py`
   - `scripts/migrate_auth.py`
-  - tests: `backend/auth/test_store.py`, `test_auth_service.py`; `backend/auth_client/test_interceptor.py`
-- Move (`git mv`): the session-related cases of `backend/chat/test_sessions.py` →
-  `backend/auth/test_store.py`; `backend/chat/test_interceptor.py` →
-  `backend/auth_client/test_interceptor.py`
-- Modify: `Makefile` (`proto` builds `auth.proto`; a `make auth` target), `Dockerfile`,
-  `compose.yaml` (new `auth` service: no published port, healthcheck), `render.yaml`,
-  `deploy/start.sh`
+  - tests beside them
+- Modify: `Makefile`, `Dockerfile`, `compose.yaml` (an `auth` service on the internal network),
+  `render.yaml`, `deploy/start.sh`
 
 **Interfaces:**
-- `backend.sqlcipher.connect(path: str) -> sqlite3.Connection`: today's `get_connection` logic
-  (per-process, per-file key derivation). Chat's `db.get_connection` calls it.
 - `backend.auth.store`, moved from chat's `db.py` with the same behavior:
-  - `create_tables(conn)`
-  - `hash_password`, `verify_password`, `register_user`, `authenticate`
-  - `create_session(user_id)`, which purges expired sessions only
-  - `get_session_user(token) -> int | None` (moves the idle end)
-  - `get_session_identity(token) -> tuple[int, str] | None` (checks only)
-  - `delete_session`, `get_user_timezone`, `set_user_timezone`
-  - `SESSION_TTL_SECONDS`, `SESSION_MAX_LIFETIME_SECONDS`
-- `backend.auth.servicer.AuthServicer`, the RPCs in the table above.
-  `backend.auth.interceptor.InternalInterceptor` lets `AuthenticateSession` through only with
-  `x-internal-token` (`hmac.compare_digest`); `SetUserTimezone` needs a session; the rest are
-  public.
-- `backend.auth_client`:
-  - `AuthClient(target: str, internal_token: str)` with
-    `authenticate_session(token) -> tuple[int, str] | None`. It has a 2 s timeout and raises
-    `AuthUnavailable` when auth can't be reached.
-  - `SessionInterceptor(lookup, public_methods: frozenset[str], on_user=None)`: today's chat
-    interceptor behavior, with trace ids, streaming refused and default deny. `AuthUnavailable`
-    becomes `UNAVAILABLE`. `on_user(user_id, timezone)` is called after each successful lookup.
-  - `identity.current_user_id() -> int` and `current_timezone() -> str`.
+  - `register_user`, `authenticate`, `hash_password`, `verify_password`
+  - `create_session` (purges sessions only)
+  - `get_session_user` (moves the idle end), `get_session_identity`, `delete_session`
+  - `get_user_timezone`, `set_user_timezone`
+- `backend.internal_auth`:
+  - `InternalInterceptor(public_methods: frozenset[str] = frozenset(), on_user=None)`
+    - checks the internal token, then sets `current_user_id()` and `current_timezone()` from
+      `x-user-id` and `x-user-tz`;
+    - refuses client- and bidirectional-streaming RPCs;
+    - keeps trace ids;
+    - calls `on_user(user_id, timezone)` after each check.
 - `scripts/migrate_auth.py --chat-db PATH --auth-db PATH`:
-  - copies `users` (id, username, password hash, timezone) and live `sessions` into the auth
-    DB, keeping ids;
-  - then blanks chat's copies: `username = 'user-<id>'`, `password_hash = ''`, and the sessions
-    table is emptied;
-  - refuses if the auth DB already has users;
-  - is safe to run again after a crash mid-way, because it runs in one transaction per
-    database, auth first.
+  - copies users (with their ids, hashes and timezones) and live sessions;
+  - then sets chat's `username` to `user-<id>` and `password_hash` to `''`, and empties chat's
+    sessions;
+  - refuses a second run, and runs auth's transaction first.
 
 - [ ] Write the failing tests:
-  - `test_register_login_validate_logout` (real `grpc.aio` server, temp DB)
+  - `test_register_login_validate_logout`
   - `test_authenticate_session_needs_the_internal_token`
   - `test_authenticate_moves_idle_end_once_a_minute`
   - `test_validate_session_does_not_move_the_idle_end`
-  - `test_login_purges_only_sessions`
-  - `test_session_interceptor_default_denies_and_refuses_streaming` (fake lookup)
-  - `test_session_interceptor_auth_down_is_unavailable`
-  - `test_migration_moves_users_and_sessions_and_keeps_chats` (an old-schema chat DB with two
-    users, chats and a session: after the migration, login works on auth with the old password
-    and chat's foreign keys hold)
+  - `test_internal_interceptor_default_denies_and_refuses_streaming`
+  - `test_migration_moves_users_and_sessions_and_keeps_chats`
   - `test_migration_refuses_a_second_run`
-- [ ] Run them: FAIL.
-- [ ] Implement the service, the library, the helper and the script. Then run `make proto` and
+- [ ] Run them: FAIL. Implement, run `make proto`, run them: PASS.
   `docker compose up --build`: three healthy containers.
-- [ ] Run the new tests: PASS. The chat suite is unchanged so far: PASS.
 - [ ] Commit: `feat(auth): auth is its own service with its own database`.
 
-### Task 4: Chat and the orchestrator use the auth service
+### Task 4: The orchestrator authenticates; chat trusts the internal identity
 
 **Files:**
-- Create: `backend/chat/local_users.py`
+- Create: `backend/chat/local_users.py`, `backend/orchestrator/identity.py`
 - Modify:
-  - `backend/chat/main.py`: chat's interceptor becomes `SessionInterceptor(lookup=
-    AuthClient(...).authenticate_session, public_methods=frozenset(), on_user=
-    local_users.ensure)`; hourly purge task
-  - `backend/chat/db.py`: remove the auth functions and the `sessions` DDL; `users` keeps its
-    columns; `_purge_expired` no longer touches sessions; a new `purge_expired()`
-  - `backend/chat/chat_service.py`: remove `Register`, `Login`, `Logout`, `ValidateSession`,
-    `SetUserTimezone` and `_login`
-  - `backend/proto/chat.proto`: delete those RPCs and their messages
-  - every `backend.chat.auth_interceptor.current_user_id` import becomes
-    `backend.auth_client.identity`
-  - the orchestrator: `auth.py` (register, login, logout, `/api/me`, timezone call
-    `AuthService`), `grpc_session.py` and `websocket.py` (session checks call `AuthService`),
-    `main.py` (an `auth_stub` on a channel to `AUTH_TARGET`)
+  - `backend/chat/main.py` (`InternalInterceptor(on_user=local_users.ensure)`; an hourly purge of
+    confirmations, idempotency records and attachments, which login used to do)
+  - `backend/chat/db.py` (auth functions and the sessions DDL leave; the `users` table stays as
+    the local list)
+  - `backend/chat/chat_service.py` (auth RPCs leave)
+  - `backend/proto/chat.proto` (those RPCs and messages are deleted)
+  - the orchestrator: `auth.py` (calls `AuthService`), `grpc_session.py` (`SessionStub` becomes
+    `ServiceStub`: authenticate once, then add the internal metadata), `websocket.py` (frames use
+    `ValidateSession`; a message authenticates once), `main.py` (an auth channel)
 - Delete: `backend/chat/auth_interceptor.py`
-- Test: `tests/orchestrator/test_auth_routes.py`, `backend/chat/test_local_users.py`
 
 **Interfaces:**
-- Consumes: Task 3's `AuthClient`, `SessionInterceptor`, `identity`, `auth_pb2` and
-  `auth_pb2_grpc`.
-- `backend.chat.local_users.ensure(user_id: int, timezone: str) -> None`: inserts the row if
-  missing, and updates `timezone` if it changed. One write at most per user per minute, kept in
-  an in-process cache.
+- `backend.orchestrator.identity.authenticate(request_or_socket) -> Identity(user_id: int,
+  timezone: str)`: one `AuthenticateSession` call. `UNAUTHENTICATED` becomes 401 and
+  `UNAVAILABLE` becomes 503.
+- `ServiceStub(stub, identity)`: adds `x-internal-token`, `x-user-id`, `x-user-tz` and
+  `x-trace-id`.
+- `local_users.ensure(user_id: int, timezone: str) -> None`: inserts or refreshes the row, at
+  most one write per user per minute.
 
 - [ ] Write the failing tests:
-  - `test_login_message_logout_round_trip` (real auth and chat servers, the orchestrator app
-    through `httpx.AsyncClient`)
-  - `test_socket_frames_do_not_extend_the_session`
+  - `test_login_message_logout_round_trip` (real auth and chat servers, the app through
+    `httpx.AsyncClient`)
+  - `test_requests_extend_and_frames_do_not`
+  - `test_chat_refuses_calls_without_the_internal_token`
   - `test_chat_with_auth_down_is_503_then_recovers`
-  - `test_ensure_inserts_a_new_user_and_refreshes_the_timezone`
-  - `test_a_new_user_from_auth_can_save_a_note` (the foreign keys hold through `ensure`)
-  - `tests/test_layout.py::test_services_import_no_other_service`
-- [ ] Run them: FAIL.
-- [ ] Switch chat and the orchestrator, and delete the moved code.
-- [ ] Run the full backend suite, explicitly including `test_turn_logging.py` and
-  `test_request_trace.py`, then the frontend tests and the build: PASS. Run `docker compose up
-  --build`, then sign in, chat and sign out in the browser.
-- [ ] Commit: `refactor(chat): chat and the web app sign in through the auth service`.
+  - `test_a_new_user_from_auth_can_save_a_note`
+- [ ] Run them: FAIL. Switch the code over.
+- [ ] Run the full backend suite, the frontend tests and the build: PASS. Sign in, chat and sign
+  out in the browser on `docker compose up --build`.
+- [ ] Commit: `refactor: the orchestrator authenticates; services trust its identity`.
 
 ### Task 5: Layout rules and docs
 
-**Files:**
-- Modify:
-  - `tests/test_layout.py` (the import table above as data, one AST scan)
-  - `CLAUDE.md`:
-    - Architecture diagram and path table
-    - Configuration (the new settings)
-    - Invariants: "Services: auth, chat (and records); each owns its own database and no other
-      code touches it. Libraries have no process, port or database. `backend/llm` reaches data
-      only through `ports.py`. Only `AuthenticateSession` is internal, and it needs
-      `x-internal-token`."
-    - Session metadata row of the cross-layer table (now auth's settings)
-  - `README.md`
-
-- [ ] Write `test_packages_import_only_what_the_table_allows` and run it: PASS. If it fails, fix
-  the stray import, not the table.
-- [ ] Commit: `docs: three services and the LLM library`.
+- [ ] `tests/test_layout.py::test_packages_import_only_what_the_table_allows` (the table as
+  data): PASS.
+- [ ] `CLAUDE.md`:
+  - Architecture
+  - paths
+  - Configuration
+  - Invariants: "Each service alone touches its own database. Services trust only the
+    orchestrator's internal token and identity; they never see session tokens."
+  - the session row of the cross-layer table
+- [ ] `README.md`.
+- [ ] Commit: `docs: auth service, LLM library, internal identity`.

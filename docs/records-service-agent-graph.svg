@@ -34,7 +34,7 @@ text{font-family:'Noto Sans',sans-serif;font-size:13px;fill:#10201c}
 <text class="b" x="365" y="155" text-anchor="middle">specialist</text>
 <rect class="new" x="300" y="214" width="130" height="50" rx="8"/>
 <text x="365" y="236" text-anchor="middle">propose_book</text>
-<text class="s" x="365" y="254" text-anchor="middle">Validate* via contract</text>
+<text class="s" x="365" y="254" text-anchor="middle">Normalize via records</text>
 <line class="ln" x1="120" y1="150" x2="158" y2="150" marker-end="url(#b1)"/>
 <line class="ln" x1="260" y1="150" x2="298" y2="150" marker-end="url(#b1)"/>
 <line class="ln" x1="350" y1="172" x2="350" y2="212" marker-end="url(#b1)"/>
