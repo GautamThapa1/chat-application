@@ -11,7 +11,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from backend import db_backup
-from backend.auth import store
+from backend.auth import legacy_import, store
 from backend.auth.server import create_server
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,10 @@ async def main() -> None:
     if backup is not None:
         await asyncio.to_thread(backup.restore_and_claim)
     await asyncio.to_thread(store.init_db)
+    # First start after chat stopped signing users in: copy its users (once,
+    # only while this database has none; chat's file is only read).
+    imported = await asyncio.to_thread(
+        legacy_import.import_from_chat_db, os.getenv("AUTH_IMPORT_FROM", ""))
 
     host, port = _bind()
     server = create_server(port=port, host=host)
@@ -58,8 +62,8 @@ async def main() -> None:
     await server.start()
     if backup is not None:
         backup.start()
-    logger.info("AuthService listening on %s:%d backup=%s", host, port,
-                "on" if backup is not None else "off")
+    logger.info("AuthService listening on %s:%d backup=%s imported_users=%d", host, port,
+                "on" if backup is not None else "off", imported)
     try:
         await server.wait_for_termination()
     finally:

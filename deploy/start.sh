@@ -17,18 +17,24 @@ if [ -z "${INTERNAL_SERVICE_TOKEN:-}" ]; then
 fi
 export INTERNAL_SERVICE_TOKEN
 
-AUTH_BIND=127.0.0.1:50053 AUTH_DB_PATH="${AUTH_DB_PATH:-/data/auth.db}" \
-  python -m backend.auth.main &
-AUTH_PID=$!
-
 GRPC_BIND=127.0.0.1 python -m backend.chat.main &
 SERVICE_PID=$!
 
-# Wait (max 60s) until both services accept connections before serving HTTP.
+# Chat first: it restores its database (from S3 on Render) before it listens.
 python - <<'PY'
 import grpc
-for port in (50053, 50051):
-    grpc.channel_ready_future(grpc.insecure_channel(f"127.0.0.1:{port}")).result(timeout=60)
+grpc.channel_ready_future(grpc.insecure_channel("127.0.0.1:50051")).result(timeout=60)
+PY
+
+# Then auth, which on its first start copies the users from chat's file.
+AUTH_BIND=127.0.0.1:50053 AUTH_DB_PATH="${AUTH_DB_PATH:-/data/auth.db}" \
+  AUTH_IMPORT_FROM="${DB_PATH:-/data/app.db}" python -m backend.auth.main &
+AUTH_PID=$!
+
+# Wait (max 60s) until auth accepts connections before serving HTTP.
+python - <<'PY'
+import grpc
+grpc.channel_ready_future(grpc.insecure_channel("127.0.0.1:50053")).result(timeout=60)
 PY
 
 # Client addresses for rate limits come from rate_limit.client_address, not

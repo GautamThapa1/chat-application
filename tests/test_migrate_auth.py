@@ -113,3 +113,32 @@ def test_a_chat_database_without_sessions_still_migrates(tmp_path, monkeypatch):
     _script().main(["--chat-db", str(tmp_path / "app.db"), "--auth-db", str(tmp_path / "auth.db")])
 
     assert store.authenticate("cara", "correct-horse")
+
+
+def test_auth_imports_existing_users_on_its_first_start(old_chat_db):
+    # Render restores chat's database, then starts auth on an empty one: auth
+    # copies the users (read-only on chat's file) so nobody is locked out.
+    from backend.auth import legacy_import
+
+    tmp_path, anna, ben, token, _ = old_chat_db
+    store.init_db()
+
+    assert legacy_import.import_from_chat_db(str(tmp_path / "app.db")) == 2
+    assert store.authenticate("anna", "correct-horse") == anna
+    assert store.get_session_user(token) == anna
+    assert legacy_import.import_from_chat_db(str(tmp_path / "app.db")) == 0  # once only
+    conn = db.get_connection()
+    try:  # chat's copies are untouched: blanking stays a deliberate, manual step
+        assert conn.execute("SELECT count(*) FROM users WHERE password_hash != ''"
+                            ).fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+def test_auth_import_without_a_chat_database_does_nothing(tmp_path, monkeypatch):
+    from backend.auth import legacy_import
+
+    monkeypatch.setenv("DATABASE_KEY", "migrate-test-key")
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "auth.db"))
+    store.init_db()
+    assert legacy_import.import_from_chat_db(str(tmp_path / "missing.db")) == 0

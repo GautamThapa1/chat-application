@@ -16,13 +16,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend import sqlcipher  # noqa: E402
-from backend.auth import store  # noqa: E402
+from backend.auth import legacy_import, store  # noqa: E402
 
 
 def _has_sessions(chat) -> bool:
@@ -63,23 +62,9 @@ def main(argv: list[str] | None = None) -> None:
                 return
             raise SystemExit("The auth database already has users; refusing to migrate twice.")
 
-        sessions = chat.execute(
-            "SELECT token_hash, user_id, created_at, expires_at FROM sessions"
-            " WHERE expires_at > ?", (int(time.time()),)
-        ).fetchall() if _has_sessions(chat) else []
-        with auth:
-            auth.executemany(
-                "INSERT INTO users (id, username, password_hash, timezone, created_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                [tuple(row) for row in users],
-            )
-            auth.executemany(
-                "INSERT INTO sessions (token_hash, user_id, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?)",
-                [tuple(row) for row in sessions],
-            )
+        moved = legacy_import.import_from_chat_db(args.chat_db)
         _blank_chat_copies(chat)
-        print(f"Moved {len(users)} users and {len(sessions)} live sessions to auth.")
+        print(f"Moved {moved} users and their live sessions to auth.")
     finally:
         auth.close()
         chat.close()

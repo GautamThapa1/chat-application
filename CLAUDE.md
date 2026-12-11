@@ -539,6 +539,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (secret, required; Compose reads it from `.env`,
   `deploy/start.sh` makes a random one when unset, since its processes share one container). Its
   backup uses the same `BACKUP_S3_*` settings under its own names (`auth.db.enc`, `auth-owner.json`).
+  `AUTH_IMPORT_FROM` (chat's database file): on auth's first start, while it has no users, it copies
+  chat's old users and live sessions (read-only on that file; `deploy/start.sh` and Compose set it).
 - **Agent:** `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
