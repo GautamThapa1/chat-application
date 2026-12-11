@@ -2,6 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Scope change (user, 2026-12-11, option B):** records holds journal, trackers and books only.
+> Notes, memories and tasks stay in chat: their create-once-per-turn keys, Undo cards and retry
+> records share chat's transactions, and moving them needs its own plan. Tasks 2 and 3 are
+> dropped; Task 6 switches only journal and tracker callers; Task 6b reads tasks from chat.
+
 **Goal:** Move everything the user saves into a records service with its own contract and
 database, and give it the rules for extracting and checking that data:
 - the data: notes, memories, tasks and their reminders, journal entries, tracker records, and a
