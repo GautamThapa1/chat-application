@@ -19,6 +19,10 @@ services:
     envVars:
       - key: DB_PATH
         value: /data/app.db
+      - key: RECORDS_DB_PATH
+        value: /data/records.db   # the records service's own file (backed up as records.db.enc)
+      - key: RECORDS_BOOKS_ENABLED
+        value: "0"
       - key: AUTH_DB_PATH
         value: /data/auth.db   # the auth service's own file (backed up as auth.db.enc)
       # INTERNAL_SERVICE_TOKEN: optional here; deploy/start.sh makes a random one

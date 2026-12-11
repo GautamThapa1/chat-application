@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package records;
+
+// The records service: everything a user saves (notes, memories, tasks,
+// journal, trackers, books) and the rules for extracting and checking it.
+// Only the orchestrator (and, until plan 3, the chat service) calls it, with
+// the internal token and the user's id. It calls nobody.
+service RecordsService {
+  // The record types on offer, with the schema the LLM fills in for each.
+  rpc ListRecordTypes(Empty) returns (RecordTypes);
+  // A consistent copy of the whole database, for backups (token only, no user).
+  rpc Snapshot(Empty) returns (stream SnapshotChunk);
+}
+
+message Empty {}
+
+message RecordType {
+  string name                   = 1;
+  string tool_declarations_json = 2;
+  string prompt_section         = 3;
+}
+message RecordTypes {
+  repeated RecordType types = 1;
+}
+
+message SnapshotChunk {
+  bytes data = 1;
+}

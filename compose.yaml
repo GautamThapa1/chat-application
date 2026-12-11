@@ -29,6 +29,29 @@ services:
       retries: 5
       start_period: 10s
 
+  # gRPC RecordsService: what users save, on its own database.
+  records:
+    image: chat-app:local
+    restart: unless-stopped
+    command: ["python", "-m", "backend.records.main"]
+    environment:
+      DATABASE_KEY: ${DATABASE_KEY:?Set DATABASE_KEY in .env}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      RECORDS_DB_PATH: /data/records.db
+      RECORDS_BIND: 0.0.0.0:50052   # reachable from the other containers only
+      RECORDS_BOOKS_ENABLED: ${RECORDS_BOOKS_ENABLED:-0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      LOG_TIMEZONE: ${LOG_TIMEZONE:-Asia/Kathmandu}
+    volumes:
+      - app_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import grpc; grpc.channel_ready_future(grpc.insecure_channel('127.0.0.1:50052')).result(timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   # gRPC ChatService + SQLite database + shared embedding worker.
   service:
     build: .
@@ -96,6 +119,8 @@ services:
       auth:
         condition: service_healthy
       service:
+        condition: service_healthy
+      records:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]

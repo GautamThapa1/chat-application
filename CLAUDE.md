@@ -557,6 +557,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 ## Configuration
 
 - **Service (required):** `DATABASE_KEY`, `GEMINI_API_KEY`.
+- **Records service:** `RECORDS_DB_PATH` (`records.db`; `/data/records.db` in Compose and Render),
+  `RECORDS_BIND` (`127.0.0.1:50052`), `RECORDS_BOOKS_ENABLED` (`0`), `INTERNAL_SERVICE_TOKEN`.
+  Backed up like the others, as `records.db.enc`.
 - **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
   (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (secret, required; Compose reads it from `.env`,
   `deploy/start.sh` makes a random one when unset, since its processes share one container). Its

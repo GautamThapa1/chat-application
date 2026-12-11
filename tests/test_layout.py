@@ -78,6 +78,8 @@ ALLOWED = {
                      "backend.generated"),
     "backend.chat": ("backend.llm", "backend.sqlcipher", "backend.internal_auth",
                      "backend.db_backup", "backend.generated"),
+    "backend.records": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
+                        "backend.generated"),
     "backend.orchestrator": ("backend.generated",),
 }
 
