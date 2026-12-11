@@ -192,3 +192,12 @@ def test_sign_in_decisions_are_logged_without_the_username(auth_db, caplog):
     assert any(line.startswith("User registered user_id=") for line in lines)
     assert "Login refused" in lines
     assert "newperson" not in caplog.text and "wrong-password" not in caplog.text
+
+
+def test_new_users_get_random_ids_that_never_follow_on(auth_db):
+    # Chat keeps data by user id. If auth's users ever fall behind chat's (a lost
+    # backup, an empty start), a counter would hand an old id, and its data,
+    # to the next person who registers. Random ids cannot be reused that way.
+    ids = [store.register_user(f"user_{n}", "correct-horse") for n in range(5)]
+    assert all(2**31 <= i < 2**53 for i in ids)  # above old ids, exact in JavaScript
+    assert sorted(ids) != list(range(ids[0], ids[0] + 5))

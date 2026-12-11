@@ -78,3 +78,19 @@ async def test_a_refused_session_never_reaches_the_service():
 
     assert refused.value.code() == grpc.StatusCode.UNAUTHENTICATED
     state.grpc_stub.SaveNote.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_auth_check_has_a_deadline():
+    state = _state(ClaimStop=AsyncMock())
+    seen = {}
+
+    async def authenticate(request, metadata=None, timeout=None):
+        seen["timeout"] = timeout
+        return await FakeAuth().AuthenticateSession(request, metadata=metadata)
+
+    state.auth_stub.AuthenticateSession = authenticate
+    await SessionStub(state, "tok").ClaimStop("req", timeout=2)
+    assert seen["timeout"] == 2  # the caller's deadline covers the auth hop too
+    await SessionStub(state, "tok").ClaimStop("req")
+    assert seen["timeout"] == 5  # and there is always one

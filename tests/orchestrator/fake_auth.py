@@ -31,7 +31,7 @@ class FakeAuth:
         if self.unavailable:
             raise rpc_error(grpc.StatusCode.UNAVAILABLE, "auth is down")
 
-    async def AuthenticateSession(self, request, metadata=None, **kwargs):
+    async def AuthenticateSession(self, request, metadata=None, timeout=None, **kwargs):
         self._check()
         self.authenticated.append(request.session_token)
         if not request.session_token:

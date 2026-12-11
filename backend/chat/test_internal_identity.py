@@ -71,3 +71,25 @@ def test_ensure_inserts_a_new_user_and_refreshes_the_timezone(tmp_path, monkeypa
     local_users.ensure(41, "UTC")
     local_users.ensure(41, "Asia/Tokyo")
     assert db.get_user_timezone(41) == "Asia/Tokyo"
+
+
+def test_first_contact_from_parallel_requests_never_fails(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
+    monkeypatch.setenv("DATABASE_KEY", "identity-test-key")
+    db.init_db()
+    errors = []
+
+    def first_contact(user_id):
+        try:
+            local_users.ensure(user_id, "UTC")
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+
+    for user_id in range(100, 105):
+        local_users.forget_cache()
+        threads = [threading.Thread(target=first_contact, args=(user_id,)) for _ in range(8)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+    assert errors == []

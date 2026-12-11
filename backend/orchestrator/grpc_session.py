@@ -40,11 +40,18 @@ class Identity:
     timezone: str
 
 
-async def authenticate(auth_stub, session_token: str) -> Identity:
-    """Who holds this session (raises the auth service's gRPC error otherwise)."""
+AUTH_TIMEOUT_SECONDS = 5
+
+
+async def authenticate(auth_stub, session_token: str,
+                       timeout: float | None = None) -> Identity:
+    """Who holds this session (raises the auth service's gRPC error otherwise).
+
+    Always with a deadline: a hung auth must not stall Stop or a save."""
     found = await auth_stub.AuthenticateSession(
         auth_pb2.AuthenticateSessionRequest(session_token=session_token),
         metadata=internal_metadata(),
+        timeout=timeout or AUTH_TIMEOUT_SECONDS,
     )
     return Identity(user_id=found.user_id, timezone=found.timezone or "UTC")
 
@@ -86,8 +93,8 @@ class SessionStub:
         self._auth = state.auth_stub
         self._token = token
 
-    async def identity(self) -> Identity:
-        return await authenticate(self._auth, self._token)
+    async def identity(self, timeout: float | None = None) -> Identity:
+        return await authenticate(self._auth, self._token, timeout)
 
     def __getattr__(self, name):
         rpc = getattr(self.stub, name)
@@ -95,7 +102,7 @@ class SessionStub:
             return lambda request, **kwargs: _Stream(self, rpc, request, kwargs)
 
         async def call(request, **kwargs):
-            identity = await self.identity()
+            identity = await self.identity(kwargs.get("timeout"))
             return await rpc(
                 request,
                 metadata=internal_metadata(identity.user_id, identity.timezone),

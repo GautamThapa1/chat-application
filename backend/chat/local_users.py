@@ -32,8 +32,8 @@ def ensure(user_id: int, timezone: str) -> None:
         with conn:
             row = conn.execute("SELECT timezone FROM users WHERE id = ?", (user_id,)).fetchone()
             if row is None:
-                conn.execute(
-                    "INSERT INTO users (id, username, password_hash, timezone)"
+                conn.execute(  # OR IGNORE: parallel first requests both insert
+                    "INSERT OR IGNORE INTO users (id, username, password_hash, timezone)"
                     " VALUES (?, ?, '', ?)",
                     (user_id, f"user-{user_id}", timezone),
                 )

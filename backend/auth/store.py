@@ -122,16 +122,27 @@ def register_user(username: str, password: str) -> int:
         raise InvalidInput(
             f"Password must be {_MIN_PASSWORD}-{_MAX_PASSWORD} characters."
         )
+    password_hash = hash_password(password)
     conn = get_connection()
     try:
-        with conn:
-            cur = conn.execute(
-                "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-                (username, hash_password(password)),
-            )
-        return cur.lastrowid
-    except sqlite3.IntegrityError as exc:  # two simultaneous sign-ups both pass the check
-        raise UsernameTaken("Username already taken.") from exc
+        for _ in range(5):
+            # A random id, never the next number: chat keeps data by user id, so
+            # an id must never be handed out twice, even if this database loses
+            # rows (a lost backup) or starts empty. Above old counter ids, and
+            # below 2**53 so the browser's numbers stay exact.
+            user_id = secrets.randbelow(2**53 - 2**31) + 2**31
+            try:
+                with conn:
+                    conn.execute(
+                        "INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)",
+                        (user_id, username, password_hash),
+                    )
+                return user_id
+            except sqlite3.IntegrityError as exc:
+                if conn.execute("SELECT 1 FROM users WHERE username = ?",
+                                (username,)).fetchone():
+                    raise UsernameTaken("Username already taken.") from exc
+        raise RuntimeError("Could not pick a free user id.")
     finally:
         conn.close()
 
