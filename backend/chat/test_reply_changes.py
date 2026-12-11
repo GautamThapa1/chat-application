@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import chat_service, db, memory_store, text_items
 from backend.chat.test_chat_stream import (  # noqa: F401 (the fixture)
     _Context,
@@ -18,7 +19,7 @@ def chat(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "changes.db"))
     monkeypatch.setenv("DATABASE_KEY", "changes-test-key")
     db.init_db()
-    user = db.register_user("changes_user", "correct-horse")
+    user = make_user("changes_user", "correct-horse")
     return user, db.create_conversation(user, "Changes")["id"]
 
 
@@ -73,7 +74,7 @@ def test_a_saved_reply_keeps_its_update_card(chat):
 def test_another_user_lists_no_cards(chat):
     user, conversation = chat
     saved_note(chat)
-    other = db.register_user("other_user", "correct-horse")
+    other = make_user("other_user", "correct-horse")
     assert db.list_reply_changes(other, conversation) == {}
 
 

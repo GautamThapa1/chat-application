@@ -2,6 +2,7 @@
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.llm.embeddings import note_content_hash
 from backend.chat import db, memory_store
 
@@ -13,7 +14,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "vectors.db"))
     monkeypatch.setenv("DATABASE_KEY", "vector-test-key")
     db.init_db()
-    return db.register_user("vector_user", "correct-horse")
+    return make_user("vector_user", "correct-horse")
 
 
 def note(user_id, title, vector, content="body"):
@@ -74,7 +75,7 @@ def test_search_orders_by_cosine_similarity_not_length(user):
 
 
 def test_search_never_returns_another_user_or_kind(user):
-    other = db.register_user("someone_else", "correct-horse")
+    other = make_user("someone_else", "correct-horse")
     note(user, "mine", [1.0, 0.0])
     note(other, "theirs", [1.0, 0.0])
     memory_id = memory_store.save_memory(user, "memory", "body")

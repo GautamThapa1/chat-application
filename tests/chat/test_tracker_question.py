@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, trackers
 from backend.llm.journal_tools import today_for
 from tests.chat.test_supervisor import Models, call, response, turn
@@ -16,7 +17,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "tracker-question-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
-    return db.register_user("tq_user", "correct-horse")
+    return make_user("tq_user", "correct-horse")
 
 
 def log(user_id, category, *amounts, days_ago=0, note=""):
@@ -93,7 +94,7 @@ def test_bad_dates_give_the_fixed_reply(user):
 
 
 def test_another_users_records_are_never_counted(user):
-    other = db.register_user("tq_other", "correct-horse")
+    other = make_user("tq_other", "correct-horse")
     log(other, "food", ("money", 99900))
 
     reply, _ = ask(user, "food so far?", period="all", category="food")

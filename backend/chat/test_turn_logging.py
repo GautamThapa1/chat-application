@@ -136,7 +136,7 @@ def test_no_user_text_reaches_the_logs_when_stop_is_claimed(chat_setup, caplog):
     import grpc
 
     from backend.generated import chat_pb2
-    from backend.chat.auth_interceptor import AuthInterceptor
+    from backend.internal_auth import InternalInterceptor
     from backend.chat.chat_service import ChatServicer
 
     _, token, conversation_id, _ = chat_setup
@@ -147,7 +147,7 @@ def test_no_user_text_reaches_the_logs_when_stop_is_claimed(chat_setup, caplog):
         return grpc.unary_unary_rpc_method_handler(servicer.ClaimStop)
 
     async def claim(conversation):
-        handler = await AuthInterceptor().intercept_service(continuation, details)
+        handler = await InternalInterceptor().intercept_service(continuation, details)
         request = chat_pb2.ClaimStopRequest(
             conversation_id=conversation, request_id=f"r-{SECRET}")
         return await handler.unary_unary(request, _Context(token))

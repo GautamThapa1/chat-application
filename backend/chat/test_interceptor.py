@@ -1,4 +1,9 @@
-"""The service must reject unauthenticated calls and know who is calling."""
+"""Chat rejects calls without the orchestrator's identity and knows who is calling.
+
+Callers prove they are the orchestrator with the internal token and name the user
+(x-user-id); chat never sees a session token. Sign-in itself is the auth
+service's (backend/auth).
+"""
 
 import asyncio
 import socket
@@ -8,16 +13,13 @@ import grpc
 import pytest
 import pytest_asyncio
 
+from backend.chat.grpc_test_support import make_user
 from backend.llm.embeddings import note_content_hash
-from backend.orchestrator.grpc_session import SessionStub
 import backend.chat.db as db
 from backend.generated import chat_pb2, chat_pb2_grpc
-from backend.chat import auth_interceptor, chat_service
-from backend.chat.auth_interceptor import (
-    SESSION_METADATA_KEY,
-    AuthInterceptor,
-    current_user_id,
-)
+from backend.chat import chat_service
+from backend.chat.grpc_test_support import internal_metadata
+from backend.internal_auth import InternalInterceptor, current_user_id
 from shared_common.common.log import get_trace_id, trace_context
 
 
@@ -45,8 +47,8 @@ async def aio_stub(service_db):
 
 
 def _token():
-    user_id = db.register_user("alice", "correct-horse")
-    return db.create_session(user_id)
+    """A user the orchestrator would name: chat's local row for alice."""
+    return make_user("alice", "correct-horse")
 
 
 def _note_request():
@@ -64,7 +66,7 @@ async def test_protected_call_without_token_is_rejected(aio_stub):
 async def test_protected_call_with_garbage_token_is_rejected(aio_stub):
     with pytest.raises(grpc.RpcError) as err:
         (await aio_stub.SaveNote(
-            _note_request(), metadata=((SESSION_METADATA_KEY, "garbage"),)
+            _note_request(), metadata=internal_metadata("garbage")
         ))
     assert err.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
@@ -72,27 +74,19 @@ async def test_protected_call_with_garbage_token_is_rejected(aio_stub):
 @pytest.mark.asyncio
 async def test_protected_call_with_valid_token_succeeds(aio_stub):
     response = (await aio_stub.SaveNote(
-        _note_request(), metadata=((SESSION_METADATA_KEY, _token()),)
+        _note_request(), metadata=internal_metadata(_token())
     ))
     assert response.note.id > 0
 
 
 @pytest.mark.asyncio
 async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
-    (await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="alice", password="correct-horse")
-    ))
-    (await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="bob", password="another-horse")
-    ))
-    token_a = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="alice", password="correct-horse")
-    )).session_token
-    token_b = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="bob", password="another-horse")
-    )).session_token
-    metadata_a = ((SESSION_METADATA_KEY, token_a),)
-    metadata_b = ((SESSION_METADATA_KEY, token_b),)
+    user_alice = make_user("alice")
+    user_bob = make_user("bob")
+    token_a = user_alice
+    token_b = user_bob
+    metadata_a = internal_metadata(token_a)
+    metadata_b = internal_metadata(token_b)
 
     conversation_a1 = (await aio_stub.CreateConversation(
         chat_pb2.CreateConversationRequest(title="Alice one"),
@@ -126,7 +120,6 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
         chat_pb2.CreateTaskRequest(title="Alice task"),
         metadata=metadata_a,
     ))
-    (await aio_stub.Logout(chat_pb2.LogoutRequest(session_token=token_a)))
 
     assert not (await aio_stub.ListConversations(
         chat_pb2.ListConversationsRequest(), metadata=metadata_b
@@ -201,10 +194,8 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
         chat_pb2.ClearTasksRequest(), metadata=metadata_b
     )).deleted_count == 0
 
-    token_a = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="alice", password="correct-horse")
-    )).session_token
-    metadata_a = ((SESSION_METADATA_KEY, token_a),)
+    token_a = user_alice
+    metadata_a = internal_metadata(token_a)
     alice_history = (await aio_stub.GetConversation(
         chat_pb2.GetConversationRequest(
             conversation_id=conversation_a1.conversation_id
@@ -264,20 +255,12 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
 
 @pytest.mark.asyncio
 async def test_note_embedding_rpcs_enforce_owner_and_support_semantic_search(aio_stub):
-    (await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="alice", password="correct-horse")
-    ))
-    (await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="bob", password="another-horse")
-    ))
-    token_a = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="alice", password="correct-horse")
-    )).session_token
-    token_b = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="bob", password="another-horse")
-    )).session_token
-    metadata_a = ((SESSION_METADATA_KEY, token_a),)
-    metadata_b = ((SESSION_METADATA_KEY, token_b),)
+    user_alice = make_user("alice")
+    user_bob = make_user("bob")
+    token_a = user_alice
+    token_b = user_bob
+    metadata_a = internal_metadata(token_a)
+    metadata_b = internal_metadata(token_b)
     note = (await aio_stub.SaveNote(
         chat_pb2.SaveNoteRequest(title="Garden", content="Grow tomatoes"),
         metadata=metadata_a,
@@ -337,20 +320,12 @@ async def test_note_embedding_rpcs_enforce_owner_and_support_semantic_search(aio
 
 @pytest.mark.asyncio
 async def test_memory_rpcs_are_separate_owner_scoped_and_editable(aio_stub):
-    (await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="alice", password="correct-horse")
-    ))
-    (await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="bob", password="another-horse")
-    ))
-    token_a = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="alice", password="correct-horse")
-    )).session_token
-    token_b = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="bob", password="another-horse")
-    )).session_token
-    metadata_a = ((SESSION_METADATA_KEY, token_a),)
-    metadata_b = ((SESSION_METADATA_KEY, token_b),)
+    user_alice = make_user("alice")
+    user_bob = make_user("bob")
+    token_a = user_alice
+    token_b = user_bob
+    metadata_a = internal_metadata(token_a)
+    metadata_b = internal_metadata(token_b)
     memory = (await aio_stub.SaveMemory(
         chat_pb2.SaveMemoryRequest(
             title="Answer style",
@@ -474,21 +449,9 @@ async def test_conversation_endpoints_require_a_valid_session(aio_stub):
     with pytest.raises(grpc.RpcError) as invalid:
         (await aio_stub.GetConversation(
             chat_pb2.GetConversationRequest(conversation_id=1),
-            metadata=((SESSION_METADATA_KEY, "invalid"),),
+            metadata=internal_metadata("invalid"),
         ))
     assert invalid.value.code() == grpc.StatusCode.UNAUTHENTICATED
-
-
-@pytest.mark.asyncio
-async def test_public_methods_work_without_a_token(aio_stub):
-    registered = (await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="bob", password="correct-horse")
-    ))
-    login = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="bob", password="correct-horse")
-    ))
-    assert registered.user_id == login.user_id
-    assert login.session_token
 
 
 class _Aborted(Exception):
@@ -497,7 +460,7 @@ class _Aborted(Exception):
 
 class _FakeContext:
     def __init__(self, token, trace_id=None):
-        self._metadata = ((SESSION_METADATA_KEY, token),)
+        self._metadata = internal_metadata(token)
         if trace_id is not None:
             self._metadata += (("x-trace-id", trace_id),)
 
@@ -521,8 +484,8 @@ async def _continuation_for(handler):
 
 @pytest.mark.asyncio
 async def test_handler_can_see_authenticated_user_id(service_db):
-    user_id = db.register_user("alice", "correct-horse")
-    token = db.create_session(user_id)
+    user_id = make_user("alice", "correct-horse")
+    token = user_id
 
     seen = []
 
@@ -530,7 +493,7 @@ async def test_handler_can_see_authenticated_user_id(service_db):
         seen.append(current_user_id())
         return "ok"
 
-    handler = await AuthInterceptor().intercept_service(
+    handler = await InternalInterceptor().intercept_service(
         await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)),
         _details("SaveNote"),
     )
@@ -545,8 +508,8 @@ async def test_handler_can_see_authenticated_user_id(service_db):
 async def test_unary_stream_handler_keeps_authenticated_user_for_generator_lifetime(
     service_db,
 ):
-    user_id = db.register_user("alice", "correct-horse")
-    token = db.create_session(user_id)
+    user_id = make_user("alice", "correct-horse")
+    token = user_id
 
     seen = []
 
@@ -556,7 +519,7 @@ async def test_unary_stream_handler_keeps_authenticated_user_for_generator_lifet
         seen.append((current_user_id(), get_trace_id()))
         yield "second"
 
-    handler = await AuthInterceptor().intercept_service(
+    handler = await InternalInterceptor().intercept_service(
         await _continuation_for(grpc.unary_stream_rpc_method_handler(inner)),
         _details("StreamMessage"),
     )
@@ -574,7 +537,7 @@ async def test_bad_session_aborts_a_direct_handler_call(service_db):
     async def inner(request, context):
         raise AssertionError("must not run")
 
-    handler = await AuthInterceptor().intercept_service(
+    handler = await InternalInterceptor().intercept_service(
         await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)),
         _details("SaveNote"),
     )
@@ -591,15 +554,15 @@ async def test_slow_db_call_does_not_block_other_rpcs(aio_stub, monkeypatch):
         return real_list(*args, **kwargs)
 
     monkeypatch.setattr(db, "list_conversations", slow_list)
-    metadata = ((SESSION_METADATA_KEY, _token()),)
+    metadata = internal_metadata(_token())
     slow = asyncio.ensure_future(aio_stub.ListConversations(
         chat_pb2.ListConversationsRequest(), metadata=metadata
     ))
     await asyncio.sleep(0.1)  # the slow RPC is now sleeping in its thread
 
     started = time.monotonic()
-    await aio_stub.ValidateSession(
-        chat_pb2.ValidateSessionRequest(session_token="none")
+    await aio_stub.ListTasks(  # another call, from another user, meanwhile
+        chat_pb2.ListTasksRequest(), metadata=internal_metadata(make_user("bob"))
     )
     elapsed = time.monotonic() - started
 
@@ -616,42 +579,37 @@ async def test_current_user_visible_inside_thread_work(aio_stub, monkeypatch):
         return []
 
     monkeypatch.setattr(db, "get_tasks", recording_get_tasks)
-    login = await aio_stub.Register(
-        chat_pb2.RegisterRequest(username="carol", password="correct-horse")
-    )
-    token = (await aio_stub.Login(
-        chat_pb2.LoginRequest(username="carol", password="correct-horse")
-    )).session_token
+    carol = make_user("carol")
 
     await aio_stub.ListTasks(
-        chat_pb2.ListTasksRequest(), metadata=((SESSION_METADATA_KEY, token),)
+        chat_pb2.ListTasksRequest(), metadata=internal_metadata(carol)
     )
 
-    assert seen == [(login.user_id, login.user_id)]
+    assert seen == [(carol, carol)]
 
 
 @pytest.mark.asyncio
 async def test_client_and_bidi_streaming_rpcs_are_refused():
     async def collect(request_iterator, context):
-        return chat_pb2.LogoutResponse()
+        return chat_pb2.ListTasksResponse()
 
     async def echo(request_iterator, context):
         async for request in request_iterator:
             yield request
 
-    server = grpc.aio.server(interceptors=[AuthInterceptor()])
+    server = grpc.aio.server(interceptors=[InternalInterceptor()])
     server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler(
         "chat.ChatService",
         {
             "Upload": grpc.stream_unary_rpc_method_handler(
                 collect,
-                request_deserializer=chat_pb2.LogoutRequest.FromString,
-                response_serializer=chat_pb2.LogoutResponse.SerializeToString,
+                request_deserializer=chat_pb2.ListTasksRequest.FromString,
+                response_serializer=chat_pb2.ListTasksResponse.SerializeToString,
             ),
             "Chat": grpc.stream_stream_rpc_method_handler(
                 echo,
-                request_deserializer=chat_pb2.LogoutRequest.FromString,
-                response_serializer=chat_pb2.LogoutRequest.SerializeToString,
+                request_deserializer=chat_pb2.ListTasksRequest.FromString,
+                response_serializer=chat_pb2.ListTasksRequest.SerializeToString,
             ),
         },
     ),))
@@ -661,20 +619,20 @@ async def test_client_and_bidi_streaming_rpcs_are_refused():
     try:
         upload = channel.stream_unary(
             "/chat.ChatService/Upload",
-            request_serializer=chat_pb2.LogoutRequest.SerializeToString,
-            response_deserializer=chat_pb2.LogoutResponse.FromString,
+            request_serializer=chat_pb2.ListTasksRequest.SerializeToString,
+            response_deserializer=chat_pb2.ListTasksResponse.FromString,
         )
         with pytest.raises(grpc.RpcError) as refused:
-            await upload(iter([chat_pb2.LogoutRequest()]))
+            await upload(iter([chat_pb2.ListTasksRequest()]))
         assert refused.value.code() == grpc.StatusCode.UNIMPLEMENTED
 
         chat = channel.stream_stream(
             "/chat.ChatService/Chat",
-            request_serializer=chat_pb2.LogoutRequest.SerializeToString,
-            response_deserializer=chat_pb2.LogoutRequest.FromString,
+            request_serializer=chat_pb2.ListTasksRequest.SerializeToString,
+            response_deserializer=chat_pb2.ListTasksRequest.FromString,
         )
         with pytest.raises(grpc.RpcError) as refused_bidi:
-            async for _ in chat(iter([chat_pb2.LogoutRequest()])):
+            async for _ in chat(iter([chat_pb2.ListTasksRequest()])):
                 pass
         assert refused_bidi.value.code() == grpc.StatusCode.UNIMPLEMENTED
     finally:
@@ -692,7 +650,6 @@ def test_trace_context_resets_after_exit():
 @pytest.mark.asyncio
 async def test_trace_id_crosses_grpc_stream_and_resets(monkeypatch):
     observed = []
-    monkeypatch.setattr(db, "get_session_user", lambda token: 1)
 
     class TraceServicer(chat_pb2_grpc.ChatServiceServicer):
         async def StreamMessage(self, request, context):
@@ -700,16 +657,19 @@ async def test_trace_id_crosses_grpc_stream_and_resets(monkeypatch):
             yield chat_pb2.ChatEvent(started=chat_pb2.Started())
             observed.append(get_trace_id())
 
-    server = grpc.aio.server(interceptors=[AuthInterceptor()])
+    server = grpc.aio.server(interceptors=[InternalInterceptor()])
     chat_pb2_grpc.add_ChatServiceServicer_to_server(TraceServicer(), server)
     port = server.add_insecure_port("127.0.0.1:0")
     await server.start()
     channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
-    stub = SessionStub(chat_pb2_grpc.ChatServiceStub(channel), "session")
+    stub = chat_pb2_grpc.ChatServiceStub(channel)
     try:
         with trace_context("trace-roundtrip"):
-            [event async for event in stub.StreamMessage(chat_pb2.ChatTurnRequest())]
-        [event async for event in stub.StreamMessage(chat_pb2.ChatTurnRequest())]
+            [event async for event in stub.StreamMessage(
+                chat_pb2.ChatTurnRequest(),
+                metadata=internal_metadata(1) + (("x-trace-id", "trace-roundtrip"),))]
+        [event async for event in stub.StreamMessage(
+            chat_pb2.ChatTurnRequest(), metadata=internal_metadata(1))]
     finally:
         await channel.close()
         await server.stop(grace=None)
@@ -722,47 +682,29 @@ async def test_trace_id_crosses_grpc_stream_and_resets(monkeypatch):
     ]
 
 
-def test_unknown_methods_are_protected_by_default():
-    assert "/chat.ChatService/SaveNote" not in auth_interceptor.PUBLIC_METHODS
-    assert "/chat.ChatService/SearchNotesHybrid" not in auth_interceptor.PUBLIC_METHODS
-    assert "/chat.ChatService/SearchConversations" not in auth_interceptor.PUBLIC_METHODS
-    assert "/chat.ChatService/ListTasks" not in auth_interceptor.PUBLIC_METHODS
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("valid", [True, False])
-async def test_validate_session_uses_one_database_lookup(aio_stub, monkeypatch, valid):
-    user_id = db.register_user("lookup_user", "correct-horse")
-    token = db.create_session(user_id) if valid else "not-a-session"
-    opened = []
-    real_get_connection = db.get_connection
-
-    def counting_get_connection():
-        opened.append(True)
-        return real_get_connection()
-
-    monkeypatch.setattr(db, "get_connection", counting_get_connection)
-    response = await aio_stub.ValidateSession(
-        chat_pb2.ValidateSessionRequest(session_token=token)
-    )
-
-    assert len(opened) == 1
-    assert (response.valid, response.user_id, response.username) == (
-        (True, user_id, "lookup_user") if valid else (False, 0, "")
-    )
+async def test_chat_has_no_public_method(aio_stub):
+    # Sign-in moved to the auth service: every chat RPC needs the internal identity.
+    for call in (
+        lambda: aio_stub.SaveNote(chat_pb2.SaveNoteRequest(title="t", content="c")),
+        lambda: aio_stub.SearchConversations(chat_pb2.SearchConversationsRequest(keyword="abcd")),
+        lambda: aio_stub.ListTasks(chat_pb2.ListTasksRequest()),
+    ):
+        with pytest.raises(grpc.RpcError) as refused:
+            await call()
+        assert refused.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
 
 @pytest.mark.asyncio
 async def test_claim_stop_needs_a_session_and_claims(aio_stub):
-    user_id = db.register_user("claimer", "correct-horse")
+    user_id = make_user("claimer", "correct-horse")
     cid = db.create_conversation(user_id, "Claim")["id"]
     request = chat_pb2.ClaimStopRequest(conversation_id=cid, request_id="r1")
     with pytest.raises(grpc.RpcError) as missing:
         await aio_stub.ClaimStop(request)
     assert missing.value.code() == grpc.StatusCode.UNAUTHENTICATED
-    metadata = ((SESSION_METADATA_KEY, db.create_session(user_id)),)
+    metadata = internal_metadata(user_id)
     assert (await aio_stub.ClaimStop(request, metadata=metadata)).outcome == "claimed"
-    assert "/chat.ChatService/ClaimStop" not in auth_interceptor.PUBLIC_METHODS
 
 
 # ---------- Unexpected handler failures are logged with their method and trace ----------
@@ -770,13 +712,13 @@ async def test_claim_stop_needs_a_session_and_claims(aio_stub):
 @pytest.mark.asyncio
 async def test_a_crashing_handler_is_logged_with_its_method_and_trace(service_db, caplog):
     import logging
-    user_id = db.register_user("alice", "correct-horse")
-    token = db.create_session(user_id)
+    user_id = make_user("alice", "correct-horse")
+    token = user_id
 
     async def inner(request, context):
         raise RuntimeError("database is locked")
 
-    handler = await AuthInterceptor().intercept_service(
+    handler = await InternalInterceptor().intercept_service(
         await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)), _details("SaveNote"))
     from shared_common.common.log import _Context
     caplog.handler.addFilter(_Context())  # the app's handler adds the trace id the same way
@@ -791,31 +733,14 @@ async def test_a_crashing_handler_is_logged_with_its_method_and_trace(service_db
 @pytest.mark.asyncio
 async def test_a_deliberate_abort_is_not_logged_as_a_failure(service_db, caplog):
     import logging
-    user_id = db.register_user("alice", "correct-horse")
-    token = db.create_session(user_id)
+    user_id = make_user("alice", "correct-horse")
+    token = user_id
 
     async def inner(request, context):
         raise grpc.aio.AbortError("not found")
 
-    handler = await AuthInterceptor().intercept_service(
+    handler = await InternalInterceptor().intercept_service(
         await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)), _details("SaveNote"))
     with caplog.at_level(logging.ERROR), pytest.raises(grpc.aio.AbortError):
         await handler.unary_unary(object(), _FakeContext(token))
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
-
-
-@pytest.mark.asyncio
-async def test_public_methods_get_a_trace_and_failure_logging_too(service_db, caplog):
-    import logging
-    seen = []
-
-    async def inner(request, context):
-        seen.append(get_trace_id())
-        raise RuntimeError("boom")
-
-    handler = await AuthInterceptor().intercept_service(
-        await _continuation_for(grpc.unary_unary_rpc_method_handler(inner)), _details("Login"))
-    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError):
-        await handler.unary_unary(object(), _FakeContext("", trace_id="t-login"))
-    assert seen == ["t-login"]
-    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == ["RPC Login failed"]

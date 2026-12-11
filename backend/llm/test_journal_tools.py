@@ -2,6 +2,7 @@
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal, memory_store
 from backend.llm import gemini_chat
 from backend.llm.graph.supervisor import agent_prompt
@@ -19,7 +20,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "journal-tools-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
-    return db.register_user("jt_user", "correct-horse")
+    return make_user("jt_user", "correct-horse")
 
 
 @pytest.fixture
@@ -126,7 +127,7 @@ def test_delete_makes_a_draft_and_keeps_the_entry(user, chat):
 
 @pytest.mark.parametrize("name", ["delete_journal_entry", "update_journal_entry"])
 def test_another_users_entry_is_not_found(user, chat, name):
-    other = db.register_user("other", "correct-horse")
+    other = make_user("other", "correct-horse")
     entry = add(other)
     args = {"entry_id": entry, **({"title": "x"} if name.startswith("update") else {})}
     assert call(user, name, args, TurnControl(conversation_id=chat)) == {

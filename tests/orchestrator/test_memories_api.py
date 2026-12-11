@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.orchestrator.fake_auth import USER_METADATA, FakeAuth
 from backend.orchestrator.memories import router
 
 
@@ -27,6 +28,7 @@ def memories_client():
     )
     app = FastAPI()
     app.state.grpc_stub = stub
+    app.state.auth_stub = FakeAuth()
     app.include_router(router)
     return TestClient(app), stub
 
@@ -80,9 +82,7 @@ def test_memory_settings_api_supports_list_search_create_edit_and_delete():
         "Updated style",
     )
     for rpc in vars(stub).values():
-        assert rpc.await_args.kwargs["metadata"] == (
-            ("session-token", "user-session"),
-        )
+        assert rpc.await_args.kwargs["metadata"] == USER_METADATA
 
 
 def test_memory_settings_api_rejects_blank_and_missing_memories():

@@ -5,6 +5,7 @@ import grpc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.orchestrator.fake_auth import FakeAuth
 from backend.generated import chat_pb2
 from backend.orchestrator.trackers import router
 
@@ -42,6 +43,7 @@ def client(**overrides):
         setattr(stub, name, value)
     app = FastAPI()
     app.state.grpc_stub = stub
+    app.state.auth_stub = FakeAuth()
     app.include_router(router)
     return TestClient(app), stub
 

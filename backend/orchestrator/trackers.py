@@ -40,7 +40,7 @@ async def _call(request: Request, method: str, message):
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status_code=401, detail="Not logged in.")
-    stub = SessionStub(request.app.state.grpc_stub, token)
+    stub = SessionStub(request.app.state, token)
     try:
         return await getattr(stub, method)(message)
     except grpc.aio.AioRpcError as exc:

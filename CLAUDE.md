@@ -542,7 +542,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Agent:** `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
-- **Web app:** `GRPC_TARGET`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),
+- **Web app:** `GRPC_TARGET`, `AUTH_TARGET` (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (required), `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),
   `TRUSTED_CLIENT_IP_HEADER`, `PROXY_SHARED_SECRET` (also set on Vercel).
 - **Attachments:** `MAX_IMAGE_BYTES` (4000000; read by the service **and** the web app),
   `MAX_IMAGES_PER_MESSAGE` (3), `ATTACHMENT_USER_QUOTA_BYTES` (50000000),

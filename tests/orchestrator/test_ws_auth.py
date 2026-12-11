@@ -16,7 +16,7 @@ def fake_ws(origin=None, cookie=None, valid=True, user_id=7, error=None):
         headers={"origin": origin} if origin else {},
         cookies={"session": cookie} if cookie else {},
         app=SimpleNamespace(state=SimpleNamespace(
-            grpc_stub=SimpleNamespace(ValidateSession=validate)
+            auth_stub=SimpleNamespace(ValidateSession=validate)
         )),
     )
     return ws, validate

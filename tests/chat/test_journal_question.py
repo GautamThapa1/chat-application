@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal, memory_store
 from backend.llm import journal_tools, web_search
 from backend.llm.graph import supervisor
@@ -21,7 +22,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     monkeypatch.setattr(journal_tools, "today_for", lambda _user: date(2026, 12, 4))
     db.init_db()
-    return db.register_user("jq_user", "correct-horse")
+    return make_user("jq_user", "correct-horse")
 
 
 @pytest.fixture
@@ -92,7 +93,7 @@ def test_answer_reads_only_the_period_and_names_sources(user, chat):
 
 def test_reader_sees_no_history_memories_or_other_users(user, chat):
     add(user, "Proposal")
-    other = db.register_user("other", "correct-horse")
+    other = make_user("other", "correct-horse")
     add(other, "OTHERS SECRET")
     memory_store.save_memory(user, "MEMORY SECRET", "x")
     models = Models([{"period": "all"}], [{"answer": "a", "entry_ids": []}])
@@ -204,7 +205,7 @@ def test_state_is_per_chat_reset_and_deleted(user, chat):
     models = Models([{"period": "all"}], [cite_first([entry])])
     ask(user, chat, models, "my first question")
     assert journal.load_question(user, other_chat) is None
-    assert journal.load_question(db.register_user("stranger", "correct-horse"), chat) is None
+    assert journal.load_question(make_user("stranger", "correct-horse"), chat) is None
     assert journal.load_question(user, chat)["questions"] == ["my first question"]
     db.delete_conversation(user, chat)
     assert journal.load_question(user, chat) is None

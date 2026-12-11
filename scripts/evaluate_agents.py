@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend.chat import db, journal, memory_store, text_items, trackers  # noqa: E402
 from backend.chat.chat_service import _time_context  # noqa: E402
+from backend.chat.grpc_test_support import make_user  # noqa: E402
 from backend.llm.fake_async import as_async_client  # noqa: E402
 from backend.llm.runner import run_turn_async  # noqa: E402
 from backend.llm.tools import ALL_TOOL_NAMES  # noqa: E402
@@ -257,7 +258,7 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
                 if done and delay:
                     await asyncio.sleep(delay)  # free-tier rate limits
                 user_id = await asyncio.to_thread(
-                    db.register_user, f"eval_{done}_{secrets.token_hex(3)}",
+                    make_user, f"eval_{done}_{secrets.token_hex(3)}",
                     secrets.token_hex(12))
                 record = await run_case(case, client, aio, model, user_id)
                 budget.spend(record["calls"])

@@ -11,6 +11,7 @@ import threading
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 
 
@@ -19,7 +20,7 @@ def chat(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "locks.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
     db.init_db()
-    user_id = db.register_user("lock_user", "correct-horse")
+    user_id = make_user("lock_user", "correct-horse")
     conversation_id = db.create_conversation(user_id, "Chat")["id"]
     db.save_conversation(user_id, conversation_id, "Question", "Answer", "seed")
     return user_id, conversation_id

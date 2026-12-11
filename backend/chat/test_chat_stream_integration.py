@@ -8,9 +8,10 @@ import grpc
 import pytest
 from google.genai import types
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.chat import db
-from backend.chat.auth_interceptor import SESSION_METADATA_KEY
+from backend.chat.grpc_test_support import internal_metadata
 from backend.llm.fake_async import as_async_client
 from backend.chat.chat_service import create_server
 from backend.llm.fake_async import router_handoff
@@ -119,10 +120,10 @@ def grpc_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
     monkeypatch.setenv("DATABASE_KEY", "integration-test-key")
     db.init_db()
-    user_id = db.register_user("grpc_user", "integration-password")
-    token = db.create_session(user_id)
+    user_id = make_user("grpc_user", "integration-password")
     conversation = db.create_conversation(user_id, "Integration chat")
-    metadata = ((SESSION_METADATA_KEY, token),)
+    token = user_id  # the identity calls carry (it was a session token)
+    metadata = internal_metadata(user_id)
     resources = []
 
     def start_server(client, *, max_concurrent_streams=40):

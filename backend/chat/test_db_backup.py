@@ -5,8 +5,19 @@ import os
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 import backend.chat.db as db
 from backend.chat import db_backup
+
+
+def _user_id(username):
+    """The local user row restored with the database."""
+    conn = db.get_connection()
+    try:
+        row = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+        return row["id"] if row else None
+    finally:
+        conn.close()
 
 
 class FakeStore:
@@ -55,7 +66,7 @@ def test_data_survives_a_wiped_disk(fresh_db):
     first = db_backup.DatabaseBackup(store)
     first.restore_and_claim()  # nothing to restore yet
     db.init_db()
-    user_id = db.register_user("alice", "correct-horse")
+    user_id = make_user("alice", "correct-horse")
     assert first.backup_now() is True
     assert store.objects["app.db.enc"][:16] != b"SQLite format 3\x00", "stays encrypted"
 
@@ -64,7 +75,7 @@ def test_data_survives_a_wiped_disk(fresh_db):
     second = db_backup.DatabaseBackup(store)
     second.restore_and_claim()
     db.init_db()
-    assert db.authenticate("alice", "correct-horse") == user_id
+    assert _user_id("alice") == user_id
 
 
 def test_unchanged_database_is_not_uploaded_again(fresh_db):
@@ -82,14 +93,14 @@ def test_superseded_instance_never_overwrites_backup(fresh_db):
     old = db_backup.DatabaseBackup(store)
     old.restore_and_claim()
     db.init_db()
-    db.register_user("alice", "correct-horse")
+    make_user("alice", "correct-horse")
 
     # A new deploy starts and claims the backup.
     new = db_backup.DatabaseBackup(store)
     new.restore_and_claim()
     assert json.loads(store.objects["owner.json"])["instance"] != old._instance_id
 
-    db.register_user("bob", "another-horse")
+    make_user("bob", "another-horse")
     assert old.backup_now() is False
     assert store.uploads == 0
 
@@ -112,9 +123,9 @@ def test_existing_local_database_is_kept(fresh_db):
     store = FakeStore()
     store.objects["app.db.enc"] = b"not a database"
     db.init_db()
-    db.register_user("alice", "correct-horse")
+    make_user("alice", "correct-horse")
     db_backup.DatabaseBackup(store).restore_and_claim()
-    assert db.authenticate("alice", "correct-horse")
+    assert _user_id("alice")
 
 
 def test_disabled_without_bucket(monkeypatch):

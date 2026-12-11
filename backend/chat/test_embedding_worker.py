@@ -1,3 +1,4 @@
+from backend.chat.grpc_test_support import make_user
 import backend.chat.db as db
 from backend.chat import embedding_worker, memory_store, text_items
 
@@ -6,7 +7,7 @@ def _setup_database(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
     db.init_db()
-    return db.register_user("alice", "correct-horse")
+    return make_user("alice", "correct-horse")
 
 
 def test_worker_indexes_queued_note_with_existing_note_id(tmp_path, monkeypatch):

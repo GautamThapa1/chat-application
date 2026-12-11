@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.llm.graph.nodes import EMPTY_REPLY
 from backend.llm.turn_control import TurnStopped
@@ -19,7 +20,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "empty-reply-test-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
-    return db.register_user("empty_user", "correct-horse")
+    return make_user("empty_user", "correct-horse")
 
 
 def empty():

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.chat.checkpoint_store import agent_saver, thread_id_for
 from backend.llm.fake_async import collect_turn
@@ -20,7 +21,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "supervisor-test-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
-    return db.register_user("sup_user", "correct-horse")
+    return make_user("sup_user", "correct-horse")
 
 
 def text(value):

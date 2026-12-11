@@ -4,9 +4,10 @@ import grpc
 import pytest
 import pytest_asyncio
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2, chat_pb2_grpc
-from backend.chat import auth_interceptor, chat_service, db
-from backend.chat.auth_interceptor import SESSION_METADATA_KEY
+from backend.chat import chat_service, db
+from backend.chat.grpc_test_support import internal_metadata
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 MB8 = 8 * 1024 * 1024
@@ -41,9 +42,9 @@ async def stub(service_db):
 
 
 def _user(name):
-    user_id = db.register_user(name, "correct-horse")
+    user_id = make_user(name, "correct-horse")
     conv = db.create_conversation(user_id, "c")
-    meta = ((SESSION_METADATA_KEY, db.create_session(user_id)),)
+    meta = internal_metadata(user_id)
     return meta, conv["id"]
 
 
@@ -122,11 +123,15 @@ async def test_save_is_idempotent_per_upload_id(stub):
 
 @pytest.mark.asyncio
 async def test_unauthenticated_calls_are_refused(stub):
-    for name in ("SaveAttachment", "GetAttachment", "DeleteAttachment"):
-        assert f"/chat.ChatService/{name}" not in auth_interceptor.PUBLIC_METHODS
-    with pytest.raises(grpc.RpcError) as err:
-        await stub.GetAttachment(chat_pb2.GetAttachmentRequest(attachment_id=1))
-    assert err.value.code() == grpc.StatusCode.UNAUTHENTICATED
+    calls = (
+        lambda: stub.SaveAttachment(chat_pb2.SaveAttachmentRequest()),
+        lambda: stub.GetAttachment(chat_pb2.GetAttachmentRequest(attachment_id=1)),
+        lambda: stub.DeleteAttachment(chat_pb2.DeleteAttachmentRequest(attachment_id=1)),
+    )
+    for call in calls:  # no internal token, no user: refused before the handler
+        with pytest.raises(grpc.RpcError) as err:
+            await call()
+        assert err.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
 
 @pytest.mark.asyncio

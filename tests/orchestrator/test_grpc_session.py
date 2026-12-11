@@ -1,46 +1,80 @@
+"""SessionStub: every call asks auth who the user is, then calls as that user."""
+
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import grpc
 import pytest
 
 from backend.orchestrator.grpc_session import SessionStub
 from shared_common.common.log import trace_context
+from tests.orchestrator.fake_auth import USER_METADATA, FakeAuth
+
+
+def _state(**rpcs):
+    return SimpleNamespace(grpc_stub=SimpleNamespace(**rpcs), auth_stub=FakeAuth())
 
 
 @pytest.mark.asyncio
-async def test_every_call_carries_the_session_token():
-    raw_stub = type("Stub", (), {})()
-    raw_stub.SaveNote = AsyncMock(return_value="result")
+async def test_every_call_authenticates_and_carries_the_user():
+    state = _state(SaveNote=AsyncMock(return_value="result"))
 
-    stub = SessionStub(raw_stub, "tok-123")
-    result = await stub.SaveNote("request")
+    result = await SessionStub(state, "tok-123").SaveNote("request")
 
     assert result == "result"
-    raw_stub.SaveNote.assert_awaited_once_with(
-        "request", metadata=(("session-token", "tok-123"),)
-    )
+    assert state.auth_stub.authenticated == ["tok-123"]
+    state.grpc_stub.SaveNote.assert_awaited_once_with("request", metadata=USER_METADATA)
 
 
 @pytest.mark.asyncio
 async def test_extra_keyword_arguments_are_passed_through():
-    raw_stub = type("Stub", (), {})()
-    raw_stub.ListTasks = AsyncMock()
+    state = _state(ListTasks=AsyncMock())
 
-    await SessionStub(raw_stub, "tok").ListTasks("req", timeout=5)
+    await SessionStub(state, "tok").ListTasks("req", timeout=5)
 
-    raw_stub.ListTasks.assert_awaited_once_with(
-        "req", metadata=(("session-token", "tok"),), timeout=5
-    )
+    state.grpc_stub.ListTasks.assert_awaited_once_with(
+        "req", metadata=USER_METADATA, timeout=5)
 
 
 @pytest.mark.asyncio
 async def test_trace_id_is_added_to_call_metadata():
-    raw_stub = type("Stub", (), {})()
-    raw_stub.StreamMessage = AsyncMock()
+    state = _state(DeleteNote=AsyncMock())
 
     with trace_context("trace-123"):
-        await SessionStub(raw_stub, "tok").StreamMessage("request")
+        await SessionStub(state, "tok").DeleteNote("request")
 
-    raw_stub.StreamMessage.assert_awaited_once_with(
-        "request",
-        metadata=(("session-token", "tok"), ("x-trace-id", "trace-123")),
-    )
+    state.grpc_stub.DeleteNote.assert_awaited_once_with(
+        "request", metadata=USER_METADATA + (("x-trace-id", "trace-123"),))
+
+
+@pytest.mark.asyncio
+async def test_a_stream_authenticates_when_read_and_can_be_cancelled_first():
+    seen = []
+
+    def stream_message(request, metadata):
+        seen.append(metadata)
+
+        async def events():
+            yield "started"
+        return events()
+
+    state = _state(StreamMessage=stream_message)
+    stream = SessionStub(state, "tok").StreamMessage("turn")
+    assert seen == [] and state.auth_stub.authenticated == []  # nothing sent yet
+    assert [event async for event in stream] == ["started"]
+    assert seen == [USER_METADATA] and state.auth_stub.authenticated == ["tok"]
+
+    cancelled = SessionStub(state, "tok").StreamMessage("turn")
+    cancelled.cancel()
+    assert [event async for event in cancelled] == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_session_never_reaches_the_service():
+    state = _state(SaveNote=AsyncMock())
+
+    with pytest.raises(grpc.aio.AioRpcError) as refused:
+        await SessionStub(state, "").SaveNote("request")
+
+    assert refused.value.code() == grpc.StatusCode.UNAUTHENTICATED
+    state.grpc_stub.SaveNote.assert_not_awaited()

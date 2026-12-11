@@ -6,6 +6,7 @@ import threading
 import pypdf
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import attachments, db
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 32
@@ -17,8 +18,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "att.db"))
     monkeypatch.setenv("DATABASE_KEY", "att-test-key")
     db.init_db()
-    alice = db.register_user("alice", "correct-horse")
-    bob = db.register_user("bob", "another-horse")
+    alice = make_user("alice", "correct-horse")
+    bob = make_user("bob", "another-horse")
     return {
         "alice": alice,
         "bob": bob,

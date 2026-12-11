@@ -3,6 +3,7 @@
 import grpc
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend.chat import clear_cards, db, trackers
 from backend.llm import gemini_chat
@@ -22,7 +23,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "clear-card-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
-    return db.register_user("clear_user", "correct-horse")
+    return make_user("clear_user", "correct-horse")
 
 
 @pytest.fixture
@@ -96,7 +97,7 @@ def test_keep_dismisses_the_card(user, chat):
 def test_another_user_cannot_confirm_or_see_the_card(user, chat):
     tasks(user, "Gym")
     ask(user, chat, "clear_tasks")
-    other = db.register_user("clear_other", "correct-horse")
+    other = make_user("clear_other", "correct-horse")
     assert clear_cards.list_cards(other, chat) == []
     with pytest.raises(db.ConfirmationInvalid):
         clear_cards.confirm(other, chat, "clear_tasks")
@@ -189,7 +190,7 @@ def entry(user, chat, **fields):
 
 
 def test_memories_have_a_card_and_go_with_their_vectors(user, chat):
-    other = db.register_user("someone_else", "correct-horse")
+    other = make_user("someone_else", "correct-horse")
     memory_store.save_memory(user, "Diet", "Vegetarian")
     memory_store.save_memory(user, "Style", "Short answers")
     kept = memory_store.save_memory(other, "Theirs", "kept")
@@ -231,7 +232,7 @@ def test_an_older_confirmations_table_is_rebuilt_for_the_new_cards(tmp_path, mon
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "old.db"))
     monkeypatch.setenv("DATABASE_KEY", "clear-card-key")
     db.init_db()
-    user_id = db.register_user("old_user", "correct-horse")
+    user_id = make_user("old_user", "correct-horse")
     chat_id = db.create_conversation(user_id, "old")["id"]
     clear_cards.request(user_id, chat_id, "clear_trackers", "food")
     conn = db.get_connection()
@@ -349,7 +350,7 @@ def test_a_delete_card_cannot_be_widened_or_used_by_someone_else(user, chat):
     call(user, control, "delete_note", {"note_id": mine})
     with pytest.raises(db.ConfirmationInvalid):
         clear_cards.confirm(user, chat, "delete_note", str(other_note))
-    stranger = db.register_user("stranger", "correct-horse")
+    stranger = make_user("stranger", "correct-horse")
     with pytest.raises(db.ConfirmationInvalid):
         clear_cards.confirm(stranger, chat, "delete_note", str(mine))
     assert len(db.search_notes(user, "")) == 2
@@ -394,7 +395,7 @@ def test_a_confirmations_table_without_single_deletes_is_rebuilt(tmp_path, monke
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "older.db"))
     monkeypatch.setenv("DATABASE_KEY", "clear-card-key")
     db.init_db()
-    user_id = db.register_user("older", "correct-horse")
+    user_id = make_user("older", "correct-horse")
     chat_id = db.create_conversation(user_id, "older")["id"]
     clear_cards.request(user_id, chat_id, "clear_journal")
     conn = db.get_connection()
@@ -449,12 +450,7 @@ def test_the_users_decisions_are_logged_with_names_and_counts_only(grpc_runtime,
             conversation_id=chat, action="clear_tasks"), metadata=metadata)
         stub.DismissClearCard(chat_pb2.ClearCardRequest(
             conversation_id=chat, action="clear_notes"), metadata=metadata)
-        stub.Register(chat_pb2.RegisterRequest(username="newperson", password="correct-horse"))
-        with pytest.raises(grpc.RpcError):
-            stub.Login(chat_pb2.LoginRequest(username="newperson", password="wrong-password"))
     lines = [r.getMessage() for r in caplog.records if r.name.startswith("backend.chat.chat_service")]
     assert f"Delete card confirmed action=clear_tasks deleted=1 user_id={user_id}" in lines
     assert f"Delete card kept action=clear_notes user_id={user_id}" in lines
-    assert any(line.startswith("User registered user_id=") for line in lines)
-    assert "Login refused" in lines
-    assert not any("newperson" in line or "Secret errand" in line for line in caplog.text.splitlines())
+    assert not any("Secret errand" in line for line in caplog.text.splitlines())

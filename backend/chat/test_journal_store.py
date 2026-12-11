@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal, text_items, vectors
 
 
@@ -12,7 +13,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "journal.db"))
     monkeypatch.setenv("DATABASE_KEY", "journal-test-key")
     db.init_db()
-    return db.register_user("journal_user", "correct-horse")
+    return make_user("journal_user", "correct-horse")
 
 
 def fields(title="Proposal", day="2026-12-04", category="work", tags=(), content="Done."):
@@ -142,7 +143,7 @@ def test_delete_removes_details(user):
 
 def test_another_user_sees_nothing(user):
     entry = save(user)
-    other = db.register_user("other", "correct-horse")
+    other = make_user("other", "correct-horse")
     assert journal.get_entry(other, entry) is None
     assert journal.matching_ids(other, None, None) == []
     assert journal.update_entry(other, entry, {"content": "x"}) is None

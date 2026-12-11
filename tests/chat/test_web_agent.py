@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.llm import web_search
 from backend.llm.graph import supervisor
@@ -36,7 +37,7 @@ def user(tmp_path, monkeypatch):
                  "WEB_SEARCH_USER_MONTHLY_LIMIT"):
         monkeypatch.delenv(name, raising=False)
     db.init_db()
-    return db.register_user("web_user", "correct-horse")
+    return make_user("web_user", "correct-horse")
 
 
 @pytest.fixture

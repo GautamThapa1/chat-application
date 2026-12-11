@@ -25,10 +25,18 @@ from backend import sqlcipher  # noqa: E402
 from backend.auth import store  # noqa: E402
 
 
+def _has_sessions(chat) -> bool:
+    """A chat database made after the auth service has no sessions table."""
+    return chat.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'"
+    ).fetchone() is not None
+
+
 def _blank_chat_copies(chat) -> None:
     with chat:
         chat.execute("UPDATE users SET username = 'user-' || id, password_hash = ''")
-        chat.execute("DELETE FROM sessions")
+        if _has_sessions(chat):
+            chat.execute("DELETE FROM sessions")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -58,7 +66,7 @@ def main(argv: list[str] | None = None) -> None:
         sessions = chat.execute(
             "SELECT token_hash, user_id, created_at, expires_at FROM sessions"
             " WHERE expires_at > ?", (int(time.time()),)
-        ).fetchall()
+        ).fetchall() if _has_sessions(chat) else []
         with auth:
             auth.executemany(
                 "INSERT INTO users (id, username, password_hash, timezone, created_at)"

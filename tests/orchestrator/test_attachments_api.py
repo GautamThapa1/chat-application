@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+from tests.orchestrator.fake_auth import USER_METADATA, FakeAuth
 from backend.orchestrator.attachments import router
 from backend.orchestrator.rate_limit import limiter, reset_limits
 
@@ -41,6 +42,7 @@ def env():
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.state.grpc_stub = stub
+    app.state.auth_stub = FakeAuth()
     app.include_router(router)
     client = TestClient(app)
     client.cookies.set("session", "user-session")
@@ -65,9 +67,7 @@ def test_upload_accepts_png_and_jpeg(env):
     }
     req = stub.SaveAttachment.await_args.args[0]
     assert (req.conversation_id, req.upload_id, req.data) == (3, "u1", PNG)
-    assert stub.SaveAttachment.await_args.kwargs["metadata"] == (
-        ("session-token", "user-session"),
-    )
+    assert stub.SaveAttachment.await_args.kwargs["metadata"] == USER_METADATA
     assert upload(client, JPEG, "b.jpg", "u2", "image/jpeg").status_code == 201
 
 

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
-from backend.generated import chat_pb2
+from backend.generated import auth_pb2, chat_pb2
 from backend.orchestrator import main
 
 
@@ -21,7 +21,10 @@ def client():
 
     main.app.state.grpc_stub = SimpleNamespace(
         ListNotes=recording(chat_pb2.ListNotesResponse(total_count=0)),
-        Login=recording(chat_pb2.LoginResponse(user_id=1, session_token="t")),
+    )
+    main.app.state.auth_stub = SimpleNamespace(
+        AuthenticateSession=recording(auth_pb2.AuthenticatedUser(user_id=1, timezone="UTC")),
+        Login=recording(auth_pb2.LoginResponse(user_id=1, session_token="t")),
     )
     return TestClient(main.app), calls
 

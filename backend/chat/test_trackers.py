@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, trackers
 from backend.llm.tracker_units import normalize_unit, numbers_in, to_x100, format_amount
 
@@ -17,12 +18,12 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "tr.db"))
     monkeypatch.setenv("DATABASE_KEY", "trackers-key")
     db.init_db()
-    return db.register_user("tr_user", "correct-horse")
+    return make_user("tr_user", "correct-horse")
 
 
 @pytest.fixture
 def other_user(user):
-    return db.register_user("tr_other", "correct-horse")
+    return make_user("tr_other", "correct-horse")
 
 
 @pytest.fixture

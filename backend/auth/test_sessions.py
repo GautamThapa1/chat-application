@@ -1,7 +1,7 @@
 """Sessions end after 15 minutes without activity, and 7 days after login at the latest.
 
-Activity is any authenticated request (`get_session_user`, used by the auth
-interceptor). A bare validity check (`get_session_identity`: the socket's
+Activity is `get_session_user` (AuthenticateSession, which the web app calls for
+every request to a service). A bare validity check (`get_session_identity`: the socket's
 per-frame check and /api/me) does not keep a session alive.
 """
 
@@ -9,7 +9,7 @@ import time as real_time
 
 import pytest
 
-from backend.chat import db
+from backend.auth import store as db
 
 IDLE = 15 * 60
 

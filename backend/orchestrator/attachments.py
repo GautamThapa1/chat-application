@@ -108,7 +108,7 @@ async def upload_attachment(
     if not data.startswith(FILE_SIGNATURES):
         raise HTTPException(status_code=400, detail="Only PNG, JPEG and PDF files are allowed.")
 
-    stub = SessionStub(request.app.state.grpc_stub, token)
+    stub = SessionStub(request.app.state, token)
     try:
         info = await stub.SaveAttachment(
             chat_pb2.SaveAttachmentRequest(
@@ -131,7 +131,7 @@ async def upload_attachment(
 
 @router.get("/attachments/{attachment_id}")
 async def download_attachment(request: Request, attachment_id: int = Path(gt=0)):
-    stub = SessionStub(request.app.state.grpc_stub, _session_token(request))
+    stub = SessionStub(request.app.state, _session_token(request))
     try:
         result = await stub.GetAttachment(
             chat_pb2.GetAttachmentRequest(attachment_id=attachment_id)
@@ -158,7 +158,7 @@ async def download_attachment(request: Request, attachment_id: int = Path(gt=0))
 
 @router.delete("/attachments/{attachment_id}")
 async def delete_attachment(request: Request, attachment_id: int = Path(gt=0)):
-    stub = SessionStub(request.app.state.grpc_stub, _session_token(request))
+    stub = SessionStub(request.app.state, _session_token(request))
     try:
         result = await stub.DeleteAttachment(
             chat_pb2.DeleteAttachmentRequest(attachment_id=attachment_id)

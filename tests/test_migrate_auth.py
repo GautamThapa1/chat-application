@@ -1,6 +1,7 @@
 """scripts/migrate_auth.py moves users and sessions from the chat DB to auth's."""
 
 import importlib.util
+import time
 from pathlib import Path
 
 import pytest
@@ -25,10 +26,26 @@ def old_chat_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "app.db"))
     monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "auth.db"))
     db.init_db()
-    anna = db.register_user("anna", "correct-horse")
-    ben = db.register_user("ben_b", "battery-staple")
-    db.set_user_timezone(ben, "Asia/Kathmandu")
-    token = db.create_session(anna)
+    # The chat database as it was before the auth service: users with password
+    # hashes, and a sessions table.
+    conn = db.get_connection()
+    with conn:
+        conn.execute("""CREATE TABLE sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL)""")
+        anna = conn.execute(
+            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+            ("anna", store.hash_password("correct-horse"))).lastrowid
+        ben = conn.execute(
+            "INSERT INTO users (username, password_hash, timezone) VALUES (?, ?, ?)",
+            ("ben_b", store.hash_password("battery-staple"), "Asia/Kathmandu")).lastrowid
+        token = "anna-session-token"
+        now = int(time.time())
+        conn.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)",
+                     (store._hash_token(token), anna, now, now + 900))
+    conn.close()
     chat = db.create_conversation(anna, "Plans")["id"]
     db.save_conversation(anna, chat, "Hello", "Hi there", "r1")
     return tmp_path, anna, ben, token, chat
@@ -80,3 +97,19 @@ def test_a_run_stopped_before_blanking_chat_is_finished_on_rerun(old_chat_db):
                             ).fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_a_chat_database_without_sessions_still_migrates(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_KEY", "migrate-test-key")
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "app.db"))
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "auth.db"))
+    db.init_db()  # made after the auth service: no sessions table
+    conn = db.get_connection()
+    with conn:
+        conn.execute("INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                     ("cara", store.hash_password("correct-horse")))
+    conn.close()
+
+    _script().main(["--chat-db", str(tmp_path / "app.db"), "--auth-db", str(tmp_path / "auth.db")])
+
+    assert store.authenticate("cara", "correct-horse")

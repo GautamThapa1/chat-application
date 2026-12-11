@@ -84,26 +84,6 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.ReplaceConversationMessageRequest.SerializeToString,
                 response_deserializer=chat__pb2.ReplaceConversationMessageResponse.FromString,
                 _registered_method=True)
-        self.Register = channel.unary_unary(
-                '/chat.ChatService/Register',
-                request_serializer=chat__pb2.RegisterRequest.SerializeToString,
-                response_deserializer=chat__pb2.RegisterResponse.FromString,
-                _registered_method=True)
-        self.Login = channel.unary_unary(
-                '/chat.ChatService/Login',
-                request_serializer=chat__pb2.LoginRequest.SerializeToString,
-                response_deserializer=chat__pb2.LoginResponse.FromString,
-                _registered_method=True)
-        self.Logout = channel.unary_unary(
-                '/chat.ChatService/Logout',
-                request_serializer=chat__pb2.LogoutRequest.SerializeToString,
-                response_deserializer=chat__pb2.LogoutResponse.FromString,
-                _registered_method=True)
-        self.ValidateSession = channel.unary_unary(
-                '/chat.ChatService/ValidateSession',
-                request_serializer=chat__pb2.ValidateSessionRequest.SerializeToString,
-                response_deserializer=chat__pb2.ValidateSessionResponse.FromString,
-                _registered_method=True)
         self.SaveConversation = channel.unary_unary(
                 '/chat.ChatService/SaveConversation',
                 request_serializer=chat__pb2.SaveConversationRequest.SerializeToString,
@@ -274,11 +254,6 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.ClearTasksRequest.SerializeToString,
                 response_deserializer=chat__pb2.ClearTasksResponse.FromString,
                 _registered_method=True)
-        self.SetUserTimezone = channel.unary_unary(
-                '/chat.ChatService/SetUserTimezone',
-                request_serializer=chat__pb2.SetUserTimezoneRequest.SerializeToString,
-                response_deserializer=chat__pb2.SetUserTimezoneResponse.FromString,
-                _registered_method=True)
         self.SavePushSubscription = channel.unary_unary(
                 '/chat.ChatService/SavePushSubscription',
                 request_serializer=chat__pb2.SavePushSubscriptionRequest.SerializeToString,
@@ -399,30 +374,6 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ReplaceConversationMessage(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def Register(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def Login(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def Logout(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def ValidateSession(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -632,12 +583,6 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def SetUserTimezone(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
     def SavePushSubscription(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -763,26 +708,6 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.ReplaceConversationMessage,
                     request_deserializer=chat__pb2.ReplaceConversationMessageRequest.FromString,
                     response_serializer=chat__pb2.ReplaceConversationMessageResponse.SerializeToString,
-            ),
-            'Register': grpc.unary_unary_rpc_method_handler(
-                    servicer.Register,
-                    request_deserializer=chat__pb2.RegisterRequest.FromString,
-                    response_serializer=chat__pb2.RegisterResponse.SerializeToString,
-            ),
-            'Login': grpc.unary_unary_rpc_method_handler(
-                    servicer.Login,
-                    request_deserializer=chat__pb2.LoginRequest.FromString,
-                    response_serializer=chat__pb2.LoginResponse.SerializeToString,
-            ),
-            'Logout': grpc.unary_unary_rpc_method_handler(
-                    servicer.Logout,
-                    request_deserializer=chat__pb2.LogoutRequest.FromString,
-                    response_serializer=chat__pb2.LogoutResponse.SerializeToString,
-            ),
-            'ValidateSession': grpc.unary_unary_rpc_method_handler(
-                    servicer.ValidateSession,
-                    request_deserializer=chat__pb2.ValidateSessionRequest.FromString,
-                    response_serializer=chat__pb2.ValidateSessionResponse.SerializeToString,
             ),
             'SaveConversation': grpc.unary_unary_rpc_method_handler(
                     servicer.SaveConversation,
@@ -953,11 +878,6 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.ClearTasks,
                     request_deserializer=chat__pb2.ClearTasksRequest.FromString,
                     response_serializer=chat__pb2.ClearTasksResponse.SerializeToString,
-            ),
-            'SetUserTimezone': grpc.unary_unary_rpc_method_handler(
-                    servicer.SetUserTimezone,
-                    request_deserializer=chat__pb2.SetUserTimezoneRequest.FromString,
-                    response_serializer=chat__pb2.SetUserTimezoneResponse.SerializeToString,
             ),
             'SavePushSubscription': grpc.unary_unary_rpc_method_handler(
                     servicer.SavePushSubscription,
@@ -1290,114 +1210,6 @@ class ChatService:
             '/chat.ChatService/ReplaceConversationMessage',
             chat__pb2.ReplaceConversationMessageRequest.SerializeToString,
             chat__pb2.ReplaceConversationMessageResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def Register(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/Register',
-            chat__pb2.RegisterRequest.SerializeToString,
-            chat__pb2.RegisterResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def Login(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/Login',
-            chat__pb2.LoginRequest.SerializeToString,
-            chat__pb2.LoginResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def Logout(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/Logout',
-            chat__pb2.LogoutRequest.SerializeToString,
-            chat__pb2.LogoutResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ValidateSession(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/ValidateSession',
-            chat__pb2.ValidateSessionRequest.SerializeToString,
-            chat__pb2.ValidateSessionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2316,33 +2128,6 @@ class ChatService:
             '/chat.ChatService/ClearTasks',
             chat__pb2.ClearTasksRequest.SerializeToString,
             chat__pb2.ClearTasksResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def SetUserTimezone(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/SetUserTimezone',
-            chat__pb2.SetUserTimezoneRequest.SerializeToString,
-            chat__pb2.SetUserTimezoneResponse.FromString,
             options,
             channel_credentials,
             insecure,

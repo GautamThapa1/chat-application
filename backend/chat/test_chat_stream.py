@@ -11,10 +11,12 @@ import pytest
 import pytest_asyncio
 from google.genai import types
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.chat import chat_service, db
 from backend.llm import gemini_chat
-from backend.chat.auth_interceptor import AuthInterceptor, SESSION_METADATA_KEY
+from backend.chat.grpc_test_support import internal_metadata
+from backend.internal_auth import InternalInterceptor
 from backend.chat.chat_service import ChatServicer
 from backend.llm.fake_async import router_handoff, as_async_client
 from backend.chat.grpc_test_support import iterate_async
@@ -29,7 +31,8 @@ class _Abort(Exception):
 
 class _Context:
     def __init__(self, token):
-        self._metadata = ((SESSION_METADATA_KEY, token),)
+        # `token` is the user id the orchestrator sends (it was a session token).
+        self._metadata = internal_metadata(token)
         self._callbacks = []
 
     def invocation_metadata(self):
@@ -97,8 +100,8 @@ def chat_setup(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
     db.init_db()
-    user_id = db.register_user("stream_user", "correct-horse")
-    token = db.create_session(user_id)
+    user_id = make_user("stream_user", "correct-horse")
+    token = user_id  # the identity a call carries
     conversation = db.create_conversation(user_id, "New chat")
 
     def handler_for(client):
@@ -110,7 +113,7 @@ def chat_setup(tmp_path, monkeypatch):
         async def continuation(_details):
             return grpc.unary_stream_rpc_method_handler(servicer.StreamMessage)
 
-        handler = asyncio.run(AuthInterceptor().intercept_service(continuation, details))
+        handler = asyncio.run(InternalInterceptor().intercept_service(continuation, details))
         # The tests step the async stream synchronously, one event per next().
         return SimpleNamespace(
             unary_stream=lambda request, context: iterate_async(
@@ -719,7 +722,7 @@ async def aio_chat(chat_setup):
             conversation_id=conversation_id,
             models=models,
             stub=chat_pb2_grpc.ChatServiceStub(channel),
-            metadata=((SESSION_METADATA_KEY, token),),
+            metadata=internal_metadata(token),
         )
     finally:
         await channel.close()
@@ -1030,7 +1033,7 @@ def test_stream_rejects_blank_text_without_an_image(chat_setup):
 def test_stream_rejects_foreign_or_linked_or_other_conversation_attachment(chat_setup, case):
     user_id, token, conversation_id, handler_for = chat_setup
     if case == "foreign":
-        other = db.register_user("other_user", "correct-horse")
+        other = make_user("other_user", "correct-horse")
         image = _upload(other, db.create_conversation(other)["id"])
     elif case == "other_conversation":
         image = _upload(user_id, db.create_conversation(user_id)["id"])

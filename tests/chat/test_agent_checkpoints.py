@@ -10,6 +10,7 @@ import pytest
 from google.genai import types
 from langchain_core.messages import AIMessage, ToolMessage
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.chat.checkpoint_store import SqlCipherSaver, agent_saver, thread_id_for
 from backend.llm.fake_async import collect_turn
@@ -24,7 +25,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "checkpoint-test-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "1")
     db.init_db()
-    return db.register_user("ck_user", "correct-horse")
+    return make_user("ck_user", "correct-horse")
 
 
 def text(value):
@@ -177,7 +178,7 @@ def test_deleting_a_task_clears_saved_tool_results(user):
 
 
 def test_other_users_cannot_share_a_thread(user):
-    other = db.register_user("someone", "correct-horse")
+    other = make_user("someone", "correct-horse")
     assert thread_id_for(user, 5) != thread_id_for(other, 5)
 
 

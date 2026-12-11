@@ -102,3 +102,41 @@ def test_internal_interceptor_default_denies_and_refuses_streaming():
 def test_an_empty_internal_token_refuses_everything_but_public():
     with pytest.raises(ValueError, match="INTERNAL_SERVICE_TOKEN"):
         internal_auth.InternalInterceptor(internal_token="")
+
+
+def test_public_methods_get_a_trace_and_failure_logging_too(caplog):
+    # Ported from chat's interceptor tests: auth's public methods (Login) still
+    # carry the trace id and log an unexpected failure with their name.
+    import logging
+
+    from shared_common.common.log import get_trace_id
+
+    seen = []
+
+    async def failing(request, context):
+        seen.append(get_trace_id())
+        raise RuntimeError("boom")
+
+    async def scenario():
+        handler = grpc.method_handlers_generic_handler(
+            "test.Svc", {"Login": grpc.unary_unary_rpc_method_handler(failing)})
+        server = grpc.aio.server(interceptors=[internal_auth.InternalInterceptor(
+            public_methods=frozenset({"/test.Svc/Login"}), internal_token=TOKEN)])
+        server.add_generic_rpc_handlers((handler,))
+        port = _port()
+        server.add_insecure_port(f"127.0.0.1:{port}")
+        await server.start()
+        channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+        try:
+            call = channel.unary_unary("/test.Svc/Login")(b"", metadata=(("x-trace-id", "t-login"),))
+            assert await _code(call) == grpc.StatusCode.UNKNOWN
+        finally:
+            await channel.close()
+            await server.stop(None)
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(scenario())
+    assert seen == ["t-login"]
+    assert [r.getMessage() for r in caplog.records
+            if r.levelno == logging.ERROR and r.name == "backend.internal_auth"] \
+        == ["RPC Login failed"]

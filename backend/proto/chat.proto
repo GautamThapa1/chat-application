@@ -609,11 +609,7 @@ message ClearTasksResponse {
   int64 deleted_count = 1;
 }
 
-message SetUserTimezoneRequest {
-  string timezone = 1;
-}
 
-message SetUserTimezoneResponse {}
 
 message SavePushSubscriptionRequest {
   string endpoint = 1;
@@ -632,40 +628,13 @@ message DeletePushSubscriptionResponse {}
 // =========================================================================== #
 // Auth request/response
 // =========================================================================== #
-message RegisterRequest {
-  string username = 1;
-  string password = 2;
-}
 
-message RegisterResponse {
-  int64 user_id = 1;
-}
 
-message LoginRequest {
-  string username = 1;
-  string password = 2;
-}
 
-message LoginResponse {
-  string session_token = 1;
-  int64  user_id       = 2;
-}
 
-message LogoutRequest {
-  string session_token = 1;
-}
 
-message LogoutResponse {}
 
-message ValidateSessionRequest {
-  string session_token = 1;
-}
 
-message ValidateSessionResponse {
-  bool  valid   = 1;
-  int64 user_id = 2;
-  string username = 3;
-}
 
 // =========================================================================== #
 // Service
@@ -792,10 +761,6 @@ service ChatService {
   rpc EditConversationMessage(EditConversationMessageRequest) returns (EditConversationMessageResponse);
   rpc RegenerateConversationMessage(RegenerateConversationMessageRequest) returns (RegenerateConversationMessageResponse);
   rpc ReplaceConversationMessage(ReplaceConversationMessageRequest) returns (ReplaceConversationMessageResponse);
-  rpc Register(RegisterRequest)                 returns (RegisterResponse);
-  rpc Login(LoginRequest)                       returns (LoginResponse);
-  rpc Logout(LogoutRequest)                     returns (LogoutResponse);
-  rpc ValidateSession(ValidateSessionRequest)   returns (ValidateSessionResponse);
   rpc SaveConversation(SaveConversationRequest) returns (SaveConversationResponse);
   rpc ClaimStop(ClaimStopRequest) returns (ClaimStopResponse);
   rpc SaveStoppedDraft(SaveStoppedDraftRequest) returns (SaveStoppedDraftResponse);
@@ -831,7 +796,6 @@ service ChatService {
   rpc ReopenTask(ReopenTaskRequest)     returns (ReopenTaskResponse);
   rpc DeleteTask(DeleteTaskRequest)     returns (DeleteTaskResponse);
   rpc ClearTasks(ClearTasksRequest)     returns (ClearTasksResponse);
-  rpc SetUserTimezone(SetUserTimezoneRequest) returns (SetUserTimezoneResponse);
   rpc SavePushSubscription(SavePushSubscriptionRequest) returns (SavePushSubscriptionResponse);
   rpc DeletePushSubscription(DeletePushSubscriptionRequest) returns (DeletePushSubscriptionResponse);
   rpc SaveAttachment(SaveAttachmentRequest) returns (AttachmentInfo);

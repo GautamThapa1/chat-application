@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.llm import gemini_chat
 from backend.llm.graph.supervisor import agent_prompt
@@ -17,7 +18,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "bulk.db"))
     monkeypatch.setenv("DATABASE_KEY", "bulk-test-key")
     db.init_db()
-    return db.register_user("bulk_user", "correct-horse")
+    return make_user("bulk_user", "correct-horse")
 
 
 def call(user_id, tasks, anchor=4, request="r1", name="create_tasks", control=None):
@@ -208,7 +209,7 @@ def test_regenerate_re_adds_an_undone_note_and_memory(user):
 
 
 def test_users_are_separate(user):
-    other = db.register_user("other_user", "correct-horse")
+    other = make_user("other_user", "correct-horse")
     call(user, [{"title": "A"}])
     assert titles(other) == []
 

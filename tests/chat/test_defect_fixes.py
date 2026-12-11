@@ -9,9 +9,11 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend import sqlcipher
-from backend.chat import auth_interceptor, clear_cards, db, memory_store
+from backend import internal_auth
+from backend.chat import clear_cards, db, memory_store
 from backend.llm import gemini_chat
 from backend.chat.chat_service import ChatServicer
 from backend.chat.grpc_test_support import call_async
@@ -26,7 +28,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "fix.db"))
     monkeypatch.setenv("DATABASE_KEY", "defect-test-key")
     db.init_db()
-    return db.register_user("fix_user", "correct-horse")
+    return make_user("fix_user", "correct-horse")
 
 
 def dispatch(user_id, name, arguments, **kwargs):
@@ -154,7 +156,7 @@ def test_a_note_deleted_by_card_removes_only_that_note_and_leaves_no_copy(user):
 
 
 def test_delete_note_cannot_touch_another_user_or_a_memory(user):
-    other = db.register_user("someone_else", "correct-horse")
+    other = make_user("someone_else", "correct-horse")
     theirs = db.save_note(other, "Theirs", "private")
     chat, control = chat_turn(user)
     memory = dispatch(user, "save_memory", {"title": "Mine", "content": "kept"},
@@ -204,21 +206,19 @@ def test_long_lists_are_capped(user):
 
 
 # ---- storage ----------------------------------------------------------- #
-def test_expired_sessions_and_old_idempotency_rows_are_purged(user):
-    expired = db.create_session(user, ttl_seconds=-1)
+def test_old_idempotency_rows_are_purged(user):
+    # Sessions live in the auth service now (test_login_purges_only_sessions).
     db.save_note_idempotent(user, "n", "c", "old-key")
     conn = db.get_connection()
     with conn:
         conn.execute("UPDATE api_idempotency SET updated_at = 0")
     conn.close()
 
-    live = db.create_session(user)
+    db.purge_expired()  # hourly, and at startup
 
     conn = db.get_connection()
-    assert conn.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
     assert conn.execute("SELECT count(*) FROM api_idempotency").fetchone()[0] == 0
     conn.close()
-    assert db.get_session_user(live) == user and db.get_session_user(expired) is None
 
 
 def test_later_connections_skip_passphrase_derivation(user, monkeypatch):
@@ -251,21 +251,21 @@ class Context:
     ("SaveConversation", chat_pb2.SaveConversationRequest(conversation_id=1, user_content="q")),
 ])
 def test_service_rejects_blank_text(user, method, request_message):
-    token = auth_interceptor._current_user.set(user)
+    token = internal_auth._current_user.set(user)
     try:
         with pytest.raises(ValueError, match="INVALID_ARGUMENT"):
             call_async(getattr(ChatServicer(), method), request_message, Context())
     finally:
-        auth_interceptor._current_user.reset(token)
+        internal_auth._current_user.reset(token)
 
 
 def list_conversations_error(user, request):
-    token = auth_interceptor._current_user.set(user)
+    token = internal_auth._current_user.set(user)
     try:
         with pytest.raises(ValueError) as caught:
             call_async(ChatServicer().ListConversations, request, Context())
     finally:
-        auth_interceptor._current_user.reset(token)
+        internal_auth._current_user.reset(token)
     return str(caught.value)
 
 
@@ -289,19 +289,19 @@ def test_service_hides_other_value_errors(user, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("error", [
-    db.IdempotencyConflict, db.ConfirmationInvalid, db.UsernameTaken,
+    db.IdempotencyConflict, db.ConfirmationInvalid,
 ])
 def test_named_input_errors_are_shown_to_users(error):
     assert issubclass(error, db.InvalidInput)
 
 
 def search_titles(user, keyword):
-    token = auth_interceptor._current_user.set(user)
+    token = internal_auth._current_user.set(user)
     try:
         response = call_async(ChatServicer().SearchConversations,
             chat_pb2.SearchConversationsRequest(keyword=keyword), Context())
     finally:
-        auth_interceptor._current_user.reset(token)
+        internal_auth._current_user.reset(token)
     return [row.title for row in response.results]
 
 
@@ -312,7 +312,7 @@ def test_conversation_search_matches_titles_only(user, monkeypatch):
     db.save_conversation(user, other["id"], "my garden is big", "nice")
     db.create_conversation(user, "100% sure")
     db.create_conversation(user, "1000 sure")
-    stranger = db.register_user("stranger", "correct-horse")
+    stranger = make_user("stranger", "correct-horse")
     db.create_conversation(stranger, "Garden secrets")
 
     assert search_titles(user, "garden") == ["Garden PLANS"]
@@ -322,13 +322,13 @@ def test_conversation_search_matches_titles_only(user, monkeypatch):
 
 
 def test_conversation_search_needs_four_characters(user):
-    token = auth_interceptor._current_user.set(user)
+    token = internal_auth._current_user.set(user)
     try:
         with pytest.raises(ValueError, match="INVALID_ARGUMENT: .*at least 4 characters"):
             call_async(ChatServicer().SearchConversations,
                 chat_pb2.SearchConversationsRequest(keyword=" abc "), Context())
     finally:
-        auth_interceptor._current_user.reset(token)
+        internal_auth._current_user.reset(token)
 
 
 # ---- agent replies ----------------------------------------------------- #
@@ -417,7 +417,7 @@ def test_expired_confirmations_are_purged(user):
     conversation = db.create_conversation(user)["id"]
     db.create_pending_confirmation(user, conversation, "clear_notes", "t", ttl_seconds=-1)
 
-    db.create_session(user)
+    db.purge_expired()
 
     conn = db.get_connection()
     assert conn.execute("SELECT count(*) FROM pending_confirmations").fetchone()[0] == 0
@@ -450,7 +450,7 @@ def test_deleting_a_missing_item_names_nothing(user):
 
 
 def test_another_users_item_is_not_named(user):
-    other = db.register_user("someone_else", "a-long-password-1")
+    other = make_user("someone_else", "a-long-password-1")
     note = dispatch(other, "save_note", {"title": "Secret", "content": "x"},
                     idempotency_key="s")
     chat, control = chat_turn(user)

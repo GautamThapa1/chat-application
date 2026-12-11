@@ -68,6 +68,18 @@ def startup_summary() -> str:
 
 # Must exceed the 40 stream slots so stuck tool threads cannot starve logins and session checks.
 DB_EXECUTOR_THREADS = 64
+# Login used to purge expired confirmations, old retry records and stale files;
+# login lives in the auth service now, so chat purges on a timer instead.
+PURGE_INTERVAL_SECONDS = 3600
+
+
+async def _purge_hourly() -> None:
+    while True:
+        await asyncio.sleep(PURGE_INTERVAL_SECONDS)
+        try:
+            await asyncio.to_thread(db.purge_expired)
+        except Exception:
+            logger.exception("Purge failed; will retry.")
 
 
 async def main() -> None:
@@ -113,6 +125,7 @@ async def main() -> None:
         task_reminder_worker.start()
         if backup is not None:
             backup.start()
+        purge = asyncio.create_task(_purge_hourly())
         logger.info("ChatService listening on :50051 %s", startup_summary())
 
         try:
@@ -121,6 +134,7 @@ async def main() -> None:
             logger.info("Shutting down...")
             raise  # after the cleanup below
         finally:
+            purge.cancel()
             for task in stopping:
                 await task
             await server.stop(grace=1)

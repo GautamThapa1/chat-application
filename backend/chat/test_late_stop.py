@@ -2,6 +2,7 @@
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 
 
@@ -10,7 +11,7 @@ def chat(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "late.db"))
     monkeypatch.setenv("DATABASE_KEY", "late-test-key")
     db.init_db()
-    user = db.register_user("late_user", "correct-horse")
+    user = make_user("late_user", "correct-horse")
     return user, db.create_conversation(user, "Late")["id"]
 
 

@@ -3,6 +3,7 @@
 import grpc
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend.chat import db, trackers
 from backend.chat.test_chat_stream_integration import _Client, grpc_runtime  # noqa: F401
@@ -44,7 +45,7 @@ def test_rpcs_list_confirm_and_dismiss(grpc_runtime):
 def test_another_users_draft_is_not_found(grpc_runtime):
     user_id, _, chat, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
-    other = db.register_user("someone_else", "correct-horse")
+    other = make_user("someone_else", "correct-horse")
     other_chat = db.create_conversation(other, "B")["id"]
     draft = trackers.create_draft(other, other_chat, "create", LUNCH)
     for call in (stub.ConfirmTrackerDraft, stub.DismissTrackerDraft):

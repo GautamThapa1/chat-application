@@ -171,3 +171,24 @@ def test_auth_backup_uses_its_own_object_names(auth_db):
 
     assert backup.backup_now() is True
     assert sorted(objects.objects) == ["p/auth-owner.json", "p/auth.db.enc"]
+
+
+def test_username_taken_is_shown_to_users():
+    # It reaches the browser through Register's ALREADY_EXISTS, with its message.
+    assert issubclass(store.UsernameTaken, store.InvalidInput)
+
+
+def test_sign_in_decisions_are_logged_without_the_username(auth_db, caplog):
+    import logging
+
+    async def scenario(stub):
+        await stub.Register(auth_pb2.RegisterRequest(username="newperson", password="correct-horse"))
+        assert await _code(stub.Login(auth_pb2.LoginRequest(
+            username="newperson", password="wrong-password"))) == grpc.StatusCode.UNAUTHENTICATED
+
+    with caplog.at_level(logging.INFO, logger="backend.auth"):
+        _run(scenario)
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("backend.auth")]
+    assert any(line.startswith("User registered user_id=") for line in lines)
+    assert "Login refused" in lines
+    assert "newperson" not in caplog.text and "wrong-password" not in caplog.text

@@ -5,6 +5,7 @@ import grpc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.orchestrator.fake_auth import USER_METADATA, FakeAuth
 from backend.orchestrator.conversations import router
 
 
@@ -64,6 +65,7 @@ def conversation_stub():
     )
     app = FastAPI()
     app.state.grpc_stub = stub
+    app.state.auth_stub = FakeAuth()
     app.include_router(router)
     return TestClient(app), stub
 
@@ -112,9 +114,7 @@ def test_conversation_api_forwards_session_and_supports_crud():
         stub.GetConversation,
         stub.DeleteConversation,
     ):
-        assert rpc.await_args.kwargs["metadata"] == (
-            ("session-token", "user-session"),
-        )
+        assert rpc.await_args.kwargs["metadata"] == USER_METADATA
     
 
 def test_invalid_or_foreign_conversation_id_is_not_found():
@@ -180,9 +180,7 @@ def test_conversation_search_uses_authenticated_grpc_and_returns_chunk_preview()
     assert request.keyword == "deployment instructions"
     assert request.limit == 7
     assert not request.embedding
-    assert stub.SearchConversations.await_args.kwargs["metadata"] == (
-        ("session-token", "user-session"),
-    )
+    assert stub.SearchConversations.await_args.kwargs["metadata"] == USER_METADATA
 
 
 def test_conversation_search_requires_a_session_and_nonempty_query():

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.llm.embeddings import note_content_hash
 import backend.chat.db as db
 from backend.chat import memory_store
@@ -16,8 +17,8 @@ def owners_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
     db.init_db()
-    user_a = db.register_user("alice", "correct-horse")
-    user_b = db.register_user("bob", "another-horse")
+    user_a = make_user("alice", "correct-horse")
+    user_b = make_user("bob", "another-horse")
     return user_a, user_b
 
 
@@ -1203,7 +1204,7 @@ def test_old_requests_table_gains_user_message_id(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "old_requests.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
     db.init_db()
-    user = db.register_user("old_requests", "correct-horse")
+    user = make_user("old_requests", "correct-horse")
     cid = db.create_conversation(user, "Old")["id"]
     conn = db.get_connection()
     with conn:
@@ -1240,7 +1241,7 @@ def test_old_turn_seeds_table_gains_create_anchor(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "old_seeds.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
     db.init_db()
-    user = db.register_user("old_seeds", "correct-horse")
+    user = make_user("old_seeds", "correct-horse")
     cid = db.create_conversation(user, "Old")["id"]
     conn = db.get_connection()
     with conn:

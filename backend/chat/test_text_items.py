@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.llm.embeddings import note_content_hash
 from backend.chat import db, memory_store
 
@@ -16,7 +17,7 @@ def users(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "items.db"))
     monkeypatch.setenv("DATABASE_KEY", "items-test-key")
     db.init_db()
-    return db.register_user("alice", "correct-horse"), db.register_user(
+    return make_user("alice", "correct-horse"), make_user(
         "bob", "another-horse"
     )
 

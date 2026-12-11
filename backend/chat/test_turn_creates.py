@@ -2,6 +2,7 @@
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, memory_store, text_items
 from backend.llm import gemini_chat
 from backend.llm.turn_control import TurnControl
@@ -12,7 +13,7 @@ def chat(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "creates.db"))
     monkeypatch.setenv("DATABASE_KEY", "creates-test-key")
     db.init_db()
-    user = db.register_user("creates_user", "correct-horse")
+    user = make_user("creates_user", "correct-horse")
     return user, db.create_conversation(user, "Creates")["id"]
 
 

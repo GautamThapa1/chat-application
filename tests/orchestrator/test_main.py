@@ -28,6 +28,9 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
         "ChatServiceStub",
         fake_stub_factory,
     )
+    fake_auth_stub = object()
+    monkeypatch.setattr(main.auth_pb2_grpc, "AuthServiceStub", Mock(return_value=fake_auth_stub))
+    monkeypatch.setenv("AUTH_TARGET", "auth:50053")
     setup_logging = Mock()
     monkeypatch.setattr(main, "setup_logging", setup_logging)
 
@@ -37,14 +40,16 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
         setup_logging.assert_called_once_with("orchestrator")
         assert app.state.grpc_stub is fake_stub
 
-        fake_channel_factory.assert_called_once_with(
-            "service:50051", options=main.GRPC_MESSAGE_OPTIONS
-        )
+        assert app.state.auth_stub is fake_auth_stub
+        assert [c.args for c in fake_channel_factory.call_args_list] == [
+            ("service:50051",), ("auth:50053",)]
+        assert fake_channel_factory.call_args_list[0].kwargs == {
+            "options": main.GRPC_MESSAGE_OPTIONS}
         fake_stub_factory.assert_called_once_with(fake_channel)
 
         assert fake_channel.close.await_count == 0
 
-    fake_channel.close.assert_awaited_once()
+    assert fake_channel.close.await_count == 2  # the chat and auth channels
 
 
 @pytest.mark.asyncio
@@ -61,11 +66,22 @@ async def test_lifespan_does_not_require_gemini_api_key(monkeypatch):
         "ChatServiceStub",
         Mock(return_value=object()),
     )
+    monkeypatch.setattr(main.auth_pb2_grpc, "AuthServiceStub", Mock(return_value=object()))
 
     app = FastAPI()
 
     async with main.lifespan(app):
         assert hasattr(app.state, "grpc_stub")
+
+
+@pytest.mark.asyncio
+async def test_lifespan_refuses_to_start_without_the_internal_token(monkeypatch):
+    monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
+    monkeypatch.setattr(main, "setup_logging", Mock())
+
+    with pytest.raises(RuntimeError, match="INTERNAL_SERVICE_TOKEN"):
+        async with main.lifespan(FastAPI()):
+            pass
 
 
 @pytest.mark.asyncio
@@ -77,6 +93,7 @@ async def test_websocket_route_passes_dependencies(monkeypatch):
         app=SimpleNamespace(
             state=SimpleNamespace(
                 grpc_stub=fake_stub,
+                auth_stub=object(),
             )
         )
     )

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import grpc
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend.chat import db, journal, trackers
 from backend.chat.test_chat_stream_integration import _Client, grpc_runtime  # noqa: F401
@@ -94,7 +95,7 @@ def test_list_tracker_records_with_month_totals(grpc_runtime):
 def test_list_rpcs_only_return_own_rows(grpc_runtime):
     user_id, _, chat, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
-    other = db.register_user("someone_else", "correct-horse")
+    other = make_user("someone_else", "correct-horse")
     other_chat = db.create_conversation(other, "B")["id"]
     db.save_note(other, "theirs", "secret")
     entry_id = _entry(other, "Theirs", "2026-12-01")

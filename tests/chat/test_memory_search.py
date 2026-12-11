@@ -2,6 +2,7 @@
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, memory_store, search_text
 
 MODEL = "test-embedding"
@@ -12,7 +13,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "search.db"))
     monkeypatch.setenv("DATABASE_KEY", "search-test-key")
     db.init_db()
-    return db.register_user("search_user", "correct-horse")
+    return make_user("search_user", "correct-horse")
 
 
 SEEDS = [

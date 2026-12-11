@@ -27,7 +27,7 @@ def _session_stub(request: Request) -> SessionStub:
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status_code=401, detail="Not logged in.")
-    return SessionStub(request.app.state.grpc_stub, token)
+    return SessionStub(request.app.state, token)
 
 
 async def _call(request: Request, method: str, message):

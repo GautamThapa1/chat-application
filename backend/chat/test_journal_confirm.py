@@ -5,6 +5,7 @@ import time
 import grpc
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend.chat import db, journal
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
@@ -22,7 +23,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "jc.db"))
     monkeypatch.setenv("DATABASE_KEY", "journal-confirm-key")
     db.init_db()
-    return db.register_user("jc_user", "correct-horse")
+    return make_user("jc_user", "correct-horse")
 
 
 def entries(user_id):
@@ -74,7 +75,7 @@ def test_unavailable_drafts_are_not_found(user, chat, monkeypatch, how):
         later = time.time() + journal.DRAFT_TTL_SECONDS + 1
         monkeypatch.setattr(journal.time, "time", lambda: later)
     elif how == "other user":
-        who = db.register_user("other", "correct-horse")
+        who = make_user("other", "correct-horse")
     else:
         db.delete_conversation(user, chat)
     assert journal.confirm_draft(who, draft["draft_id"]) is None

@@ -4,9 +4,9 @@ import grpc
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from backend.generated import chat_pb2
+from backend.generated import auth_pb2, chat_pb2
 from backend.orchestrator.auth import SESSION_COOKIE
-from backend.orchestrator.grpc_session import SessionStub
+from backend.orchestrator.grpc_session import SessionStub, internal_metadata
 from backend.orchestrator.rpc_log import log_rpc_failure
 
 router = APIRouter(prefix="/api", tags=["task reminders"])
@@ -34,7 +34,7 @@ def _session_stub(request: Request) -> SessionStub:
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status_code=401, detail="Not logged in.")
-    return SessionStub(request.app.state.grpc_stub, token)
+    return SessionStub(request.app.state, token)
 
 
 def _raise_rpc_error(exc: grpc.aio.AioRpcError, method: str) -> None:
@@ -62,10 +62,14 @@ async def push_config(request: Request):
 
 @router.post("/timezone")
 async def set_timezone(body: TimezoneRequest, request: Request):
+    # The timezone belongs to the user in the auth service; chat learns it with
+    # the next call (x-user-tz) and converts old date-only tasks then.
     stub = _session_stub(request)
     try:
-        await stub.SetUserTimezone(
-            chat_pb2.SetUserTimezoneRequest(timezone=body.timezone)
+        identity = await stub.identity()
+        await request.app.state.auth_stub.SetUserTimezone(
+            auth_pb2.SetUserTimezoneRequest(user_id=identity.user_id, timezone=body.timezone),
+            metadata=internal_metadata(),
         )
     except grpc.aio.AioRpcError as exc:
         _raise_rpc_error(exc, "SetUserTimezone")

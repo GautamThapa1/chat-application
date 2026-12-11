@@ -1,5 +1,6 @@
 """The schema for notes and memories on a fresh database."""
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 
 
@@ -33,7 +34,7 @@ def test_chat_embedding_tables_are_not_created_and_old_ones_are_dropped(
     finally:
         conn.close()
     db.init_db()
-    user = db.register_user("chatter", "correct-horse")
+    user = make_user("chatter", "correct-horse")
     chat = db.create_conversation(user, "Hello")
     db.save_conversation(user, chat["id"], "hi", "hello")
     conn = db.get_connection()

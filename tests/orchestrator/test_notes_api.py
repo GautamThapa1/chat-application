@@ -5,6 +5,7 @@ import grpc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.orchestrator.fake_auth import USER_METADATA, FakeAuth
 from backend.generated import chat_pb2
 from backend.orchestrator.notes import router
 
@@ -15,6 +16,7 @@ def notes_client():
     )
     app = FastAPI()
     app.state.grpc_stub = stub
+    app.state.auth_stub = FakeAuth()
     app.include_router(router)
     return TestClient(app), stub
 
@@ -37,9 +39,7 @@ def test_delete_note_forwards_authenticated_request():
     assert response.status_code == 200
     assert response.json() == {"ok": True}
     assert stub.DeleteNote.await_args.args[0].note_id == 42
-    assert stub.DeleteNote.await_args.kwargs["metadata"] == (
-        ("session-token", "user-session"),
-    )
+    assert stub.DeleteNote.await_args.kwargs["metadata"] == USER_METADATA
 
 
 def test_delete_note_rejects_invalid_id_and_missing_note():
@@ -100,7 +100,7 @@ def test_update_note_forwards_trimmed_text_and_returns_the_note():
         "note_id": 42, "title": "Groceries", "content": "Milk, eggs", "created_at": "c"}}
     sent = stub.UpdateNote.await_args.args[0]
     assert (sent.note_id, sent.title, sent.content) == (42, "Groceries", "Milk, eggs")
-    assert stub.UpdateNote.await_args.kwargs["metadata"] == (("session-token", "user-session"),)
+    assert stub.UpdateNote.await_args.kwargs["metadata"] == USER_METADATA
 
 
 def test_update_note_rejects_bad_input_without_calling_the_service():

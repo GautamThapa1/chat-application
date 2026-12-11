@@ -69,3 +69,30 @@ class ThreadedServer:
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join(timeout=5)
             self._loop.close()
+
+
+def internal_metadata(user_id, timezone: str = "UTC") -> tuple:
+    """The metadata the orchestrator sends a service for `user_id` (tests)."""
+    import os
+
+    return (("x-internal-token", os.environ["INTERNAL_SERVICE_TOKEN"]),
+            ("x-user-id", str(user_id)), ("x-user-tz", timezone))
+
+
+def make_user(username: str = "user", password: str = "", timezone: str = "UTC") -> int:
+    """A user row in chat's local list (tests): auth owns real accounts.
+
+    `password` is accepted for the old register_user call shape and ignored.
+    """
+    from backend.chat import db
+
+    conn = db.get_connection()
+    try:
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO users (username, password_hash, timezone) VALUES (?, '', ?)",
+                (username, timezone),
+            )
+        return cur.lastrowid
+    finally:
+        conn.close()

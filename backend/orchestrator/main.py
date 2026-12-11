@@ -22,7 +22,7 @@ from shared_common.common.log import setup_logging  # noqa: E402
 # At import, before uvicorn's first startup line, so every line uses our format.
 setup_logging("orchestrator")
 
-from backend.generated import chat_pb2_grpc
+from backend.generated import chat_pb2_grpc, auth_pb2_grpc
 from backend.orchestrator import (
     clear_cards,
     attachments, auth, conversations, journal, memories, notes, reminders, tasks, trackers,
@@ -42,6 +42,7 @@ GRPC_MESSAGE_OPTIONS = [
     ("grpc.max_send_message_length", 8 * 1024 * 1024),
 ]
 DEFAULT_GRPC_TARGET = "127.0.0.1:50051"
+DEFAULT_AUTH_TARGET = "127.0.0.1:50053"
 
 
 @asynccontextmanager # before yield setup and yield cleanup
@@ -49,14 +50,20 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     setup_logging("orchestrator")
     grpc_target = os.getenv("GRPC_TARGET", DEFAULT_GRPC_TARGET)
     # Plaintext on purpose: the service is on loopback (Render, local) or on the
-    # private Compose network, with its port unpublished. Session tokens cross this
-    # channel, so use TLS (grpc.aio.secure_channel, and a secure port on the
+    # private Compose network, with its port unpublished. The internal token and
+    # session tokens cross these channels, so use TLS (grpc.aio.secure_channel, and a secure port on the
     # service) before GRPC_TARGET ever points across an untrusted network.
+    if not os.getenv("INTERNAL_SERVICE_TOKEN"):
+        raise RuntimeError("Set INTERNAL_SERVICE_TOKEN: services trust only that token.")
     channel = grpc.aio.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS)
     app.state.grpc_stub = chat_pb2_grpc.ChatServiceStub(channel) # stub object of orchestrator
+    # The auth service: sign-in, and whose session a cookie holds.
+    auth_channel = grpc.aio.insecure_channel(os.getenv("AUTH_TARGET", DEFAULT_AUTH_TARGET))
+    app.state.auth_stub = auth_pb2_grpc.AuthServiceStub(auth_channel)
     try:
         yield # pasue point to give handle to FastAPI
     finally:
+        await auth_channel.close()
         await channel.close()
 
 
@@ -107,7 +114,7 @@ async def ws_chat(ws: WebSocket):
         # Closing BEFORE accept() makes the handshake fail with HTTP 403.
         await ws.close(code=1008)  # 1008 = policy violation
         return
-    stub = SessionStub(ws.app.state.grpc_stub, token)
+    stub = SessionStub(ws.app.state, token)
     await websocket_endpoint(
         ws,
         stub,

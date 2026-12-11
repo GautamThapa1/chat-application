@@ -2,6 +2,7 @@
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, memory_store
 from tests.chat import test_supervisor as sup
 from tests.chat.test_defect_fixes import part_call, part_text, response, run
@@ -15,7 +16,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "limit-test-key")
     monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
-    return db.register_user("limit_user", "correct-horse")
+    return make_user("limit_user", "correct-horse")
 
 
 def notes(start, stop):

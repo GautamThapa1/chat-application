@@ -40,6 +40,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db  # noqa: E402
 from backend.llm import web_search
 from backend.chat.chat_service import _time_context  # noqa: E402
@@ -95,7 +96,7 @@ def _isolated_app():
         db.DB_PATH = str(Path(folder) / "eval.db")
         try:
             db.init_db()
-            yield db.register_user("eval_user", secrets.token_hex(12))
+            yield make_user("eval_user", secrets.token_hex(12))
         finally:
             db.DB_PATH = path
             for name, value in before.items():

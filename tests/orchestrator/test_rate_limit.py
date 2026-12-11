@@ -17,11 +17,11 @@ def client():
     app = FastAPI()
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-    app.state.grpc_stub = MagicMock()
-    app.state.grpc_stub.Login = AsyncMock(
+    app.state.auth_stub = MagicMock()
+    app.state.auth_stub.Login = AsyncMock(
         return_value=MagicMock(session_token="t", user_id=1)
     )
-    app.state.grpc_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
+    app.state.auth_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
     app.include_router(auth.router)
     return TestClient(app)
 
@@ -42,7 +42,7 @@ def test_blocked_request_never_reaches_grpc(client):
     body = {"username": "alice", "password": "pw"}
     for _ in range(11):
         client.post("/api/login", json=body)
-    assert client.app.state.grpc_stub.Login.await_count == 10
+    assert client.app.state.auth_stub.Login.await_count == 10
 
 
 def test_register_blocks_the_sixth_attempt(client):
@@ -54,7 +54,7 @@ def test_register_blocks_the_sixth_attempt(client):
 
 def test_me_returns_the_authenticated_username(client):
     client.cookies.set("session", "valid-session")
-    client.app.state.grpc_stub.ValidateSession = AsyncMock(
+    client.app.state.auth_stub.ValidateSession = AsyncMock(
         return_value=MagicMock(valid=True, user_id=7, username="alice")
     )
 
@@ -69,8 +69,8 @@ def app_client():
     from backend.orchestrator import main
 
     reset_limits()
-    main.app.state.grpc_stub = MagicMock()
-    main.app.state.grpc_stub.Login = AsyncMock(
+    main.app.state.auth_stub = MagicMock()
+    main.app.state.auth_stub.Login = AsyncMock(
         return_value=MagicMock(session_token="t", user_id=1)
     )
     return TestClient(main.app)
@@ -174,7 +174,7 @@ def register(http, number, headers):
 
 
 def test_changing_forwarded_for_does_not_reset_the_register_limit(app_client, hosted):
-    app_client.app.state.grpc_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
+    app_client.app.state.auth_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
     codes = [
         register(app_client, n, {"x-forwarded-for": f"10.0.{n}.1",
                                  "cf-connecting-ip": "203.0.113.50"})
@@ -194,7 +194,7 @@ def test_changing_forwarded_for_does_not_reset_the_global_limit(app_client, host
 
 
 def test_visitors_behind_the_proxy_have_separate_limits(app_client, hosted):
-    app_client.app.state.grpc_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
+    app_client.app.state.auth_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
     first = [register(app_client, n, via_proxy("203.0.113.1")) for n in range(6)]
     assert first == [201] * 5 + [429]
     assert register(app_client, 7, via_proxy("203.0.113.2")) == 201
@@ -207,8 +207,8 @@ def wrong_password(client, hosted):
         grpc.StatusCode.UNAUTHENTICATED, grpc.aio.Metadata(), grpc.aio.Metadata(),
         details="Invalid username or password.",
     )
-    client.app.state.grpc_stub.Login = AsyncMock(side_effect=error)
-    return client, client.app.state.grpc_stub
+    client.app.state.auth_stub.Login = AsyncMock(side_effect=error)
+    return client, client.app.state.auth_stub
 
 
 def guess(http, number, username="victim"):

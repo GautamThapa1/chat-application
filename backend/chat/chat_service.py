@@ -21,7 +21,8 @@ from backend.chat.checkpoint_store import turn_checkpoint
 from backend.chat.llm_data import ChatDataAdapter
 from backend.llm.tracker_units import to_x100
 from backend.llm import runner as gemini_chat
-from backend.chat.auth_interceptor import AuthInterceptor, current_user_id
+from backend.chat import local_users
+from backend.internal_auth import InternalInterceptor, current_user_id
 from backend.llm.usage import TurnUsage, metered
 from backend.llm.turn_control import TurnControl, TurnStopped
 
@@ -709,45 +710,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             _log_turn(turn_log, usage)
 
     # ---------------------------------------------------------------- #
-    # Auth
+    # Saving a stopped reply
     # ---------------------------------------------------------------- #
-    async def Register(self, request, context):
-        try:
-            user_id = await asyncio.to_thread(db.register_user, request.username, request.password)
-        except db.UsernameTaken as exc:  # must come first: it is a ValueError too
-            await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        logger.info("User registered user_id=%d", user_id)  # never the username
-        return chat_pb2.RegisterResponse(user_id=user_id)
-
-    async def Login(self, request, context):
-        user_id, token = await asyncio.to_thread(
-            _login, request.username, request.password
-        )
-        if user_id is None:
-            logger.info("Login refused")  # never the username
-            await context.abort(
-                grpc.StatusCode.UNAUTHENTICATED, "Invalid username or password."
-            )
-        logger.info("Login user_id=%d", user_id)
-        return chat_pb2.LoginResponse(session_token=token, user_id=user_id)
-
-    async def Logout(self, request, context):
-        await asyncio.to_thread(db.delete_session, request.session_token)
-        return chat_pb2.LogoutResponse()
-
-    async def ValidateSession(self, request, context):
-        identity = await asyncio.to_thread(
-            db.get_session_identity, request.session_token
-        )
-        user_id, username = identity or (0, "")
-        return chat_pb2.ValidateSessionResponse(
-            valid=identity is not None,
-            user_id=user_id,
-            username=username,
-        )
-
     async def SaveConversation(self, request, context):
         # The user's text may be blank only when the message has images.
         await _require_text(context, request.assistant_content)
@@ -1608,14 +1572,6 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await _abort_invalid(context, exc)
         return chat_pb2.ClearTasksResponse(deleted_count=result["deleted_count"])
 
-    async def SetUserTimezone(self, request, context):
-        try:
-            if not await asyncio.to_thread(db.set_user_timezone, current_user_id(), request.timezone):
-                await context.abort(grpc.StatusCode.NOT_FOUND, "User not found.")
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        return chat_pb2.SetUserTimezoneResponse()
-
     async def SavePushSubscription(self, request, context):
         if not request.endpoint or not request.p256dh or not request.auth:
             await context.abort(
@@ -1638,13 +1594,6 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             current_user_id(), request.endpoint
         )
         return chat_pb2.DeletePushSubscriptionResponse(success=success)
-
-
-def _login(username: str, password: str) -> tuple[int | None, str | None]:
-    user_id = db.authenticate(username, password)
-    if user_id is None:
-        return None, None
-    return user_id, db.create_session(user_id)
 
 
 def _conversation_with_messages(user_id: int, conversation_id: int):
@@ -1691,7 +1640,7 @@ def create_server(
     # on the private compose network (it is never published to the host).
     host = host or os.getenv("GRPC_BIND", "127.0.0.1")
     server = grpc.aio.server(
-        interceptors=[AuthInterceptor()], options=GRPC_MESSAGE_OPTIONS
+        interceptors=[InternalInterceptor(on_user=local_users.ensure)], options=GRPC_MESSAGE_OPTIONS
     )
     chat_pb2_grpc.add_ChatServiceServicer_to_server(
         ChatServicer(

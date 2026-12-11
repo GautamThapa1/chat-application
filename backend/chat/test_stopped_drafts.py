@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend.chat import db
 from backend.chat.grpc_test_support import call_async
@@ -204,7 +205,7 @@ def test_a_failed_save_leaves_nothing_and_can_be_retried(chat, monkeypatch):
 
 def test_another_user_cannot_save_read_or_delete(chat):
     user_id, _, cid, _ = chat
-    other = db.register_user("someone_else", "correct-horse")
+    other = make_user("someone_else", "correct-horse")
     args = draft_args(user_id, cid, "regenerate")
     with pytest.raises(db.ConversationNotFound):
         db.save_stopped_draft(**{**args, "user_id": other})
@@ -325,14 +326,14 @@ class _Ctx:
 
 
 def call(user_id, method, request):
-    from backend.chat import auth_interceptor
+    from backend import internal_auth
     from backend.chat.chat_service import ChatServicer
 
-    token = auth_interceptor._current_user.set(user_id)
+    token = internal_auth._current_user.set(user_id)
     try:
         return call_async(getattr(ChatServicer(), method), request, _Ctx())
     finally:
-        auth_interceptor._current_user.reset(token)
+        internal_auth._current_user.reset(token)
 
 
 def test_rpcs_save_list_and_delete_a_draft(chat):

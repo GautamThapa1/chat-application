@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, trackers
 from backend.llm import gemini_chat
 from backend.llm.turn_control import TurnControl
@@ -19,7 +20,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "delete.db"))
     monkeypatch.setenv("DATABASE_KEY", "tracker-delete-key")
     db.init_db()
-    return db.register_user("delete_user", "correct-horse")
+    return make_user("delete_user", "correct-horse")
 
 
 @pytest.fixture
@@ -68,7 +69,7 @@ def test_a_record_changed_after_its_delete_card_is_not_deleted(user, chat):
 
 
 def test_another_users_record_cannot_get_a_delete_card(user, chat):
-    other = db.register_user("delete_other", "correct-horse")
+    other = make_user("delete_other", "correct-horse")
     theirs = saved(other, db.create_conversation(other, "x")["id"], WALK)
     with pytest.raises(db.InvalidInput, match="not found"):
         trackers.create_draft(user, chat, "delete", {}, record_id=theirs)

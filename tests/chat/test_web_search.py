@@ -8,6 +8,7 @@ import threading
 import httpx
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.llm import web_search, web_weather
 from backend.llm.web_search import Result
@@ -18,7 +19,7 @@ def users(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "web.db"))
     monkeypatch.setenv("DATABASE_KEY", "web-test-key")
     db.init_db()
-    return db.register_user("alice", "correct-horse"), db.register_user("bob", "another-horse")
+    return make_user("alice", "correct-horse"), make_user("bob", "another-horse")
 
 
 def _transport(*answers):

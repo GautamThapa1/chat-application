@@ -1,12 +1,10 @@
 """SQLite persistence for accounts and user-owned application data."""
 
 import hashlib
-import hmac
 import json
 import logging
 import os
 import re
-import secrets
 import sqlite3
 import time
 from datetime import (
@@ -47,6 +45,16 @@ _apply_database_key = sqlcipher.apply_key  # db_backup opens its copies with it
 
 def get_connection():
     return sqlcipher.connect(DB_PATH, ENV_PATH)
+
+
+def purge_expired() -> None:
+    """The periodic purge (hourly, and at startup through init_db)."""
+    conn = get_connection()
+    try:
+        with conn:
+            _purge_expired(conn)
+    finally:
+        conn.close()
 
 
 def _table_exists(conn, table: str) -> bool:
@@ -181,14 +189,6 @@ def init_db():
                 conn.execute(
                     "ALTER TABLE users ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'"
                 )
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    created_at INTEGER NOT NULL,
-                    expires_at INTEGER NOT NULL
-                )
-            """)
 
             _preserve_unowned_table(conn, "messages", {"user_id", "conversation_id"})
             _preserve_unowned_table(conn, "notes", {"user_id"})
@@ -1574,9 +1574,10 @@ TASK_WRITES = ("create_task", "update_task", "edit_task")
 
 
 def _purge_expired(conn) -> None:
-    """Drop expired sessions and confirmations, and retry records too old to use."""
+    """Drop expired confirmations, retry records too old to use and stale files.
+
+    Sessions live in the auth service, which purges its own."""
     now = int(time.time())
-    conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
     conn.execute("DELETE FROM pending_confirmations WHERE expires_at <= ?", (now,))
     conn.execute(
         "DELETE FROM api_idempotency WHERE updated_at < ?",
@@ -3116,181 +3117,6 @@ def reserve_web_search(
         conn.close()
 
 
-# --------------------------------------------------------------------------- #
-# Password hashing
-# --------------------------------------------------------------------------- #
-# scrypt cost parameters. n=2**14, r=8 uses ~16 MB of RAM per hash.
-_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
-
-
-def hash_password(password: str) -> str:
-    """Salted, deliberately slow hash. Format: scrypt$n$r$p$salt$hash (hex)."""
-    salt = os.urandom(16)  # unique per hash: same password -> different result
-    digest = hashlib.scrypt(
-        password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P
-    )
-    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${digest.hex()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        _, n, r, p, salt_hex, hash_hex = stored.split("$")
-        digest = hashlib.scrypt(
-            password.encode(),
-            salt=bytes.fromhex(salt_hex),
-            n=int(n), r=int(r), p=int(p),
-        )
-    except (ValueError, TypeError):
-        return False
-    return hmac.compare_digest(digest, bytes.fromhex(hash_hex))  # constant-time
-
-# --------------------------------------------------------------------------- #
-# Users
-# --------------------------------------------------------------------------- #
-class UsernameTaken(InvalidInput):
-    pass
-
-
-_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,32}$")
-_MIN_PASSWORD, _MAX_PASSWORD = 8, 128  # the max stops huge-password CPU abuse
-
-# Burns the same CPU time when the username doesn't exist, so response timing
-# can't be used to discover valid usernames.
-_DUMMY_HASH = hash_password("dummy-password-for-timing")
-
-
-def register_user(username: str, password: str) -> int:
-    """Create a user and return its id. Raises ValueError / UsernameTaken."""
-    if not _USERNAME_RE.match(username):
-        raise InvalidInput("Username must be 3-32 chars: letters, digits, underscore.")
-    if not _MIN_PASSWORD <= len(password) <= _MAX_PASSWORD:
-        raise InvalidInput(
-            f"Password must be {_MIN_PASSWORD}-{_MAX_PASSWORD} characters."
-        )
-    conn = get_connection()
-    try:
-        with conn:
-            cur = conn.execute(
-                "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-                (username, hash_password(password)),
-            )
-        return cur.lastrowid
-    except sqlite3.IntegrityError as exc: # two simultaneous sign-ups both pass the check
-        raise UsernameTaken("Username already taken.") from exc
-    finally:
-        conn.close()
-
-
-def authenticate(username: str, password: str) -> int | None:
-    """Return the user id if the credentials are right, else None."""
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
-        ).fetchone()
-    finally:
-        conn.close()
-    if row is None: # kill time to make somone trying to guess our username
-        verify_password(password, _DUMMY_HASH)  # equalize timing
-        return None
-    return row["id"] if verify_password(password, row["password_hash"]) else None
-
-# --------------------------------------------------------------------------- #
-# Sessions
-# --------------------------------------------------------------------------- #
-# A session ends after this long without activity (any authenticated RPC)...
-SESSION_TTL_SECONDS = 15 * 60
-# ...and this long after login, however active it is. Keep in step with the
-# web app's cookie lifetime (SESSION_MAX_AGE in backend/orchestrator/auth.py).
-SESSION_MAX_LIFETIME_SECONDS = 7 * 24 * 3600
-# Activity moves the end forward at most this often, to spare database writes.
-SESSION_TOUCH_INTERVAL_SECONDS = 60
-
-
 def _hash_token(token: str) -> str:
-    """Store only a hash, so a leaked DB file does not leak usable sessions."""
+    """Store only a hash of a confirmation token, never the token itself."""
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-def create_session(user_id: int, ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
-    """Create a session for a user. The raw token is returned ONCE."""
-    token = secrets.token_urlsafe(32)  # 256 bits of randomness
-    now = int(time.time())
-    conn = get_connection()
-    try:
-        with conn:
-            _purge_expired(conn)
-            conn.execute(
-                "INSERT INTO sessions (token_hash, user_id, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?)",
-                (_hash_token(token), user_id, now, now + ttl_seconds),
-            )
-    finally:
-        conn.close()
-    return token
-
-
-_LIVE_SESSION = "s.token_hash = ? AND s.expires_at > ? AND s.created_at > ?"
-
-
-def _live_session_args(token: str, now: int) -> tuple:
-    return (_hash_token(token), now, now - SESSION_MAX_LIFETIME_SECONDS)
-
-
-def get_session_user(token: str) -> int | None:
-    """The user_id for a live token, else None. This is activity: the session's
-    idle limit starts again (at most once a minute, never past its lifetime)."""
-    if not token:
-        return None
-    now = int(time.time())
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            f"SELECT s.user_id, s.created_at, s.expires_at FROM sessions AS s WHERE {_LIVE_SESSION}",
-            _live_session_args(token, now),
-        ).fetchone()
-        if row is None:
-            return None
-        new_end = min(now + SESSION_TTL_SECONDS,
-                      row["created_at"] + SESSION_MAX_LIFETIME_SECONDS)
-        if new_end - row["expires_at"] >= SESSION_TOUCH_INTERVAL_SECONDS:
-            with conn:
-                conn.execute(
-                    "UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at < ?",
-                    (new_end, _hash_token(token), new_end),
-                )
-        return row["user_id"]
-    finally:
-        conn.close()
-
-
-def get_session_identity(token: str) -> tuple[int, str] | None:
-    """(user_id, username) for a live token, in one lookup.
-
-    Only a check, not activity: the socket's per-frame check and /api/me use it,
-    so an open but idle tab does not keep its session alive."""
-    if not token:
-        return None
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            f"""SELECT u.id, u.username
-                 FROM sessions AS s
-                 JOIN users AS u ON u.id = s.user_id
-                WHERE {_LIVE_SESSION}""",
-            _live_session_args(token, int(time.time())),
-        ).fetchone()
-    finally:
-        conn.close()
-    return (row["id"], row["username"]) if row else None
-
-
-def delete_session(token: str) -> None:
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute(
-                "DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),)
-            )
-    finally:
-        conn.close()

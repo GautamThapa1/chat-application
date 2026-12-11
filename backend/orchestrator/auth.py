@@ -1,6 +1,6 @@
 """HTTP auth endpoints: register, login, logout, me.
 
-These translate HTTP <-> the gRPC auth methods. The session token lives in an
+These translate HTTP <-> the auth service's gRPC methods (auth.proto). The session token lives in an
 HttpOnly cookie, so browser JavaScript never sees it.
 """
 
@@ -13,7 +13,7 @@ import grpc
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, Field
 
-from backend.generated import chat_pb2
+from backend.generated import auth_pb2
 from backend.orchestrator.grpc_session import trace_metadata
 from backend.orchestrator.rate_limit import (
     clear_login_limit,
@@ -78,8 +78,8 @@ def _http_error(exc: grpc.aio.AioRpcError, method: str) -> HTTPException:
 @limiter.limit("5 per 15 minutes")
 async def register(body: RegisterBody, request: Request):
     try:
-        result = await request.app.state.grpc_stub.Register(
-            chat_pb2.RegisterRequest(
+        result = await request.app.state.auth_stub.Register(
+            auth_pb2.RegisterRequest(
                 username=body.username,
                 password=body.password
             ),
@@ -101,8 +101,8 @@ async def login(body: LoginBody, request: Request, response: Response):
             headers={"Retry-After": str(retry_after)},
         )
     try:
-        result = await request.app.state.grpc_stub.Login(
-            chat_pb2.LoginRequest(username=body.username, password=body.password),
+        result = await request.app.state.auth_stub.Login(
+            auth_pb2.LoginRequest(username=body.username, password=body.password),
             metadata=trace_metadata(),
         )
     except grpc.aio.AioRpcError as exc:
@@ -126,8 +126,8 @@ async def logout(request: Request, response: Response):
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         try:
-            await request.app.state.grpc_stub.Logout(
-                chat_pb2.LogoutRequest(session_token=token),
+            await request.app.state.auth_stub.Logout(
+                auth_pb2.LogoutRequest(session_token=token),
                 metadata=trace_metadata(),
             )
         except grpc.aio.AioRpcError as exc:
@@ -142,8 +142,8 @@ async def me(request: Request):
     if not token:
         raise HTTPException(status_code=401, detail="Not logged in.")
     try:
-        result = await request.app.state.grpc_stub.ValidateSession(
-            chat_pb2.ValidateSessionRequest(session_token=token),
+        result = await request.app.state.auth_stub.ValidateSession(
+            auth_pb2.ValidateSessionRequest(session_token=token),
             metadata=trace_metadata(),
         )
     except grpc.aio.AioRpcError as exc:
@@ -218,8 +218,8 @@ async def authenticate_websocket(ws: WebSocket, token: str | None = None) -> int
     if not token:
         return None
     try:
-        result = await ws.app.state.grpc_stub.ValidateSession(
-            chat_pb2.ValidateSessionRequest(session_token=token)
+        result = await ws.app.state.auth_stub.ValidateSession(
+            auth_pb2.ValidateSessionRequest(session_token=token)
         )
     except grpc.aio.AioRpcError as exc:
         log_rpc_failure("ValidateSession", exc)

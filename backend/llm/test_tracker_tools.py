@@ -3,6 +3,7 @@ without the card, nothing is guessed, and repeats make nothing new."""
 
 import pytest
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, trackers
 from backend.llm.graph.supervisor import AGENTS, agent_prompt
 from backend.llm.gemini_chat import dispatch_tool_call
@@ -17,7 +18,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "tt.db"))
     monkeypatch.setenv("DATABASE_KEY", "tracker-tools-key")
     db.init_db()
-    return db.register_user("tt_user", "correct-horse")
+    return make_user("tt_user", "correct-horse")
 
 
 @pytest.fixture

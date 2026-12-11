@@ -3,6 +3,7 @@
 import pytest
 from google.genai import types
 
+from backend.chat.grpc_test_support import make_user
 from backend.chat import db, memory_store
 from backend.llm.gemini_chat import dispatch_tool_call
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
@@ -22,7 +23,7 @@ def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "retry.db"))
     monkeypatch.setenv("DATABASE_KEY", "retry-test-key")
     db.init_db()
-    return db.register_user("retry_user", "correct-horse")
+    return make_user("retry_user", "correct-horse")
 
 
 def call(user_id, name, args, anchor, conversation=1, request="r1", control=None):
