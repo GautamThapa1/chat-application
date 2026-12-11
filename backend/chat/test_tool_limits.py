@@ -14,7 +14,6 @@ NOT_ALL_RUN = "Some actions were not run"
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "limit.db"))
     monkeypatch.setenv("DATABASE_KEY", "limit-test-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
     return make_user("limit_user", "correct-horse")
 

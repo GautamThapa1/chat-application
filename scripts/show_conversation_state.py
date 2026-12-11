@@ -1,4 +1,4 @@
-"""Print the saved agent graph state of one conversation (AGENT_CHECKPOINTS=1).
+"""Print the saved agent graph state of one conversation.
 
     DATABASE_KEY=... uv run python scripts/show_conversation_state.py <user_id> <conversation_id>
 

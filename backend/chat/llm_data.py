@@ -3,16 +3,18 @@
 Each method calls the chat function it is named after, unchanged. Importing this
 module registers an adapter as the library's default, for code that runs outside
 a turn (the legacy ``run_turn`` and direct tool calls in tests); a turn passes its
-own explicitly. It also registers chat's checkpoint provider (AGENT_CHECKPOINTS).
+own explicitly. It also registers chat's checkpoint provider.
 """
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import date
 from typing import Any
 
 from backend.chat import (
-    checkpoint_store, clear_cards, db, journal, memory_store, text_items, trackers,
+    checkpoint_store, clear_cards, db, journal, memory_store, record_proposals, text_items,
+    trackers,
 )
 from backend.llm import ports
 
@@ -146,49 +148,30 @@ class ChatDataAdapter:
     def journal_entry_version(self, entry: dict) -> str:
         return journal.entry_version(entry)
 
-    def journal_list_drafts(self, user_id: int, conversation_id: int) -> list[dict]:
-        return journal.list_drafts(user_id, conversation_id)
-
-    def journal_dismiss_draft(self, user_id: int, draft_id: int) -> bool:
-        return journal.dismiss_draft(user_id, draft_id)
-
-    def journal_create_draft(self, user_id: int, conversation_id: int, action: str,
-                             fields: dict, entry_id: int | None = None, base_version: str = "",
-                             regenerating: bool = False, anchor: int = 0,
-                             reusable: list[int] | None = None) -> dict:
-        return journal.create_draft(
-            user_id, conversation_id, action, fields, entry_id=entry_id,
-            base_version=base_version, regenerating=regenerating, anchor=anchor,
-            reusable=reusable)
-
-    def journal_confirm_draft(self, user_id: int, draft_id: int,
-                              edits: dict | None = None) -> dict | None:
-        return journal.confirm_draft(user_id, draft_id, edits)
+    def apply_record_proposal(self, user_id: int, conversation_id: int, proposal: dict,
+                              edits: dict | None) -> dict:
+        try:
+            return record_proposals.apply(user_id, conversation_id, proposal, edits)
+        except sqlite3.OperationalError:
+            raise ports.RecordsUnavailable from None
 
     # Trackers
-    def tracker_create_draft(self, user_id: int, conversation_id: int, action: str,
-                             fields: dict, record_id: int | None = None,
-                             source_hash: str = "", anchor: int = 0) -> dict:
-        return trackers.create_draft(
-            user_id, conversation_id, action, fields, record_id=record_id,
-            source_hash=source_hash, anchor=anchor)
-
     def tracker_validate(self, fields: dict) -> dict:
         return trackers.validate(fields)
 
-    def tracker_list_drafts(self, user_id: int, conversation_id: int) -> list[dict]:
-        return trackers.list_drafts(user_id, conversation_id)
+    def tracker_get_record(self, user_id: int, record_id: int) -> dict | None:
+        return trackers.get_record(user_id, record_id)
 
-    def tracker_update_draft(self, user_id: int, draft_id: int, fields: dict) -> dict | None:
-        return trackers.update_draft(user_id, draft_id, fields)
+    def tracker_version(self, record: dict) -> str:
+        return trackers.version_of(record)
 
     def tracker_totals(self, user_id: int, start: date | None, end: date | None,
                        category: str = "", unit: str = "") -> dict:
         return trackers.totals(user_id, start, end, category, unit)
 
-    def tracker_recent_drafts_and_records(self, user_id: int, conversation_id: int,
-                                          source_hash: str, since: int) -> list[dict]:
-        return trackers.recent_drafts_and_records(user_id, conversation_id, source_hash, since)
+    def tracker_records_from_message(self, user_id: int, conversation_id: int,
+                                     source_hash: str, since: int) -> list[dict]:
+        return trackers.records_from_message(user_id, conversation_id, source_hash, since)
 
     def tracker_newest_record_from(self, user_id: int, conversation_id: int) -> dict | None:
         return trackers.newest_record_from(user_id, conversation_id)

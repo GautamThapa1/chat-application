@@ -6,6 +6,7 @@ import pytest
 
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, trackers
+from backend.chat.proposal_testing import pending, save, saved_record, tracker
 from backend.llm import gemini_chat
 from backend.llm.turn_control import TurnControl
 
@@ -29,8 +30,7 @@ def chat(user):
 
 
 def saved(user, chat, fields):
-    draft = trackers.create_draft(user, chat, "create", fields)
-    return trackers.confirm_draft(user, draft["draft_id"])["record_id"]
+    return saved_record(user, chat, fields)
 
 
 def call(user, name, args, control):
@@ -47,24 +47,23 @@ def record_ids(user):
 
 def test_a_delete_card_deletes_the_record_only_when_confirmed(user, chat):
     walk, lunch = saved(user, chat, WALK), saved(user, chat, LUNCH)
-    draft = trackers.create_draft(user, chat, "delete", {}, record_id=walk)
-    assert draft["action"] == "delete" and draft["note"] == "walking"  # shows what goes
+    draft = tracker(user, chat, "delete", record_id=walk)
+    assert draft["action"] == "delete" and draft["fields"]["note"] == "walking"  # shows what goes
     assert sorted(record_ids(user)) == [walk, lunch]  # nothing deleted yet
 
-    done = trackers.confirm_draft(user, draft["draft_id"])
+    done = save(user, chat, draft)
     assert done["action"] == "delete" and done["record_id"] == walk
     assert record_ids(user) == [lunch]
-    assert trackers.list_drafts(user, chat) == []
+    assert pending(user, chat) == []
 
 
 def test_a_record_changed_after_its_delete_card_is_not_deleted(user, chat):
     walk = saved(user, chat, WALK)
-    card = trackers.create_draft(user, chat, "delete", {}, record_id=walk)
-    edit = trackers.create_draft(user, chat, "edit", {**WALK, "note": "brisk walk"},
-                                 record_id=walk)
-    trackers.confirm_draft(user, edit["draft_id"])
+    card = tracker(user, chat, "delete", record_id=walk)
+    edit = tracker(user, chat, "edit", {**WALK, "note": "brisk walk"}, record_id=walk)
+    save(user, chat, edit)
     with pytest.raises(db.InvalidInput, match="changed"):
-        trackers.confirm_draft(user, card["draft_id"])
+        save(user, chat, card)
     assert record_ids(user) == [walk]
 
 
@@ -72,26 +71,21 @@ def test_another_users_record_cannot_get_a_delete_card(user, chat):
     other = make_user("delete_other", "correct-horse")
     theirs = saved(other, db.create_conversation(other, "x")["id"], WALK)
     with pytest.raises(db.InvalidInput, match="not found"):
-        trackers.create_draft(user, chat, "delete", {}, record_id=theirs)
+        tracker(user, chat, "delete", record_id=theirs)
 
 
-def test_an_older_drafts_table_is_rebuilt_to_allow_delete(user, chat):
-    kept = trackers.create_draft(user, chat, "create", WALK)["draft_id"]
+def test_the_old_drafts_table_is_dropped(user, chat):
     conn = db.get_connection()
-    with conn:  # the table as it was made before deletes existed
-        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'tracker_drafts'"
-                           ).fetchone()[0]
-        conn.execute("ALTER TABLE tracker_drafts RENAME TO tracker_drafts_new")
-        conn.execute(sql.replace("'create', 'edit', 'delete'", "'create', 'edit'"))
-        conn.execute("INSERT INTO tracker_drafts SELECT * FROM tracker_drafts_new")
-        conn.execute("DROP TABLE tracker_drafts_new")
+    with conn:
+        conn.execute("CREATE TABLE tracker_drafts (draft_id INTEGER PRIMARY KEY)")
     conn.close()
-
     db.init_db()
-
-    assert [d["draft_id"] for d in trackers.list_drafts(user, chat)] == [kept]
-    walk = saved(user, chat, LUNCH)
-    assert trackers.create_draft(user, chat, "delete", {}, record_id=walk)["draft_id"] > kept
+    conn = db.get_connection()
+    try:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    finally:
+        conn.close()
+    assert not {"tracker_drafts", "journal_drafts"} & names
 
 
 # --- the tools ---------------------------------------------------------------------
@@ -111,16 +105,16 @@ def test_delete_tool_makes_a_card_for_a_listed_record(user, chat):
     call(user, "list_tracker_records", {}, control)
     result = call(user, "delete_tracker_record", {"record_id": walk}, control)
     assert result["action"] == "delete" and "card" in result["status"].lower()
-    assert result["draft_id"] in control.tracker_drafts  # kept when the reply is saved
+    assert result["proposal_id"] in control.touched  # stays pending after the reply
     assert record_ids(user) == [walk]  # the card deletes it, not the tool
 
 
 def test_a_guessed_record_id_is_refused(user, chat):
     walk = saved(user, chat, WALK)
-    result = call(user, "delete_tracker_record", {"record_id": walk},
-                  TurnControl(conversation_id=chat))
+    control = TurnControl(conversation_id=chat)
+    result = call(user, "delete_tracker_record", {"record_id": walk}, control)
     assert "list_tracker_records" in result["error"]
-    assert trackers.list_drafts(user, chat) == []
+    assert control.proposals == []
 
 
 def test_a_regenerated_reply_cannot_offer_a_delete(user, chat):

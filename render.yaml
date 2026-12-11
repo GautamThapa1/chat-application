@@ -43,8 +43,6 @@ services:
         value: gemini-3.5-flash-lite
       - key: GEMINI_EMBEDDING_MODEL
         value: gemini-embedding-001
-      - key: AGENT_CHECKPOINTS
-        value: "1"
       # Web search (off until the key is set)
       - key: TAVILY_API_KEY
         sync: false

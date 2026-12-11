@@ -19,7 +19,6 @@ from types import SimpleNamespace
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "jq.db"))
     monkeypatch.setenv("DATABASE_KEY", "journal-question-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     monkeypatch.setattr(journal_tools, "today_for", lambda _user: date(2026, 12, 4))
     db.init_db()
     return make_user("jq_user", "correct-horse")

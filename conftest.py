@@ -12,7 +12,6 @@ def _default_agent_settings(monkeypatch):
     # db.py loads the developer's .env on every connection without overriding
     # variables already set, so pin agent settings here: a local .env must not
     # change how tests run. Tests that need other values set them themselves.
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     # Services trust only this token; every test process uses the same one.
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
     # Chat remembers which users it has seen; each test has a fresh database.

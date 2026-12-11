@@ -1,4 +1,4 @@
-"""Tracker records: units, exact amounts, drafts and totals summed by code."""
+"""Tracker records: units, exact amounts, saved proposals and totals summed by code."""
 
 from datetime import date
 from decimal import Decimal
@@ -6,7 +6,9 @@ from decimal import Decimal
 import pytest
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, trackers
+from backend.chat import db, record_proposals, trackers
+from backend.chat.proposal_testing import dismiss, pending, save, tracker
+from backend.llm import proposals
 from backend.llm.tracker_units import normalize_unit, numbers_in, to_x100, format_amount
 
 LUNCH = {"category": "food", "event_date": "2026-12-07", "note": "lunch",
@@ -32,9 +34,9 @@ def chat(user):
 
 
 def saved(user_id, conversation_id, source_hash="", **changes):
-    draft = trackers.create_draft(user_id, conversation_id, "create", {**LUNCH, **changes},
-                                  source_hash=source_hash)
-    return trackers.confirm_draft(user_id, draft["draft_id"])
+    return record_proposals.apply(user_id, conversation_id, proposals.new(
+        "tracker", "create", trackers.validate({**LUNCH, **changes}),
+        source_hash=source_hash), None)
 
 
 def test_aliases_map_to_units_with_their_factor():
@@ -66,13 +68,13 @@ def test_amounts_are_shown_in_their_unit(monkeypatch):
     assert format_amount(300, "count") == "3 times"
 
 
-def test_a_draft_saves_nothing_until_confirmed(user, chat):
-    draft = trackers.create_draft(user, chat, "create", LUNCH)
+def test_a_proposal_saves_nothing_until_saved(user, chat):
+    draft = tracker(user, chat, "create", LUNCH)
     assert trackers.totals(user, None, None)["count"] == 0
-    done = trackers.confirm_draft(user, draft["draft_id"])
+    done = save(user, chat, draft)
     assert done["action"] == "create"
     assert trackers.totals(user, None, None)["by_unit"] == {"money": 45000}
-    assert trackers.confirm_draft(user, draft["draft_id"]) is None  # once only
+    assert save(user, chat, draft) is None  # once only
 
 
 def test_one_record_holds_amounts_in_different_units(user, chat):
@@ -83,14 +85,14 @@ def test_one_record_holds_amounts_in_different_units(user, chat):
         "by_unit": {"km": 500, "min": 2800}, "count": 1, "records": [],
         "by_category": {"workout": {"count": 1, "by_unit": {"km": 500, "min": 2800}}}}
     with pytest.raises(db.InvalidInput):
-        trackers.create_draft(user, chat, "create", {**run, "amounts": run["amounts"][:1] * 2})
+        trackers.validate({**run, "amounts": run["amounts"][:1] * 2})
 
 
 def test_bad_fields_are_refused(user, chat):
     for change in ({"category": "snacks"}, {"amounts": []}, {"note": "x" * 201},
                    {"amounts": [{"unit": "parsec", "amount_x100": 1}]}):
         with pytest.raises(db.InvalidInput):
-            trackers.create_draft(user, chat, "create", {**LUNCH, **change})
+            trackers.validate({**LUNCH, **change})
 
 
 def test_totals_filter_by_period_category_and_user(user, other_user, chat):
@@ -108,56 +110,54 @@ def test_totals_filter_by_period_category_and_user(user, other_user, chat):
 
 def test_an_edit_draft_replaces_the_record_and_changes_nothing_before(user, chat):
     record = saved(user, chat)
-    edit = trackers.create_draft(
+    edit = tracker(
         user, chat, "edit", {**LUNCH, "amounts": [{"unit": "money", "amount_x100": 35000}]},
         record_id=record["record_id"])
-    [listed] = trackers.list_drafts(user, chat)
+    [listed] = pending(user, chat)
     assert listed["before"]["amounts"] == [{"unit": "money", "amount_x100": 45000}]
     assert trackers.totals(user, None, None)["by_unit"] == {"money": 45000}
-    trackers.confirm_draft(user, edit["draft_id"])
+    save(user, chat, edit)
     totals = trackers.totals(user, None, None)
     assert totals["by_unit"] == {"money": 35000} and totals["count"] == 1
 
 
 def test_confirm_applies_card_edits(user, chat):
-    draft = trackers.create_draft(user, chat, "create", LUNCH)
-    trackers.confirm_draft(user, draft["draft_id"], {**LUNCH, "category": "entertainment"})
+    draft = tracker(user, chat, "create", LUNCH)
+    save(user, chat, draft, {**LUNCH, "category": "entertainment"})
     assert trackers.totals(user, None, None, "entertainment")["count"] == 1
 
 
 def test_card_edits_cannot_set_a_future_date(user, chat):
-    draft = trackers.create_draft(user, chat, "create", LUNCH)
+    draft = tracker(user, chat, "create", LUNCH)
     with pytest.raises(db.InvalidInput, match="future"):
-        trackers.confirm_draft(user, draft["draft_id"], {**LUNCH, "event_date": "2999-01-01"})
+        save(user, chat, draft, {**LUNCH, "event_date": "2999-01-01"})
 
 
-def test_another_users_draft_cannot_be_confirmed_or_dismissed(user, other_user, chat):
-    draft = trackers.create_draft(user, chat, "create", LUNCH)
-    assert trackers.confirm_draft(other_user, draft["draft_id"]) is None
-    assert trackers.dismiss_draft(other_user, draft["draft_id"]) is False
-    assert trackers.dismiss_draft(user, draft["draft_id"]) is True
-    assert trackers.list_drafts(user, chat) == []
+def test_another_users_proposal_cannot_be_saved_or_dismissed(user, other_user, chat):
+    draft = tracker(user, chat, "create", LUNCH)
+    assert save(other_user, chat, draft) is None
+    assert dismiss(other_user, chat, draft) is False
+    assert dismiss(user, chat, draft) is True
+    assert pending(user, chat) == []
 
 
-def test_deleting_the_chat_drops_its_drafts_but_keeps_records(user, chat):
+def test_deleting_the_chat_drops_its_proposals_but_keeps_records(user, chat):
     saved(user, chat)
-    trackers.create_draft(user, chat, "create", LUNCH)
+    tracker(user, chat, "create", LUNCH)
     assert db.delete_conversation(user, chat)
     assert trackers.totals(user, None, None)["count"] == 1
     conn = db.get_connection()
     try:
-        assert conn.execute("SELECT COUNT(*) FROM tracker_drafts").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM agent_checkpoints").fetchone()[0] == 0
     finally:
         conn.close()
 
 
-def test_recent_finds_drafts_and_records_from_the_same_message(user, chat):
+def test_records_from_the_same_message_are_found(user, chat):
     saved(user, chat, source_hash="abc")
-    trackers.create_draft(user, chat, "create", {**LUNCH, "category": "transport"},
-                          source_hash="abc")
-    found = trackers.recent_drafts_and_records(user, chat, "abc", since=0)
-    assert sorted(item["kind"] for item in found) == ["draft", "record"]
-    assert trackers.recent_drafts_and_records(user, chat, "other", since=0) == []
+    [found] = trackers.records_from_message(user, chat, "abc", since=0)
+    assert found["category"] == "food"
+    assert trackers.records_from_message(user, chat, "other", since=0) == []
 
 
 def test_the_currency_label_is_a_setting(monkeypatch):

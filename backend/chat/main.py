@@ -60,7 +60,6 @@ def startup_summary() -> str:
         f"model={os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')} "
         f"embeddings={embedding_model()} "
         f"max_input_tokens={os.getenv('GEMINI_MAX_INPUT_TOKENS', '24000')} "
-        f"checkpoints={'on' if os.getenv('AGENT_CHECKPOINTS') == '1' else 'off'} "
         f"backup={on('BACKUP_S3_BUCKET')} web_search={on('TAVILY_API_KEY')} "
         f"push={on('VAPID_PRIVATE_KEY')} log_format={os.getenv('LOG_FORMAT', 'text')}"
     )

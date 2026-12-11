@@ -422,12 +422,12 @@ function ThreadContent() {
       {bulkTasks && <TaskSummary chat={chat} summary={bulkTasks} />}
       {chat.journalDrafts.length > 0 && (
         <div className="tool-results" aria-label="Journal drafts">
-          {chat.journalDrafts.map((draft) => <JournalCard key={draft.draft_id} chat={chat} draft={draft} />)}
+          {chat.journalDrafts.map((draft) => <JournalCard key={draft.proposal_id} chat={chat} draft={draft} />)}
         </div>
       )}
       {chat.trackerDrafts.length > 0 && (
         <div className="tool-results record-grid" aria-label="Record drafts">
-          {chat.trackerDrafts.map((draft) => <TrackerCard key={draft.draft_id} chat={chat} draft={draft} />)}
+          {chat.trackerDrafts.map((draft) => <TrackerCard key={draft.proposal_id} chat={chat} draft={draft} />)}
         </div>
       )}
       {chat.clearCards.length > 0 && (

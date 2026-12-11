@@ -76,11 +76,10 @@ def test_the_service_startup_line_names_settings_but_never_secrets(monkeypatch):
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("GEMINI_MODEL", "gemini-test")
     monkeypatch.setenv("BACKUP_S3_BUCKET", "bucket")
-    monkeypatch.delenv("AGENT_CHECKPOINTS", raising=False)
 
     line = service_main.startup_summary()
 
-    assert "model=gemini-test" in line and "checkpoints=off" in line
+    assert "model=gemini-test" in line
     assert "web_search=on" in line and "backup=on" in line and "push=on" in line
     assert not any(value in line for value in secrets.values())
 

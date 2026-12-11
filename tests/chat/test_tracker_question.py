@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 
 from backend.chat.grpc_test_support import make_user
+from backend.chat.proposal_testing import journal_entry, save, saved_record
 from backend.chat import db, trackers
 from backend.llm.journal_tools import today_for
 from tests.chat.test_supervisor import Models, call, response, turn
@@ -15,7 +16,6 @@ from tests.chat.test_supervisor import Models, call, response, turn
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "tq.db"))
     monkeypatch.setenv("DATABASE_KEY", "tracker-question-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
     return make_user("tq_user", "correct-horse")
 
@@ -23,10 +23,9 @@ def user(tmp_path, monkeypatch):
 def log(user_id, category, *amounts, days_ago=0, note=""):
     chat = db.create_conversation(user_id, "log")["id"]
     day = (today_for(user_id) - timedelta(days=days_ago)).isoformat()
-    draft = trackers.create_draft(user_id, chat, "create", {
+    saved_record(user_id, chat, {
         "category": category, "event_date": day, "note": note,
         "amounts": [{"unit": unit, "amount_x100": x100} for unit, x100 in amounts]})
-    trackers.confirm_draft(user_id, draft["draft_id"])
 
 
 def ask(user_id, message, **query):

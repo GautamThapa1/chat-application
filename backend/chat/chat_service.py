@@ -14,8 +14,7 @@ import grpc
 from google.genai import errors as genai_errors
 
 from backend.generated import chat_pb2, chat_pb2_grpc
-from backend.chat import clear_cards, journal
-from backend.llm import journal_replies
+from backend.chat import clear_cards, journal, record_proposals
 from backend.chat import attachments, db, memory_store, text_items, trackers
 from backend.chat.checkpoint_store import turn_checkpoint
 from backend.chat.llm_data import ChatDataAdapter
@@ -155,8 +154,7 @@ def _change_cards(tool: str, result) -> list[dict]:
 
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
-               replace_assistant_id: int | None, drafts: list[int],
-               tracker_drafts: list[int] = (), clear_cards_asked: list[str] = (),
+               replace_assistant_id: int | None, clear_cards_asked: list[str] = (),
                changes: list[dict] = ()) -> None:
     """Commit a finished reply (one complete sync unit, run in a thread).
 
@@ -169,8 +167,6 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             message,
             full_text,
             request.request_id,
-            keep_drafts=drafts,
-            keep_tracker_drafts=list(tracker_drafts),
             changes=list(changes),
         ):
             raise ValueError("Could not save the edited message.")
@@ -193,8 +189,6 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             full_text,
             request.request_id,
             attachment_ids=list(request.attachment_ids),
-            keep_drafts=list(drafts),
-            keep_tracker_drafts=list(tracker_drafts),
             keep_clear_cards=list(clear_cards_asked),
             changes=list(changes),
         )
@@ -234,15 +228,6 @@ def _journal_fields(values: dict) -> chat_pb2.JournalFields:
     return chat_pb2.JournalFields(**{name: values[name] for name in journal.EDITABLE})
 
 
-def _journal_draft(draft: dict) -> chat_pb2.JournalDraft:
-    before = draft.get("before")
-    return chat_pb2.JournalDraft(
-        draft_id=draft["draft_id"], action=draft["action"],
-        entry_id=draft["entry_id"] or 0, fields=_journal_fields(draft),
-        before=_journal_fields(before) if before else None,
-    )
-
-
 def _tracker_fields(values: dict) -> chat_pb2.TrackerFields:
     return chat_pb2.TrackerFields(
         category=values["category"], event_date=values["event_date"], note=values["note"],
@@ -250,12 +235,16 @@ def _tracker_fields(values: dict) -> chat_pb2.TrackerFields:
                  for a in values["amounts"]])
 
 
-def _tracker_draft(draft: dict) -> chat_pb2.TrackerDraft:
-    before = draft.get("before")
-    return chat_pb2.TrackerDraft(
-        draft_id=draft["draft_id"], action=draft["action"],
-        record_id=draft["record_id"] or 0, fields=_tracker_fields(draft),
-        before=_tracker_fields(before) if before else None,
+def _record_proposal(card: dict) -> chat_pb2.RecordProposal:
+    journal_type = card["type"] == "journal"
+    fields, before = card["fields"], card.get("before")
+    convert = _journal_fields if journal_type else _tracker_fields
+    name = "journal" if journal_type else "tracker"
+    return chat_pb2.RecordProposal(
+        proposal_id=card["proposal_id"], type=card["type"], action=card["action"],
+        record_id=card["record_id"] or 0, unchanged=card["unchanged"],
+        created_at=card["created_at"],
+        **{name: convert(fields)}, **({f"{name}_before": convert(before)} if before else {}),
     )
 
 
@@ -288,8 +277,6 @@ def _month_so_far(user_id: int):
 
 _NO_ENTRY = "Journal entry not found."
 _NO_RECORD = "Record not found."
-_NO_DRAFT = "Journal draft not found."
-_NO_TRACKER_DRAFT = "Record draft not found."
 _NO_CLEAR_CARD = "This request has expired or was already answered. Ask again."
 _EMPTY_MESSAGE = "Message content must not be empty."
 
@@ -357,6 +344,17 @@ def _report_stop_save(save: "asyncio.Future") -> None:
         logger.warning("Stop save failed: %s", type(error).__name__)
     elif save.result() != "not_claimed":
         logger.info("Stop saved by the service: %s", save.result())
+
+
+def _forget_turn_state(user_id: int, conversation_id: int) -> None:
+    """Drop the conversation's saved agent state in the background (it may run
+    while the handler is being cancelled, so it is not awaited)."""
+    task = asyncio.ensure_future(record_proposals.forget_thread(user_id, conversation_id))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+_background: set = set()
 
 
 def _log_turn(turn_log: dict, usage: "TurnUsage") -> None:
@@ -556,10 +554,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 time_context = await asyncio.to_thread(_time_context, user_id)
                 answered = None
                 if mode == "message" and not request.attachment_ids:
-                    answered = await asyncio.to_thread(
-                        journal_replies.typed_answer,
-                        user_id, request.conversation_id, message, history,
-                    )
+                    answered = await record_proposals.typed_answer(
+                        user_id, request.conversation_id, message, history)
                 control = TurnControl(
                     allow_writes=mode != "regenerate",
                     can_confirm=mode == "message",
@@ -573,6 +569,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     editing=mode == "edit",
                 )
                 saver, thread = turn_checkpoint(user_id, request.conversation_id)
+                turn_log["graph_ran"] = not answered
                 turn = _fixed_turn(answered) if answered else gemini_chat.run_turn_async(
                     message,
                     self._gemini_client,
@@ -646,8 +643,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                 # so a started save always runs to its commit (or failure).
                 save = asyncio.ensure_future(asyncio.to_thread(
                     _save_turn, request, user_id, mode, message, full_text,
-                    replace_assistant_id, [made[0] for made in control.journal_drafts],
-                    list(control.tracker_drafts), list(control.clear_cards),
+                    replace_assistant_id, list(control.clear_cards),
                     changes,
                 ))
                 try:
@@ -707,6 +703,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     error=chat_pb2.ChatError(message=_CHAT_STREAM_ERROR_MESSAGE),
                 )
         finally:
+            if turn_log.get("graph_ran") and turn_log["outcome"] != "completed":
+                # A failed or stopped turn leaves no journal or tracker card.
+                _forget_turn_state(user_id, request.conversation_id)
             _log_turn(turn_log, usage)
 
     # ---------------------------------------------------------------- #
@@ -792,32 +791,29 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await context.abort(grpc.StatusCode.NOT_FOUND, "Draft not found.")
         return chat_pb2.DeleteStoppedDraftResponse(success=True)
 
-    async def ListJournalDrafts(self, request, context):
-        drafts = await asyncio.to_thread(
-            journal.list_drafts, current_user_id(), request.conversation_id)
-        return chat_pb2.ListJournalDraftsResponse(
-            drafts=[_journal_draft(draft) for draft in drafts])
+    async def ListRecordProposals(self, request, context):
+        cards = await record_proposals.list_pending(current_user_id(), request.conversation_id)
+        return chat_pb2.ListRecordProposalsResponse(
+            proposals=[_record_proposal(card) for card in cards])
 
-    async def ConfirmJournalDraft(self, request, context):
+    async def ResolveRecordProposal(self, request, context):
         edits = None
-        if request.HasField("edits"):
-            edits = {name: getattr(request.edits, name) for name in journal.EDITABLE}
-            edits["tags"] = list(edits["tags"])
         try:
-            done = await asyncio.to_thread(
-                journal.confirm_draft, current_user_id(), request.draft_id, edits)
+            if request.HasField("journal_edits"):
+                edits = {name: getattr(request.journal_edits, name) for name in journal.EDITABLE}
+                edits["tags"] = list(edits["tags"])
+            elif request.HasField("tracker_edits"):
+                edits = _tracker_edits(request.tracker_edits)
+            outcome = await record_proposals.resolve(
+                current_user_id(), request.conversation_id, request.proposal_id,
+                request.decision, edits)
         except ValueError as exc:
             await _abort_invalid(context, exc)
-        if done is None:
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_DRAFT)
-        logger.info("Journal draft saved action=%s user_id=%d", done["action"], current_user_id())
-        return chat_pb2.ConfirmJournalDraftResponse(**done)
-
-    async def DismissJournalDraft(self, request, context):
-        if not await asyncio.to_thread(
-                journal.dismiss_draft, current_user_id(), request.draft_id):
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_DRAFT)
-        return chat_pb2.DismissJournalDraftResponse(success=True)
+        record = outcome["record"] or {}
+        return chat_pb2.ResolveRecordProposalResponse(
+            status=outcome["status"], message=outcome["message"],
+            action=record.get("action", ""),
+            record_id=record.get("entry_id") or record.get("record_id") or 0)
 
     async def ListJournalEntries(self, request, context):
         try:
@@ -904,31 +900,6 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         if not deleted:
             await context.abort(grpc.StatusCode.NOT_FOUND, _NO_RECORD)
         return chat_pb2.DeleteTrackerRecordResponse(success=True)
-
-    async def ListTrackerDrafts(self, request, context):
-        drafts = await asyncio.to_thread(
-            trackers.list_drafts, current_user_id(), request.conversation_id)
-        return chat_pb2.ListTrackerDraftsResponse(
-            drafts=[_tracker_draft(draft) for draft in drafts])
-
-    async def ConfirmTrackerDraft(self, request, context):
-        try:
-            edits = _tracker_edits(request.edits) if request.HasField("edits") else None
-            done = await asyncio.to_thread(
-                trackers.confirm_draft, current_user_id(), request.draft_id, edits)
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        if done is None:
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_TRACKER_DRAFT)
-        logger.info("Tracker draft saved action=%s user_id=%d", done["action"], current_user_id())
-        return chat_pb2.ConfirmTrackerDraftResponse(
-            action=done["action"], record_id=done["record_id"])
-
-    async def DismissTrackerDraft(self, request, context):
-        if not await asyncio.to_thread(
-                trackers.dismiss_draft, current_user_id(), request.draft_id):
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_TRACKER_DRAFT)
-        return chat_pb2.DismissTrackerDraftResponse(success=True)
 
     async def ListClearCards(self, request, context):
         cards = await asyncio.to_thread(

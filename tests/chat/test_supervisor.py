@@ -19,7 +19,6 @@ from backend.llm.turn_control import TurnControl, TurnStopped
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "sup.db"))
     monkeypatch.setenv("DATABASE_KEY", "supervisor-test-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
     return make_user("sup_user", "correct-horse")
 
@@ -266,7 +265,6 @@ def test_tool_rounds_are_limited_across_the_whole_turn(user):
 
 
 def test_saved_state_shows_the_route(user, monkeypatch):
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "1")
     chat = db.create_conversation(user, "A")["id"]
     models = Models(streams=[
         [response(call("transfer_to_tasks", instruction="list them"))],

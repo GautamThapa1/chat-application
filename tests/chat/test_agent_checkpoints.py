@@ -1,4 +1,4 @@
-"""Graph state saved per conversation (AGENT_CHECKPOINTS=1).
+"""Graph state saved per conversation.
 
 SQLite messages stay the source of truth: every turn rebuilds the model's
 input from them. The checkpoint is a per-conversation record of the last turn.
@@ -23,7 +23,6 @@ from backend.llm.turn_control import TurnControl
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "ckpt.db"))
     monkeypatch.setenv("DATABASE_KEY", "checkpoint-test-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "1")
     db.init_db()
     return make_user("ck_user", "correct-horse")
 
@@ -184,15 +183,6 @@ def test_other_users_cannot_share_a_thread(user):
 
 def test_turn_without_a_conversation_leaves_no_state(user):
     turn(user, None, "hi", Models(streams=[[response(text("hey"))]]))
-    assert list(SqlCipherSaver().list(None)) == []
-
-
-def test_checkpoints_off_saves_nothing(user, monkeypatch):
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
-    chat = db.create_conversation(user, "A")["id"]
-    reply, _ = turn(user, chat, "hi", Models(streams=[[response(text("hey"))]]))
-
-    assert reply == "hey"
     assert list(SqlCipherSaver().list(None)) == []
 
 

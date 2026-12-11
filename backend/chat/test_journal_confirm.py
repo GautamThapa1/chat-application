@@ -1,5 +1,6 @@
-"""Confirming and dismissing journal drafts, by card (RPC) or typed reply."""
+"""Saving and dismissing journal proposals, by card (RPC) or typed reply."""
 
+import asyncio
 import time
 
 import grpc
@@ -7,7 +8,8 @@ import pytest
 
 from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
-from backend.chat import db, journal
+from backend.chat import db, journal, record_proposals
+from backend.llm import proposals
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, chat_setup,
 )
@@ -30,14 +32,42 @@ def entries(user_id):
     return journal.get_entries(user_id, journal.matching_ids(user_id, None, None))
 
 
+def pending(user_id, conversation):
+    return asyncio.run(record_proposals.list_pending(user_id, conversation))
+
+
+def _park(user_id, conversation, proposal):
+    parked = asyncio.run(record_proposals._parked(user_id, conversation))
+    asyncio.run(record_proposals.seed_pending(user_id, conversation, [*parked, proposal]))
+    return proposal
+
+
 def create(user_id, conversation, **changes):
-    return journal.create_draft(user_id, conversation, "create", {**FIELDS, **changes})
+    fields = journal.validate_fields({**FIELDS, **changes})
+    return _park(user_id, conversation, proposals.new(
+        "journal", "create", fields, summary=fields["title"]))
 
 
 def change(user_id, conversation, entry, action, **changes):
-    return journal.create_draft(
-        user_id, conversation, action, {**entry, **changes}, entry["id"],
-        journal.entry_version(entry))
+    return _park(user_id, conversation, proposals.new(
+        "journal", action, journal.validate_fields({**entry, **changes}),
+        record_id=entry["id"], base_version=journal.entry_version(entry)))
+
+
+def confirm(user_id, conversation, proposal, edits=None):
+    """The outcome's record, None if no longer pending; refusals raise InvalidInput."""
+    outcome = asyncio.run(record_proposals.resolve(
+        user_id, conversation, proposal["proposal_id"], "save", edits))
+    if outcome["status"] == "refused":
+        if outcome["message"] in ("This draft is no longer pending.", "This draft expired."):
+            return None
+        raise db.InvalidInput(outcome["message"])
+    return outcome["record"]
+
+
+def dismiss(user_id, conversation, proposal):
+    return asyncio.run(record_proposals.resolve(
+        user_id, conversation, proposal["proposal_id"], "dismiss", None))["status"] == "dismissed"
 
 
 @pytest.fixture
@@ -47,24 +77,24 @@ def chat(user):
 
 def test_confirm_saves_the_shown_fields_once(user, chat):
     draft = create(user, chat)
-    result = journal.confirm_draft(user, draft["draft_id"])
+    result = confirm(user, chat, draft)
     assert result["action"] == "create" and result["title"] == "Proposal"
     assert [e["tags"] for e in entries(user)] == [["client"]]
-    assert journal.confirm_draft(user, draft["draft_id"]) is None
-    assert len(entries(user)) == 1 and journal.list_drafts(user, chat) == []
+    assert confirm(user, chat, draft) is None
+    assert len(entries(user)) == 1 and pending(user, chat) == []
 
 
 def test_confirm_with_edits(user, chat):
     draft = create(user, chat)
-    journal.confirm_draft(user, draft["draft_id"], {**FIELDS, "title": "Edited"})
+    confirm(user, chat, draft, {**FIELDS, "title": "Edited"})
     assert [e["title"] for e in entries(user)] == ["Edited"]
 
 
 def test_bad_edits_keep_the_draft(user, chat):
     draft = create(user, chat)
     with pytest.raises(db.InvalidInput):
-        journal.confirm_draft(user, draft["draft_id"], {**FIELDS, "category": "x"})
-    assert entries(user) == [] and journal.list_drafts(user, chat)
+        confirm(user, chat, draft, {**FIELDS, "category": "x"})
+    assert entries(user) == [] and pending(user, chat)
 
 
 @pytest.mark.parametrize("how", ["expired", "other user", "deleted chat"])
@@ -72,19 +102,19 @@ def test_unavailable_drafts_are_not_found(user, chat, monkeypatch, how):
     draft = create(user, chat)
     who = user
     if how == "expired":
-        later = time.time() + journal.DRAFT_TTL_SECONDS + 1
-        monkeypatch.setattr(journal.time, "time", lambda: later)
+        later = time.time() + proposals.TTL_SECONDS + 1
+        monkeypatch.setattr(record_proposals.time, "time", lambda: later)
     elif how == "other user":
         who = make_user("other", "correct-horse")
     else:
         db.delete_conversation(user, chat)
-    assert journal.confirm_draft(who, draft["draft_id"]) is None
-    assert journal.dismiss_draft(who, draft["draft_id"]) is False
+    assert confirm(who, chat, draft) is None
+    assert dismiss(who, chat, draft) is False
     assert entries(user) == []
 
 
 def saved(user_id, chat):
-    journal.confirm_draft(user_id, create(user_id, chat)["draft_id"])
+    confirm(user_id, chat, create(user_id, chat))
     return entries(user_id)[0]
 
 
@@ -93,9 +123,9 @@ def test_edit_applies_on_confirm_and_stale_ones_are_refused(user, chat):
     first = change(user, chat, entry, "edit", content="First")
     second = change(user, chat, entry, "edit", content="Second")
     assert entries(user)[0]["content"] == "Done."
-    journal.confirm_draft(user, first["draft_id"])
+    confirm(user, chat, first)
     with pytest.raises(db.InvalidInput, match="changed after the card"):
-        journal.confirm_draft(user, second["draft_id"])
+        confirm(user, chat, second)
     assert entries(user)[0]["content"] == "First"
 
 
@@ -103,19 +133,19 @@ def test_saving_an_unchanged_edit_is_refused_and_keeps_the_card(user, chat):
     entry = saved(user, chat)
     draft = change(user, chat, entry, "edit")
     with pytest.raises(db.InvalidInput, match="Nothing was changed"):
-        journal.confirm_draft(user, draft["draft_id"])
-    assert [d["draft_id"] for d in journal.list_drafts(user, chat)] == [draft["draft_id"]]
+        confirm(user, chat, draft)
+    assert [d["proposal_id"] for d in pending(user, chat)] == [draft["proposal_id"]]
 
-    journal.confirm_draft(user, draft["draft_id"], {"content": "Edited by hand."})
+    confirm(user, chat, draft, {"content": "Edited by hand."})
     assert entries(user)[0]["content"] == "Edited by hand."
 
 
 def test_delete_confirm_removes_the_entry_and_dismiss_keeps_it(user, chat):
     entry = saved(user, chat)
     keep = change(user, chat, entry, "delete")
-    assert journal.dismiss_draft(user, keep["draft_id"]) and entries(user)
+    assert dismiss(user, chat, keep) and entries(user)
     gone = change(user, chat, entry, "delete")
-    assert journal.confirm_draft(user, gone["draft_id"])["action"] == "delete"
+    assert confirm(user, chat, gone)["action"] == "delete"
     assert entries(user) == []
 
 
@@ -124,7 +154,7 @@ def offer(user_id, chat, action="create"):
     draft = create(user_id, chat)
     db.save_conversation(
         user_id, chat, "I finished it",
-        "Nice.\n\n" + journal_offer(draft["title"], action), "seed")
+        "Nice.\n\n" + journal_offer(draft["fields"]["title"], action), "seed")
     return draft
 
 
@@ -151,7 +181,7 @@ def test_typed_no_dismisses(chat_setup):
     offer(user_id, chat)
     events, _ = send(chat_setup, "no", mode="message")
     assert events[-1].completed.full_text == "Dismissed. Nothing was saved."
-    assert entries(user_id) == [] and journal.list_drafts(user_id, chat) == []
+    assert entries(user_id) == [] and pending(user_id, chat) == []
 
 
 @pytest.mark.parametrize("word", ["haan", "yes, and add a task", "sí"])
@@ -182,33 +212,37 @@ def test_editing_a_message_to_yes_confirms_nothing(chat_setup):
 
 
 # ---- RPCs ----------------------------------------------------------------- #
-def test_rpcs_list_confirm_and_dismiss(grpc_runtime):
+def test_rpcs_list_save_and_dismiss(grpc_runtime):
     user_id, _, chat, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
     first = create(user_id, chat)
     second = create(user_id, chat, title="Other")
-    listed = stub.ListJournalDrafts(
-        chat_pb2.ListJournalDraftsRequest(conversation_id=chat), metadata=metadata)
-    assert [d.fields.title for d in listed.drafts] == ["Proposal", "Other"]
-    done = stub.ConfirmJournalDraft(
-        chat_pb2.ConfirmJournalDraftRequest(draft_id=first["draft_id"]),
+    listed = stub.ListRecordProposals(
+        chat_pb2.ListRecordProposalsRequest(conversation_id=chat), metadata=metadata)
+    assert [p.journal.title for p in listed.proposals] == ["Proposal", "Other"]
+    done = stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
+        conversation_id=chat, proposal_id=first["proposal_id"], decision="save"),
         metadata=metadata)
-    assert done.title == "Proposal" and len(entries(user_id)) == 1
-    stub.DismissJournalDraft(
-        chat_pb2.DismissJournalDraftRequest(draft_id=second["draft_id"]),
+    assert (done.status, done.action) == ("saved", "create") and len(entries(user_id)) == 1
+    assert done.record_id == entries(user_id)[0]["id"]
+    stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
+        conversation_id=chat, proposal_id=second["proposal_id"], decision="dismiss"),
         metadata=metadata)
+    again = stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
+        conversation_id=chat, proposal_id=second["proposal_id"], decision="save"),
+        metadata=metadata)
+    assert (again.status, again.message) == ("refused", "This draft is no longer pending.")
     with pytest.raises(grpc.RpcError) as error:
-        stub.ConfirmJournalDraft(
-            chat_pb2.ConfirmJournalDraftRequest(draft_id=second["draft_id"]),
-            metadata=metadata)
-    assert error.value.code() == grpc.StatusCode.NOT_FOUND
+        stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
+            conversation_id=chat, proposal_id="x", decision="maybe"), metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
     with pytest.raises(grpc.RpcError) as error:
-        stub.ListJournalDrafts(chat_pb2.ListJournalDraftsRequest(conversation_id=chat))
+        stub.ListRecordProposals(chat_pb2.ListRecordProposalsRequest(conversation_id=chat))
     assert error.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
 
 def test_card_edits_cannot_set_a_future_date(user, chat):
     draft = create(user, chat)
     with pytest.raises(db.InvalidInput, match="future"):
-        journal.confirm_draft(user, draft["draft_id"], {**FIELDS, "event_date": "2999-01-01"})
-    assert entries(user) == [] and journal.list_drafts(user, chat)
+        confirm(user, chat, draft, {**FIELDS, "event_date": "2999-01-01"})
+    assert entries(user) == [] and pending(user, chat)

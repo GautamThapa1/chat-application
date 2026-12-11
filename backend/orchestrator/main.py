@@ -25,7 +25,8 @@ setup_logging("orchestrator")
 from backend.generated import chat_pb2_grpc, auth_pb2_grpc
 from backend.orchestrator import (
     clear_cards,
-    attachments, auth, conversations, journal, memories, notes, reminders, tasks, trackers,
+    attachments, auth, conversations, journal, memories, notes, record_proposals, reminders, tasks,
+    trackers,
 )
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rate_limit import (
@@ -133,6 +134,7 @@ app.include_router(attachments.router)
 app.include_router(conversations.router)
 app.include_router(journal.router)
 app.include_router(trackers.router)
+app.include_router(record_proposals.router)
 app.include_router(clear_cards.router)
 app.include_router(memories.router)
 app.include_router(notes.router)

@@ -4,7 +4,10 @@ import pytest
 
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal, memory_store
-from backend.llm import gemini_chat
+from backend.chat.proposal_testing import pending
+from backend.llm.journal_dates import resolve_event_date
+from backend.llm.journal_tools import today_for
+from backend.llm import gemini_chat, proposals
 from backend.llm.graph.supervisor import agent_prompt
 from backend.llm.gemini_chat import dispatch_tool_call
 from backend.llm.turn_control import TurnControl
@@ -18,7 +21,6 @@ ENTRY = {"title": "Proposal done", "content": "Felt good.", "category": "work",
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "jt.db"))
     monkeypatch.setenv("DATABASE_KEY", "journal-tools-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
     return make_user("jt_user", "correct-horse")
 
@@ -54,7 +56,7 @@ def test_propose_saves_no_entry(user, chat):
     assert result["status"] == "📔 Journal draft ready" and result["action"] == "create"
     assert result["event_date"]
     assert entries(user) == []
-    assert [d["draft_id"] for d in journal.list_drafts(user, chat)] == [result["draft_id"]]
+    assert [p["proposal_id"] for p in control.proposals] == [result["proposal_id"]]
     assert control.closing_text() == (
         'Journal draft "Proposal done" is waiting: reply "yes" to save it '
         'or "no" to dismiss it.')
@@ -71,31 +73,32 @@ def test_sixth_draft_is_refused(user, chat):
     control = TurnControl(conversation_id=chat)
     results = [call(user, "propose_journal_entry", {**ENTRY, "title": f"T{n}"}, control)
                for n in range(6)]
-    assert "error" in results[5] and len(journal.list_drafts(user, chat)) == 5
+    assert "error" in results[5] and len(control.proposals) == 5
 
 
 def test_repeating_a_proposal_keeps_one_draft(user, chat):
     control = TurnControl(conversation_id=chat)
     first = call(user, "propose_journal_entry", ENTRY, control)
     again = call(user, "propose_journal_entry", ENTRY, control)
-    assert first["draft_id"] == again["draft_id"] and len(control.journal_drafts) == 1
+    assert first["proposal_id"] == again["proposal_id"] and len(control.touched) == 1
 
 
 def test_dismissed_event_is_not_offered_again(user, chat):
-    control = TurnControl(conversation_id=chat)
-    draft = call(user, "propose_journal_entry", ENTRY, control)
-    assert journal.dismiss_draft(user, draft["draft_id"])
-    again = call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))
-    assert "dismissed" in again["error"] and journal.list_drafts(user, chat) == []
+    key = proposals.event_key(
+        call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))[
+            "event_date"], ENTRY["title"])
+    control = TurnControl(conversation_id=chat, dismissed=[key])
+    again = call(user, "propose_journal_entry", ENTRY, control)
+    assert "dismissed" in again["error"] and control.proposals == []
 
 
 @pytest.mark.parametrize("change", [
     {"date": "2999-01-01"}, {"category": "fun"}, {"title": " "},
 ])
 def test_bad_proposals_go_back_to_the_model(user, chat, change):
-    result = call(user, "propose_journal_entry", {**ENTRY, **change},
-                  TurnControl(conversation_id=chat))
-    assert "error" in result and journal.list_drafts(user, chat) == []
+    control = TurnControl(conversation_id=chat)
+    result = call(user, "propose_journal_entry", {**ENTRY, **change}, control)
+    assert "error" in result and control.proposals == []
 
 
 @pytest.mark.parametrize("name, args", [
@@ -104,8 +107,9 @@ def test_bad_proposals_go_back_to_the_model(user, chat, change):
 ])
 def test_regenerate_creates_no_draft(user, chat, name, args):
     add(user)
-    result = call(user, name, args, TurnControl(conversation_id=chat, allow_writes=False))
-    assert "error" in result and journal.list_drafts(user, chat) == []
+    control = TurnControl(conversation_id=chat, allow_writes=False)
+    result = call(user, name, args, control)
+    assert "error" in result and control.proposals == []
 
 
 def test_edit_makes_a_draft_and_changes_nothing(user, chat):
@@ -160,7 +164,7 @@ def test_one_message_creates_a_task_and_a_draft(user, chat):
     reply, _ = sup.turn(user, models, "finished the proposal, remind me to invoice",
                         conversation_id=chat)
     assert [t["title"] for t in db.get_tasks(user)] == ["Send invoice"]
-    assert len(journal.list_drafts(user, chat)) == 1 and entries(user) == []
+    assert len(pending(user, chat)) == 1 and entries(user) == []
     assert reply.endswith('"no" to dismiss it.')
 
 
@@ -177,7 +181,7 @@ def test_memory_in_a_journal_turn_needs_the_word(user, chat, order, message, sav
         replies=[sup.response(sup.text("A.")), sup.response(sup.text("B."))])
     sup.turn(user, models, message, conversation_id=chat)
     assert memory_store.list_memories(user)[1] == saved
-    assert len(journal.list_drafts(user, chat)) == 1
+    assert len(pending(user, chat)) == 1
 
 
 def test_prompt_offers_drafts_for_english_messages_only():
@@ -186,32 +190,26 @@ def test_prompt_offers_drafts_for_english_messages_only():
     assert "transfer_to_journal" in agent_prompt("router")
 
 
-def regenerating(chat):
-    return TurnControl(conversation_id=chat, allow_writes=False)
+def regenerating(chat, **fields):
+    return TurnControl(conversation_id=chat, allow_writes=False, **fields)
 
 
 def test_regenerating_after_dismiss_offers_the_draft_again(user, chat):
     first = call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))
-    journal.dismiss_draft(user, first["draft_id"])
-    control = regenerating(chat)
+    control = regenerating(chat, dismissed=[
+        proposals.event_key(first["event_date"], ENTRY["title"])])
     again = call(user, "propose_journal_entry", ENTRY, control)
-    assert [d["draft_id"] for d in journal.list_drafts(user, chat)] == [again["draft_id"]]
+    assert [p["proposal_id"] for p in control.proposals] == [again["proposal_id"]]
+    assert control.dismissed == []
     assert 'reply "yes"' in control.closing_text()
     assert entries(user) == []
 
 
-def test_regenerating_keeps_the_pending_draft_offered(user, chat):
-    first = call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))
-    control = regenerating(chat)
-    again = call(user, "propose_journal_entry", ENTRY, control)
-    assert again["draft_id"] == first["draft_id"] and control.closing_text()
-
-
 def test_regenerating_after_save_offers_no_second_copy(user, chat):
-    first = call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))
-    journal.confirm_draft(user, first["draft_id"])
-    again = call(user, "propose_journal_entry", ENTRY, regenerating(chat))
-    assert "already saved" in again["error"] and journal.list_drafts(user, chat) == []
+    add(user, event_date=resolve_event_date("", today_for(user)).isoformat())
+    control = regenerating(chat)
+    again = call(user, "propose_journal_entry", {**ENTRY, "date": ""}, control)
+    assert "already saved" in again["error"] and control.proposals == []
 
 
 def test_router_keeps_questions_about_others_out_of_the_journal():
@@ -241,7 +239,6 @@ def test_an_edit_that_changes_nothing_makes_no_card(user, chat, changes):
     result = call(user, "update_journal_entry", {"entry_id": entry, **changes},
                   TurnControl(conversation_id=chat))
     assert "Nothing to change" in result["error"]
-    assert journal.list_drafts(user, chat) == []
 
 
 def test_an_entry_id_alone_opens_the_entry_for_the_user_to_edit(user, chat):
@@ -249,19 +246,19 @@ def test_an_entry_id_alone_opens_the_entry_for_the_user_to_edit(user, chat):
     control = TurnControl(conversation_id=chat)
     result = call(user, "update_journal_entry", {"entry_id": entry}, control)
 
-    assert "error" not in result and result["unchanged"] is True
-    [draft] = journal.list_drafts(user, chat)
-    assert draft["action"] == "edit" and draft["unchanged"] is True
-    assert draft["content"] == "Felt good."
+    assert "error" not in result and "open on its card" in result["note"]
+    [draft] = control.proposals
+    assert draft["action"] == "edit" and draft["opened"] is True
+    assert draft["fields"]["content"] == "Felt good."
     assert control.closing_text() == ""  # nothing to apply, so no "reply yes" line
 
 
 def test_a_proposed_change_is_not_marked_unchanged(user, chat):
     entry = add(user)
-    call(user, "update_journal_entry", {"entry_id": entry, "content": "Felt great."},
-         TurnControl(conversation_id=chat))
-    [draft] = journal.list_drafts(user, chat)
-    assert draft["unchanged"] is False
+    control = TurnControl(conversation_id=chat)
+    call(user, "update_journal_entry", {"entry_id": entry, "content": "Felt great."}, control)
+    [draft] = control.proposals
+    assert draft["opened"] is False
 
 
 def test_journal_prompt_lets_the_user_edit_an_entry_themselves():
@@ -283,15 +280,15 @@ def test_journal_prompt_explains_unsaved_drafts():
 
 def test_correcting_an_unsaved_draft_updates_it(user, chat):
     base = {"title": "5km run", "category": "personal"}
+    earlier = TurnControl(conversation_id=chat)
     first = call(user, "propose_journal_entry",
-                 {**base, "content": "Ran 5km.", "tags": ["run"]},
-                 TurnControl(conversation_id=chat))
+                 {**base, "content": "Ran 5km.", "tags": ["run"]}, earlier)
+    # The next message's turn carries the pending proposal (runner).
+    control = TurnControl(conversation_id=chat, proposals=list(earlier.proposals))
     again = call(user, "propose_journal_entry",
-                 {**base, "title": "5KM Run", "content": "Ran 5km in 25 minutes."},
-                 TurnControl(conversation_id=chat))
-    assert again["draft_id"] == first["draft_id"]
-    [draft] = journal.list_drafts(user, chat)
-    assert (draft["title"], draft["content"]) == ("5KM Run", "Ran 5km in 25 minutes.")
-    assert draft["tags"] == ["run"]  # kept when the correction names none
-    journal.confirm_draft(user, draft["draft_id"])
-    assert [e["content"] for e in entries(user)] == ["Ran 5km in 25 minutes."]
+                 {**base, "title": "5KM Run", "content": "Ran 5km in 25 minutes."}, control)
+    assert again["proposal_id"] == first["proposal_id"]
+    [draft] = control.touched_proposals()
+    assert (draft["fields"]["title"], draft["fields"]["content"]) == (
+        "5KM Run", "Ran 5km in 25 minutes.")
+    assert draft["fields"]["tags"] == ["run"]  # kept when the correction names none

@@ -5,7 +5,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from backend.llm.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.llm import ports
+from backend.llm import ports, proposals
 from backend.llm.journal_dates import period_range, resolve_event_date
 
 logger = logging.getLogger(__name__)
@@ -67,10 +67,19 @@ def _list(user_id: int, args: dict, gemini_client) -> dict:
     }
 
 
+def _journal_result(proposal: dict, before: dict | None) -> dict:
+    """What the model reads about a proposal."""
+    result = {"proposal_id": proposal["proposal_id"], "action": proposal["action"],
+              "entry_id": proposal["record_id"], **proposal["fields"]}
+    if before is not None:
+        result["before"] = before
+    return result
+
+
 def _draft(user_id: int, name: str, args: dict, control) -> dict:
     if control is None or control.conversation_id is None:
         raise ports.InvalidInput("Journal changes need a saved chat.")
-    if len(control.journal_drafts) >= MAX_DRAFTS_PER_REPLY:
+    if len(control.touched_proposals("journal")) >= MAX_DRAFTS_PER_REPLY:
         raise ports.InvalidInput(
             f"Only {MAX_DRAFTS_PER_REPLY} journal drafts can be made in one reply. "
             "Tell the user which were left out.")
@@ -87,33 +96,51 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
         if entry is None:
             return dict(_NOT_FOUND)
         version = ports.data().journal_entry_version(entry)
+    before = None if entry is None else ports.data().journal_validate_fields(entry)
     if name == "delete_journal_entry":
-        action, fields = "delete", entry
+        action, fields = "delete", before
     else:
         action = "create" if entry is None else "edit"
         if entry is None or _text(args, "date"):
             changes["event_date"] = resolve_event_date(
                 _text(args, "date"), today_for(user_id)).isoformat()
-        fields = {**(entry or {}), **changes}
+        fields = ports.data().journal_validate_fields({**(entry or {}), **changes})
         opened = action == "edit" and not changes  # the user edits it on the card
-        if (action == "edit" and not opened
-                and ports.data().journal_validate_fields(fields) == ports.data().journal_validate_fields(entry)):
+        if action == "edit" and not opened and fields == before:
             raise ports.InvalidInput(
                 "Nothing to change: ask the user what to change. For a draft that "
                 "is not saved yet, tell them to use its Edit button.")
-    draft = ports.data().journal_create_draft(
-        user_id, control.conversation_id, action, fields, entry_id, version,
-        regenerating=not control.allow_writes,
-        anchor=control.turn_anchor or 0,
-        reusable=[made[0] for made in control.journal_drafts] if control.editing else None)
+    regenerating = not control.allow_writes
+    if action == "create":
+        key = proposals.event_key(fields["event_date"], fields["title"])
+        if regenerating and any(
+                saved["title"].casefold() == fields["title"].casefold()
+                for saved in ports.data().journal_get_entries(user_id, ports.data().journal_matching_ids(
+                    user_id, date.fromisoformat(fields["event_date"]),
+                    date.fromisoformat(fields["event_date"]), "", "", None, ""))):
+            raise ports.InvalidInput("This entry is already saved. Say so.")
+        for earlier in control.proposals:
+            if (earlier["type"], earlier["action"]) != ("journal", "create") or proposals.event_key(
+                    earlier["fields"]["event_date"], earlier["fields"]["title"]) != key:
+                continue
+            # A correction of the same event: the proposal takes the new words.
+            earlier["fields"] = {**fields, "tags": fields["tags"] or earlier["fields"]["tags"]}
+            earlier["summary"] = fields["title"]
+            control.touch(earlier)
+            return {**_journal_result(earlier, None), "status": "📔 Journal draft ready"}
+        if key in control.dismissed:
+            if not regenerating:
+                raise ports.InvalidInput(
+                    "The user already dismissed this entry. Do not offer it again.")
+            control.dismissed.remove(key)
+    proposal = control.touch(proposals.new(
+        "journal", action, fields, record_id=entry_id, base_version=version,
+        summary=fields["title"], opened=opened))
+    result = _journal_result(proposal, before if action == "edit" else None)
     if opened:
-        draft["note"] = ("Nothing is changed yet: tell the user the entry is open on "
-                         "its card to edit and save.")
-    # An opened entry has nothing to apply, so it gets no "reply yes" line.
-    made = (draft["draft_id"], "open" if opened else action, draft["title"])
-    if made not in control.journal_drafts:
-        control.journal_drafts.append(made)
-    return {**draft, "status": "📔 Journal draft ready"}
+        result["note"] = ("Nothing is changed yet: tell the user the entry is open on "
+                          "its card to edit and save.")
+    return {**result, "status": "📔 Journal draft ready"}
 
 
 def run(name: str, args: dict, user_id: int, control, gemini_client) -> dict:

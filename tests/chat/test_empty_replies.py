@@ -18,7 +18,6 @@ from tests.chat.test_supervisor import Models, call, response, text, turn
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "empty.db"))
     monkeypatch.setenv("DATABASE_KEY", "empty-reply-test-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
     return make_user("empty_user", "correct-horse")
 

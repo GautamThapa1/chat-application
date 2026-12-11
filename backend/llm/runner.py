@@ -12,7 +12,8 @@ from typing import Any
 from langchain_core.messages import RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from backend.llm import ports
+from backend.llm import ports, proposals
+from backend.llm.graph.confirm import CONFIRM
 from backend.llm.graph.graph import get_agent_graph
 from backend.llm.graph.supervisor import MAX_HANDOFFS
 from backend.llm.client import build_initial_contents_async
@@ -111,11 +112,15 @@ async def _run_turn(message, gemini_client, gemini_aio, model, history, user_id,
         # Every tool round is two steps; the supervisor adds a router step
         # and up to two steps (hand-off + final answer) per specialist, plus
         # two for one refused round each once the rounds have run out.
-        "recursion_limit": (MAX_TOOL_ROUNDS * 2) + 3 + (MAX_HANDOFFS * 4) + 1,
+        "recursion_limit": (MAX_TOOL_ROUNDS * 2) + 3 + (MAX_HANDOFFS * 4) + 2,
     }
+    app_context["conversation_id"] = control.conversation_id
+    app_context["can_park"] = saver_thread is not None
+    if saver_thread is not None:
+        await _carry_proposals(graph, graph_config, control)
 
     stream = graph.astream(
-        turn_input(initial_contents, request_id),
+        turn_input(initial_contents, request_id, control.dismissed),
         config=graph_config,
         stream_mode="custom",
     )
@@ -141,7 +146,20 @@ async def _run_turn(message, gemini_client, gemini_aio, model, history, user_id,
             await asyncio.to_thread(_keep_latest_checkpoint, graph, saver_thread)
 
 
-def turn_input(contents, request_id: str) -> dict[str, Any]:
+async def _carry_proposals(graph, config, control: TurnControl) -> None:
+    """Give a new message's turn the chat's pending proposals, so it can
+    correct one; only those it touches stay pending after it. Any run
+    starts the graph afresh, which ends the others."""
+    previous = await graph.aget_state(config)
+    values = previous.values or {}
+    control.dismissed[:] = list(values.get("dismissed") or [])
+    if not control.can_confirm or CONFIRM not in (previous.next or ()):
+        return
+    control.proposals[:] = [p for p in values.get("proposals") or []
+                            if not proposals.expired(p)]
+
+
+def turn_input(contents, request_id: str, dismissed=()) -> dict[str, Any]:
     """A fresh state for a new turn.
 
     A saved conversation state carries the last turn's fields, so every one
@@ -160,6 +178,9 @@ def turn_input(contents, request_id: str) -> dict[str, Any]:
         "active_agent": "",
         "handoff_note": "",
         "journal_query": {},
+        "proposals": [],
+        "last_outcome": None,
+        "dismissed": list(dismissed),
     }
 
 

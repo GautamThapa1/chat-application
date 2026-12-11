@@ -1,4 +1,4 @@
-"""HTTP API for the journal draft cards and the sidebar's journal list.
+"""HTTP API for the sidebar's journal list (cards: record_proposals.py).
 
 Editing or deleting an entry here is the user's own action over an
 authenticated route the model cannot reach."""
@@ -21,10 +21,6 @@ class Fields(BaseModel):
     event_date: str = Field(min_length=10, max_length=10)
     category: str = Field(max_length=20)
     tags: list[str] = Field(default_factory=list, max_length=20)
-
-
-class Confirmation(BaseModel):
-    edits: Fields | None = None
 
 
 class EntryEdit(BaseModel):
@@ -57,41 +53,6 @@ def _fields(fields) -> dict:
         "event_date": fields.event_date, "category": fields.category,
         "tags": list(fields.tags),
     }
-
-
-@router.get("/conversations/{conversation_id}/journal-drafts")
-async def list_drafts(request: Request, conversation_id: int = Path(gt=0)):
-    result = await _call(
-        request, "ListJournalDrafts",
-        chat_pb2.ListJournalDraftsRequest(conversation_id=conversation_id))
-    return {"drafts": [
-        {
-            "draft_id": draft.draft_id, "action": draft.action,
-            "entry_id": draft.entry_id, **_fields(draft.fields),
-            "before": _fields(draft.before) if draft.HasField("before") else None,
-        }
-        for draft in result.drafts
-    ]}
-
-
-@router.post("/journal-drafts/{draft_id}/confirm")
-async def confirm(body: Confirmation, request: Request, draft_id: int = Path(gt=0)):
-    message = chat_pb2.ConfirmJournalDraftRequest(draft_id=draft_id)
-    if body.edits is not None:
-        message.edits.CopyFrom(chat_pb2.JournalFields(**body.edits.model_dump()))
-    done = await _call(request, "ConfirmJournalDraft", message)
-    return {
-        "action": done.action, "entry_id": done.entry_id,
-        "title": done.title, "event_date": done.event_date,
-    }
-
-
-@router.delete("/journal-drafts/{draft_id}")
-async def dismiss(request: Request, draft_id: int = Path(gt=0)):
-    await _call(
-        request, "DismissJournalDraft",
-        chat_pb2.DismissJournalDraftRequest(draft_id=draft_id))
-    return {"ok": True}
 
 
 def _entry(entry) -> dict:

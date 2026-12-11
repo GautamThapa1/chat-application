@@ -8,6 +8,7 @@ import grpc
 import pytest
 
 from backend.chat.grpc_test_support import make_user
+from backend.chat.proposal_testing import journal_entry, save, saved_record
 from backend.generated import chat_pb2
 from backend.chat import db, journal, trackers
 from backend.chat.test_chat_stream_integration import _Client, grpc_runtime  # noqa: F401
@@ -21,12 +22,11 @@ def _entry(user_id, title, event_date, category="personal", tags=()):
 
 
 def _record(user_id, chat, event_date, amounts, category="workout"):
-    draft = trackers.create_draft(user_id, chat, "create", {
+    return saved_record(user_id, chat, {
         "category": category, "event_date": event_date, "note": "",
         "amounts": [{"unit": unit, "amount_x100": round(value * 100)}
                     for unit, value in amounts],
     })
-    return trackers.confirm_draft(user_id, draft["draft_id"])["record_id"]
 
 
 def _abort_code(call, request, metadata):

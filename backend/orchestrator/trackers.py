@@ -1,4 +1,4 @@
-"""HTTP API for the tracker record cards and the sidebar's record list.
+"""HTTP API for the sidebar's record list (cards: record_proposals.py).
 
 Editing or deleting a record here is the user's own action over an
 authenticated route the model cannot reach."""
@@ -25,10 +25,6 @@ class Fields(BaseModel):
     event_date: str = Field(min_length=10, max_length=10)
     note: str = Field(default="", max_length=200)
     amounts: list[Amount] = Field(min_length=1, max_length=3)
-
-
-class Confirmation(BaseModel):
-    edits: Fields | None = None
 
 
 class RecordEdit(BaseModel):
@@ -66,38 +62,6 @@ def _message_fields(fields: Fields) -> chat_pb2.TrackerFields:
     return chat_pb2.TrackerFields(
         category=fields.category, event_date=fields.event_date, note=fields.note,
         amounts=[chat_pb2.TrackerAmount(unit=a.unit, amount=a.amount) for a in fields.amounts])
-
-
-@router.get("/conversations/{conversation_id}/tracker-drafts")
-async def list_drafts(request: Request, conversation_id: int = Path(gt=0)):
-    result = await _call(
-        request, "ListTrackerDrafts",
-        chat_pb2.ListTrackerDraftsRequest(conversation_id=conversation_id))
-    return {"drafts": [
-        {
-            "draft_id": draft.draft_id, "action": draft.action,
-            "record_id": draft.record_id, **_fields(draft.fields),
-            "before": _fields(draft.before) if draft.HasField("before") else None,
-        }
-        for draft in result.drafts
-    ]}
-
-
-@router.post("/tracker-drafts/{draft_id}/confirm")
-async def confirm(body: Confirmation, request: Request, draft_id: int = Path(gt=0)):
-    message = chat_pb2.ConfirmTrackerDraftRequest(draft_id=draft_id)
-    if body.edits is not None:
-        message.edits.CopyFrom(_message_fields(body.edits))
-    done = await _call(request, "ConfirmTrackerDraft", message)
-    return {"action": done.action, "record_id": done.record_id}
-
-
-@router.delete("/tracker-drafts/{draft_id}")
-async def dismiss(request: Request, draft_id: int = Path(gt=0)):
-    await _call(
-        request, "DismissTrackerDraft",
-        chat_pb2.DismissTrackerDraftRequest(draft_id=draft_id))
-    return {"ok": True}
 
 
 def _record(record) -> dict:

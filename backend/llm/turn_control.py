@@ -56,11 +56,14 @@ class TurnControl:
     # Tool calls refused for being over a limit and not run since.
     not_run: set = field(default_factory=set)
 
-    # (draft_id, action, title) of the journal drafts this reply made.
-    journal_drafts: list = field(default_factory=list)
-    # Ids of the tracker drafts this reply made or corrected.
-    tracker_drafts: list = field(default_factory=list)
-    # ("draft" | "record", id) this reply already made or matched as a repeat.
+    # Record proposals (journal, tracker) waiting for the user: those carried
+    # from the chat's last turn plus those this one makes. Only the ones in
+    # `touched` (made or corrected by this turn) stay pending after it.
+    proposals: list = field(default_factory=list)
+    touched: list = field(default_factory=list)
+    # Hashes of journal events the user dismissed in this chat.
+    dismissed: list = field(default_factory=list)
+    # ("proposal" | "record", id) this reply already made or matched as a repeat.
     tracker_seen: set = field(default_factory=set)
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
@@ -87,10 +90,22 @@ class TurnControl:
                 "Some actions were not run because there were too many at once. "
                 "Check what was saved and ask me again for anything missing."
             ))
-        if len(self.journal_drafts) == 1 and self.journal_drafts[0][1] in _OFFERS:
-            _, action, title = self.journal_drafts[0]
-            parts.append(journal_offer(title, action))
+        made = self.touched_proposals("journal")
+        if len(made) == 1 and not made[0].get("opened"):
+            parts.append(journal_offer(made[0]["fields"]["title"], made[0]["action"]))
         return "\n\n".join(part for part in parts if part)
+
+    def touched_proposals(self, kind: str | None = None) -> list[dict]:
+        """The proposals this turn made or corrected, oldest first."""
+        return [p for p in self.proposals if p["proposal_id"] in self.touched
+                and (kind is None or p["type"] == kind)]
+
+    def touch(self, proposal: dict) -> dict:
+        if proposal not in self.proposals:
+            self.proposals.append(proposal)
+        if proposal["proposal_id"] not in self.touched:
+            self.touched.append(proposal["proposal_id"])
+        return proposal
 
     def checkpoint(self) -> None:
         """Raise TurnStopped if cancelled, else TurnTimedOut if past the deadline."""

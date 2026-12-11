@@ -455,7 +455,6 @@ export function createChatStore() {
         journalDrafts: [], // journal changes waiting for confirmation
         journalSeq: 0,
         trackerDrafts: [], // tracker records waiting for confirmation
-        trackerSeq: 0,
         clearCards: [], // delete-alls waiting for the user's "Delete all"
         clearSeq: 0,
         conversationId, // the delete-all routes are per conversation
@@ -1485,8 +1484,7 @@ export function createChatStore() {
       chat.drafts = result.data.drafts || [];
       // The saved reply carries the changes the server stored: do not show them twice.
       if (finished) chat.toolResults = withoutStoredChanges(chat.toolResults, chat.messages);
-      void loadJournalDrafts(conversationId);
-      void loadTrackerDrafts(conversationId);
+      void loadRecordProposals(conversationId);
       void loadClearCards(conversationId);
       chat.loaded = true;
       chat.loadError = "";
@@ -2527,18 +2525,30 @@ export function createChatStore() {
   }
 
   // ---------- Stopped drafts ----------
-  async function loadJournalDrafts(conversationId) {
+  /** The journal and tracker cards waiting in this chat (record proposals). */
+  async function loadRecordProposals(conversationId) {
     const chat = chatState(conversationId);
     const seq = ++chat.journalSeq;
     const generation = userStateGeneration;
     try {
-      const response = await api(`/api/conversations/${conversationId}/journal-drafts`);
+      const response = await api(`/api/conversations/${conversationId}/record-proposals`);
       if (generation !== userStateGeneration || seq !== chat.journalSeq || !response.ok) return;
-      chat.journalDrafts = response.data.drafts;
+      chat.journalDrafts = response.data.journal;
+      chat.trackerDrafts = response.data.trackers;
       emit();
     } catch {
       // The cards come back with the next load.
     }
+  }
+
+  /** Save (with the card's edits, if any) or Dismiss one record proposal. */
+  function answerProposal(chat, draft, confirm, edits, editsName) {
+    const body = { decision: confirm ? "save" : "dismiss" };
+    if (confirm && edits) body[editsName] = edits;
+    return api(
+      `/api/conversations/${chat.conversationId}/record-proposals/${encodeURIComponent(draft.proposal_id)}`,
+      "POST", body,
+    );
   }
 
   async function answerJournalDraft(chat, draft, confirm, edits) {
@@ -2548,9 +2558,7 @@ export function createChatStore() {
     draft.error = "";
     emit();
     try {
-      const response = confirm
-        ? await api(`/api/journal-drafts/${draft.draft_id}/confirm`, "POST", edits ? { edits } : {})
-        : await api(`/api/journal-drafts/${draft.draft_id}`, "DELETE");
+      const response = await answerProposal(chat, draft, confirm, edits, "journal_edits");
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         showAuth("Your session has ended. Please log in again.");
@@ -2562,27 +2570,13 @@ export function createChatStore() {
       if (confirm) {
         draft.done = { create: "Saved to journal", edit: "Entry updated", delete: "Entry deleted" }[draft.action];
       } else {
-        chat.journalDrafts = chat.journalDrafts.filter((item) => item.draft_id !== draft.draft_id);
+        chat.journalDrafts = chat.journalDrafts.filter((item) => item.proposal_id !== draft.proposal_id);
       }
     } catch (error) {
       draft.error = error instanceof Error ? error.message : "The request failed.";
     } finally {
       draft.busy = false;
       emit();
-    }
-  }
-
-  async function loadTrackerDrafts(conversationId) {
-    const chat = chatState(conversationId);
-    const seq = ++chat.trackerSeq;
-    const generation = userStateGeneration;
-    try {
-      const response = await api(`/api/conversations/${conversationId}/tracker-drafts`);
-      if (generation !== userStateGeneration || seq !== chat.trackerSeq || !response.ok) return;
-      chat.trackerDrafts = response.data.drafts;
-      emit();
-    } catch {
-      // The cards come back with the next load.
     }
   }
 
@@ -2643,21 +2637,19 @@ export function createChatStore() {
     draft.error = "";
     emit();
     try {
-      const response = confirm
-        ? await api(`/api/tracker-drafts/${draft.draft_id}/confirm`, "POST", edits ? { edits } : {})
-        : await api(`/api/tracker-drafts/${draft.draft_id}`, "DELETE");
+      const response = await answerProposal(chat, draft, confirm, edits, "tracker_edits");
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         showAuth("Your session has ended. Please log in again.");
         return;
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
-      chat.trackerSeq += 1; // a list requested earlier is out of date
+      chat.journalSeq += 1; // a list requested earlier is out of date
       if (confirm) markLibraryStale(["trackers"]);
       if (confirm) {
         draft.done = { create: "Saved", edit: "Record updated", delete: "Record deleted" }[draft.action];
       } else {
-        chat.trackerDrafts = chat.trackerDrafts.filter((item) => item.draft_id !== draft.draft_id);
+        chat.trackerDrafts = chat.trackerDrafts.filter((item) => item.proposal_id !== draft.proposal_id);
       }
     } catch (error) {
       draft.error = error instanceof Error ? error.message : "The request failed.";

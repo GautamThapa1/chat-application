@@ -312,7 +312,7 @@ def init_db():
             }
             if "create_anchor" not in seed_columns:
                 conn.execute("ALTER TABLE turn_seeds ADD COLUMN create_anchor INTEGER")
-            # LangGraph checkpoints (AGENT_CHECKPOINTS=1): the agent's state for
+            # LangGraph checkpoints: the agent's state for
             # each conversation's latest turn. Not a source of truth; messages
             # are. Deleting the conversation or user deletes them.
             conn.execute("""
@@ -1189,17 +1189,12 @@ def replace_edited_turn(
     content: str,
     response: str,
     request_id: str = "",
-    keep_drafts: list[int] | None = None,
-    keep_tracker_drafts: list[int] | None = None,
     changes=(),
 ) -> bool:
     """Save a finished edit: new text, new reply, later messages removed.
 
     `changes` are the reply's update cards (tool_result objects with an
     `undo`), kept with the new reply (reply_changes).
-
-    Journal drafts from the replaced turns go too, except `keep_drafts`
-    (the ones the edited message's new reply made).
     """
     conn = get_connection()
     try:
@@ -1242,16 +1237,6 @@ def replace_edited_turn(
                 (content, message_id, conversation_id, user_id),
             )
             _drop_drafts_for(conn, message_id)
-            from backend.chat import journal, trackers
-
-            before = conn.execute(
-                """SELECT MAX(message_id) AS anchor FROM messages
-                    WHERE conversation_id = ? AND user_id = ? AND message_id < ?""",
-                (conversation_id, user_id, message_id),
-            ).fetchone()["anchor"] or 0
-            journal.drop_drafts_from(conn, user_id, conversation_id, before, keep_drafts)
-            trackers.drop_drafts_from(
-                conn, user_id, conversation_id, before, keep_tracker_drafts)
             reply_id = conn.execute(
                 """INSERT INTO messages
                    (conversation_id, user_id, role, content)
@@ -1332,11 +1317,6 @@ def replace_assistant_response(
             _drop_drafts_for(conn, assistant_message_id)
             _store_reply_changes(
                 conn, user_id, conversation_id, assistant_message_id, changes)
-            from backend.chat import journal, trackers
-
-            # Later turns are gone; this prompt's own drafts still fit it.
-            journal.drop_drafts_from(conn, user_id, conversation_id, assistant_message_id)
-            trackers.drop_drafts_from(conn, user_id, conversation_id, assistant_message_id)
             if request_id:
                 conn.execute(
                     """INSERT INTO conversation_response_requests
@@ -1405,8 +1385,6 @@ def save_conversation(
     assistant_content: str,
     request_id: str = "",
     attachment_ids=(),
-    keep_drafts: list[int] | None = None,
-    keep_tracker_drafts: list[int] | None = None,
     keep_clear_cards: list[str] | None = None,
     stop_save: bool = False,
     changes=(),
@@ -1427,11 +1405,10 @@ def save_conversation(
 
     `attachment_ids` (pending uploads) are linked to the user message in the
     same transaction; an unusable one raises InvalidInput and saves nothing.
-    Given `keep_drafts` / `keep_tracker_drafts` (the journal and tracker
-    drafts this reply made or corrected), every other pending draft of the
-    conversation is dropped with the save: a new message moves on from the
-    cards of earlier turns. A stopped reply's save passes neither and keeps
-    them.
+    Given `keep_clear_cards` (the delete cards this reply asked for), every
+    other pending delete card of the conversation is dropped with the save: a
+    new message moves on from the cards of earlier turns. A stopped reply's
+    save passes none and keeps them.
     Returns "saved", or "already_completed" if this request already saved a
     reply other than `assistant_content`.
     """
@@ -1518,12 +1495,7 @@ def save_conversation(
                     (user_message_id, conversation_id, user_id, request_id),
                 )
             attachments.link_to_message(conn, user_id, user_message_id, attachment_ids)
-            if keep_drafts is not None or keep_tracker_drafts is not None:
-                from backend.chat import journal, trackers
-
-                journal.drop_drafts_from(conn, user_id, conversation_id, 0, keep_drafts or [])
-                trackers.drop_drafts_from(
-                    conn, user_id, conversation_id, 0, keep_tracker_drafts or [])
+            if keep_clear_cards is not None:
                 # Cards asked for now: "action" keeps that delete-all,
                 # "action:scope" one single delete.
                 kept = list(keep_clear_cards or [])
@@ -1595,7 +1567,10 @@ def _forget_stored_text(
     """Blank the text that stored retry responses copied from deleted items."""
     # Saved agent state may quote the deleted item in tool results. It is
     # rebuilt from messages on the next turn, so dropping it loses nothing.
-    conn.execute("DELETE FROM agent_checkpoints WHERE user_id = ?", (user_id,))
+    # A thread parked for the user's Save holds only its proposals: kept.
+    from backend.chat.checkpoint_store import forget_unparked
+
+    forget_unparked(conn, user_id)
     placeholders = ",".join("?" for _ in operations)
     rows = conn.execute(
         f"""SELECT idempotency_key, response_json FROM api_idempotency

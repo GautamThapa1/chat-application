@@ -10,7 +10,7 @@ import re
 import time
 from decimal import Decimal, InvalidOperation
 
-from backend.llm import ports
+from backend.llm import ports, proposals
 from backend.llm.journal_dates import period_range, resolve_event_date
 from backend.llm.journal_tools import today_for
 from backend.llm.tracker_units import (
@@ -78,20 +78,44 @@ def _says_what_for(message: str) -> bool:
     return any(word not in _FILLER for word in _WORD.findall(message.lower()))
 
 
+def _seen_key(item: dict) -> tuple:
+    return (item["kind"], item.get("proposal_id") or item.get("record_id"))
+
+
 def _repeat_of(found: list[dict], fields: dict, seen: set) -> dict | None:
     """The earlier item this proposal repeats: the same values, else the same
     category and note (a corrected draft). Each item is matched once per reply."""
-    fresh = [item for item in found
-             if (item["kind"], item.get("draft_id") or item.get("record_id")) not in seen]
+    fresh = [item for item in found if _seen_key(item) not in seen]
     return (next((item for item in fresh if _same(item, fields)), None)
             or next((item for item in fresh if item["category"] == fields["category"]
                      and item["note"] == fields["note"]), None))
 
 
-def _remember(control, draft: dict) -> dict:
-    if draft["draft_id"] not in control.tracker_drafts:
-        control.tracker_drafts.append(draft["draft_id"])
-    return {**draft, "status": DRAFT_READY}
+def _pending(control) -> list[dict]:
+    """The chat's pending tracker proposals, flattened like records."""
+    return [{"kind": "proposal", "proposal_id": p["proposal_id"], "action": p["action"],
+             "record_id": p["record_id"], "source_hash": p.get("source_hash", ""),
+             "created_at": p["created_at"], **p["fields"]}
+            for p in control.proposals if p["type"] == "tracker"]
+
+
+def _proposal(control, proposal_id: str) -> dict:
+    return next(p for p in control.proposals if p["proposal_id"] == proposal_id)
+
+
+def _remember(control, proposal: dict) -> dict:
+    control.touch(proposal)
+    return {"proposal_id": proposal["proposal_id"], "action": proposal["action"],
+            "record_id": proposal["record_id"], **proposal["fields"],
+            "status": DRAFT_READY}
+
+
+def _new(control, action: str, fields: dict, record: dict | None = None,
+         source: str = "") -> dict:
+    return proposals.new(
+        "tracker", action, fields, record_id=record and record["record_id"],
+        base_version=record and ports.data().tracker_version(record) or "",
+        summary=fields["category"], source_hash=source)
 
 
 def _propose(user_id: int, args: dict, control, message: str) -> dict:
@@ -107,8 +131,8 @@ def _propose(user_id: int, args: dict, control, message: str) -> dict:
     # Another specialist of this reply may draft the same record again (a split
     # hand-off). Identical records are kept apart only as often as the message
     # writes their amount ("300 and 300 on coffee").
-    made = [d for d in ports.data().tracker_list_drafts(user_id, control.conversation_id)
-            if d["draft_id"] in control.tracker_drafts and _same(d, fields)
+    made = [d for d in _pending(control)
+            if d["proposal_id"] in control.touched and _same(d, fields)
             and d["note"] == fields["note"]]
     counts = number_counts(message)
     times_said = min(counts[Decimal(str(item["amount"]))] for item in args["amounts"])
@@ -117,20 +141,21 @@ def _propose(user_id: int, args: dict, control, message: str) -> dict:
     source = _source_hash(message)
     since = int(time.time()) - REPEAT_WINDOW_SECONDS
     found = _repeat_of(
-        ports.data().tracker_recent_drafts_and_records(user_id, control.conversation_id, source, since),
+        [d for d in _pending(control) if d["source_hash"] == source]
+        + [{"kind": "record", **record} for record in
+           ports.data().tracker_records_from_message(
+               user_id, control.conversation_id, source, since)],
         fields, control.tracker_seen)
     if found is not None:
-        if found["kind"] == "draft":
-            control.tracker_seen.add(("draft", found["draft_id"]))
+        control.tracker_seen.add(_seen_key(found))
+        if found["kind"] == "proposal":
+            control.touch(_proposal(control, found["proposal_id"]))
             return {**found, "status": "Already drafted"}
-        control.tracker_seen.add(("record", found["record_id"]))
         return {**found, "status": "Already saved",
                 "note_for_you": "This message was already saved. Make nothing new."}
-    draft = ports.data().tracker_create_draft(
-        user_id, control.conversation_id, "create", fields, source_hash=source,
-        anchor=control.turn_anchor or 0)
-    control.tracker_seen.add(("draft", draft["draft_id"]))
-    return _remember(control, draft)
+    proposal = _new(control, "create", fields, source=source)
+    control.tracker_seen.add(("proposal", proposal["proposal_id"]))
+    return _remember(control, proposal)
 
 
 def _describe(item: dict) -> str:
@@ -140,16 +165,16 @@ def _describe(item: dict) -> str:
 
 def _correct(user_id: int, args: dict, control, message: str) -> dict:
     category = str(args.get("category") or "").strip().lower()
-    pending = [d for d in ports.data().tracker_list_drafts(user_id, control.conversation_id)
-               if not category or d["category"] == category]
+    pending = [d for d in _pending(control)
+               if d["action"] != "delete" and (not category or d["category"] == category)]
     record = ports.data().tracker_newest_record_from(user_id, control.conversation_id)
     if record is not None and category and record["category"] != category:
         record = None
-    # What was logged last: a record saved after every pending draft, else the
-    # drafts of the newest message that made one.
+    # What was logged last: a record saved after every pending proposal, else
+    # the proposals of the newest message that made one.
     if pending and (record is None or max(d["created_at"] for d in pending)
                     >= record["created_at"]):
-        newest = max(pending, key=lambda d: (d["created_at"], d["draft_id"]))
+        newest = max(reversed(pending), key=lambda d: d["created_at"])
         pending = [d for d in pending if d["source_hash"] == newest["source_hash"]]
         if len(pending) > 1:
             return {"error": "Several records match: "
@@ -173,13 +198,10 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
     if _same(target, fields) and fields["note"] == target["note"]:
         return {"error": "Nothing to change. Ask the user what to correct."}
     if pending:
-        draft = ports.data().tracker_update_draft(user_id, target["draft_id"], fields)
-    else:
-        draft = ports.data().tracker_create_draft(
-            user_id, control.conversation_id, "edit", fields,
-            record_id=target["record_id"], source_hash=_source_hash(message),
-            anchor=control.turn_anchor or 0)
-    return _remember(control, draft)
+        proposal = _proposal(control, target["proposal_id"])
+        proposal["fields"] = fields
+        return _remember(control, proposal)
+    return _remember(control, _new(control, "edit", fields, target, _source_hash(message)))
 
 
 def _list(user_id: int, args: dict) -> dict:
@@ -191,10 +213,11 @@ def _list(user_id: int, args: dict) -> dict:
 
 
 def _delete(user_id: int, args: dict, control) -> dict:
-    draft = ports.data().tracker_create_draft(
-        user_id, control.conversation_id, "delete", {}, record_id=args["record_id"],
-        anchor=control.turn_anchor or 0)
-    _remember(control, draft)
+    record = ports.data().tracker_get_record(user_id, args["record_id"])
+    if record is None:
+        raise ports.InvalidInput("That record was not found.")
+    fields = {name: record[name] for name in ("category", "event_date", "note", "amounts")}
+    draft = _remember(control, _new(control, "delete", fields, record))
     return {**draft, "status": f"{DELETE_READY}: {_describe(draft)}",
             "note_for_you": "Nothing is deleted until the user presses Delete record "
                             "on the card. Say so in one short sentence."}
@@ -206,7 +229,7 @@ def run(name: str, args: dict, user_id: int, control, user_message: str) -> dict
             return _list(user_id, args)
         if control is None or control.conversation_id is None:
             raise ports.InvalidInput("Records need a saved chat.")
-        if len(control.tracker_drafts) >= MAX_DRAFTS_PER_REPLY:
+        if len(control.touched_proposals("tracker")) >= MAX_DRAFTS_PER_REPLY:
             raise ports.InvalidInput(
                 f"Only {MAX_DRAFTS_PER_REPLY} records can be drafted in one reply. "
                 "Tell the user which were left out.")

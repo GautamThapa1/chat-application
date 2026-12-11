@@ -4,6 +4,7 @@ import grpc
 import pytest
 
 from backend.chat.grpc_test_support import make_user
+from backend.chat.proposal_testing import journal_entry, save, saved_record
 from backend.generated import chat_pb2
 from backend.chat import clear_cards, db, trackers
 from backend.llm import gemini_chat
@@ -21,7 +22,6 @@ WALK = {"category": "workout", "event_date": "2026-12-07", "note": "walk",
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "clear.db"))
     monkeypatch.setenv("DATABASE_KEY", "clear-card-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     db.init_db()
     return make_user("clear_user", "correct-horse")
 
@@ -45,8 +45,7 @@ def tasks(user, *titles):
 
 
 def record(user, chat, fields):
-    draft = trackers.create_draft(user, chat, "create", fields)
-    trackers.confirm_draft(user, draft["draft_id"])
+    saved_record(user, chat, fields)
 
 
 def test_asking_shows_a_card_and_deletes_nothing(user, chat):
@@ -138,11 +137,10 @@ def test_one_reply_can_ask_for_several_and_adds_no_phrase(user, chat):
 def test_a_new_message_drops_earlier_cards(user, chat):
     ask(user, chat, "clear_tasks")
     db.save_conversation(user, chat, "never mind", "OK.", "r1",
-                         keep_drafts=[], keep_tracker_drafts=[], keep_clear_cards=[])
+                         keep_clear_cards=[])
     assert clear_cards.list_cards(user, chat) == []
     ask(user, chat, "clear_notes")
     db.save_conversation(user, chat, "clear notes", "Card ready.", "r2",
-                         keep_drafts=[], keep_tracker_drafts=[],
                          keep_clear_cards=["clear_notes"])
     assert [c["action"] for c in clear_cards.list_cards(user, chat)] == ["clear_notes"]
 
@@ -185,8 +183,7 @@ ENTRY = {"title": "River walk", "content": "Cold and bright.", "event_date": "20
 
 
 def entry(user, chat, **fields):
-    draft = journal.create_draft(user, chat, "create", {**ENTRY, **fields})
-    return journal.confirm_draft(user, draft["draft_id"])
+    return save(user, chat, journal_entry(user, chat, "create", {**ENTRY, **fields}))
 
 
 def test_memories_have_a_card_and_go_with_their_vectors(user, chat):
@@ -211,11 +208,11 @@ def test_memories_have_a_card_and_go_with_their_vectors(user, chat):
     assert left == 0
 
 
-def test_the_journal_has_a_card_and_takes_its_drafts_with_it(user, chat):
+def test_the_journal_has_a_card_and_its_edit_cards_cannot_bring_it_back(user, chat):
     first = entry(user, chat)
     entry(user, chat, title="Planning day", event_date="2026-12-04")
-    journal.create_draft(user, chat, "edit", {**ENTRY, "title": "Edited"}, entry_id=first["entry_id"])
-    journal.create_draft(user, chat, "create", {**ENTRY, "title": "Still pending"})
+    edit = journal_entry(user, chat, "edit", {**ENTRY, "title": "Edited"},
+                         journal.get_entry(user, first["entry_id"]))
     result, control = ask(user, chat, "clear_journal")
     assert "journal entries" in result["message"]
     assert clear_cards.list_cards(user, chat) == [
@@ -223,7 +220,8 @@ def test_the_journal_has_a_card_and_takes_its_drafts_with_it(user, chat):
 
     assert clear_cards.confirm(user, chat, "clear_journal")["deleted_count"] == 2
     assert journal.list_entries(user)[0] == []
-    assert journal.list_drafts(user, chat) == [], "drafts hold copies of the text"
+    with pytest.raises(db.InvalidInput, match="changed after the card"):
+        save(user, chat, edit)
     with pytest.raises(db.ConfirmationInvalid):
         clear_cards.confirm(user, chat, "clear_journal")
 
@@ -378,8 +376,7 @@ def test_a_new_message_keeps_only_the_delete_cards_it_made(user, chat):
     control = turn(chat)
     call(user, control, "list_notes", {})
     call(user, control, "delete_note", {"note_id": new})
-    db.save_conversation(user, chat, "delete New", "Card ready.", "r1", keep_drafts=[],
-                         keep_tracker_drafts=[], keep_clear_cards=control.clear_cards)
+    db.save_conversation(user, chat, "delete New", "Card ready.", "r1", keep_clear_cards=control.clear_cards)
     assert [c["title"] for c in clear_cards.list_cards(user, chat)] == ["New"]
 
 

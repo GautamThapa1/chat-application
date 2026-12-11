@@ -74,8 +74,6 @@ GEMINI_API_KEY=your_gemini_api_key
 GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001
 GEMINI_MAX_INPUT_TOKENS=24000
-# Optional: 1 saves the agent graph state per conversation (default 0)
-AGENT_CHECKPOINTS=0
 DATABASE_KEY=your_long_random_database_key
 # Services trust only this shared token (Docker Compose needs it; the Render
 # start script makes a random one when unset). Any long random string.

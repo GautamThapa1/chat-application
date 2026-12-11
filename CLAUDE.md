@@ -159,12 +159,30 @@ examples avoid the evaluation cases' messages so the scores stay honest). Every 
 specialist (tested). Fake Gemini clients in older tests answer the router with `router_handoff`
 (`fake_async.py`).
 
-- **Journal** (English only): `transfer_to_journal` is a tool specialist that only reads or leaves
-  a draft; the model changes entries only through `journal.confirm_draft` (card routes,
-  or a typed `yes`/`no` right after a reply ending with the offer line, `journal_replies.py`).
+- **Record proposals** (journal and tracker saves wait for the user;
+  [confirm.py](backend/llm/graph/confirm.py), [record_proposals.py](backend/chat/record_proposals.py)):
+  the journal and trackers tools never write. They add a proposal (`llm/proposals.py`:
+  `{proposal_id, type, action, record_id, base_version, fields, summary, created_at}`) to
+  `TurnControl.proposals`; after the last specialist `park_records` keeps the ones this turn
+  made or corrected (`touched`) in the graph state, clears the conversation from it, and
+  `confirm_records` stops at an `interrupt()`. A card's Save or Dismiss
+  (`ListRecordProposals`, `ResolveRecordProposal`; `/api/conversations/{id}/record-proposals`)
+  resumes the thread under a per-thread lock with `{proposal_id, decision, edits}`; the node
+  applies that one proposal (`record_proposals.apply`, idempotency key `proposal:<id>`), sets
+  `last_outcome` (`saved`, `dismissed` or `refused` with a message: "This draft is no longer
+  pending.", "This draft expired." after 24 h, "Could not save right now. Try again." when the
+  store is down, or a validation message; refused ones stay pending) and waits again while others
+  remain. Any new run on the chat starts the graph afresh, which ends the pending cards; a new
+  message's run first carries them into `TurnControl.proposals` (`runner._carry_proposals`), so it
+  can correct or repeat one, and only those it touches stay. A failed or stopped turn drops the
+  thread (`record_proposals.forget_thread`), so it leaves no cards. Dismissed journal events are
+  kept as hashes (`dismissed`, `proposals.event_key`) so they are not offered again.
+- **Journal** (English only): `transfer_to_journal` is a tool specialist that only reads or
+  proposes; entries change only through a saved proposal (card, or a typed `yes`/`no` right
+  after a reply ending with the offer line, `record_proposals.typed_answer`).
   The user may also edit or delete one from the sidebar (see Sidebar library), or delete the whole
-  journal with a delete-all card (`clear_journal`, which also drops all journal drafts and
-  `journal_questions`).
+  journal with a delete-all card (`clear_journal`, which also drops `journal_questions`; a
+  pending edit or delete card is then refused as changed).
   `transfer_to_journal_question` ([journal_question.py](backend/llm/graph/journal_question.py))
   is not a tool loop: code selects entries (`journal.matching_ids`, periods in `journal_dates.py`),
   one reading call with no tools, history or memories answers in JSON (a topic search keeps
@@ -173,14 +191,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `journal_questions` holds IDs and the user's questions per chat for pages and follow-ups.
   A journal question whose message has no word about the user or journal (`about_the_user`) is
   sent to web search instead, unless it follows an earlier journal question. A follow-up reads
-  no cited entry outside its new selection. Proposing the same title and date updates the draft.
-  Drafts carry the turn's `anchor`: a saved edit or regeneration drops drafts of replaced turns.
-  A regenerated turn is anchored on the message before its prompt (`turn_anchor(regenerating=)`),
-  like the original turn, so the drafts it makes survive its own save.
-  Saving the reply to a new message drops every other pending journal and tracker draft of the
-  chat, keeping those the reply made or corrected (`save_conversation(keep_drafts=,
-  keep_tracker_drafts=)`); a failed or stopped reply drops none. The browser hides the cards on
-  send and reloads what the server kept when the reply ends.
+  no cited entry outside its new selection. Proposing the same title and date updates the
+  pending proposal. The browser hides the cards on send and reloads what the server kept when
+  the reply ends.
   `update_journal_entry` with only an `entry_id` ("I'll edit it myself") opens the entry on a card
   that starts in its editor (`unchanged`, no "reply yes" line); saving it unedited is refused.
   Asked to edit or delete without naming an entry, the agent writes the entries as a numbered list
@@ -189,22 +202,22 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   A regenerated reply may re-offer a draft (even a dismissed one), never edit or delete.
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
 - **Trackers** (records with numbers): `transfer_to_trackers` is a tool specialist that only
-  drafts. `propose_tracker_record` (one per record; "5 km in 28 min" is one record with two
-  amounts) and `correct_tracker_record` (changes what was logged last in the chat: the drafts of the newest
-  message that made one, or a record saved after them as an edit draft; several matches go back
-  to the model to ask)
+  proposes. `propose_tracker_record` (one per record; "5 km in 28 min" is one record with two
+  amounts) and `correct_tracker_record` (changes what was logged last in the chat: the pending
+  proposals of the newest message that made one, or a record saved after them as an edit
+  proposal; several matches go back to the model to ask)
   ([tracker_tools.py](backend/llm/tracker_tools.py)). Every amount must be a number written
   in the user's message (`numbers_in`), so values are never filled in. Units and categories are
   fixed ([tracker_units.py](backend/llm/tracker_units.py): money, km, min, pages, count; hours
-  become minutes and metres km). The same message in the same chat returns its still-pending draft
+  become minutes and metres km). The same message in the same chat returns its still-pending proposal
   (any age) or a record saved from it within 10 minutes; within one reply, identical records are
   kept apart only as often as the message writes the amount (a split hand-off may draft twice).
-  Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is confirmed (`trackers.confirm_draft`) or the user edits or
+  Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is saved (`trackers.apply_proposal`) or the user edits or
   deletes one from the sidebar (see Sidebar library).
   To delete one, the agent lists records (`list_tracker_records`: ids, newest first, at most 50) and
   calls `delete_tracker_record`, which only makes a delete card; confirming deletes the record,
-  refused if it changed since (`base_version`). `init_db` rebuilds an older `tracker_drafts` table
-  whose CHECK lacks `delete` (rows and ids kept).
+  refused if it changed since (`base_version`). `init_db` drops the old `journal_drafts` and
+  `tracker_drafts` tables.
   No typed yes/no. Totals: `transfer_to_tracker_question`
   ([tracker_question.py](backend/llm/graph/tracker_question.py)) has **no model
   call**: the router's period, category and unit pick records, SQL sums them per unit (units are
@@ -230,13 +243,14 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   under listed ones (`is_trusted`), are labelled unconfirmed. Keep it that way: pages are
   untrusted, raw results must stay out of graph state, history and logs, and nothing from that call
   is streamed. Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs.
-- **Checkpointer** (`AGENT_CHECKPOINTS=1`): the graph state is saved per conversation, thread
+- **Checkpointer** (always on): the graph state is saved per conversation, thread
   `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/chat/checkpoint_store.py))
-  in the encrypted database. It is a record of the latest turn, **not** a source of truth:
+  in the encrypted database. Apart from pending record proposals (see Record proposals) it is a
+  record of the latest turn, **not** a source of truth:
   image and PDF bytes are stripped before saving (`strip_images` in `checkpoint_store.py`); `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
   edit, regenerate, Stop and drafts are unaffected. Only the latest checkpoint is kept. Deleting a
   conversation or user cascades; deleting a note, task or memory drops that user's checkpoints
-  (`_forget_stored_text`). Turns with no conversation are not saved. Inspect with
+  except threads parked at an interrupt (`_forget_stored_text`, `forget_unparked`). Turns with no conversation are not saved. Inspect with
   `scripts/show_conversation_state.py <user_id> <conversation_id>`.
 - `app_context` (Gemini client, `TurnControl`) stays in `configurable`: LangGraph copies only plain
   values from it into checkpoints (tested). Per-turn fields: "first call of an agent" is
@@ -367,11 +381,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - `reply_changes` holds the update cards of saved replies (`message_id` cascades with the message;
   `kind` note, memory or task; `item_id`; `card_json`), see Cards under a reply.
 - Journal entries are `items` rows of kind `journal` plus `journal_details`; pending changes are
-  `journal_drafts` (24 h). `init_db` rebuilds an `items` table made before journals.
+  record proposals in the graph state (24 h). `init_db` rebuilds an `items` table made before
+  journals.
 - Tracker records are `tracker_records` plus 1–3 `tracker_amounts` (one per unit, exact hundredths
-  in `amount_x100`); pending ones are `tracker_drafts` (24 h, amounts as JSON, never summed).
+  in `amount_x100`); pending ones are record proposals (24 h, never summed).
   A record keeps its chat id without a foreign key, so deleting a chat keeps its records and drops
-  its drafts. Edit and regenerate drop tracker drafts of replaced turns, like journal drafts.
+  its pending proposals (the checkpoint cascades).
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
   vector table, `item_vectors` (deleted with its item by cascade). Search compares the query with
   every one of the user's vectors in memory (NumPy); there is no vector index. Chat messages are
@@ -547,7 +562,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | RPC or message field | `chat.proto` (never reuse field numbers) → `make proto` → servicer → db → router → store → tests |
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
-| Tool result shown in UI | Only added items (`isSavedResult`, `SAVED_TOOLS`: `save_memory`, `save_note`, `create_task`, each with an exact status; a note needs its `content`), `create_tasks` results (`summarizeBulkTasks`) updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`; an add a rerun revised reads as its update, `undoKind`) and a task this call marked done (`isDoneResult`: `complete_task` with a browser-only `title`, sent only if the task was open; Undo reopens it) render. Journal, tracker and delete-all cards come from `journal-drafts` / `tracker-drafts` /
+| Tool result shown in UI | Only added items (`isSavedResult`, `SAVED_TOOLS`: `save_memory`, `save_note`, `create_task`, each with an exact status; a note needs its `content`), `create_tasks` results (`summarizeBulkTasks`) updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`; an add a rerun revised reads as its update, `undoKind`) and a task this call marked done (`isDoneResult`: `complete_task` with a browser-only `title`, sent only if the task was open; Undo reopens it) render. Journal, tracker and delete-all cards come from `record-proposals` /
   `clear-cards`, not tool results. A saved reply's updates come back as `change_cards` on its messages (`GET /api/conversations/{id}`, from `reply_changes`); a repeat of a changed item has `changed_since` and no Undo |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
@@ -566,7 +581,6 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   backup uses the same `BACKUP_S3_*` settings under its own names (`auth.db.enc`, `auth-owner.json`).
   `AUTH_IMPORT_FROM` (chat's database file): on auth's first start, while it has no users, it copies
   chat's old users and live sessions (read-only on that file; `deploy/start.sh` and Compose set it).
-- **Agent:** `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
 - **Web app:** `GRPC_TARGET`, `AUTH_TARGET` (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (required), `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),

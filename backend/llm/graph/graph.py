@@ -1,10 +1,11 @@
 """Build the async LangGraph agent used by ChatServicer.
 
 router -> handoff -> notes/tasks/search specialist, each with its own tools,
-or the tool-less web node, -> next handoff or END.
+or the tool-less web node, -> next handoff, else park_records ->
+confirm_records (journal and tracker saves wait there for the user) or END.
 
-A checkpointer passed in by the host (chat's encrypted SqlCipherSaver when
-AGENT_CHECKPOINTS=1) saves the graph state per conversation.
+A checkpointer passed in by the host (chat's encrypted SqlCipherSaver)
+saves the graph state per conversation.
 """
 
 from __future__ import annotations
@@ -89,10 +90,20 @@ def _tools_node(spec: AgentSpec):
 def build_graph(checkpointer=None):
     """Compile the agent graph."""
     from backend.llm.graph import (
-        journal_question, supervisor, tracker_question, web,
+        confirm, journal_question, supervisor, tracker_question, web,
     )
 
+    def after_specialist(state: AgentState) -> str:
+        step = supervisor.after_specialist(state)
+        return confirm.PARK if step == END else step
+
     builder = StateGraph(AgentState)
+    builder.add_node(confirm.PARK, confirm.park_records_node)
+    builder.add_node(confirm.CONFIRM, confirm.confirm_records_node)
+    builder.add_conditional_edges(
+        confirm.PARK, confirm.after_park, {confirm.CONFIRM: confirm.CONFIRM, END: END})
+    builder.add_conditional_edges(
+        confirm.CONFIRM, confirm.after_confirm, {confirm.CONFIRM: confirm.CONFIRM, END: END})
     builder.add_node("router", supervisor.router_node)
     builder.add_node("handoff", supervisor.handoff_node)
     builder.add_edge(START, "router")
@@ -105,25 +116,26 @@ def build_graph(checkpointer=None):
     )
     builder.add_node(supervisor.WEB, web.web_node)
     builder.add_conditional_edges(
-        supervisor.WEB, supervisor.after_specialist,
-        {"handoff": "handoff", END: END},
+        supervisor.WEB, after_specialist,
+        {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
     builder.add_node(supervisor.TRACKER_QUESTION, tracker_question.tracker_question_node)
     builder.add_conditional_edges(
-        supervisor.TRACKER_QUESTION, supervisor.after_specialist,
-        {"handoff": "handoff", END: END},
+        supervisor.TRACKER_QUESTION, after_specialist,
+        {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
     builder.add_node(supervisor.QUESTION, journal_question.journal_question_node)
     builder.add_conditional_edges(
-        supervisor.QUESTION, supervisor.after_specialist,
-        {"handoff": "handoff", END: END},
+        supervisor.QUESTION, after_specialist,
+        {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
     for name, spec in supervisor.SPECIALIST_SPECS.items():
         builder.add_node(name, make_agent_node(spec))
         builder.add_node(f"{name}_tools", _tools_node(spec))
         builder.add_conditional_edges(
-            name, supervisor.after_specialist,
-            {f"{name}_tools": f"{name}_tools", "handoff": "handoff", END: END},
+            name, after_specialist,
+            {f"{name}_tools": f"{name}_tools", "handoff": "handoff",
+             confirm.PARK: confirm.PARK},
         )
         builder.add_edge(f"{name}_tools", name)
     return builder.compile(checkpointer=checkpointer)

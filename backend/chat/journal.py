@@ -1,7 +1,7 @@
-"""Journal entries, the drafts that change them, and journal question state.
+"""Journal entries, applying the proposals that change them, and journal question state.
 
 An entry is an `items` row of kind "journal" plus a `journal_details` row.
-Nothing creates, edits or deletes an entry except a confirmed draft or the
+Nothing creates, edits or deletes an entry except a saved proposal or the
 user's own edit or delete from the sidebar (never the model). Every
 query filters by `user_id`.
 """
@@ -21,7 +21,6 @@ MAX_TAGS = 5
 MAX_TAG_CHARS = 40
 MAX_TITLE_CHARS = 200
 MAX_CONTENT_CHARS = 10_000
-DRAFT_TTL_SECONDS = 24 * 3600
 EDITABLE = ("title", "content", "event_date", "category", "tags")
 
 
@@ -35,33 +34,8 @@ def create_tables(conn) -> None:
             tags       TEXT NOT NULL DEFAULT '[]'
         )
     """)
-    # A change waiting for the user. A dismissed proposal is kept (without its
-    # text) so the same event is not offered again in that chat.
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS journal_drafts (
-            draft_id        INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id         INTEGER NOT NULL,
-            conversation_id INTEGER NOT NULL,
-            action          TEXT NOT NULL CHECK (action IN ('create', 'edit', 'delete')),
-            entry_id        INTEGER,
-            base_version    TEXT NOT NULL DEFAULT '',
-            title           TEXT NOT NULL,
-            content         TEXT NOT NULL,
-            event_date      TEXT NOT NULL,
-            category        TEXT NOT NULL,
-            tags            TEXT NOT NULL DEFAULT '[]',
-            status          TEXT NOT NULL DEFAULT 'pending'
-                            CHECK (status IN ('pending', 'dismissed')),
-            expires_at      INTEGER NOT NULL,
-            anchor          INTEGER NOT NULL DEFAULT 0,
-            FOREIGN KEY (conversation_id, user_id)
-                REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
-        )
-    """)
-    # The last message before the turn that made the draft.
-    if "anchor" not in db._table_columns(conn, "journal_drafts"):
-        conn.execute(
-            "ALTER TABLE journal_drafts ADD COLUMN anchor INTEGER NOT NULL DEFAULT 0")
+    # Pending changes now wait in the agent's graph state (record proposals).
+    conn.execute("DROP TABLE IF EXISTS journal_drafts")
     # The chat's latest journal question, for "more" and follow-ups. IDs and
     # the user's own questions only; entry text is re-read from the entries.
     conn.execute("""
@@ -207,14 +181,7 @@ def update_entry(user_id: int, entry_id: int, changes: dict) -> dict | None:
 
 
 def _delete(conn, user_id: int, entry_id: int) -> bool:
-    if not text_items.delete_in_transaction(conn, JOURNAL, user_id, entry_id)["success"]:
-        return False
-    # Drafts about the entry hold copies of its text.
-    conn.execute(
-        "DELETE FROM journal_drafts WHERE user_id = ? AND entry_id = ?",
-        (user_id, entry_id),
-    )
-    return True
+    return text_items.delete_in_transaction(conn, JOURNAL, user_id, entry_id)["success"]
 
 
 def delete_entry(user_id: int, entry_id: int) -> bool:
@@ -225,7 +192,7 @@ def clear_entries_idempotent(
     user_id: int, idempotency_key: str, *, confirmation: tuple[int, str | None] | None = None,
 ) -> dict:
     """Delete the user's whole journal: every entry (details go by cascade),
-    every journal draft (they copy entry text) and the saved journal questions
+    and the saved journal questions
     (their entry ids would point at nothing).
 
     Runs only with the user's "Delete all" on a card (clear_cards.confirm)."""
@@ -235,7 +202,6 @@ def clear_entries_idempotent(
     def execute(conn) -> dict:
         db._consume_confirmation(conn, user_id, "clear_journal", confirmation)
         deleted = text_items.clear_in_transaction(conn, JOURNAL, user_id)
-        conn.execute("DELETE FROM journal_drafts WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM journal_questions WHERE user_id = ?", (user_id,))
         return {"deleted_count": deleted}
 
@@ -283,190 +249,49 @@ def delete_entry_checked(user_id: int, entry_id: int, version: str) -> bool:
 
 
 # --------------------------------------------------------------------------- #
-# Drafts
+# Record proposals (the user's Save on a card)
 # --------------------------------------------------------------------------- #
-_DRAFT = """SELECT * FROM journal_drafts
-             WHERE user_id = ? AND status = 'pending' AND expires_at > ?"""
-
-
-def _draft(conn, row) -> dict:
-    draft = {name: row[name] for name in (
-        "draft_id", "conversation_id", "action", "entry_id", "title", "content",
-        "event_date", "category")}
-    draft["tags"] = json.loads(row["tags"])
-    if row["action"] == "edit":
-        entry = _get(conn, row["user_id"], row["entry_id"])
-        draft["before"] = entry and {name: entry[name] for name in EDITABLE}
-        # Opened for the user to edit by hand: the card starts in its editor.
-        draft["unchanged"] = draft["before"] == {name: draft[name] for name in EDITABLE}
-    return draft
-
-
-def create_draft(
-    user_id: int,
-    conversation_id: int,
-    action: str,
-    fields: dict,
-    entry_id: int | None = None,
-    base_version: str = "",
-    regenerating: bool = False,
-    anchor: int = 0,
-    reusable: list[int] | None = None,
-) -> dict:
-    """A pending draft. `regenerating` re-offers a dismissed event, and refuses
-    one that is already an entry. `reusable` limits which earlier drafts a
-    proposal may change (an edit leaves the old ones until it succeeds)."""
-    clean = validate_fields(fields)
-    tags = json.dumps(clean["tags"])
-    values = (clean["title"], clean["content"], clean["event_date"], clean["category"], tags)
-
-    def work(conn):
-        now = int(time.time())
-        conn.execute("DELETE FROM journal_drafts WHERE expires_at <= ?", (now,))
-        if action == "create" and regenerating:
-            saved = conn.execute(
-                _SELECT + " AND d.event_date = ?", (user_id, clean["event_date"])
-            ).fetchall()
-            if any(r["title"].casefold() == clean["title"].casefold() for r in saved):
-                raise db.InvalidInput("This entry is already saved. Say so.")
-        if action == "create":
-            rows = conn.execute(
-                """SELECT * FROM journal_drafts
-                    WHERE user_id = ? AND conversation_id = ? AND action = 'create'
-                      AND event_date = ?""",
-                (user_id, conversation_id, clean["event_date"]),
-            ).fetchall()
-            for row in rows:
-                if row["title"].casefold() != clean["title"].casefold():
-                    continue
-                if reusable is not None and row["draft_id"] not in reusable:
-                    continue
-                if row["status"] == "dismissed":
-                    if regenerating:
-                        conn.execute(
-                            "DELETE FROM journal_drafts WHERE draft_id = ?",
-                            (row["draft_id"],))
-                        continue
-                    raise db.InvalidInput(
-                        "The user already dismissed this entry. Do not offer it again."
-                    )
-                # A correction of the same event: the draft takes the new words.
-                conn.execute(
-                    """UPDATE journal_drafts SET title = ?, content = ?,
-                           category = ?, tags = ?, expires_at = ?
-                        WHERE draft_id = ?""",
-                    (clean["title"], clean["content"], clean["category"],
-                     tags if clean["tags"] else row["tags"],
-                     now + DRAFT_TTL_SECONDS, row["draft_id"]),
-                )
-                return _draft(conn, conn.execute(
-                    "SELECT * FROM journal_drafts WHERE draft_id = ?",
-                    (row["draft_id"],),
-                ).fetchone())
-        draft_id = conn.execute(
-            """INSERT INTO journal_drafts (user_id, conversation_id, action, entry_id,
-                   base_version, title, content, event_date, category, tags, expires_at,
-                   anchor)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user_id, conversation_id, action, entry_id, base_version, *values,
-             now + DRAFT_TTL_SECONDS, anchor),
-        ).lastrowid
-        row = conn.execute(
-            "SELECT * FROM journal_drafts WHERE draft_id = ?", (draft_id,)
-        ).fetchone()
-        return _draft(conn, row)
-
-    return _write(work)
-
-
-def drop_drafts_from(
-    conn, user_id: int, conversation_id: int, anchor: int, keep: list[int] | None = None
-) -> None:
-    """Drop drafts of turns built on message `anchor` or later: history lost them."""
-    kept = list(keep or [])
-    marks = ",".join("?" for _ in kept)
-    conn.execute(
-        f"""DELETE FROM journal_drafts
-             WHERE user_id = ? AND conversation_id = ? AND anchor >= ?
-               {f'AND draft_id NOT IN ({marks})' if kept else ''}""",
-        (user_id, conversation_id, anchor, *kept),
-    )
-
-
-def list_drafts(user_id: int, conversation_id: int) -> list[dict]:
-    def work(conn):
-        rows = conn.execute(
-            _DRAFT + " AND conversation_id = ? ORDER BY draft_id",
-            (user_id, int(time.time()), conversation_id),
-        ).fetchall()
-        return [_draft(conn, row) for row in rows]
-
-    return _read(work)
-
-
-def _pending(conn, user_id: int, draft_id: int):
-    return conn.execute(
-        _DRAFT + " AND draft_id = ?", (user_id, int(time.time()), draft_id)
-    ).fetchone()
-
-
 def _refuse_future(user_id: int, event_date: str) -> None:
-    """The user's edits obey the same date rule as the model's drafts."""
+    """The user's edits obey the same date rule as the model's proposals."""
     from backend.llm.journal_dates import resolve_event_date
 
     today = datetime.now(ZoneInfo(db.get_user_timezone(user_id))).date()
     resolve_event_date(event_date, today)
 
 
-def confirm_draft(user_id: int, draft_id: int, edits: dict | None = None) -> dict | None:
-    """Apply a pending draft exactly once; None if there is no such draft."""
+def check_edits(user_id: int, edits: dict | None) -> None:
     if edits:
         _refuse_future(user_id, str(edits.get("event_date", "")))
 
-    def work(conn):
-        row = _pending(conn, user_id, draft_id)
-        if row is None:
-            return None
-        action, entry_id = row["action"], row["entry_id"]
-        fields = {**_draft(conn, row), **(edits or {} if action != "delete" else {})}
-        if action != "create":
-            entry = _get(conn, user_id, entry_id)
-            if entry is None or entry_version(entry) != row["base_version"]:
-                raise db.InvalidInput(
-                    "This entry changed after the card was made. Ask again.")
-            if action == "edit" and validate_fields(fields) == validate_fields(entry):
-                raise db.InvalidInput("Nothing was changed. Edit the entry, then save.")
-        if action == "create":
-            entry_id = save_entry(conn, user_id, fields)
-        elif action == "edit":
-            update_in_transaction(
-                conn, user_id, entry_id, {name: fields[name] for name in EDITABLE})
-        shown = _get(conn, user_id, entry_id)
-        if action == "delete":
-            _delete(conn, user_id, entry_id)
-        conn.execute("DELETE FROM journal_drafts WHERE draft_id = ?", (draft_id,))
-        return {"action": action, "entry_id": entry_id, "title": shown["title"],
-                "event_date": shown["event_date"]}
 
-    return _write(work)
+def apply_proposal(conn, user_id: int, proposal: dict, edits: dict | None) -> dict:
+    """Apply a journal proposal inside the caller's transaction."""
+    action, entry_id = proposal["action"], proposal["record_id"]
+    fields = {**proposal["fields"], **((edits or {}) if action != "delete" else {})}
+    if action != "create":
+        entry = _get(conn, user_id, entry_id)
+        if entry is None or entry_version(entry) != proposal["base_version"]:
+            raise db.InvalidInput("This entry changed after the card was made. Ask again.")
+        if action == "edit" and validate_fields(fields) == validate_fields(entry):
+            raise db.InvalidInput("Nothing was changed. Edit the entry, then save.")
+    if action == "create":
+        entry_id = save_entry(conn, user_id, fields)
+    elif action == "edit":
+        update_in_transaction(
+            conn, user_id, entry_id, {name: fields[name] for name in EDITABLE})
+    shown = _get(conn, user_id, entry_id)
+    if action == "delete":
+        _delete(conn, user_id, entry_id)
+    return {"action": action, "entry_id": entry_id, "title": shown["title"],
+            "event_date": shown["event_date"]}
 
 
-def dismiss_draft(user_id: int, draft_id: int) -> bool:
-    def work(conn):
-        row = _pending(conn, user_id, draft_id)
-        if row is None:
-            return False
-        if row["action"] == "create":
-            conn.execute(
-                """UPDATE journal_drafts SET status = 'dismissed', content = '',
-                       tags = '[]' WHERE draft_id = ?""",
-                (draft_id,),
-            )
-        else:
-            conn.execute("DELETE FROM journal_drafts WHERE draft_id = ?", (draft_id,))
-        return True
-
-    return _write(work)
+def card_before(user_id: int, proposal: dict) -> dict | None:
+    """An edit card's "Was" block: the entry as it is now."""
+    if proposal["action"] != "edit":
+        return None
+    entry = get_entry(user_id, proposal["record_id"])
+    return entry and {name: entry[name] for name in EDITABLE}
 
 
 def matching_ids(

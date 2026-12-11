@@ -1,6 +1,6 @@
 """LangGraph state used for one synchronous Gemini chat turn.
 
-With AGENT_CHECKPOINTS=1 this state is saved per conversation, but every
+This state is saved per conversation, but every
 field is reset at the start of each turn (see ``runner.turn_input``): the
 model's input is always rebuilt from the saved messages in SQLite.
 """
@@ -46,6 +46,14 @@ class AgentState(TypedDict, total=False):
     handoff_note: str
     # The journal question node's period, topic and so on, from the router.
     journal_query: dict[str, Any]
+
+    # Journal and tracker changes waiting for the user's Save (llm.proposals);
+    # the thread is parked at confirm_records while any remain.
+    proposals: list[dict[str, Any]]
+    # The answer to the last Save or Dismiss: {proposal_id, status, message, record}.
+    last_outcome: dict[str, Any] | None
+    # Hashes of journal events the user dismissed in this chat.
+    dismissed: list[str]
 
 
 __all__ = ["AgentState"]

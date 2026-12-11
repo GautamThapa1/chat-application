@@ -31,7 +31,6 @@ QUOTE = "The library shipped version three today."
 def user(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "web.db"))
     monkeypatch.setenv("DATABASE_KEY", "web-agent-key")
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "0")
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
     for name in ("WEB_SEARCH_DAILY_LIMIT", "WEB_SEARCH_MONTHLY_LIMIT", "WEB_SEARCH_MAX_RESULTS",
                  "WEB_SEARCH_USER_MONTHLY_LIMIT"):
@@ -165,7 +164,6 @@ def test_an_obedient_reader_still_cannot_act_or_link_out(user, searches):
 
 
 def test_raw_results_reach_no_checkpoint_row(user, searches, monkeypatch):
-    monkeypatch.setenv("AGENT_CHECKPOINTS", "1")
     chat = db.create_conversation(user, "A")["id"]
     run(user, Models(to_web(), reading()), conversation_id=chat)
     conn = db.get_connection()

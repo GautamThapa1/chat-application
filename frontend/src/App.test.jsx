@@ -159,29 +159,24 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       db.drafts[id] = db.drafts[id].filter((d) => d.draft_id !== Number(draftMatch[2]));
       return json({ ok: true });
     }
-    const journalList = path.match(/^\/api\/conversations\/(\d+)\/journal-drafts$/);
-    if (journalList) {
-      return json({ drafts: structuredClone(db.journalDrafts?.[journalList[1]] || []) });
+    const proposalList = path.match(/^\/api\/conversations\/(\d+)\/record-proposals$/);
+    if (proposalList) {
+      return json({
+        journal: structuredClone(db.journalDrafts?.[proposalList[1]] || []),
+        trackers: structuredClone(db.trackerDrafts?.[proposalList[1]] || []),
+      });
     }
-    const journalOne = path.match(/^\/api\/journal-drafts\/(\d+)(\/confirm)?$/);
-    if (journalOne) {
-      if (db.journalError) return json({ detail: db.journalError }, 400);
-      db.journalSent ??= [];
-      db.journalSent.push({ method, id: Number(journalOne[1]), body: options.body && JSON.parse(options.body) });
-      db.journalDrafts = {};
-      return json({ ok: true });
-    }
-    const trackerList = path.match(/^\/api\/conversations\/(\d+)\/tracker-drafts$/);
-    if (trackerList) {
-      return json({ drafts: structuredClone(db.trackerDrafts?.[trackerList[1]] || []) });
-    }
-    const trackerOne = path.match(/^\/api\/tracker-drafts\/(\d+)(\/confirm)?$/);
-    if (trackerOne) {
-      if (db.trackerError) return json({ detail: db.trackerError }, 400);
-      db.trackerSent ??= [];
-      db.trackerSent.push({ method, id: Number(trackerOne[1]), body: options.body && JSON.parse(options.body) });
-      db.trackerDrafts = {};
-      return json({ ok: true });
+    const proposalOne = path.match(/^\/api\/conversations\/(\d+)\/record-proposals\/([\w-]+)$/);
+    if (proposalOne && method === "POST") {
+      const id = proposalOne[2];
+      const isTracker = (db.trackerDrafts?.[proposalOne[1]] || []).some((d) => d.proposal_id === id);
+      const error = isTracker ? db.trackerError : db.journalError;
+      if (error) return json({ detail: error }, 409);
+      const sent = isTracker ? (db.trackerSent ??= []) : (db.journalSent ??= []);
+      sent.push({ id, body: options.body && JSON.parse(options.body) });
+      if (isTracker) db.trackerDrafts = {};
+      else db.journalDrafts = {};
+      return json({ status: "saved", action: "create", record_id: 1 });
     }
     const clearList = path.match(/^\/api\/conversations\/(\d+)\/clear-cards$/);
     if (clearList) {
@@ -2750,7 +2745,7 @@ test("describeChanges counts bulk tasks and skips an empty result", () => {
 });
 
 const journalDraft = (changes = {}) => ({
-  draft_id: 7, action: "create", entry_id: 0, title: "Proposal done",
+  proposal_id: "p7", action: "create", entry_id: 0, title: "Proposal done",
   content: "Felt good.", event_date: "2026-12-04", category: "work", tags: ["client"],
   before: null, ...changes,
 });
@@ -2783,7 +2778,7 @@ test("saving a journal draft confirms it once", async () => {
   page.click(save);
   await tick(20);
   assert.equal(page.db.journalSent.length, 1);
-  assert.deepEqual(page.db.journalSent[0], { method: "POST", id: 7, body: {} });
+  assert.deepEqual(page.db.journalSent[0], { id: "p7", body: { decision: "save" } });
   assert.match(page.$(".journal-card").textContent, /Saved to journal/);
 });
 
@@ -2791,7 +2786,7 @@ test("dismissing a journal draft removes the card", async () => {
   const page = await journalPage(journalDraft());
   page.click(cardButton(page, "Dismiss"));
   await tick(20);
-  assert.equal(page.db.journalSent[0].method, "DELETE");
+  assert.equal(page.db.journalSent[0].body.decision, "dismiss");
   assert.equal(page.$(".journal-card"), null);
 });
 
@@ -2802,7 +2797,7 @@ test("editing a journal draft sends the changed fields", async () => {
   fireEvent.change(page.$(".journal-card input[name=tags]"), { target: { value: "a, b" } });
   page.click(cardButton(page, "Save"));
   await tick(20);
-  assert.deepEqual(page.db.journalSent[0].body.edits, {
+  assert.deepEqual(page.db.journalSent[0].body.journal_edits, {
     title: "New title", content: "Felt good.", event_date: "2026-12-04",
     category: "work", tags: ["a", "b"],
   });
@@ -2820,7 +2815,7 @@ test("a refused journal draft shows why and keeps the card", async () => {
 test("edit and delete drafts show their own buttons and old values", async () => {
   const page = await journalPage(
     journalDraft({ action: "edit", content: "New text", before: journalDraft({ content: "Old text" }) }),
-    journalDraft({ draft_id: 8, action: "delete" }),
+    journalDraft({ proposal_id: "p8", action: "delete" }),
   );
   const [edit, remove] = page.$$(".journal-card");
   assert.ok(edit.textContent.includes("Old text") && edit.textContent.includes("New text"));
@@ -2841,7 +2836,7 @@ test("an entry opened to edit by hand starts in the editor and shows it once", a
   fireEvent.change(card.querySelector("textarea[name=content]"), { target: { value: "Felt great." } });
   page.click(cardButton(page, "Save changes"));
   await tick(20);
-  assert.equal(page.db.journalSent[0].body.edits.content, "Felt great.");
+  assert.equal(page.db.journalSent[0].body.journal_edits.content, "Felt great.");
 });
 
 test("cancelling an entry opened to edit removes its card", async () => {
@@ -2850,12 +2845,12 @@ test("cancelling an entry opened to edit removes its card", async () => {
   );
   page.click(cardButton(page, "Cancel"));
   await tick(20);
-  assert.equal(page.db.journalSent[0].method, "DELETE");
+  assert.equal(page.db.journalSent[0].body.decision, "dismiss");
   assert.equal(page.$(".journal-card"), null);
 });
 
 const trackerDraft = (changes = {}) => ({
-  draft_id: 9, action: "create", record_id: 0, category: "workout",
+  proposal_id: "p9", action: "create", record_id: 0, category: "workout",
   event_date: "2026-12-07", note: "run",
   amounts: [{ unit: "km", amount: 5 }, { unit: "min", amount: 28 }], before: null, ...changes,
 });
@@ -2894,7 +2889,7 @@ test("saving a tracker draft confirms it once", async () => {
   page.click(save);
   await tick(20);
   assert.equal(page.db.trackerSent.length, 1);
-  assert.deepEqual(page.db.trackerSent[0], { method: "POST", id: 9, body: {} });
+  assert.deepEqual(page.db.trackerSent[0], { id: "p9", body: { decision: "save" } });
   assert.match(page.$(".tracker-card").textContent, /Saved/);
 });
 
@@ -2902,7 +2897,7 @@ test("dismissing a tracker draft removes the card", async () => {
   const page = await trackerPage(trackerDraft());
   page.click(trackerButton(page, "Dismiss"));
   await tick(20);
-  assert.equal(page.db.trackerSent[0].method, "DELETE");
+  assert.equal(page.db.trackerSent[0].body.decision, "dismiss");
   assert.equal(page.$(".tracker-card"), null);
 });
 
@@ -2913,7 +2908,7 @@ test("editing a tracker draft sends the changed amounts", async () => {
   fireEvent.change(page.$(".tracker-card select[name=category]"), { target: { value: "health" } });
   page.click(trackerButton(page, "Save"));
   await tick(20);
-  assert.deepEqual(page.db.trackerSent[0].body.edits, {
+  assert.deepEqual(page.db.trackerSent[0].body.tracker_edits, {
     category: "health", event_date: "2026-12-07", note: "run",
     amounts: [{ unit: "km", amount: 6.5 }, { unit: "min", amount: 28 }],
   });
@@ -2950,7 +2945,7 @@ test("journal drafts appear when a reply finishes, as plain text", async () => {
 });
 
 test("journal card buttons have a visible background", async () => {
-  const page = await journalPage(journalDraft(), journalDraft({ draft_id: 8, action: "delete" }));
+  const page = await journalPage(journalDraft(), journalDraft({ proposal_id: "p8", action: "delete" }));
   const [create, remove] = page.$$(".journal-card");
   const classes = (card, label) => [...card.querySelectorAll("button")]
     .find((b) => b.textContent === label).className;
@@ -2975,13 +2970,35 @@ test("sending a new message hides the earlier cards right away", async () => {
   assert.equal(page.$(".journal-card"), null);
 });
 
-test("cards the server still has come back after a failed reply", async () => {
+test("a failed reply leaves no earlier card", async () => {
   const page = await trackerPage(trackerDraft());
   const request_id = await sendInChatA(page, "hello");
   assert.equal(page.$(".tracker-card"), null);
+  // A new run ended the pending proposals; a failed one keeps none.
+  page.db.trackerDrafts = {};
   page.socket.serverSend({ type: "error", conversation_id: 1, request_id, error: "Something went wrong." });
   await tick(30);
-  assert.ok(page.$(".tracker-card"), "the server kept the card, so it is shown again");
+  assert.equal(page.$(".tracker-card"), null);
+});
+
+test("a pending proposal shows its card after reload", async () => {
+  const page = await boot();
+  page.db.journalDrafts = { 1: [journalDraft()] };
+  page.db.trackerDrafts = { 1: [trackerDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  assert.ok(page.db.calls.includes("GET /api/conversations/1/record-proposals"));
+  assert.match(page.$(".journal-card").textContent, /Proposal done/);
+  assert.match(page.$(".tracker-card").textContent, /workout/);
+});
+
+test("Save resolves the proposal and the card shows done", async () => {
+  const page = await journalPage(journalDraft());
+  page.click(cardButton(page, "Save"));
+  await tick(20);
+  assert.ok(page.db.calls.includes("POST /api/conversations/1/record-proposals/p7"));
+  assert.match(page.$(".journal-card").textContent, /Saved to journal/);
+  assert.equal(cardButton(page, "Save"), undefined);
 });
 
 test("a delete card shows the record struck out and deletes only on confirm", async () => {
@@ -2994,7 +3011,7 @@ test("a delete card shows the record struck out and deletes only on confirm", as
   assert.equal(remove.className, "button danger");
   page.click(remove);
   await tick(20);
-  assert.deepEqual(page.db.trackerSent.map((s) => [s.method, s.id]), [["POST", 9]]);
+  assert.deepEqual(page.db.trackerSent.map((s) => [s.body.decision, s.id]), [["save", "p9"]]);
   assert.match(page.$(".tracker-card").textContent, /Record deleted/);
 });
 
@@ -3002,7 +3019,7 @@ test("keeping a record dismisses its delete card", async () => {
   const page = await trackerPage(trackerDraft({ action: "delete", record_id: 4 }));
   page.click(trackerButton(page, "Keep"));
   await tick(20);
-  assert.equal(page.db.trackerSent[0].method, "DELETE");
+  assert.equal(page.db.trackerSent[0].body.decision, "dismiss");
   assert.equal(page.$(".tracker-card"), null);
 });
 
@@ -4166,7 +4183,7 @@ test("clear tools for memories and the journal reload their sidebar lists", () =
 
 test("a typed yes to a journal card reloads the journal list", async () => {
   const page = await boot({ db: libraryDb() });
-  page.db.journalDrafts = { 1: [{ draft_id: 7, action: "create", entry_id: 0, title: "New", content: "x", event_date: "2026-12-04", category: "work", tags: [], before: null }] };
+  page.db.journalDrafts = { 1: [{ proposal_id: "p7", action: "create", entry_id: 0, title: "New", content: "x", event_date: "2026-12-04", category: "work", tags: [], before: null }] };
   await page.open("Chat A");
   await act(() => page.store.actions.openSection("journal"));
   await tick(20);

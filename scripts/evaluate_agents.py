@@ -35,9 +35,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.chat import db, journal, memory_store, text_items, trackers  # noqa: E402
+from backend.chat import db, journal, memory_store, record_proposals, text_items  # noqa: E402
 from backend.chat.chat_service import _time_context  # noqa: E402
 from backend.chat.grpc_test_support import make_user  # noqa: E402
+from backend.llm import proposals  # noqa: E402
 from backend.llm.fake_async import as_async_client  # noqa: E402
 from backend.llm.runner import run_turn_async  # noqa: E402
 from backend.llm.tools import ALL_TOOL_NAMES  # noqa: E402
@@ -167,22 +168,25 @@ def _seed(user_id: int, chat: int, setup: dict) -> None:
             "event_date": _day(user_id, item.get("days_ago", 0)),
             "category": item.get("category", "personal"), "tags": []}))
     for item in setup.get("tracker_records", []):
-        draft = trackers.create_draft(user_id, chat, "create", _tracker_fields(user_id, item))
-        trackers.confirm_draft(user_id, draft["draft_id"])
-    for item in setup.get("tracker_drafts", []):
-        trackers.create_draft(user_id, chat, "create", _tracker_fields(user_id, item),
-                              source_hash=_source_hash(item.get("message", "")))
+        record_proposals.apply(user_id, chat, proposals.new(
+            "tracker", "create", _tracker_fields(user_id, item)), None)
+    pending = [proposals.new("tracker", "create", _tracker_fields(user_id, item),
+                             source_hash=_source_hash(item.get("message", "")))
+               for item in setup.get("tracker_drafts", [])]
+    if pending:
+        asyncio.run(record_proposals.seed_pending(user_id, chat, pending))
 
 
 def _after(user_id: int, chat: int) -> dict:
     count = lambda kind: text_items.list_items(kind, user_id, 100, 0)[1]  # noqa: E731
+    cards = asyncio.run(record_proposals.list_pending(user_id, chat))
     return {
         "notes": count(text_items.NOTE), "memories": count(text_items.MEMORY),
         "tasks": len(db.get_tasks(user_id)),
-        "journal_drafts": len(journal.list_drafts(user_id, chat)),
-        "tracker_drafts": [[d["category"], [[a["unit"], a["amount_x100"] / 100]
-                                            for a in d["amounts"]]]
-                           for d in trackers.list_drafts(user_id, chat)],
+        "journal_drafts": sum(card["type"] == "journal" for card in cards),
+        "tracker_drafts": [[c["fields"]["category"],
+                            [[a["unit"], a["amount_x100"] / 100] for a in c["fields"]["amounts"]]]
+                           for c in cards if c["type"] == "tracker"],
     }
 
 

@@ -175,7 +175,7 @@ message DeleteStoppedDraftResponse {
   bool success = 1;
 }
 
-// A journal change waiting for the user's confirmation.
+// A journal entry's editable fields.
 message JournalFields {
   string title            = 1;
   string content          = 2;
@@ -184,43 +184,7 @@ message JournalFields {
   repeated string tags    = 5;
 }
 
-message JournalDraft {
-  int64 draft_id       = 1;
-  string action        = 2;  // "create", "edit" or "delete"
-  int64 entry_id       = 3;  // 0 for "create"
-  JournalFields fields = 4;
-  JournalFields before = 5;  // "edit" only
-}
-
-message ListJournalDraftsRequest {
-  int64 conversation_id = 1;
-}
-
-message ListJournalDraftsResponse {
-  repeated JournalDraft drafts = 1;
-}
-
-message ConfirmJournalDraftRequest {
-  int64 draft_id               = 1;
-  optional JournalFields edits = 2;
-}
-
-message ConfirmJournalDraftResponse {
-  string action     = 1;
-  int64 entry_id    = 2;
-  string title      = 3;
-  string event_date = 4;
-}
-
-message DismissJournalDraftRequest {
-  int64 draft_id = 1;
-}
-
-message DismissJournalDraftResponse {
-  bool success = 1;
-}
-
-// A tracker record waiting for the user's confirmation. Amounts are display
+// A tracker record's fields. Amounts are display
 // values (450.5); the service stores them as exact hundredths.
 message TrackerAmount {
   string unit   = 1;  // "money", "km", "min", "pages" or "count"
@@ -234,38 +198,44 @@ message TrackerFields {
   repeated TrackerAmount amounts = 4;
 }
 
-message TrackerDraft {
-  int64 draft_id       = 1;
-  string action        = 2;  // "create", "edit" or "delete"
-  int64 record_id      = 3;  // 0 for "create"
-  TrackerFields fields = 4;
-  TrackerFields before = 5;  // "edit" only
+// A journal or tracker change waiting for the user's Save on its card. It
+// lives in the conversation's parked agent state, not in a table.
+message RecordProposal {
+  string proposal_id            = 1;
+  string type                   = 2;  // "journal" or "tracker"
+  string action                 = 3;  // "create", "edit" or "delete"
+  int64 record_id               = 4;  // the entry or record; 0 for "create"
+  JournalFields journal         = 5;  // type "journal"
+  JournalFields journal_before  = 6;  // "edit" only
+  TrackerFields tracker         = 7;  // type "tracker"
+  TrackerFields tracker_before  = 8;  // "edit" only
+  bool unchanged                = 9;  // opened for the user to edit by hand
+  int64 created_at              = 10;
 }
 
-message ListTrackerDraftsRequest {
+message ListRecordProposalsRequest {
   int64 conversation_id = 1;
 }
 
-message ListTrackerDraftsResponse {
-  repeated TrackerDraft drafts = 1;
+message ListRecordProposalsResponse {
+  repeated RecordProposal proposals = 1;
 }
 
-message ConfirmTrackerDraftRequest {
-  int64 draft_id               = 1;
-  optional TrackerFields edits = 2;
+message ResolveRecordProposalRequest {
+  int64 conversation_id                = 1;
+  string proposal_id                   = 2;
+  string decision                      = 3;  // "save" or "dismiss"
+  optional JournalFields journal_edits = 4;
+  optional TrackerFields tracker_edits = 5;
 }
 
-message ConfirmTrackerDraftResponse {
-  string action   = 1;
-  int64 record_id = 2;
-}
-
-message DismissTrackerDraftRequest {
-  int64 draft_id = 1;
-}
-
-message DismissTrackerDraftResponse {
-  bool success = 1;
+// status "saved", "dismissed" or "refused" (message says why; still pending
+// unless it is no longer pending or expired).
+message ResolveRecordProposalResponse {
+  string status   = 1;
+  string message  = 2;
+  string action   = 3;
+  int64 record_id = 4;
 }
 
 // A delete-all waiting for the user's "Delete all" on its card.
@@ -765,12 +735,8 @@ service ChatService {
   rpc ClaimStop(ClaimStopRequest) returns (ClaimStopResponse);
   rpc SaveStoppedDraft(SaveStoppedDraftRequest) returns (SaveStoppedDraftResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
-  rpc ListJournalDrafts(ListJournalDraftsRequest) returns (ListJournalDraftsResponse);
-  rpc ConfirmJournalDraft(ConfirmJournalDraftRequest) returns (ConfirmJournalDraftResponse);
-  rpc DismissJournalDraft(DismissJournalDraftRequest) returns (DismissJournalDraftResponse);
-  rpc ListTrackerDrafts(ListTrackerDraftsRequest) returns (ListTrackerDraftsResponse);
-  rpc ConfirmTrackerDraft(ConfirmTrackerDraftRequest) returns (ConfirmTrackerDraftResponse);
-  rpc DismissTrackerDraft(DismissTrackerDraftRequest) returns (DismissTrackerDraftResponse);
+  rpc ListRecordProposals(ListRecordProposalsRequest) returns (ListRecordProposalsResponse);
+  rpc ResolveRecordProposal(ResolveRecordProposalRequest) returns (ResolveRecordProposalResponse);
   rpc ListClearCards(ListClearCardsRequest) returns (ListClearCardsResponse);
   rpc ConfirmClearCard(ClearCardRequest) returns (ConfirmClearCardResponse);
   rpc DismissClearCard(ClearCardRequest) returns (DismissClearCardResponse);

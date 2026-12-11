@@ -296,13 +296,6 @@ class SqlCipherSaver(BaseCheckpointSaver[str]):
 __all__ = ["SqlCipherSaver", "thread_id_for"]
 
 
-def checkpoints_enabled() -> bool:
-    """AGENT_CHECKPOINTS=1 saves the agent's graph state per conversation."""
-    import os
-
-    return os.environ.get("AGENT_CHECKPOINTS", "0").strip().lower() in {"1", "true", "yes"}
-
-
 _saver: SqlCipherSaver | None = None
 
 
@@ -316,6 +309,22 @@ def agent_saver() -> SqlCipherSaver:
 
 def turn_checkpoint(user_id: int, conversation_id: int | None):
     """(checkpointer, thread id) for a turn, or (None, None) when not saved."""
-    if conversation_id is None or not checkpoints_enabled():
+    if conversation_id is None:
         return None, None
     return agent_saver(), thread_id_for(user_id, conversation_id)
+
+
+def forget_unparked(conn, user_id: int) -> None:
+    """Drop the user's saved states, except threads parked at an interrupt
+    (journal or tracker saves waiting for the user), which hold no
+    conversation text (confirm.park_records_node)."""
+    conn.execute(
+        """DELETE FROM agent_checkpoints
+            WHERE user_id = ? AND NOT EXISTS (
+                SELECT 1 FROM agent_checkpoint_writes AS w
+                 WHERE w.thread_id = agent_checkpoints.thread_id
+                   AND w.checkpoint_ns = agent_checkpoints.checkpoint_ns
+                   AND w.checkpoint_id = agent_checkpoints.checkpoint_id
+                   AND w.channel = '__interrupt__')""",
+        (user_id,),
+    )

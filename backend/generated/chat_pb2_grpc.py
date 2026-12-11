@@ -104,35 +104,15 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.DeleteStoppedDraftRequest.SerializeToString,
                 response_deserializer=chat__pb2.DeleteStoppedDraftResponse.FromString,
                 _registered_method=True)
-        self.ListJournalDrafts = channel.unary_unary(
-                '/chat.ChatService/ListJournalDrafts',
-                request_serializer=chat__pb2.ListJournalDraftsRequest.SerializeToString,
-                response_deserializer=chat__pb2.ListJournalDraftsResponse.FromString,
+        self.ListRecordProposals = channel.unary_unary(
+                '/chat.ChatService/ListRecordProposals',
+                request_serializer=chat__pb2.ListRecordProposalsRequest.SerializeToString,
+                response_deserializer=chat__pb2.ListRecordProposalsResponse.FromString,
                 _registered_method=True)
-        self.ConfirmJournalDraft = channel.unary_unary(
-                '/chat.ChatService/ConfirmJournalDraft',
-                request_serializer=chat__pb2.ConfirmJournalDraftRequest.SerializeToString,
-                response_deserializer=chat__pb2.ConfirmJournalDraftResponse.FromString,
-                _registered_method=True)
-        self.DismissJournalDraft = channel.unary_unary(
-                '/chat.ChatService/DismissJournalDraft',
-                request_serializer=chat__pb2.DismissJournalDraftRequest.SerializeToString,
-                response_deserializer=chat__pb2.DismissJournalDraftResponse.FromString,
-                _registered_method=True)
-        self.ListTrackerDrafts = channel.unary_unary(
-                '/chat.ChatService/ListTrackerDrafts',
-                request_serializer=chat__pb2.ListTrackerDraftsRequest.SerializeToString,
-                response_deserializer=chat__pb2.ListTrackerDraftsResponse.FromString,
-                _registered_method=True)
-        self.ConfirmTrackerDraft = channel.unary_unary(
-                '/chat.ChatService/ConfirmTrackerDraft',
-                request_serializer=chat__pb2.ConfirmTrackerDraftRequest.SerializeToString,
-                response_deserializer=chat__pb2.ConfirmTrackerDraftResponse.FromString,
-                _registered_method=True)
-        self.DismissTrackerDraft = channel.unary_unary(
-                '/chat.ChatService/DismissTrackerDraft',
-                request_serializer=chat__pb2.DismissTrackerDraftRequest.SerializeToString,
-                response_deserializer=chat__pb2.DismissTrackerDraftResponse.FromString,
+        self.ResolveRecordProposal = channel.unary_unary(
+                '/chat.ChatService/ResolveRecordProposal',
+                request_serializer=chat__pb2.ResolveRecordProposalRequest.SerializeToString,
+                response_deserializer=chat__pb2.ResolveRecordProposalResponse.FromString,
                 _registered_method=True)
         self.ListClearCards = channel.unary_unary(
                 '/chat.ChatService/ListClearCards',
@@ -403,37 +383,13 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ListJournalDrafts(self, request, context):
+    def ListRecordProposals(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ConfirmJournalDraft(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def DismissJournalDraft(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def ListTrackerDrafts(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def ConfirmTrackerDraft(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def DismissTrackerDraft(self, request, context):
+    def ResolveRecordProposal(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -729,35 +685,15 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     request_deserializer=chat__pb2.DeleteStoppedDraftRequest.FromString,
                     response_serializer=chat__pb2.DeleteStoppedDraftResponse.SerializeToString,
             ),
-            'ListJournalDrafts': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListJournalDrafts,
-                    request_deserializer=chat__pb2.ListJournalDraftsRequest.FromString,
-                    response_serializer=chat__pb2.ListJournalDraftsResponse.SerializeToString,
+            'ListRecordProposals': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRecordProposals,
+                    request_deserializer=chat__pb2.ListRecordProposalsRequest.FromString,
+                    response_serializer=chat__pb2.ListRecordProposalsResponse.SerializeToString,
             ),
-            'ConfirmJournalDraft': grpc.unary_unary_rpc_method_handler(
-                    servicer.ConfirmJournalDraft,
-                    request_deserializer=chat__pb2.ConfirmJournalDraftRequest.FromString,
-                    response_serializer=chat__pb2.ConfirmJournalDraftResponse.SerializeToString,
-            ),
-            'DismissJournalDraft': grpc.unary_unary_rpc_method_handler(
-                    servicer.DismissJournalDraft,
-                    request_deserializer=chat__pb2.DismissJournalDraftRequest.FromString,
-                    response_serializer=chat__pb2.DismissJournalDraftResponse.SerializeToString,
-            ),
-            'ListTrackerDrafts': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListTrackerDrafts,
-                    request_deserializer=chat__pb2.ListTrackerDraftsRequest.FromString,
-                    response_serializer=chat__pb2.ListTrackerDraftsResponse.SerializeToString,
-            ),
-            'ConfirmTrackerDraft': grpc.unary_unary_rpc_method_handler(
-                    servicer.ConfirmTrackerDraft,
-                    request_deserializer=chat__pb2.ConfirmTrackerDraftRequest.FromString,
-                    response_serializer=chat__pb2.ConfirmTrackerDraftResponse.SerializeToString,
-            ),
-            'DismissTrackerDraft': grpc.unary_unary_rpc_method_handler(
-                    servicer.DismissTrackerDraft,
-                    request_deserializer=chat__pb2.DismissTrackerDraftRequest.FromString,
-                    response_serializer=chat__pb2.DismissTrackerDraftResponse.SerializeToString,
+            'ResolveRecordProposal': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResolveRecordProposal,
+                    request_deserializer=chat__pb2.ResolveRecordProposalRequest.FromString,
+                    response_serializer=chat__pb2.ResolveRecordProposalResponse.SerializeToString,
             ),
             'ListClearCards': grpc.unary_unary_rpc_method_handler(
                     servicer.ListClearCards,
@@ -1329,7 +1265,7 @@ class ChatService:
             _registered_method=True)
 
     @staticmethod
-    def ListJournalDrafts(request,
+    def ListRecordProposals(request,
             target,
             options=(),
             channel_credentials=None,
@@ -1342,9 +1278,9 @@ class ChatService:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/chat.ChatService/ListJournalDrafts',
-            chat__pb2.ListJournalDraftsRequest.SerializeToString,
-            chat__pb2.ListJournalDraftsResponse.FromString,
+            '/chat.ChatService/ListRecordProposals',
+            chat__pb2.ListRecordProposalsRequest.SerializeToString,
+            chat__pb2.ListRecordProposalsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1356,7 +1292,7 @@ class ChatService:
             _registered_method=True)
 
     @staticmethod
-    def ConfirmJournalDraft(request,
+    def ResolveRecordProposal(request,
             target,
             options=(),
             channel_credentials=None,
@@ -1369,117 +1305,9 @@ class ChatService:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/chat.ChatService/ConfirmJournalDraft',
-            chat__pb2.ConfirmJournalDraftRequest.SerializeToString,
-            chat__pb2.ConfirmJournalDraftResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def DismissJournalDraft(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/DismissJournalDraft',
-            chat__pb2.DismissJournalDraftRequest.SerializeToString,
-            chat__pb2.DismissJournalDraftResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ListTrackerDrafts(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/ListTrackerDrafts',
-            chat__pb2.ListTrackerDraftsRequest.SerializeToString,
-            chat__pb2.ListTrackerDraftsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ConfirmTrackerDraft(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/ConfirmTrackerDraft',
-            chat__pb2.ConfirmTrackerDraftRequest.SerializeToString,
-            chat__pb2.ConfirmTrackerDraftResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def DismissTrackerDraft(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/DismissTrackerDraft',
-            chat__pb2.DismissTrackerDraftRequest.SerializeToString,
-            chat__pb2.DismissTrackerDraftResponse.FromString,
+            '/chat.ChatService/ResolveRecordProposal',
+            chat__pb2.ResolveRecordProposalRequest.SerializeToString,
+            chat__pb2.ResolveRecordProposalResponse.FromString,
             options,
             channel_credentials,
             insecure,
