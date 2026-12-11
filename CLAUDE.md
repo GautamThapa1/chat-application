@@ -42,8 +42,8 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
   at the first 429 without scoring that case (`scripts/eval_budget.py`).
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
 - The Docker stack and `make back` both use port 8000, so run one at a time.
-- Backend tests live in **both** `tests/` and `backend/service/test_*.py`. They use fake Gemini
-  clients (`backend/service/gemini/fake_async.py`, `backend/service/grpc_test_support.py` for
+- Backend tests live in **both** `tests/` and `backend/chat/test_*.py`. They use fake Gemini
+  clients (`backend/chat/gemini/fake_async.py`, `backend/chat/grpc_test_support.py` for
   gRPC) and temporary databases, so no real secrets are needed.
 - CI ([ci.yml](.github/workflows/ci.yml)) runs backend tests, fails if `make proto` changes
   `backend/generated/`, then runs frontend tests and the build. Before finishing a change, run
@@ -55,7 +55,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator" (backend/orchestrator/)
                                                   │ gRPC :50051, session token in metadata
                                                   ▼
-                                          gRPC "service" (backend/service/, grpc.aio; DB work in a 64-thread pool)
+                                          gRPC "service" (backend/chat/, grpc.aio; DB work in a 64-thread pool)
                                           ├─ LangGraph agent ─► Gemini
                                           ├─ SQLite + SQLCipher (all data, vectors included)
                                           └─ threads: embeddings, reminders, optional S3 backup
@@ -67,11 +67,11 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 | Path | Contents |
 |---|---|
 | [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers (sidebar lists: `notes.py`, `tasks.py`, `journal.py`, `trackers.py`, `memories.py`), [websocket.py](backend/orchestrator/websocket.py) |
-| [backend/service/](backend/service/) | Entry [main.py](backend/service/main.py), [chat_service.py](backend/service/chat_service.py) (servicer), [db.py](backend/service/db.py), [text_items.py](backend/service/text_items.py) (notes and memories), workers |
-| [backend/service/attachments.py](backend/service/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
-| [backend/service/gemini/](backend/service/gemini/) | Agent graph, Gemini adapter, tool wrappers |
+| [backend/chat/](backend/chat/) | Entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py), [text_items.py](backend/chat/text_items.py) (notes and memories), workers |
+| [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
+| [backend/chat/gemini/](backend/chat/gemini/) | Agent graph, Gemini adapter, tool wrappers |
 | [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
-| [backend/embeddings.py](backend/embeddings.py), [vectors.py](backend/service/vectors.py) | Embedding helpers and vector comparison |
+| [backend/embeddings.py](backend/embeddings.py), [vectors.py](backend/chat/vectors.py) | Embedding helpers and vector comparison |
 | [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
 | [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it (`components/library/` is the sidebar library) |
 | [deploy/start.sh](deploy/start.sh), [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [render.yaml](render.yaml) | Deployment |
@@ -130,8 +130,8 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 
 ### Agent
 
-Flow: [runner.py](backend/service/gemini/runner.py) → [graph.py](backend/service/gemini/agent/graph.py)
-→ [supervisor.py](backend/service/gemini/agent/supervisor.py) → [nodes.py](backend/service/gemini/agent/nodes.py).
+Flow: [runner.py](backend/chat/gemini/runner.py) → [graph.py](backend/chat/gemini/agent/graph.py)
+→ [supervisor.py](backend/chat/gemini/agent/supervisor.py) → [nodes.py](backend/chat/gemini/agent/nodes.py).
 There is one graph shape. A **router** makes one streamed call and either answers directly or calls
 `transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` (at most 3, run in order; it never gets control back).
 Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
@@ -152,7 +152,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   The user may also edit or delete one from the sidebar (see Sidebar library), or delete the whole
   journal with a delete-all card (`clear_journal`, which also drops all journal drafts and
   `journal_questions`).
-  `transfer_to_journal_question` ([journal_question.py](backend/service/gemini/agent/journal_question.py))
+  `transfer_to_journal_question` ([journal_question.py](backend/chat/gemini/agent/journal_question.py))
   is not a tool loop: code selects entries (`journal.matching_ids`, periods in `journal_dates.py`),
   one reading call with no tools, history or memories answers in JSON (a topic search keeps
   entries it cannot compare by meaning, after the ranked ones), and code keeps only given
@@ -180,9 +180,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   amounts) and `correct_tracker_record` (changes what was logged last in the chat: the drafts of the newest
   message that made one, or a record saved after them as an edit draft; several matches go back
   to the model to ask)
-  ([tracker_tools.py](backend/service/tracker_tools.py)). Every amount must be a number written
+  ([tracker_tools.py](backend/chat/tracker_tools.py)). Every amount must be a number written
   in the user's message (`numbers_in`), so values are never filled in. Units and categories are
-  fixed ([tracker_units.py](backend/service/tracker_units.py): money, km, min, pages, count; hours
+  fixed ([tracker_units.py](backend/chat/tracker_units.py): money, km, min, pages, count; hours
   become minutes and metres km). The same message in the same chat returns its still-pending draft
   (any age) or a record saved from it within 10 minutes; within one reply, identical records are
   kept apart only as often as the message writes the amount (a split hand-off may draft twice).
@@ -193,7 +193,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   refused if it changed since (`base_version`). `init_db` rebuilds an older `tracker_drafts` table
   whose CHECK lacks `delete` (rows and ids kept).
   No typed yes/no. Totals: `transfer_to_tracker_question`
-  ([tracker_question.py](backend/service/gemini/agent/tracker_question.py)) has **no model
+  ([tracker_question.py](backend/chat/gemini/agent/tracker_question.py)) has **no model
   call**: the router's period, category and unit pick records, SQL sums them per unit (units are
   never added together) and code writes the reply. Without a router category, the one category the
   message names is used, and a unit only if the message speaks of it. Records in several
@@ -202,7 +202,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   code drops a journal hand-off made beside trackers unless the message says "journal"
   (`_amounts_not_journal`, logged as `journal->dropped`).
 - **Web search** (`transfer_to_web`, at most once per turn;
-  [web.py](backend/service/gemini/agent/web.py), [web_search.py](backend/service/web_search.py)):
+  [web.py](backend/chat/gemini/agent/web.py), [web_search.py](backend/chat/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
   with **no tools and no history** reads the router's question and the results and returns JSON
   naming passages (`passages`/`quote_for`; weather JSON is first written as sentences,
@@ -218,7 +218,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   untrusted, raw results must stay out of graph state, history and logs, and nothing from that call
   is streamed. Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs.
 - **Checkpointer** (`AGENT_CHECKPOINTS=1`): the graph state is saved per conversation, thread
-  `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/service/checkpoint_store.py))
+  `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/chat/checkpoint_store.py))
   in the encrypted database. It is a record of the latest turn, **not** a source of truth:
   image and PDF bytes are stripped before saving (`strip_images` in `checkpoint_store.py`); `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
   edit, regenerate, Stop and drafts are unaffected. Only the latest checkpoint is kept. Deleting a
@@ -229,14 +229,14 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   values from it into checkpoints (tested). Per-turn fields: "first call of an agent" is
   `agent_calls == 0`, not "no messages".
 
-- Google GenAI is called directly. LangChain messages exist only for `ToolNode` ([adapter.py](backend/service/gemini/adapter.py)).
+- Google GenAI is called directly. LangChain messages exist only for `ToolNode` ([adapter.py](backend/chat/gemini/adapter.py)).
 - Limits: 5 tool rounds, 8 calls per round, run one after another. Calls over either limit get
   an error result instead of running (`graph.py`); once the rounds run out the next call has no
   tools. If a refused call never runs, the reply ends with a fixed warning (`closing_text`). Gemini requests have a 60 s
   timeout and 2 attempts: the SDK retries HTTP 503, and `stream_model_call` retries a timeout
   that streamed nothing yet (the web and journal-question readers do not).
 - Every model call streams, on the async client (`app_context["gemini_aio"]`) via `run_turn_async`
-  in [runner.py](backend/service/gemini/runner.py). Text after tool rounds is separated from earlier
+  in [runner.py](backend/chat/gemini/runner.py). Text after tool rounds is separated from earlier
   text by a blank line.
 - A reply the model did not finish gets a visible "cut off" or "stopped early" note.
 - A router or agent call that brings no text and no tool call is made once more
@@ -244,9 +244,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   empty, that part answers with the fixed `EMPTY_REPLY`, which is saved like any reply, instead of
   failing the turn. Each empty try is logged with its finish and block reasons and part counts,
   never text.
-- The system prompt is [prompts/system_prompt.txt](backend/service/prompts/system_prompt.txt), read
+- The system prompt is [prompts/system_prompt.txt](backend/chat/prompts/system_prompt.txt), read
   once at startup into `SYSTEM_INSTRUCTION`; the service will not start if it is missing or empty.
-- [gemini_chat.py](backend/service/gemini_chat.py) is still canonical for tool declarations,
+- [gemini_chat.py](backend/chat/gemini_chat.py) is still canonical for tool declarations,
   argument validation and `dispatch_tool_call`. Its sync `run_turn` is not used by the
   app (the app uses `run_turn_async`).
 - **Cards under a reply:** an added memory, note or single task gets a card with Edit and Undo
@@ -280,7 +280,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   with a WARNING, so the conversation still loads. A repeat create of an item the user changed since (edited, or a
   task ticked done) returns its current values and the browser part gets `changed_since`: `SavedCard`
   shows Edit and no Undo, and a bulk row has no Undo and Undo all skips it.
-- Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/service/gemini/tools/wrappers.py)
+- Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/chat/gemini/tools/wrappers.py)
   → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and
   unreadable deadlines go back to the model; any other exception fails the turn (`handle_tool_errors=False`).
 - A change or delete by id (`_CHANGES_BY_ID`) runs only with an id that a list, search or create
@@ -366,7 +366,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   ([embeddings.py](backend/embeddings.py)). Startup does not re-embed items whose vector has another
   size, so changing it leaves them to keyword search until edited. Compare sizes with
   `scripts/measure_memory_search.py --live --dimensions <n>`. All their SQL lives in
-  [text_items.py](backend/service/text_items.py); `db.py` note functions and `memory_store.py` are
+  [text_items.py](backend/chat/text_items.py); `db.py` note functions and `memory_store.py` are
   thin wrappers. Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
   HTTP API still treat them as separate.
 - Attachments (PNG, JPEG, PDF) live in the `attachments` table (`attachments.py`): the bytes are a
@@ -382,10 +382,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   and file, then reused as a raw key (`get_connection`).
 - Expired sessions and confirmations, and idempotency records older than 7 days, are purged at
   startup and login. Deleting notes, tasks or memories blanks their text in those records.
-- [embedding_worker.py](backend/service/embedding_worker.py) and
-  [task_reminder_worker.py](backend/service/task_reminder_worker.py) use SQLite job tables with
+- [embedding_worker.py](backend/chat/embedding_worker.py) and
+  [task_reminder_worker.py](backend/chat/task_reminder_worker.py) use SQLite job tables with
   leases and retries.
-- [db_backup.py](backend/service/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s).
+- [db_backup.py](backend/chat/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s).
 - Sessions end after 15 minutes without activity (`SESSION_TTL_SECONDS`) and 7 days after login
   at the latest (`SESSION_MAX_LIFETIME_SECONDS`, the cookie's `SESSION_MAX_AGE`). Activity is any
   authenticated RPC (`get_session_user` in the interceptor moves the end, at most once a minute);
@@ -399,21 +399,21 @@ Preserve these when changing code:
 
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
-- Only the service touches the database. The orchestrator imports nothing from `backend.service`.
+- Only the service touches the database. The orchestrator imports nothing from `backend.chat`.
 - Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
   client's type or file name. A PDF is only ever served as an `attachment` download under a name the
   server generates, with `Content-Security-Policy: sandbox`, never inline from our origin.
 - Scope every user-data query and vector search by `user_id`. Tool calls take it from server
   context, never from model arguments.
-- RPC auth is default-deny ([auth_interceptor.py](backend/service/auth_interceptor.py)). Only
+- RPC auth is default-deny ([auth_interceptor.py](backend/chat/auth_interceptor.py)). Only
   Register, Login, Logout and ValidateSession are public. Client- and bidirectional-streaming RPCs
   are refused.
 - Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
 - Clearing all notes, tasks, tracker records, memories or journal entries, and deleting one note,
   task or memory, happens only when the user presses Delete all / Delete on a card
-  ([clear_cards.py](backend/service/clear_cards.py)). The tool only records a pending request
+  ([clear_cards.py](backend/chat/clear_cards.py)). The tool only records a pending request
   (`pending_confirmations`, 10 minutes, single use) and the card is confirmed over an authenticated
   HTTP route the model cannot reach (`ConfirmClearCard`). `scope` narrows it and is stored with it:
   a tracker category for a delete-all (one card per chat and action, a new one replaces it), the
@@ -422,7 +422,7 @@ Preserve these when changing code:
   whose CHECK lacks `delete_memory` (rows and scope kept). A new message's saved reply drops older
   cards (`keep_clear_cards`: an action, or `action:scope` for a single delete). Journal entries and
   tracker records are deleted one at a time through their own draft cards.
-- Per-turn rules live in `TurnControl` ([turn_control.py](backend/service/turn_control.py)):
+- Per-turn rules live in `TurnControl` ([turn_control.py](backend/chat/turn_control.py)):
   regenerate changes no data except adds (`REGENERATE_ADDS`: notes, memories, tasks), which run
   only when keyed on the turn: the regeneration shares the original's keys, so items still there
   with the same values are returned as they are and only ones the user undid come back. Reworded,
@@ -514,7 +514,7 @@ the running app (screenshots), not only in tests.
 
 Update `FUNCTION_DECLARATIONS`, `_TOOL_FIELDS`, `_validate_arguments` and `dispatch_tool_call` in
 `gemini_chat.py`, plus the name list in `gemini/tools/` and one specialist's tool set in `AGENTS`
-([supervisor.py](backend/service/gemini/agent/supervisor.py)). The registry checks names only. A tool that
+([supervisor.py](backend/chat/gemini/agent/supervisor.py)). The registry checks names only. A tool that
 changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.js`, and in
 `SECTION_FOR_TOOL` (`chatStore.js`) so the sidebar list it changes reloads.
 
@@ -599,7 +599,7 @@ on it, and remove it once fixed.
 - Stop waits for the `ClaimStop` round trip (up to 2 s, `_CLAIM_STOP_TIMEOUT_SECONDS`) before
   cancelling; meanwhile the model may keep streaming or start a tool.
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in
-  [search_text.py](backend/service/search_text.py) is unset until measured with
+  [search_text.py](backend/chat/search_text.py) is unset until measured with
   `scripts/measure_memory_search.py --live`.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
 - Tracker amounts must be written in digits: "four fifty" is not matched, so the agent asks.

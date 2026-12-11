@@ -68,7 +68,7 @@ def test_json_lines_carry_the_fields_and_extras(monkeypatch):
 
 
 def test_the_service_startup_line_names_settings_but_never_secrets(monkeypatch):
-    from backend.service import main as service_main
+    from backend.chat import main as service_main
     secrets = {"GEMINI_API_KEY": "AIza-secret-1", "DATABASE_KEY": "db-secret-2",
                "TAVILY_API_KEY": "tvly-secret-3", "VAPID_PRIVATE_KEY": "vapid-secret-4",
                "BACKUP_S3_SECRET": "s3-secret-5"}

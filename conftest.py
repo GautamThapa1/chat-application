@@ -1,4 +1,4 @@
-"""Shared test setup for tests/ and backend/service/test_*.py."""
+"""Shared test setup for tests/ and backend/chat/test_*.py."""
 
 import pytest
 

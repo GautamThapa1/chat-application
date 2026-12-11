@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useStore } from "../StoreContext.js";
 import { CardActions, CardLabel, Day } from "./draftParts.jsx";
 
-// CATEGORIES in backend/service/tracker_units.py.
+// CATEGORIES in backend/chat/tracker_units.py.
 const CATEGORIES = ["food", "transport", "shopping", "bills", "health", "entertainment", "workout", "reading", "other"];
 const SUFFIX = { km: " km", min: " min", pages: " pages", count: " times" };
 const HEADINGS = { create: "New record", edit: "Change record", delete: "Delete record" };

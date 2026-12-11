@@ -5,7 +5,7 @@
     uv run python scripts/measure_memory_search.py --live --dimensions 3072  # compare a size
 
 --live needs GEMINI_API_KEY (read from .env). No stored user data is used.
-Put the suggested value in MIN_SIMILARITY in backend/service/search_text.py.
+Put the suggested value in MIN_SIMILARITY in backend/chat/search_text.py.
 Add questions that went wrong for you: the cutoff is only as good as this set.
 """
 
@@ -25,7 +25,7 @@ from backend.embeddings import (  # noqa: E402
     embedding_model,
     note_embedding_text,
 )
-from backend.service.search_text import keyword_score  # noqa: E402
+from backend.chat.search_text import keyword_score  # noqa: E402
 
 MEMORIES = [
     ("backend", "Backend", "My backend uses FastAPI"),

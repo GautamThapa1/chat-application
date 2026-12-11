@@ -160,7 +160,7 @@ export const isDoneResult = (item) => item?.tool === "complete_task"
 /** A tool result that renders as a card under the reply. */
 export const isCardResult = (item) => isSavedResult(item) || isUndoableResult(item) || isDoneResult(item);
 
-// Tools that change stored data (WRITE_TOOLS in backend/service/gemini_chat.py).
+// Tools that change stored data (WRITE_TOOLS in backend/chat/gemini_chat.py).
 const WRITE_TOOLS = new Set([
   "save_note", "save_memory", "update_note", "update_memory", "delete_memory",
   "delete_note",

@@ -236,7 +236,7 @@ Everything runs on free tiers ($0, no credit card):
 |------|------|-------|
 | Frontend | Vercel Hobby (`frontend/`, `vercel.json`) | `/api/*` is proxied to Render, so the session cookie is first-party on `*.vercel.app` |
 | API + gRPC service | Render Free (`render.yaml`) | `deploy/start.sh` runs both processes in one container |
-| Database | SQLite (SQLCipher) + Backblaze B2 | Render Free has no disk: `backend/service/db_backup.py` restores the encrypted file on start and uploads a snapshot every 60 s and on shutdown |
+| Database | SQLite (SQLCipher) + Backblaze B2 | Render Free has no disk: `backend/chat/db_backup.py` restores the encrypted file on start and uploads a snapshot every 60 s and on shutdown |
 
 - **WebSocket:** Vercel cannot proxy WebSockets, so the page fetches a 30-second,
   single-use ticket from `POST /api/ws-ticket` (through the proxy, cookie

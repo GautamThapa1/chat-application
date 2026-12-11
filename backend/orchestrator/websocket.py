@@ -30,11 +30,11 @@ from backend.orchestrator.rate_limit import message_limit_retry_after
 from shared_common.common.log import trace_context
 
 log = logging.getLogger(__name__)
-# Same numbers as MAX_MESSAGE_CHARS / MAX_REQUEST_ID_CHARS in backend/service/db.py;
-# the orchestrator must not import backend.service.
+# Same numbers as MAX_MESSAGE_CHARS / MAX_REQUEST_ID_CHARS in backend/chat/db.py;
+# the orchestrator must not import backend.chat.
 MAX_MESSAGE_CHARS = 10_000
 MAX_REQUEST_ID_CHARS = 64
-MAX_IMAGES_PER_MESSAGE = 3  # MAX_IMAGES_PER_MESSAGE in backend/service/attachments.py
+MAX_IMAGES_PER_MESSAGE = 3  # MAX_IMAGES_PER_MESSAGE in backend/chat/attachments.py
 
 _GENERIC_CHAT_ERROR = "Something went wrong. Please try again."
 _SAVE_PARTIAL_TIMEOUT_SECONDS = 5

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 
-from backend.service.gemini.agent import supervisor
-from backend.service.gemini.fake_async import as_async_client
+from backend.chat.gemini.agent import supervisor
+from backend.chat.gemini.fake_async import as_async_client
 from scripts import evaluate_routing as ev
 
 

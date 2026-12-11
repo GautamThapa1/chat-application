@@ -8,7 +8,7 @@ calls and results, which the chat history itself does not keep.
 
 import sys
 
-from backend.service.checkpoint_store import SqlCipherSaver, thread_id_for
+from backend.chat.checkpoint_store import SqlCipherSaver, thread_id_for
 
 
 def main(user_id: int, conversation_id: int) -> None:

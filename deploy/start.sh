@@ -9,7 +9,7 @@ if ! [ -w "$(dirname "${DB_PATH:-/data/app.db}")" ]; then
   exit 1
 fi
 
-GRPC_BIND=127.0.0.1 python -m backend.service.main &
+GRPC_BIND=127.0.0.1 python -m backend.chat.main &
 SERVICE_PID=$!
 
 # Wait (max 60s) until gRPC accepts connections before serving HTTP.

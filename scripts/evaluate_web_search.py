@@ -40,23 +40,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.service import db, web_search  # noqa: E402
-from backend.service.chat_service import _time_context  # noqa: E402
-from backend.service.gemini.agent import web  # noqa: E402
-from backend.service.gemini.runner import run_turn_async  # noqa: E402
-from backend.service.turn_control import TurnControl  # noqa: E402
+from backend.chat import db, web_search  # noqa: E402
+from backend.chat.chat_service import _time_context  # noqa: E402
+from backend.chat.gemini.agent import web  # noqa: E402
+from backend.chat.gemini.runner import run_turn_async  # noqa: E402
+from backend.chat.turn_control import TurnControl  # noqa: E402
 
 QUESTIONS_PATH = Path(__file__).with_name("web_search_questions.json")
 RESULTS_DIR = ROOT / "eval_results"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # A change in any of these can change the scores.
 FINGERPRINT_FILES = (
-    "backend/service/web_search.py",
-    "backend/service/gemini/agent/web.py",
-    "backend/service/gemini/agent/supervisor.py",
-    "backend/service/prompts/agents/web.txt",
-    "backend/service/prompts/agents/router.txt",
-    "backend/service/prompts/system_prompt.txt",
+    "backend/chat/web_search.py",
+    "backend/chat/gemini/agent/web.py",
+    "backend/chat/gemini/agent/supervisor.py",
+    "backend/chat/prompts/agents/web.txt",
+    "backend/chat/prompts/agents/router.txt",
+    "backend/chat/prompts/system_prompt.txt",
 )
 SHEET_FIELDS = ("id", "type", "question", "expected", "kind", "shown", "text",
                 "quote", "url", "grade")
@@ -137,7 +137,7 @@ def _recording(record: dict, pages):
             record["warnings"].append(entry.getMessage())
 
     handler = Warnings(logging.WARNING)
-    log = logging.getLogger("backend.service")
+    log = logging.getLogger("backend.chat")
     log.addHandler(handler)
     web_search.search, web_search.compose_reply = recorded_search, recorded_compose
     try:
@@ -400,7 +400,7 @@ def main(argv=None) -> None:
 
     from google import genai
 
-    from backend.service.main import apply_env_settings, build_http_options
+    from backend.chat.main import apply_env_settings, build_http_options
 
     apply_env_settings()
     key = os.getenv("GEMINI_API_KEY")

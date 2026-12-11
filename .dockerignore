@@ -13,7 +13,7 @@ app.db
 **/node_modules
 frontend/dist
 tests
-backend/service/test_*.py
+backend/chat/test_*.py
 text.txt
 compose.yaml
 Dockerfile

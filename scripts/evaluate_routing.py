@@ -42,13 +42,13 @@ sys.path.insert(0, str(ROOT))
 
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 
-from backend.service import db, journal  # noqa: E402
-from backend.service.chat_service import _time_context  # noqa: E402
-from backend.service.gemini.agent import supervisor  # noqa: E402
-from backend.service.gemini.agent.state import AgentState  # noqa: E402
-from backend.service.gemini.client import build_initial_contents_async  # noqa: E402
-from backend.service.gemini.runner import turn_input  # noqa: E402
-from backend.service.turn_control import TurnControl  # noqa: E402
+from backend.chat import db, journal  # noqa: E402
+from backend.chat.chat_service import _time_context  # noqa: E402
+from backend.chat.gemini.agent import supervisor  # noqa: E402
+from backend.chat.gemini.agent.state import AgentState  # noqa: E402
+from backend.chat.gemini.client import build_initial_contents_async  # noqa: E402
+from backend.chat.gemini.runner import turn_input  # noqa: E402
+from backend.chat.turn_control import TurnControl  # noqa: E402
 from scripts.eval_budget import Budget, is_quota_error, pick, print_compare  # noqa: E402
 from scripts.evaluate_web_search import (  # noqa: E402
     _git, _isolated_app, _redact, _write_csv, read_csv,
@@ -58,9 +58,9 @@ CASES_PATH = Path(__file__).with_name("routing_cases.json")
 RESULTS_DIR = ROOT / "eval_results" / "routing"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 FINGERPRINT_FILES = (
-    "backend/service/gemini/agent/supervisor.py",
-    "backend/service/prompts/agents/router.txt",
-    "backend/service/prompts/system_prompt.txt",
+    "backend/chat/gemini/agent/supervisor.py",
+    "backend/chat/prompts/agents/router.txt",
+    "backend/chat/prompts/system_prompt.txt",
 )
 HISTORY_FIELDS = ("run", "label", "model", "commit", "code", "cases", "repeats",
                   "exact", "cases_all_ok", "unstable", "failed", "leaks", "avg_seconds")
@@ -120,7 +120,7 @@ async def route_case(case: dict, aio, model: str, user_id: int, graph=None) -> d
         "request_id": secrets.token_hex(8),
     }
     handler = _Routes()
-    log = logging.getLogger("backend.service")
+    log = logging.getLogger("backend.chat")
     level = log.level
     log.addHandler(handler)
     log.setLevel(logging.INFO)
@@ -325,7 +325,7 @@ def main(argv=None) -> None:
 
     from google import genai
 
-    from backend.service.main import apply_env_settings, build_http_options
+    from backend.chat.main import apply_env_settings, build_http_options
 
     apply_env_settings()
     key = os.getenv("GEMINI_API_KEY")

@@ -12,7 +12,7 @@ back:
 	uv run uvicorn backend.orchestrator.main:app --reload
 
 service:
-	uv run python -m backend.service.main
+	uv run python -m backend.chat.main
 
 test:
 	uv run pytest
