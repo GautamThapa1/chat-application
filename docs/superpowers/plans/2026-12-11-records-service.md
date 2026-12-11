@@ -7,13 +7,20 @@ own contract (`records.proto`) and database. The chat agent confirms saves throu
 `interrupt()` instead of draft tables. Add a "books read" record type behind a switch, and prove
 the round trip end to end.
 
-**Architecture:** A third process, `backend/records/`, owns a separate SQLCipher file and serves
-`RecordsService` on :50052 (loopback or the private network). It has two clients. The orchestrator
-calls it directly for the sidebar's record routes, forwarding the user's session token. The chat
-service process's agent calls it, with the user id from its server context. Services call each
-other only through their contracts: the agent → records for reads and confirmed writes, and
-records → auth (`AuthService.AuthenticateSession`) to check a forwarded session token. Proposals are held in
-the graph state. A `confirm_records` node interrupts the turn. The user's answer resumes the
+**Architecture:** There are two services, chat and records, each a process with its own contract and
+its own database. Auth and the LLM are libraries (`backend/auth`, `backend/llm`) that the
+services import; they have no port and no data.
+- The new records service, `backend/records/`, owns a separate SQLCipher file and serves
+  `RecordsService` on :50052 (loopback or the private network).
+- The orchestrator calls both services directly. Records gets the sidebar's record routes, with
+  the user's session token forwarded.
+- The two services call each other when needed, only through their contracts:
+  - chat → records for the agent's reads and confirmed writes and for delete-all cards. The LLM
+    library reaches records through a `RecordsPort` that chat passes in.
+  - records → chat (`ChatService.AuthenticateSession`), to check a forwarded session token,
+    because users and sessions live in the chat DB.
+
+Proposals are held in the graph state. A `confirm_records` node interrupts the turn. The user's answer resumes the
 thread, either from a card (HTTP route) or a typed yes/no (code check), and only then does the
 node call `Create*` on the contract.
 
@@ -23,9 +30,9 @@ existing `SqlCipherSaver`), FastAPI, React/Vite.
 **Diagrams:** [2026-12-11-records-service-diagrams.html](2026-12-11-records-service-diagrams.html)
 (open in a browser: the system map, the agent's pause loop, the round trip, and what moves where).
 
-**Depends on:** [2026-12-11-split-auth-agent-chat.md](2026-12-11-split-auth-agent-chat.md)
-(the `backend/auth`, `backend/agent` and `backend/chat` packages, `auth.proto` and
-`backend/sqlcipher.py`), which must be done first.
+**Depends on:** [2026-12-11-auth-llm-libraries.md](2026-12-11-auth-llm-libraries.md)
+(the `backend/chat` service, and the `backend/auth` and `backend/llm` libraries with
+`backend/llm/ports.py`), which must be done first.
 
 **Spec:** the user's request of 2026-12-11 (separate records service, own proto, contract-only
 access, interrupt-based confirmation, one new type behind a switch, proven round trip), plus the
@@ -37,53 +44,51 @@ decisions below once approved.
 
 ```text
 Browser ──HTTP /api/* + /ws──► Orchestrator (FastAPI)
-              │ auth.proto             │ chat.proto                  │ records.proto :50052
-              │ (login, sessions)      │ (chat, cards, proposals)    │ (sidebar: journal, trackers,
-              │                        │                             │  books) + session token
-              ▼                        ▼                             │
-   ┌─ service process :50051 ──────────────────────────────────┐     │
-   │  backend/auth   ◄── session check ── backend/chat          │     │
-   │  users, sessions     conversations, notes, tasks,          │     │
-   │  AuthService         memories, attachments; ChatService    │     │
-   │        ▲                 │ runs a turn   ▲ chat/api.py     │     │
-   │        │                 ▼               │                 │     │
-   │        │            backend/agent ───────┘                 │     │
-   │        │            LangGraph + Gemini, tools, prompts,    │     │
-   │        │            checkpoints (pending proposals)        │     │
-   │        │            propose → park → confirm: interrupt()  │     │
-   └────────┼─────────────────┼─────────────────────────────────┘     │
-            │                 │ records_client: internal token,      │
-            │                 │ x-user-id, x-user-tz, x-trace-id     │
-            │                 ▼                                      ▼
-            │      Records service (backend/records/, its own process)
-            └───── auth_client: AuthService.AuthenticateSession
-                   (session token → user id + timezone)
-                   records DB (separate SQLCipher file): journal, trackers, books,
-                   vectors, idempotency; embedding worker; backup (S3 prefix records/)
+                                 │ chat.proto :50051          │ records.proto :50052
+                                 │ chat, cards, proposals,    │ sidebar: journal, trackers, books
+                                 │ sign-in (session token)    │ (internal token + session token)
+                                 ▼                            ▼
+     ┌─ Chat service (backend/chat) ─────┐  records.proto  ┌─ Records service (backend/records) ─┐
+     │ ChatService                       │ ──────────────► │ RecordsService (default deny)       │
+     │ chat DB (SQLCipher): users,       │  agent reads,   │ records DB (own SQLCipher file):    │
+     │ sessions, chats, notes, tasks,    │  confirmed      │ journal, trackers, books, vectors,  │
+     │ memories, files, checkpoints      │  writes, clears │ idempotency keys                    │
+     │ (pending proposals)               │                 │ embedding worker, backup            │
+     │ runs turns: passes ChatData +     │ ◄────────────── │ chat_client.py                      │
+     │ RecordsPort to the LLM library    │ AuthenticateSession (token → user id + timezone)      │
+     └──────┬──────────────────┬─────────┘    chat.proto   └──────┬───────────────────┬──────────┘
+            │ imports          │ imports                          │ imports           │ imports
+            ▼                  ▼                                  ▼                   ▼
+   backend/auth (library): passwords, session rules,     backend/llm (library): agent graph,
+   SessionInterceptor. No port, no data.                 prompts, tools, embeddings, ports.py.
+                                                         No port, no data. ──► Gemini API
+                                                         propose → park → confirm_records: interrupt()
 ```
 
 Rules this adds, written into `CLAUDE.md` Invariants in Task 8:
 
-- Only the records service touches the records DB. `backend/records` imports nothing from
-  `backend/auth`, `backend/chat`, `backend/agent` or `backend/orchestrator`, and none of those
-  imports `backend/records`. They share only `backend/generated/`, `shared_common/`,
-  `backend/sqlcipher.py`, `backend/embeddings.py` and `backend/records_client.py`. The service
-  process has no SQL on journal, tracker or
-  book tables (an AST/grep test enforces all of this).
+- Only the records service touches the records DB, and only the chat service touches the chat DB.
+  The services import each other's code never: `backend/records` and `backend/chat` each
+  import only the libraries (`backend/auth`, `backend/llm`), `backend/sqlcipher.py`,
+  `backend/generated/` and `shared_common/`. The chat service and the LLM library have no SQL on
+  journal, tracker or book tables. `tests/test_layout.py` enforces all of this.
 - The records service is default-deny. Every RPC needs `x-internal-token` equal to
   `INTERNAL_SERVICE_TOKEN` (`hmac.compare_digest`), so only our own services can call it, plus
   exactly one identity:
-  - From the service process (the agent, or chat's delete-all cards): `x-user-id` (and
+  - From the chat service (the agent's turn, or a delete-all card): `x-user-id` (and
     `x-user-tz`), taken from its server context, never from model arguments.
   - From the orchestrator: the user's session token (`x-session-token`). The records service
-    turns it into a user id and timezone by calling `AuthService.AuthenticateSession`,
+    turns it into a user id and timezone by calling `ChatService.AuthenticateSession`,
     which also moves the session's idle end, as any authenticated RPC does today. A token it
     refuses is `UNAUTHENTICATED` (HTTP 401). The orchestrator never sends a user id.
   Every query is scoped by that user id.
-- `AuthenticateSession` is `AuthService`'s only internal RPC. The auth interceptor accepts it
-  only with `x-internal-token`; every chat RPC keeps the session rule.
-- No call loops. The records service calls auth only for `AuthenticateSession`, which never
-  calls records. Auth calls nobody.
+- `AuthenticateSession` is the chat service's only internal RPC. Chat's interceptor accepts it
+  only with `x-internal-token`; every other chat RPC keeps the session rule.
+- No call loops. Records calls chat only for `AuthenticateSession`, which never calls records.
+  Chat never calls records from inside a call that records made to it.
+- Neither service waits for the other at startup. A call to a peer that is down fails only that
+  request (records → chat down: 503; chat → records down: the card shows "Could not save right
+  now").
 - A record is created, changed or deleted on the model's behalf only by `confirm_records`, after
   a resume that came from the user (card route or typed yes/no). The model has no tool that
   resumes or that calls a write RPC.
@@ -115,13 +120,13 @@ turn 2  user: "Which books did I finish this month?"
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Who calls the records service | **The orchestrator and the agent** (decided 2026-12-11). The orchestrator's journal, tracker and book sidebar routes call `records.proto` directly; the agent calls it through `backend/records_client.py`. Records calls `AuthService.AuthenticateSession` only. The browser's API paths do not change. Proposal routes stay on `ChatService`, because they resume the agent. |
+| D1 | Who calls the records service | **The orchestrator and the chat service** (decided 2026-12-11). The orchestrator's journal, tracker and book sidebar routes call `records.proto` directly. The chat service calls it for the agent (through the `RecordsPort` it passes to the LLM library) and for delete-all cards. Records calls `ChatService.AuthenticateSession` only. The browser's API paths do not change. Proposal routes stay on `ChatService`, because they resume the agent. |
 | D2 | Records database | **A separate SQLCipher file** (`RECORDS_DB_PATH`, default `/data/records.db`), keyed with the same `DATABASE_KEY` (the key is already derived per file). Its own backup prefix. |
 | D3 | Where pending confirmations live | **In the graph checkpoint** (the interrupt), not in a drafts table. `journal_drafts` and `tracker_drafts` are removed. Checkpoints become always on (`AGENT_CHECKPOINTS` removed). |
 | D4 | Several proposals in one reply | **One interrupt per `confirm_records` run.** Each answer resolves one proposal, and the node loops back through a graph edge while any remain. This avoids replaying side effects within a node. |
-| D5 | Journal meaning search | **Moves with the data.** The records service embeds journal entries itself (own job table and worker, `backend/embeddings.py`), so it needs `GEMINI_API_KEY`. |
+| D5 | Journal meaning search | **Moves with the data.** The records service embeds journal entries itself (own job table and worker, using `backend/llm/embeddings.py` from the LLM library), so it needs `GEMINI_API_KEY`. |
 | D6 | Existing data | **A one-time copy script** (`scripts/migrate_records.py`) moves journal entries and tracker records (not drafts) into the records DB. The old chat tables are dropped one release later. |
-| D7 | Books switch | **`RECORDS_BOOKS_ENABLED`** (default `0`) is read only by the records service. The agent asks `ListRecordTypes` at startup. When it is off, there is no books specialist, router line or tools, the book RPCs answer `FAILED_PRECONDITION`, and the sidebar hides the tab. |
+| D7 | Books switch | **`RECORDS_BOOKS_ENABLED`** (default `0`) is read only by the records service. The chat service asks `ListRecordTypes` when it starts a turn (cached for 60 s) and tells the LLM library which record types to offer. When it is off, there is no books specialist, router line or tools, the book RPCs answer `FAILED_PRECONDITION`, and the sidebar hides the tab. |
 | D8 | Books in the sidebar | **A read and delete list only** (`ItemRow`, "Show more"). Editing a book from the sidebar comes later. |
 
 ### Behavior changes (accepted if D3 is approved)
@@ -138,20 +143,20 @@ turn 2  user: "Which books did I finish this month?"
 
 ## Global Constraints
 
-- One web app process and one service process (in-memory locks per thread rely on it).
+- One web app process, one chat service process and one records service process (in-memory locks per thread rely on it).
 - `backend/generated/` is generated only: `make proto` builds both protos, and CI fails if it is
   stale.
 - Never log user content: record fields, titles, book names and answers are never logged. The
   records service follows `shared_common/common/log.py`, and `x-trace-id` travels to it.
 - New settings each go into their reader, `compose.yaml`, `render.yaml`, README and `CLAUDE.md`
-  Configuration: `RECORDS_TARGET` (orchestrator and service process, default `127.0.0.1:50052`),
-  `RECORDS_BIND` (records service, default `127.0.0.1:50052`), `AUTH_TARGET` (records service,
-  default `127.0.0.1:50051`, the service process that hosts `AuthService`), `RECORDS_DB_PATH`, `INTERNAL_SERVICE_TOKEN` (secret, required by
+  Configuration: `RECORDS_TARGET` (orchestrator and chat service, default `127.0.0.1:50052`),
+  `RECORDS_BIND` (records service, default `127.0.0.1:50052`), `CHAT_TARGET` (records service,
+  default `127.0.0.1:50051`), `RECORDS_DB_PATH`, `INTERNAL_SERVICE_TOKEN` (secret, required by
   all three processes), `RECORDS_BOOKS_ENABLED` (`0`).
 - In `compose.yaml` the records service is reachable from `app` and `service` only (no published
   port), like the `service` process. Both gRPC links are plaintext: private network or loopback only.
-- `deploy/start.sh` starts the records service first, waits for it like the `service` process, and
-  exits if any of the three processes exits. The Dockerfile copies `backend/records/`.
+- `deploy/start.sh` starts both services, waits until both accept connections before starting the
+  web app, and exits if any of the three processes exits. The Dockerfile copies `backend/records/`.
 - Card words: "📚 Book draft ready", "📚 Book saved", buttons Save / Edit / Dismiss as on today's
   journal card. Indigo only on Save.
 - Tests first; one logical change per commit, `type(scope): summary` plus a body.
@@ -166,9 +171,9 @@ turn 2  user: "Which books did I finish this month?"
    `test_resolving_after_a_new_run_is_refused`.
 3. **Records service down when the user presses Save**: the card shows an error and the proposal
    stays pending (retry works). Task 5: `test_save_while_records_is_down_keeps_the_proposal`.
-   Likewise, when auth is down, a sidebar records call cannot check the session and answers
-   503, never 401 (the user stays signed in). Task 4:
-   `test_sidebar_call_with_auth_down_is_503_not_401`.
+   Likewise, when the chat service is down, a sidebar records call cannot check the session and
+   answers 503, never 401 (the user stays signed in). Task 4:
+   `test_sidebar_call_with_chat_down_is_503_not_401`.
 4. **Books switch flipped off after a book proposal was made**: Save is refused with a fixed
    message and nothing is written. Task 7: `test_book_proposal_after_switch_off_is_refused`.
 5. **Card edits that fail validation** (future date, empty title): the error shows on the card,
@@ -181,15 +186,21 @@ turn 2  user: "Which books did I finish this month?"
 
 **Files:**
 - Create: `backend/proto/records.proto`, `backend/records/__init__.py`, `backend/records/main.py`,
-  `backend/records/server.py`, `backend/records/auth.py`, `backend/records/auth_client.py`,
+  `backend/records/server.py`, `backend/records/auth.py`, `backend/records/chat_client.py`,
   `backend/records/store.py`, `backend/records/backup.py`
-- Modify: `backend/proto/auth.proto` (`rpc AuthenticateSession(AuthenticateSessionRequest{token})
-  returns (AuthenticatedUser{user_id, timezone})`), `backend/auth/interceptor.py`
-  (`INTERNAL_METHODS`: accepted only with `x-internal-token`), `backend/auth/servicer.py`
-  (the handler: `store.get_session_user`, which moves the idle end, plus the user's timezone)
+- Create: `backend/sqlcipher.py` (`connect(path: str) -> sqlite3.Connection`: today's key
+  derivation and per-process, per-file caching, moved out of `backend/chat/db.py`, whose
+  `get_connection` now calls it)
+- Modify: `backend/proto/chat.proto` (`rpc AuthenticateSession(AuthenticateSessionRequest{token})
+  returns (AuthenticatedUser{user_id, timezone})`), `backend/chat/chat_service.py` (the
+  handler: `db.get_session_user`, which moves the idle end, plus the user's timezone),
+  `backend/auth/interceptor.py` (the library's `SessionInterceptor` gains `internal_token: str |
+  None`, `internal_methods: frozenset[str]`, `require_internal: bool` and
+  `accept_user_header: bool`), `backend/chat/main.py` (`internal_methods =
+  {"/chat.ChatService/AuthenticateSession"}`)
 - Modify: `Makefile` (`proto` builds both files and rewrites `import records_pb2` the same way),
   `Dockerfile`, `deploy/start.sh`, `compose.yaml` (new `records` service, healthcheck, `service`
-  depends on it), `render.yaml`
+  and `records` each start on their own, with no `depends_on` between them), `render.yaml`
 - Test: `tests/records/test_auth.py`, `tests/records/test_store.py`
 
 **Interfaces:**
@@ -197,13 +208,15 @@ turn 2  user: "Which books did I finish this month?"
   (RecordTypes)` (`repeated string enabled`). Every other RPC is added by Tasks 2, 3 and 7.
 - Produces: `backend.records.store.get_connection() -> sqlite3.Connection` (SQLCipher, own file)
   and `init_db() -> None` (creates `idempotency_keys(user_id, key, response_json, created_at)`).
-- Produces: `backend.records.auth.RecordsAuthInterceptor`, which checks `x-internal-token`, then
-  takes the identity from `x-user-id` / `x-user-tz` or from `x-session-token` (through
-  `auth_client.authenticate_session(token) -> tuple[int, str] | None`), and sets
-  `backend.records.auth.current_user() -> tuple[int, str]` (user id, timezone). A session
-  token and a user id in one call are refused.
-- Produces: `backend.records.auth_client.AuthClient(target: str, token: str)`, with a 2 s
-  timeout. An auth service that cannot be reached raises `AuthUnavailable`, which the
+- Produces: the records interceptor, built from the auth library: `SessionInterceptor(lookup=
+  chat_client.authenticate_session, require_internal=True, accept_user_header=True, ...)`.
+  - It checks `x-internal-token`.
+  - It then takes the identity from `x-user-id` / `x-user-tz`, or from `x-session-token`
+    through `chat_client.authenticate_session(token) -> tuple[int, str] | None`.
+  - It sets `backend.records.auth.current_user() -> tuple[int, str]` (user id, timezone).
+  - A session token and a user id in one call are refused.
+- Produces: `backend.records.chat_client.ChatClient(target: str, token: str)`, with a 2 s
+  timeout. A chat service that cannot be reached raises `ChatUnavailable`, which the
   interceptor turns into `UNAVAILABLE`, not `UNAUTHENTICATED`.
 - Produces: `backend.records.server.create_server(port: int, host: str) -> grpc.aio.Server`.
 
@@ -211,12 +224,12 @@ turn 2  user: "Which books did I finish this month?"
   - `test_a_call_without_the_token_is_unauthenticated`
   - `test_a_call_with_a_wrong_token_is_unauthenticated`
   - `test_a_call_without_a_user_id_is_unauthenticated`
-  - `test_a_session_token_is_checked_with_auth` (a fake `AuthService` answers the user and
+  - `test_a_session_token_is_checked_with_chat` (a fake chat server answers the user and
     timezone)
   - `test_a_refused_session_token_is_unauthenticated`
   - `test_session_token_and_user_id_together_are_refused`
-  - `test_auth_down_is_unavailable_not_unauthenticated`
-  - On the auth side: `test_authenticate_session_needs_the_internal_token` and
+  - `test_chat_down_is_unavailable_not_unauthenticated`
+  - On the chat side: `test_authenticate_session_needs_the_internal_token` and
     `test_authenticate_session_moves_the_idle_end`
   - `test_list_record_types_answers_journal_and_tracker`, which asserts `enabled ==
     ["journal", "tracker"]` with the books switch off
@@ -225,7 +238,7 @@ turn 2  user: "Which books did I finish this month?"
   - Each runs a real `grpc.aio` server on a random port with a temp DB.
 - [ ] Run `DATABASE_KEY=test-key uv run pytest tests/records -q`: FAIL (module missing).
 - [ ] Implement the proto, interceptor (default deny, `hmac.compare_digest`), store, server and
-  `main.py`, which refuses to start without `RECORDS_SERVICE_TOKEN` or `DATABASE_KEY`. Then run
+  `main.py`, which refuses to start without `INTERNAL_SERVICE_TOKEN` or `DATABASE_KEY`. Then run
   `make proto`.
 - [ ] Run the tests: PASS. Then `docker compose up --build` shows three healthy services.
 - [ ] Commit: `feat(records): a records service with its own contract`.
@@ -302,11 +315,14 @@ turn 2  user: "Which books did I finish this month?"
 - [ ] Run them: FAIL. Then move the code. Then run them: PASS.
 - [ ] Commit: `feat(records): tracker records live in the records service`.
 
-### Task 4: Both clients use the contract: the agent and the orchestrator
+### Task 4: Both clients use the contract: the chat service and the orchestrator
 
 **Files:**
-- Create: `backend/records_client.py`, `scripts/migrate_records.py`,
+- Create: `backend/chat/records_client.py`, `backend/chat/llm_records.py` (`RecordsAdapter`,
+  which implements the library's `RecordsPort` on `RecordsClient`), `scripts/migrate_records.py`,
   `tests/test_records_boundary.py`
+- Modify: `backend/llm/ports.py` (add `RecordsPort`: one method per records RPC the library
+  uses; the `journal.*` and `trackers.*` methods leave `ChatData`)
 - Modify: `backend/orchestrator/journal.py` and `backend/orchestrator/trackers.py` (the sidebar
   list, edit and delete routes call `RecordsService` through a new
   `backend/orchestrator/records_session.py`, which adds `x-internal-token` and the cookie's
@@ -315,9 +331,9 @@ turn 2  user: "Which books did I finish this month?"
   `backend/proto/chat.proto` (remove the journal and tracker sidebar RPCs from `ChatService`;
   reserve their field numbers), `backend/chat/chat_service.py` (those handlers go),
   `backend/chat/clear_cards.py` (`clear_journal` and the tracker clears call
-  `Clear*`), `backend/agent/graph/journal_question.py` (`SearchJournal`,
-  `GetJournalEntries`), `backend/agent/graph/tracker_question.py` (`TrackerTotals`),
-  `backend/agent/journal_tools.py` and `backend/agent/tracker_tools.py` (reads only for now),
+  `Clear*`), `backend/llm/graph/journal_question.py` (`SearchJournal`,
+  `GetJournalEntries`), `backend/llm/graph/tracker_question.py` (`TrackerTotals`),
+  `backend/llm/journal_tools.py` and `backend/llm/tracker_tools.py` (reads only for now),
   `backend/chat/db.py` (`init_db` no longer creates journal or tracker tables; `journal_questions`
   moves into `db.py`)
 - Delete: `backend/chat/journal.py` and `backend/chat/trackers.py` once nothing imports
@@ -334,47 +350,47 @@ turn 2  user: "Which books did I finish this month?"
     code).
   - Calls time out after 5 s, and it sends `x-trace-id` from the log context.
 - Produces: `records_client.get_client() -> RecordsClient`, a process-wide client built from
-  `RECORDS_TARGET` and `RECORDS_SERVICE_TOKEN`. Tests replace it with an in-process server.
+  `RECORDS_TARGET` and `INTERNAL_SERVICE_TOKEN`. Tests replace it with an in-process server.
 
 - [ ] Write the failing boundary test `tests/test_records_boundary.py`:
   - `test_records_and_the_rest_import_nothing_from_each_other` (extends
     `tests/test_layout.py`'s table from the split plan: `backend/records/**` imports none of
     auth, chat, agent or orchestrator, and none of them imports `backend/records`)
   - `test_service_process_has_no_sql_on_record_tables` (no `journal_`, `tracker_` or `book`
-    table name in a SQL string under `backend/auth/`, `backend/chat/` or `backend/agent/`, tests
+    table name in a SQL string under `backend/auth/`, `backend/chat/` or `backend/llm/`, tests
     excluded)
 - [ ] Run it: FAIL (`journal.py` and `trackers.py` still hold SQL).
 - [ ] Write failing orchestrator tests in `tests/orchestrator/test_records_routes.py`:
   - `test_journal_list_calls_records_with_the_session_token` (a fake records stub records the
     metadata: internal token and session token, no user id)
   - `test_a_stale_version_is_409_and_missing_is_404`
-  - `test_sidebar_call_with_auth_down_is_503_not_401`
-- [ ] Switch every caller. The agent's tools and question nodes and chat's delete-all cards use
-  `RecordsClient`; the orchestrator's sidebar routes use `records_session.py`. Existing sidebar,
+  - `test_sidebar_call_with_chat_down_is_503_not_401`
+- [ ] Switch every caller. The LLM library's tools and question nodes use `RecordsPort`; chat's
+  delete-all cards use `RecordsClient`; the orchestrator's sidebar routes use `records_session.py`. Existing sidebar,
   clear-card and question tests run against an in-process records server fixture in
   `backend/chat/grpc_test_support.py` (`records_server()`).
 - [ ] Write `scripts/migrate_records.py` (copies entries and tracker records with their ids,
   created dates and versions; refuses if the records DB already has data). Test it with
   `test_migration_copies_entries_and_records_once`.
 - [ ] Run the full backend suite: PASS.
-- [ ] Commit: `refactor(records): the web app and the agent use the records contract`.
+- [ ] Commit: `refactor(records): the web app and the chat service use the records contract`.
 
 ### Task 5: Confirmation by interrupt
 
 **Files:**
-- Create: `backend/agent/graph/confirm.py` (`park_records_node`,
-  `confirm_records_node`, `after_confirm`), `backend/agent/record_proposals.py` (resolve logic
+- Create: `backend/llm/graph/confirm.py` (`park_records_node`,
+  `confirm_records_node`, `after_confirm`), `backend/chat/record_proposals.py` (resolve logic
   and the per-thread lock)
-- Modify: `backend/agent/graph/state.py` (`proposals: list[dict]`, `last_outcome:
-  dict`), `backend/agent/graph/graph.py` (`after_specialist` sends to `park_records`
+- Modify: `backend/llm/graph/state.py` (`proposals: list[dict]`, `last_outcome:
+  dict`), `backend/llm/graph/graph.py` (`after_specialist` sends to `park_records`
   instead of END when `proposals` is non-empty; `park_records → confirm_records`;
   `confirm_records` conditional edge back to itself or END; checkpointer always on; remove
-  `checkpoints_enabled`), `backend/agent/runner.py` (before a new run, read the pending
+  `checkpoints_enabled`), `backend/llm/runner.py` (before a new run, read the pending
   interrupt and pass its proposals into `turn_input(..., carried=...)`; a run that ends in
-  `__interrupt__` is a normal end), `backend/agent/checkpoint_store.py` (`forget_user` keeps
+  `__interrupt__` is a normal end), `backend/chat/checkpoint_store.py` (`forget_user` keeps
   threads parked at `confirm_records`), `backend/proto/chat.proto` (new RPCs below),
   `backend/chat/chat_service.py` (the typed yes/no resumes; replaces `journal_replies`)
-- Test: `backend/agent/test_record_interrupt.py`
+- Test: `backend/llm/test_record_interrupt.py`
 
 **Interfaces:**
 - Proposal dict: `{"proposal_id": str (uuid4 hex), "type": "journal"|"tracker"|"book", "action":
@@ -417,10 +433,10 @@ turn 2  user: "Which books did I finish this month?"
 ### Task 6: Journal and tracker tools propose; drafts tables go
 
 **Files:**
-- Modify: `backend/agent/journal_tools.py` and `backend/agent/tracker_tools.py` (propose,
+- Modify: `backend/llm/journal_tools.py` and `backend/llm/tracker_tools.py` (propose,
   correct and delete append to `state.proposals` through a `control.propose(proposal)` hook;
   repeat detection reads carried proposals plus `RecentTrackerRecords`),
-  `backend/agent/tools/wrappers.py`, `backend/agent/turn_control.py`,
+  `backend/llm/tools/wrappers.py`, `backend/llm/turn_control.py`,
   `backend/chat/db.py` (remove `keep_drafts` / `keep_tracker_drafts` and the draft drops from
   the save paths), `backend/orchestrator/` (new `record_proposals.py` router: `GET
   /api/conversations/{id}/record-proposals`, `POST .../record-proposals/{pid}`; remove the
@@ -446,20 +462,20 @@ turn 2  user: "Which books did I finish this month?"
 ### Task 7: Books read, behind `RECORDS_BOOKS_ENABLED`
 
 **Files:**
-- Create: `backend/records/books.py`, `backend/agent/book_tools.py`,
-  `backend/agent/graph/book_question.py`,
-  `backend/agent/prompts/agents/books.txt`, `frontend/src/components/BookCard.jsx`,
+- Create: `backend/records/books.py`, `backend/llm/book_tools.py`,
+  `backend/llm/graph/book_question.py`,
+  `backend/llm/prompts/agents/books.txt`, `frontend/src/components/BookCard.jsx`,
   `frontend/src/components/library/BooksList.jsx`
 - Modify: `backend/proto/records.proto`, `backend/records/server.py`,
-  `backend/agent/gemini_chat.py` (declarations, fields, validation, dispatch),
-  `backend/agent/tools/`, `backend/agent/graph/supervisor.py` (`books` in
+  `backend/llm/gemini_chat.py` (declarations, fields, validation, dispatch),
+  `backend/llm/tools/`, `backend/llm/graph/supervisor.py` (`books` in
   `AGENTS` and `book_question` in `ROUTABLE` only when `ListRecordTypes` includes `book`),
-  `backend/agent/prompts/router.txt` (the books lines are added only when enabled),
+  `backend/llm/prompts/router.txt` (the books lines are added only when enabled),
   `chatStore.js` (`SECTION_FOR_TOOL`, a library section loaded only when enabled),
   `backend/orchestrator/books.py` (`GET /api/books`, `DELETE /api/books/{id}`, `GET
   /api/record-types`, all straight to `RecordsService` like the other sidebar routes)
-- Test: `tests/records/test_books.py`, `backend/agent/test_book_tools.py`,
-  `backend/agent/test_book_question.py`
+- Test: `tests/records/test_books.py`, `backend/llm/test_book_tools.py`,
+  `backend/llm/test_book_question.py`
 
 **Interfaces:**
 - Book fields:

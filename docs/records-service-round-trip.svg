@@ -25,7 +25,7 @@ text{font-family:'Noto Sans',sans-serif;font-size:13px;fill:#10201c}
 </defs>
 <rect class="bx" x="25" y="14" width="170" height="44" rx="8"/><text class="b" x="110" y="41" text-anchor="middle">You (browser)</text>
 <rect class="bx" x="275" y="14" width="170" height="44" rx="8"/><text class="b" x="360" y="41" text-anchor="middle">Orchestrator</text>
-<rect class="bx" x="525" y="14" width="170" height="44" rx="8"/><text class="b" x="610" y="41" text-anchor="middle">Agent</text>
+<rect class="bx" x="525" y="14" width="170" height="44" rx="8"/><text class="b" x="610" y="41" text-anchor="middle">Chat service</text>
 <rect class="new" x="775" y="14" width="170" height="44" rx="8"/><text class="b tn" x="860" y="41" text-anchor="middle">Records service</text>
 <line class="life" x1="110" y1="58" x2="110" y2="735"/>
 <line class="life" x1="360" y1="58" x2="360" y2="735"/>
