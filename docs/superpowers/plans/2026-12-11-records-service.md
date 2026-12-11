@@ -7,6 +7,15 @@
 > records share chat's transactions, and moving them needs its own plan. Tasks 2 and 3 are
 > dropped; Task 6 switches only journal and tracker callers; Task 6b reads tasks from chat.
 
+> **Order change (2026-12-11):** Task 1 is done (`dc7cfd2`). Run the rest in this order: **Task 7**
+> (the interrupt, built against today's journal and tracker storage in chat, which removes the
+> draft tables), then **Tasks 4 and 6** (move journal entries and tracker records to records and
+> switch callers; with no drafts left, nothing spans two databases), then **Task 5**
+> (Normalize), **Task 6b** (task questions, reading tasks from chat), **Task 8** (books) and
+> **Task 9** (round trip and docs). Reason: drafts reference saved records (a foreign key, copied
+> text) and are dropped inside chat's save transaction; moving storage first would need
+> throwaway cross-database code until the drafts go.
+
 **Goal:** Move everything the user saves into a records service with its own contract and
 database, and give it the rules for extracting and checking that data:
 - the data: notes, memories, tasks and their reminders, journal entries, tracker records, and a
