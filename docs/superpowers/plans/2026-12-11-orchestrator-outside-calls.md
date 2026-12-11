@@ -102,7 +102,9 @@ The user chose this on 2026-12-11. These keep it as safe as possible:
 **Interfaces (new chat RPCs, all internal):**
 - `GetTurnContext(conversation_id, mode, message_id, assistant_message_id, message,
   attachment_ids) → revision, history, attachment_ids, replace_assistant_id, anchor,
-  create_anchor, seed`: today's `_prepare_turn` without loading bytes.
+  create_anchor, seed`: today's `_prepare_turn` without loading bytes. It returns the whole
+  history. Trimming it to `GEMINI_MAX_INPUT_TOKENS` needs `count_tokens`, a Gemini call, so the
+  orchestrator does it with the library's `bounded_contents_async`, as the turn does today.
 - `SaveTurn(conversation_id, mode, request_id, message, reply, attachment_ids,
   replace_assistant_id, change_cards_json, keep_clear_cards, stop_save, require_claim) → outcome`:
   today's `_save_turn` and the stop saves in one place, with the same outcomes (`saved`,

@@ -20,8 +20,8 @@ database, and give it the rules for extracting and checking that data:
 - **It owns the extraction rules.** For each record type it publishes:
   - the schema the LLM fills in (`ListRecordTypes`, with tool declarations);
   - the normalising and checking of what was filled in (`Normalize`, which takes the user's own
-    text and timezone): "tomorrow at 11:00 AM" becomes a date and time in the user's timezone,
-    and a tracker amount must be a number written in the text.
+    text and timezone). For example, the local time the model filled in ("2026-12-12T11:00") is
+    read in the user's timezone, and a tracker amount must be a number written in the text.
 - **The LLM call itself is made by whoever runs the LLM library.** In this plan that's still the
   chat service; plan 3 moves it to the orchestrator.
 - **Calls into records:**
@@ -55,9 +55,12 @@ in records → asked later → exact answer.
 ```text
 (LLM library, run by chat in this plan, by the orchestrator in plan 3)
  router ─► tasks specialist; its tool declarations come from records.ListRecordTypes
- Gemini fills create_task(title="Meeting", due="tomorrow at 11:00AM")
+ Gemini fills create_task(title="Meeting", due_at_local="2026-12-12T11:00")
+       (the model turns "tomorrow at 11:00AM" into a local time from today's date in its prompt,
+        as it does today)
  ─► records.Normalize(task, fields, source_text, timezone=Asia/Kathmandu)
-       → {title: "Meeting", due: 2026-12-12T11:00+05:45}   (records' rules)
+       → {title: "Meeting", due: 2026-12-12T11:00+05:45}   (records' rules: read in the user's
+         timezone; a date alone means 9:00 AM; a past time is saved with "no reminder" warning)
  ─► records.CreateTask(fields, idempotency key) ─► records DB; reminder queued for 11:00
  reply "📅 Task added: Meeting, tomorrow 11:00 AM" + Undo card
  chat stores the user's message and the reply (and the card, pointing at task 42)
@@ -115,8 +118,9 @@ saves wait for Save (Task 7).
 
 1. **The same Save twice** (double click, two tabs) saves one record. Task 7:
    `test_two_resumes_of_one_proposal_save_once`.
-2. **"Tomorrow at 11:00 AM" near midnight, in the user's timezone, not the server's.** Task 5:
-   `test_normalize_task_uses_the_users_timezone_across_midnight`.
+2. **A deadline is read in the user's timezone, not the server's**, including near midnight
+   and across a daylight-saving change. Task 5:
+   `test_normalize_task_reads_local_time_in_the_users_timezone`.
 3. **A card under an old reply whose task has since changed** shows no Undo after a reload.
    Task 6: `test_conversation_hides_cards_whose_item_changed_in_records`.
 4. **A reminder that is due** is claimed once, even with two senders, and is re-offered if not
@@ -242,15 +246,19 @@ saves wait for Save (Task 7).
 - Create: `backend/records/types.py` (one entry per type: schema, prompt section, normaliser),
   `tests/records/test_normalize.py`
 - Move: `backend/llm/journal_dates.py` date words → `backend/records/dates.py` (the library keeps
-  only what it needs to describe periods); the tracker `numbers_in` rule → records
+  only what it needs to describe periods); the tracker `numbers_in` rule → records; the task
+  deadline reading (`_parse_due_at`, `_format_due_at` and the past-deadline warning, now in
+  `backend/records/tasks.py` since Task 3) is called by `Normalize`
 - Modify: `records.proto`, `backend/llm/tools/` (record tools are built from `ListRecordTypes`)
 
 **Interfaces:**
 - `Normalize(type, action, fields_json, source_text, timezone) → fields_json | INVALID_ARGUMENT
   (user-readable)`
 - The rules, moved and unchanged:
-  - date words for journal, tasks and trackers ("today", "yesterday", weekdays, "tomorrow at
-    11:00AM");
+  - journal and tracker date words ("today", "yesterday", weekdays), as `resolve_event_date`
+    does today;
+  - task deadlines: an ISO local date or datetime from the model, read in the user's timezone;
+    a date alone means 9:00 AM; an unreadable one goes back to the model as an argument error;
   - no future journal, tracker or book dates;
   - a tracker amount must be written in `source_text`;
   - tracker units and categories;
@@ -259,8 +267,10 @@ saves wait for Save (Task 7).
   `Create*` whose fields aren't normalised (it normalises again and compares).
 
 - [ ] Write the failing tests:
-  - `test_normalize_task_resolves_tomorrow_at_11am`
-  - `test_normalize_task_uses_the_users_timezone_across_midnight`
+  - `test_normalize_task_reads_local_time_in_the_users_timezone` (`2026-12-12T11:00` in
+    Asia/Kathmandu is stored as 05:15 UTC)
+  - `test_normalize_task_date_only_means_9am`
+  - `test_unreadable_deadline_is_invalid_argument_for_the_model`
   - `test_tracker_amount_not_in_text_is_refused`
   - `test_create_with_unnormalised_fields_is_refused`
   - `test_record_tools_come_from_list_record_types`
