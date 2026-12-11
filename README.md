@@ -120,11 +120,18 @@ budget are rejected. The default budget is `24000`.
 back it up securely: the database cannot be opened if the key is lost. On first
 startup, an existing plaintext `app.db` is migrated to an encrypted database.
 
-**4. Start the gRPC service**
+**4. Start the gRPC services**
+
+The chat service first, then the auth service (users, passwords and sessions,
+in its own `auth.db`), each in its own terminal:
 
 ```bash
 make service
+make auth
 ```
+
+On its first start the auth service copies the users of an existing `app.db`
+(`AUTH_IMPORT_FROM=app.db make auth`); after that it keeps them itself.
 
 **5. Start the application**
 

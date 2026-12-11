@@ -21,7 +21,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 |---|---|
 | Install | `uv sync` and `cd frontend && npm ci` |
 | Full stack on :8000 | `docker compose up --build` |
-| Local backend | `make service` and `make back` in separate terminals |
+| Local backend | `make service`, `make auth` and `make back` in separate terminals (`.env` needs `INTERNAL_SERVICE_TOKEN`) |
 | Frontend dev server on :5173 | `cd frontend && npm run dev` (proxies to `BACKEND_URL`, default :8000) |
 | Backend tests | `DATABASE_KEY=test-key make test` |
 | One backend test | `DATABASE_KEY=test-key uv run pytest tests/orchestrator/test_websocket.py -k cancel` |
@@ -53,24 +53,36 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 
 ```text
 React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator" (backend/orchestrator/)
-                                                  │ gRPC :50051, session token in metadata
-                                                  ▼
-                                          gRPC "service" (backend/chat/, grpc.aio; DB work in a 64-thread pool)
-                                          ├─ LangGraph agent ─► Gemini
-                                          ├─ SQLite + SQLCipher (all data, vectors included)
-                                          └─ threads: embeddings, reminders, optional S3 backup
+                         │ auth.proto :50053                    │ chat.proto :50051
+                         │ sign-in; AuthenticateSession          │ x-internal-token, x-user-id, x-user-tz
+                         ▼                                       ▼
+          gRPC auth service (backend/auth/)        gRPC chat service (backend/chat/, grpc.aio;
+          users, passwords, sessions, timezones     DB work in a 64-thread pool)
+          own SQLCipher file (AUTH_DB_PATH)         ├─ runs the LLM library (backend/llm) ─► Gemini
+                                                    ├─ SQLite + SQLCipher (DB_PATH: chats and all
+                                                    │  saved data, vectors included; users as ids)
+                                                    └─ threads: embeddings, reminders, S3 backup
 ```
 
+Two kinds of package. **Services** have a process, a port, a contract and a database: auth and
+chat (deployed as `service`). **Libraries** have none of those and are imported: `backend/llm`
+(the agent; data only through `backend/llm/ports.py`, which chat implements in
+`backend/chat/llm_data.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
+`backend/db_backup.py`. `tests/test_layout.py` enforces who may import whom.
+
 Despite its name, the orchestrator does **not** run the agent. It handles HTTP, sockets, cookies,
-rate limits and in-flight replies. The agent and all data access live in the service.
+rate limits and in-flight replies, and asks auth whose session a cookie holds before each service
+call. The agent and all data access live in the services.
 
 | Path | Contents |
 |---|---|
 | [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers (sidebar lists: `notes.py`, `tasks.py`, `journal.py`, `trackers.py`, `memories.py`), [websocket.py](backend/orchestrator/websocket.py) |
-| [backend/chat/](backend/chat/) | Entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py), [text_items.py](backend/chat/text_items.py) (notes and memories), workers |
+| [backend/auth/](backend/auth/) | Auth service: [main.py](backend/auth/main.py), [servicer.py](backend/auth/servicer.py) (AuthService), [store.py](backend/auth/store.py) (users, sessions), [legacy_import.py](backend/auth/legacy_import.py) (first-start copy of chat's old users) |
+| [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py), [text_items.py](backend/chat/text_items.py) (notes and memories), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py), workers |
+| [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/llm/](backend/llm/) | Agent graph, Gemini adapter, tool wrappers |
-| [backend/proto/chat.proto](backend/proto/chat.proto) | gRPC contract. `backend/generated/` is generated: never hand-edit it |
+| [backend/proto/chat.proto](backend/proto/chat.proto), [auth.proto](backend/proto/auth.proto) | gRPC contracts. `backend/generated/` is generated: never hand-edit it |
 | [backend/llm/embeddings.py](backend/llm/embeddings.py), [vectors.py](backend/chat/vectors.py) | Embedding helpers and vector comparison |
 | [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
 | [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it (`components/library/` is the sidebar library) |
@@ -79,7 +91,8 @@ rate limits and in-flight replies. The agent and all data access live in the ser
 ### Chat pipeline
 
 1. **Socket auth:** a session cookie, or a 30 s single-use ticket from `POST /api/ws-ticket`.
-   The Origin header is checked ([auth.py](backend/orchestrator/auth.py)).
+   The Origin header is checked ([auth.py](backend/orchestrator/auth.py)); the session is checked
+   with auth's `ValidateSession`.
 2. **Frames:** [websocket.py](backend/orchestrator/websocket.py) revalidates the session on every
    frame and handles `ping`, `sync`, `seen_failure`, `cancel` and `message`. Limits: one reply per
    conversation, 10 messages per minute per user.
@@ -385,12 +398,18 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - [embedding_worker.py](backend/chat/embedding_worker.py) and
   [task_reminder_worker.py](backend/chat/task_reminder_worker.py) use SQLite job tables with
   leases and retries.
-- [db_backup.py](backend/chat/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s).
-- Sessions end after 15 minutes without activity (`SESSION_TTL_SECONDS`) and 7 days after login
-  at the latest (`SESSION_MAX_LIFETIME_SECONDS`, the cookie's `SESSION_MAX_AGE`). Activity is any
-  authenticated RPC (`get_session_user` in the interceptor moves the end, at most once a minute);
-  the socket's per-frame check and `/api/me` use `get_session_identity`, which only checks, so an
-  idle open tab is signed out.
+- [db_backup.py](backend/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s),
+  in each service for its own file (`app.db.enc`, `auth.db.enc`).
+- Sessions live in the auth service. They end after 15 minutes without activity
+  (`SESSION_TTL_SECONDS`) and 7 days after login at the latest (`SESSION_MAX_LIFETIME_SECONDS`, the
+  cookie's `SESSION_MAX_AGE`). Activity is any service call: the web app's `SessionStub` calls
+  `AuthenticateSession` first (`store.get_session_user` moves the end, at most once a minute); the
+  socket's per-frame check and `/api/me` use `ValidateSession` (`get_session_identity`), which only
+  checks, so an idle open tab is signed out.
+- Chat keeps a local `users` row per user id (`local_users.ensure` on each call: inserted on first
+  contact, timezone followed, converting old date-only tasks). Its tables point at it; it holds no
+  password. Chat purges expired confirmations, old retry records and stale files hourly and at
+  startup (login no longer does).
 - Browser timezone names may be old aliases (e.g. `Asia/Katmandu`); the `tzdata` dependency supplies them.
 
 ## Invariants
@@ -399,16 +418,19 @@ Preserve these when changing code:
 
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
-- Only the service touches the database. The orchestrator imports nothing from `backend.chat`.
+- Each service alone touches its own database: auth the users and sessions, chat everything else.
+  No service imports another, and the orchestrator imports no service (`tests/test_layout.py`).
 - Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
   client's type or file name. A PDF is only ever served as an `attachment` download under a name the
   server generates, with `Content-Security-Policy: sandbox`, never inline from our origin.
 - Scope every user-data query and vector search by `user_id`. Tool calls take it from server
   context, never from model arguments.
-- RPC auth is default-deny ([auth_interceptor.py](backend/chat/auth_interceptor.py)). Only
-  Register, Login, Logout and ValidateSession are public. Client- and bidirectional-streaming RPCs
-  are refused.
+- RPC access is default-deny ([internal_auth.py](backend/internal_auth.py)). Services trust only
+  the orchestrator: `x-internal-token` (`INTERNAL_SERVICE_TOKEN`, compared in constant time) and
+  the user it names (`x-user-id`, `x-user-tz`). Chat never sees a session token. Only auth's
+  Register, Login, Logout and ValidateSession are public; its AuthenticateSession and
+  SetUserTimezone need the token. Client- and bidirectional-streaming RPCs are refused.
 - Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
 - Clearing all notes, tasks, tracker records, memories or journal entries, and deleting one note,
@@ -530,7 +552,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
-| Session metadata or lifetime | Keep `grpc_session.py` / `auth_interceptor.py` keys, and `SESSION_MAX_AGE` / `SESSION_MAX_LIFETIME_SECONDS`, in step (`SESSION_TTL_SECONDS` is the idle limit) |
+| Session metadata or lifetime | Keep `grpc_session.py` / `internal_auth.py` keys, and `SESSION_MAX_AGE` (web app) / `SESSION_MAX_LIFETIME_SECONDS` (`backend/auth/store.py`), in step (`SESSION_TTL_SECONDS` is the idle limit) |
 
 ## Configuration
 

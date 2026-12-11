@@ -65,3 +65,44 @@ def _foreign_backend_imports(package: str) -> list[str]:
 
 def test_llm_imports_nothing_from_backend():
     assert _foreign_backend_imports("llm") == []
+
+
+# Who may import whom. Services (auth, chat) never import each other; shared
+# code (the LLM library, sqlcipher, internal_auth, db_backup) imports no service.
+ALLOWED = {
+    "backend.llm": (),
+    "backend.sqlcipher": (),
+    "backend.internal_auth": (),
+    "backend.db_backup": ("backend.sqlcipher",),
+    "backend.auth": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
+                     "backend.generated"),
+    "backend.chat": ("backend.llm", "backend.sqlcipher", "backend.internal_auth",
+                     "backend.db_backup", "backend.generated"),
+    "backend.orchestrator": ("backend.generated",),
+}
+
+
+def _code_files(name: str) -> list[Path]:
+    path = ROOT / Path(*name.split("."))
+    if path.is_dir():
+        return [p for p in path.rglob("*.py") if not p.name.startswith("test_")]
+    return [path.with_suffix(".py")]
+
+
+def test_packages_import_only_what_the_table_allows():
+    stray = []
+    for package, allowed in ALLOWED.items():
+        for path in _code_files(package):
+            for module in _imported_modules(path):
+                if not module.startswith("backend.") or module.startswith(package):
+                    continue
+                if not module.startswith(allowed or ("\0",)):
+                    stray.append(f"{path.relative_to(ROOT)}: {module}")
+    assert stray == []
+
+
+def test_every_backend_package_is_in_the_table():
+    names = {p.name for p in (ROOT / "backend").iterdir()
+             if (p.is_dir() and (p / "__init__.py").exists()) or p.suffix == ".py"}
+    known = {name.split(".")[1] for name in ALLOWED} | {"generated", "proto"}
+    assert {n.removesuffix(".py") for n in names if n != "__init__.py"} <= known
