@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\rrecords.proto\x12\x07records\"\x07\n\x05\x45mpty\"R\n\nRecordType\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x1e\n\x16tool_declarations_json\x18\x02 \x01(\t\x12\x16\n\x0eprompt_section\x18\x03 \x01(\t\"1\n\x0bRecordTypes\x12\"\n\x05types\x18\x01 \x03(\x0b\x32\x13.records.RecordType\"\x1d\n\rSnapshotChunk\x12\x0c\n\x04\x64\x61ta\x18\x01 \x01(\x0c\x32\x7f\n\x0eRecordsService\x12\x37\n\x0fListRecordTypes\x12\x0e.records.Empty\x1a\x14.records.RecordTypes\x12\x34\n\x08Snapshot\x12\x0e.records.Empty\x1a\x16.records.SnapshotChunk0\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\rrecords.proto\x12\x07records\"\x07\n\x05\x45mpty\"R\n\nRecordType\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x1e\n\x16tool_declarations_json\x18\x02 \x01(\t\x12\x16\n\x0eprompt_section\x18\x03 \x01(\t\"1\n\x0bRecordTypes\x12\"\n\x05types\x18\x01 \x03(\x0b\x32\x13.records.RecordType\"\x1d\n\rSnapshotChunk\x12\x0c\n\x04\x64\x61ta\x18\x01 \x01(\x0c\"%\n\x04Page\x12\r\n\x05limit\x18\x01 \x01(\x05\x12\x0e\n\x06offset\x18\x02 \x01(\x05\"9\n\rDeleteRequest\x12\n\n\x02id\x18\x01 \x01(\x03\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x0b\n\x03key\x18\x03 \x01(\t\"-\n\x0c\x43learRequest\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\x10\n\x08\x63\x61tegory\x18\x02 \x01(\t\"*\n\x07\x44\x65leted\x12\r\n\x05\x63ount\x18\x01 \x01(\x03\x12\x10\n\x08\x63\x61tegory\x18\x02 \x01(\t\"c\n\rJournalFields\x12\r\n\x05title\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x02 \x01(\t\x12\x12\n\nevent_date\x18\x03 \x01(\t\x12\x10\n\x08\x63\x61tegory\x18\x04 \x01(\t\x12\x0c\n\x04tags\x18\x05 \x03(\t\"\x80\x01\n\x0cJournalEntry\x12\n\n\x02id\x18\x01 \x01(\x03\x12&\n\x06\x66ields\x18\x02 \x01(\x0b\x32\x16.records.JournalFields\x12\x0f\n\x07version\x18\x03 \x01(\t\x12\x17\n\x0f\x63onversation_id\x18\x04 \x01(\x03\x12\x12\n\ncreated_at\x18\x05 \x01(\x03\"G\n\x0eJournalEntries\x12&\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x15.records.JournalEntry\x12\r\n\x05total\x18\x02 \x01(\x03\"i\n\x19\x43reateJournalEntryRequest\x12&\n\x06\x66ields\x18\x01 \x01(\x0b\x32\x16.records.JournalFields\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x17\n\x0f\x63onversation_id\x18\x03 \x01(\x03\"\'\n\x18GetJournalEntriesRequest\x12\x0b\n\x03ids\x18\x01 \x03(\x03\"x\n\x14SearchJournalRequest\x12\r\n\x05start\x18\x01 \x01(\t\x12\x0b\n\x03\x65nd\x18\x02 \x01(\t\x12\x10\n\x08\x63\x61tegory\x18\x03 \x01(\t\x12\r\n\x05topic\x18\x04 \x01(\t\x12\x14\n\x0ctopic_vector\x18\x05 \x03(\x02\x12\r\n\x05model\x18\x06 \x01(\t\"\x17\n\x08\x45ntryIds\x12\x0b\n\x03ids\x18\x01 \x03(\x03\"m\n\x19UpdateJournalEntryRequest\x12\n\n\x02id\x18\x01 \x01(\x03\x12&\n\x06\x66ields\x18\x02 \x01(\x0b\x32\x16.records.JournalFields\x12\x0f\n\x07version\x18\x03 \x01(\t\x12\x0b\n\x03key\x18\x04 \x01(\t\"c\n\x1aUpsertJournalVectorRequest\x12\x10\n\x08\x65ntry_id\x18\x01 \x01(\x03\x12\x14\n\x0c\x63ontent_hash\x18\x02 \x01(\t\x12\r\n\x05model\x18\x03 \x01(\t\x12\x0e\n\x06vector\x18\x04 \x03(\x02\"\x18\n\x06Stored\x12\x0e\n\x06stored\x18\x01 \x01(\x08\"2\n\rTrackerAmount\x12\x0c\n\x04unit\x18\x01 \x01(\t\x12\x13\n\x0b\x61mount_x100\x18\x02 \x01(\x03\"l\n\rTrackerFields\x12\x10\n\x08\x63\x61tegory\x18\x01 \x01(\t\x12\x12\n\nevent_date\x18\x02 \x01(\t\x12\x0c\n\x04note\x18\x03 \x01(\t\x12\'\n\x07\x61mounts\x18\x04 \x03(\x0b\x32\x16.records.TrackerAmount\"\x9d\x01\n\rTrackerRecord\x12\x11\n\trecord_id\x18\x01 \x01(\x03\x12&\n\x06\x66ields\x18\x02 \x01(\x0b\x32\x16.records.TrackerFields\x12\x0f\n\x07version\x18\x03 \x01(\t\x12\x17\n\x0f\x63onversation_id\x18\x04 \x01(\x03\x12\x13\n\x0bsource_hash\x18\x05 \x01(\t\x12\x12\n\ncreated_at\x18\x06 \x01(\x03\"H\n\x0eTrackerRecords\x12\'\n\x07records\x18\x01 \x03(\x0b\x32\x16.records.TrackerRecord\x12\r\n\x05total\x18\x02 \x01(\x03\"\x7f\n\x1a\x43reateTrackerRecordRequest\x12&\n\x06\x66ields\x18\x01 \x01(\x0b\x32\x16.records.TrackerFields\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x17\n\x0f\x63onversation_id\x18\x03 \x01(\x03\x12\x13\n\x0bsource_hash\x18\x04 \x01(\t\"h\n\x19ListTrackerRecordsRequest\x12\r\n\x05start\x18\x01 \x01(\t\x12\x0b\n\x03\x65nd\x18\x02 \x01(\t\x12\x10\n\x08\x63\x61tegory\x18\x03 \x01(\t\x12\r\n\x05limit\x18\x04 \x01(\x05\x12\x0e\n\x06offset\x18\x05 \x01(\x05\"Z\n\x1bRecentTrackerRecordsRequest\x12\x17\n\x0f\x63onversation_id\x18\x01 \x01(\x03\x12\x13\n\x0bsource_hash\x18\x02 \x01(\t\x12\r\n\x05since\x18\x03 \x01(\x03\"5\n\x1aNewestTrackerRecordRequest\x12\x17\n\x0f\x63onversation_id\x18\x01 \x01(\x03\"R\n\x14TrackerTotalsRequest\x12\r\n\x05start\x18\x01 \x01(\t\x12\x0b\n\x03\x65nd\x18\x02 \x01(\t\x12\x10\n\x08\x63\x61tegory\x18\x03 \x01(\t\x12\x0c\n\x04unit\x18\x04 \x01(\t\"Y\n\rCategoryTotal\x12\x10\n\x08\x63\x61tegory\x18\x01 \x01(\t\x12\r\n\x05\x63ount\x18\x02 \x01(\x03\x12\'\n\x07\x62y_unit\x18\x03 \x03(\x0b\x32\x16.records.TrackerAmount\"\xa5\x01\n\x15TrackerTotalsResponse\x12\'\n\x07\x62y_unit\x18\x01 \x03(\x0b\x32\x16.records.TrackerAmount\x12+\n\x0b\x62y_category\x18\x02 \x03(\x0b\x32\x16.records.CategoryTotal\x12\r\n\x05\x63ount\x18\x03 \x01(\x03\x12\'\n\x07records\x18\x04 \x03(\x0b\x32\x16.records.TrackerRecord\"u\n\x1aUpdateTrackerRecordRequest\x12\x11\n\trecord_id\x18\x01 \x01(\x03\x12&\n\x06\x66ields\x18\x02 \x01(\x0b\x32\x16.records.TrackerFields\x12\x0f\n\x07version\x18\x03 \x01(\t\x12\x0b\n\x03key\x18\x04 \x01(\t2\xb1\n\n\x0eRecordsService\x12\x37\n\x0fListRecordTypes\x12\x0e.records.Empty\x1a\x14.records.RecordTypes\x12\x34\n\x08Snapshot\x12\x0e.records.Empty\x1a\x16.records.SnapshotChunk0\x01\x12O\n\x12\x43reateJournalEntry\x12\".records.CreateJournalEntryRequest\x1a\x15.records.JournalEntry\x12O\n\x11GetJournalEntries\x12!.records.GetJournalEntriesRequest\x1a\x17.records.JournalEntries\x12\x41\n\rSearchJournal\x12\x1d.records.SearchJournalRequest\x1a\x11.records.EntryIds\x12<\n\x12ListJournalEntries\x12\r.records.Page\x1a\x17.records.JournalEntries\x12O\n\x12UpdateJournalEntry\x12\".records.UpdateJournalEntryRequest\x1a\x15.records.JournalEntry\x12>\n\x12\x44\x65leteJournalEntry\x12\x16.records.DeleteRequest\x1a\x10.records.Deleted\x12\x37\n\x0c\x43learJournal\x12\x15.records.ClearRequest\x1a\x10.records.Deleted\x12K\n\x13UpsertJournalVector\x12#.records.UpsertJournalVectorRequest\x1a\x0f.records.Stored\x12R\n\x13\x43reateTrackerRecord\x12#.records.CreateTrackerRecordRequest\x1a\x16.records.TrackerRecord\x12Q\n\x12ListTrackerRecords\x12\".records.ListTrackerRecordsRequest\x1a\x17.records.TrackerRecords\x12U\n\x14RecentTrackerRecords\x12$.records.RecentTrackerRecordsRequest\x1a\x17.records.TrackerRecords\x12S\n\x13NewestTrackerRecord\x12#.records.NewestTrackerRecordRequest\x1a\x17.records.TrackerRecords\x12N\n\rTrackerTotals\x12\x1d.records.TrackerTotalsRequest\x1a\x1e.records.TrackerTotalsResponse\x12R\n\x13UpdateTrackerRecord\x12#.records.UpdateTrackerRecordRequest\x1a\x16.records.TrackerRecord\x12?\n\x13\x44\x65leteTrackerRecord\x12\x16.records.DeleteRequest\x1a\x10.records.Deleted\x12>\n\x13\x43learTrackerRecords\x12\x15.records.ClearRequest\x1a\x10.records.Deletedb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -39,6 +39,58 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RECORDTYPES']._serialized_end=168
   _globals['_SNAPSHOTCHUNK']._serialized_start=170
   _globals['_SNAPSHOTCHUNK']._serialized_end=199
-  _globals['_RECORDSSERVICE']._serialized_start=201
-  _globals['_RECORDSSERVICE']._serialized_end=328
+  _globals['_PAGE']._serialized_start=201
+  _globals['_PAGE']._serialized_end=238
+  _globals['_DELETEREQUEST']._serialized_start=240
+  _globals['_DELETEREQUEST']._serialized_end=297
+  _globals['_CLEARREQUEST']._serialized_start=299
+  _globals['_CLEARREQUEST']._serialized_end=344
+  _globals['_DELETED']._serialized_start=346
+  _globals['_DELETED']._serialized_end=388
+  _globals['_JOURNALFIELDS']._serialized_start=390
+  _globals['_JOURNALFIELDS']._serialized_end=489
+  _globals['_JOURNALENTRY']._serialized_start=492
+  _globals['_JOURNALENTRY']._serialized_end=620
+  _globals['_JOURNALENTRIES']._serialized_start=622
+  _globals['_JOURNALENTRIES']._serialized_end=693
+  _globals['_CREATEJOURNALENTRYREQUEST']._serialized_start=695
+  _globals['_CREATEJOURNALENTRYREQUEST']._serialized_end=800
+  _globals['_GETJOURNALENTRIESREQUEST']._serialized_start=802
+  _globals['_GETJOURNALENTRIESREQUEST']._serialized_end=841
+  _globals['_SEARCHJOURNALREQUEST']._serialized_start=843
+  _globals['_SEARCHJOURNALREQUEST']._serialized_end=963
+  _globals['_ENTRYIDS']._serialized_start=965
+  _globals['_ENTRYIDS']._serialized_end=988
+  _globals['_UPDATEJOURNALENTRYREQUEST']._serialized_start=990
+  _globals['_UPDATEJOURNALENTRYREQUEST']._serialized_end=1099
+  _globals['_UPSERTJOURNALVECTORREQUEST']._serialized_start=1101
+  _globals['_UPSERTJOURNALVECTORREQUEST']._serialized_end=1200
+  _globals['_STORED']._serialized_start=1202
+  _globals['_STORED']._serialized_end=1226
+  _globals['_TRACKERAMOUNT']._serialized_start=1228
+  _globals['_TRACKERAMOUNT']._serialized_end=1278
+  _globals['_TRACKERFIELDS']._serialized_start=1280
+  _globals['_TRACKERFIELDS']._serialized_end=1388
+  _globals['_TRACKERRECORD']._serialized_start=1391
+  _globals['_TRACKERRECORD']._serialized_end=1548
+  _globals['_TRACKERRECORDS']._serialized_start=1550
+  _globals['_TRACKERRECORDS']._serialized_end=1622
+  _globals['_CREATETRACKERRECORDREQUEST']._serialized_start=1624
+  _globals['_CREATETRACKERRECORDREQUEST']._serialized_end=1751
+  _globals['_LISTTRACKERRECORDSREQUEST']._serialized_start=1753
+  _globals['_LISTTRACKERRECORDSREQUEST']._serialized_end=1857
+  _globals['_RECENTTRACKERRECORDSREQUEST']._serialized_start=1859
+  _globals['_RECENTTRACKERRECORDSREQUEST']._serialized_end=1949
+  _globals['_NEWESTTRACKERRECORDREQUEST']._serialized_start=1951
+  _globals['_NEWESTTRACKERRECORDREQUEST']._serialized_end=2004
+  _globals['_TRACKERTOTALSREQUEST']._serialized_start=2006
+  _globals['_TRACKERTOTALSREQUEST']._serialized_end=2088
+  _globals['_CATEGORYTOTAL']._serialized_start=2090
+  _globals['_CATEGORYTOTAL']._serialized_end=2179
+  _globals['_TRACKERTOTALSRESPONSE']._serialized_start=2182
+  _globals['_TRACKERTOTALSRESPONSE']._serialized_end=2347
+  _globals['_UPDATETRACKERRECORDREQUEST']._serialized_start=2349
+  _globals['_UPDATETRACKERRECORDREQUEST']._serialized_end=2466
+  _globals['_RECORDSSERVICE']._serialized_start=2469
+  _globals['_RECORDSSERVICE']._serialized_end=3798
 # @@protoc_insertion_point(module_scope)

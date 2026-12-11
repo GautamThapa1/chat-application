@@ -11,6 +11,27 @@ service RecordsService {
   rpc ListRecordTypes(Empty) returns (RecordTypes);
   // A consistent copy of the whole database, for backups (token only, no user).
   rpc Snapshot(Empty) returns (stream SnapshotChunk);
+
+  // Journal. Writes take an idempotency key; a stale version answers
+  // FAILED_PRECONDITION, a missing entry NOT_FOUND.
+  rpc CreateJournalEntry(CreateJournalEntryRequest) returns (JournalEntry);
+  rpc GetJournalEntries(GetJournalEntriesRequest) returns (JournalEntries);
+  rpc SearchJournal(SearchJournalRequest) returns (EntryIds);
+  rpc ListJournalEntries(Page) returns (JournalEntries);
+  rpc UpdateJournalEntry(UpdateJournalEntryRequest) returns (JournalEntry);
+  rpc DeleteJournalEntry(DeleteRequest) returns (Deleted);
+  rpc ClearJournal(ClearRequest) returns (Deleted);
+  rpc UpsertJournalVector(UpsertJournalVectorRequest) returns (Stored);
+
+  // Trackers. Totals are per unit: units are never added together.
+  rpc CreateTrackerRecord(CreateTrackerRecordRequest) returns (TrackerRecord);
+  rpc ListTrackerRecords(ListTrackerRecordsRequest) returns (TrackerRecords);
+  rpc RecentTrackerRecords(RecentTrackerRecordsRequest) returns (TrackerRecords);
+  rpc NewestTrackerRecord(NewestTrackerRecordRequest) returns (TrackerRecords);
+  rpc TrackerTotals(TrackerTotalsRequest) returns (TrackerTotalsResponse);
+  rpc UpdateTrackerRecord(UpdateTrackerRecordRequest) returns (TrackerRecord);
+  rpc DeleteTrackerRecord(DeleteRequest) returns (Deleted);
+  rpc ClearTrackerRecords(ClearRequest) returns (Deleted);
 }
 
 message Empty {}
@@ -26,4 +47,167 @@ message RecordTypes {
 
 message SnapshotChunk {
   bytes data = 1;
+}
+
+message Page {
+  int32 limit  = 1;  // 1-100; 0 means 20
+  int32 offset = 2;
+}
+
+message DeleteRequest {
+  int64 id       = 1;
+  string version = 2;
+  string key     = 3;
+}
+
+message ClearRequest {
+  string key      = 1;
+  string category = 2;  // trackers only: "" for all
+}
+
+message Deleted {
+  int64 count     = 1;
+  string category = 2;
+}
+
+// ---- Journal ---------------------------------------------------------------
+message JournalFields {
+  string title         = 1;
+  string content       = 2;
+  string event_date    = 3;  // YYYY-MM-DD
+  string category      = 4;  // "work" or "personal"
+  repeated string tags = 5;
+}
+
+message JournalEntry {
+  int64 id              = 1;
+  JournalFields fields  = 2;
+  string version        = 3;
+  int64 conversation_id = 4;
+  int64 created_at      = 5;
+}
+
+message JournalEntries {
+  repeated JournalEntry entries = 1;
+  int64 total                   = 2;
+}
+
+message CreateJournalEntryRequest {
+  JournalFields fields  = 1;
+  string key            = 2;
+  int64 conversation_id = 3;
+}
+
+message GetJournalEntriesRequest {
+  repeated int64 ids = 1;
+}
+
+message SearchJournalRequest {
+  string start                = 1;  // YYYY-MM-DD or ""
+  string end                  = 2;
+  string category             = 3;
+  string topic                = 4;
+  repeated float topic_vector = 5;  // the caller embeds the topic
+  string model                = 6;
+}
+
+message EntryIds {
+  repeated int64 ids = 1;
+}
+
+message UpdateJournalEntryRequest {
+  int64 id             = 1;
+  JournalFields fields = 2;
+  string version       = 3;
+  string key           = 4;
+}
+
+message UpsertJournalVectorRequest {
+  int64 entry_id        = 1;
+  string content_hash   = 2;
+  string model          = 3;
+  repeated float vector = 4;
+}
+
+message Stored {
+  bool stored = 1;  // false: the entry is gone or changed since it was embedded
+}
+
+// ---- Trackers --------------------------------------------------------------
+message TrackerAmount {
+  string unit       = 1;  // "money", "km", "min", "pages" or "count"
+  int64 amount_x100 = 2;  // exact hundredths
+}
+
+message TrackerFields {
+  string category                = 1;
+  string event_date              = 2;
+  string note                    = 3;
+  repeated TrackerAmount amounts = 4;
+}
+
+message TrackerRecord {
+  int64 record_id       = 1;
+  TrackerFields fields  = 2;
+  string version        = 3;
+  int64 conversation_id = 4;
+  string source_hash    = 5;
+  int64 created_at      = 6;
+}
+
+message TrackerRecords {
+  repeated TrackerRecord records = 1;
+  int64 total                    = 2;
+}
+
+message CreateTrackerRecordRequest {
+  TrackerFields fields  = 1;
+  string key            = 2;
+  int64 conversation_id = 3;
+  string source_hash    = 4;
+}
+
+message ListTrackerRecordsRequest {
+  string start    = 1;
+  string end      = 2;
+  string category = 3;
+  int32 limit     = 4;  // 1-100; 0 means 50
+  int32 offset    = 5;
+}
+
+message RecentTrackerRecordsRequest {
+  int64 conversation_id = 1;
+  string source_hash    = 2;
+  int64 since           = 3;  // unix seconds
+}
+
+message NewestTrackerRecordRequest {
+  int64 conversation_id = 1;
+}
+
+message TrackerTotalsRequest {
+  string start    = 1;
+  string end      = 2;
+  string category = 3;
+  string unit     = 4;
+}
+
+message CategoryTotal {
+  string category                = 1;
+  int64 count                    = 2;
+  repeated TrackerAmount by_unit = 3;
+}
+
+message TrackerTotalsResponse {
+  repeated TrackerAmount by_unit     = 1;  // one per unit, never summed across units
+  repeated CategoryTotal by_category = 2;
+  int64 count                        = 3;
+  repeated TrackerRecord records     = 4;  // the newest, at most 10
+}
+
+message UpdateTrackerRecordRequest {
+  int64 record_id      = 1;
+  TrackerFields fields = 2;
+  string version       = 3;
+  string key           = 4;
 }

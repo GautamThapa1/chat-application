@@ -11,8 +11,10 @@ import sqlcipher3
 
 from backend import sqlcipher
 from backend.generated import records_pb2, records_pb2_grpc
-from backend.internal_auth import InternalInterceptor
-from backend.records import store, types
+from datetime import date
+
+from backend.internal_auth import InternalInterceptor, current_timezone, current_user_id
+from backend.records import journal, store, trackers, types
 
 CHUNK_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
@@ -43,10 +45,175 @@ def _snapshot_bytes() -> bytes:
             os.unlink(path)
 
 
+async def _call(context, work, *args, **kwargs):
+    """Run a store function in a thread; map its errors to gRPC codes."""
+    try:
+        return await asyncio.to_thread(work, *args, **kwargs)
+    except store.InvalidInput as exc:
+        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+    except store.StaleVersion as exc:
+        await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
+    except store.NotFound as exc:
+        await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+    except ValueError:
+        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+
+
+def _day(text: str) -> date | None:
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise store.InvalidInput("The date must be YYYY-MM-DD.") from None
+
+
+def _journal_fields(fields) -> dict:
+    return {"title": fields.title, "content": fields.content, "event_date": fields.event_date,
+            "category": fields.category, "tags": list(fields.tags)}
+
+
+def _journal_entry(entry: dict) -> records_pb2.JournalEntry:
+    return records_pb2.JournalEntry(
+        id=entry["id"], version=entry["version"],
+        conversation_id=entry["conversation_id"] or 0, created_at=entry["created_at"],
+        fields=records_pb2.JournalFields(**{name: entry[name] for name in journal.EDITABLE}))
+
+
+def _tracker_fields(fields) -> dict:
+    return {"category": fields.category, "event_date": fields.event_date, "note": fields.note,
+            "amounts": [{"unit": a.unit, "amount_x100": a.amount_x100} for a in fields.amounts]}
+
+
+def _amounts(by_unit: dict) -> list:
+    return [records_pb2.TrackerAmount(unit=unit, amount_x100=x100) for unit, x100 in by_unit.items()]
+
+
+def _tracker_record(record: dict) -> records_pb2.TrackerRecord:
+    return records_pb2.TrackerRecord(
+        record_id=record["record_id"], version=record["version"],
+        conversation_id=record["conversation_id"] or 0, source_hash=record["source_hash"],
+        created_at=record["created_at"],
+        fields=records_pb2.TrackerFields(
+            category=record["category"], event_date=record["event_date"], note=record["note"],
+            amounts=[records_pb2.TrackerAmount(**a) for a in record["amounts"]]))
+
+
+def _records(found, total=None) -> records_pb2.TrackerRecords:
+    return records_pb2.TrackerRecords(
+        records=[_tracker_record(r) for r in found],
+        total=len(found) if total is None else total)
+
+
 class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
     async def ListRecordTypes(self, request, context):
         return records_pb2.RecordTypes(
             types=[records_pb2.RecordType(name=name) for name in types.enabled_types()])
+
+    # ---- Journal ----------------------------------------------------------
+    async def CreateJournalEntry(self, request, context):
+        entry = await _call(context, journal.create, current_user_id(),
+                            _journal_fields(request.fields), request.key,
+                            request.conversation_id or None, current_timezone())
+        return _journal_entry(entry)
+
+    async def GetJournalEntries(self, request, context):
+        entries = await _call(context, journal.get_entries, current_user_id(), list(request.ids))
+        return records_pb2.JournalEntries(
+            entries=[_journal_entry(e) for e in entries], total=len(entries))
+
+    async def SearchJournal(self, request, context):
+        def work():
+            return journal.search_ids(
+                current_user, _day(request.start), _day(request.end), request.category,
+                request.topic, list(request.topic_vector) or None, request.model)
+        current_user = current_user_id()
+        return records_pb2.EntryIds(ids=await _call(context, work))
+
+    async def ListJournalEntries(self, request, context):
+        entries, total = await _call(context, journal.list_page, current_user_id(),
+                                     request.limit or 20, request.offset)
+        return records_pb2.JournalEntries(
+            entries=[_journal_entry(e) for e in entries], total=total)
+
+    async def UpdateJournalEntry(self, request, context):
+        entry = await _call(context, journal.update, current_user_id(), request.id,
+                            _journal_fields(request.fields), request.version, request.key,
+                            current_timezone())
+        return _journal_entry(entry)
+
+    async def DeleteJournalEntry(self, request, context):
+        await _call(context, journal.delete, current_user_id(), request.id, request.version,
+                    request.key)
+        return records_pb2.Deleted(count=1)
+
+    async def ClearJournal(self, request, context):
+        done = await _call(context, journal.clear, current_user_id(), request.key)
+        return records_pb2.Deleted(count=done["deleted_count"])
+
+    async def UpsertJournalVector(self, request, context):
+        stored = await _call(context, journal.upsert_vector, current_user_id(),
+                             request.entry_id, request.content_hash, request.model,
+                             list(request.vector))
+        return records_pb2.Stored(stored=stored)
+
+    # ---- Trackers ---------------------------------------------------------
+    async def CreateTrackerRecord(self, request, context):
+        record = await _call(context, trackers.create, current_user_id(),
+                             _tracker_fields(request.fields), request.key,
+                             request.conversation_id or None, request.source_hash,
+                             current_timezone())
+        return _tracker_record(record)
+
+    async def ListTrackerRecords(self, request, context):
+        user_id = current_user_id()
+
+        def work():
+            return trackers.list_records(
+                user_id, _day(request.start), _day(request.end), request.category,
+                request.limit or trackers.MAX_LISTED, request.offset)
+        found, total = await _call(context, work)
+        return _records(found, total)
+
+    async def RecentTrackerRecords(self, request, context):
+        found = await _call(context, trackers.recent, current_user_id(),
+                            request.conversation_id, request.source_hash, request.since)
+        return _records(found)
+
+    async def NewestTrackerRecord(self, request, context):
+        record = await _call(context, trackers.newest, current_user_id(),
+                             request.conversation_id)
+        return _records([record] if record else [])
+
+    async def TrackerTotals(self, request, context):
+        user_id = current_user_id()
+
+        def work():
+            return trackers.totals(user_id, _day(request.start), _day(request.end),
+                                   request.category, request.unit)
+        found = await _call(context, work)
+        return records_pb2.TrackerTotalsResponse(
+            by_unit=_amounts(found["by_unit"]), count=found["count"],
+            by_category=[records_pb2.CategoryTotal(
+                category=name, count=item["count"], by_unit=_amounts(item["by_unit"]))
+                for name, item in found["by_category"].items()],
+            records=[_tracker_record(r) for r in found["records"]])
+
+    async def UpdateTrackerRecord(self, request, context):
+        record = await _call(context, trackers.update, current_user_id(), request.record_id,
+                             _tracker_fields(request.fields), request.version, request.key,
+                             current_timezone())
+        return _tracker_record(record)
+
+    async def DeleteTrackerRecord(self, request, context):
+        await _call(context, trackers.delete, current_user_id(), request.id, request.version,
+                    request.key)
+        return records_pb2.Deleted(count=1)
+
+    async def ClearTrackerRecords(self, request, context):
+        done = await _call(context, trackers.clear, current_user_id(), request.category,
+                           request.key)
+        return records_pb2.Deleted(count=done["deleted_count"], category=done["category"])
 
     async def Snapshot(self, request, context):
         data = await asyncio.to_thread(_snapshot_bytes)

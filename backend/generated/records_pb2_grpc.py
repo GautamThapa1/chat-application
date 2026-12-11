@@ -48,6 +48,86 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.Empty.SerializeToString,
                 response_deserializer=records__pb2.SnapshotChunk.FromString,
                 _registered_method=True)
+        self.CreateJournalEntry = channel.unary_unary(
+                '/records.RecordsService/CreateJournalEntry',
+                request_serializer=records__pb2.CreateJournalEntryRequest.SerializeToString,
+                response_deserializer=records__pb2.JournalEntry.FromString,
+                _registered_method=True)
+        self.GetJournalEntries = channel.unary_unary(
+                '/records.RecordsService/GetJournalEntries',
+                request_serializer=records__pb2.GetJournalEntriesRequest.SerializeToString,
+                response_deserializer=records__pb2.JournalEntries.FromString,
+                _registered_method=True)
+        self.SearchJournal = channel.unary_unary(
+                '/records.RecordsService/SearchJournal',
+                request_serializer=records__pb2.SearchJournalRequest.SerializeToString,
+                response_deserializer=records__pb2.EntryIds.FromString,
+                _registered_method=True)
+        self.ListJournalEntries = channel.unary_unary(
+                '/records.RecordsService/ListJournalEntries',
+                request_serializer=records__pb2.Page.SerializeToString,
+                response_deserializer=records__pb2.JournalEntries.FromString,
+                _registered_method=True)
+        self.UpdateJournalEntry = channel.unary_unary(
+                '/records.RecordsService/UpdateJournalEntry',
+                request_serializer=records__pb2.UpdateJournalEntryRequest.SerializeToString,
+                response_deserializer=records__pb2.JournalEntry.FromString,
+                _registered_method=True)
+        self.DeleteJournalEntry = channel.unary_unary(
+                '/records.RecordsService/DeleteJournalEntry',
+                request_serializer=records__pb2.DeleteRequest.SerializeToString,
+                response_deserializer=records__pb2.Deleted.FromString,
+                _registered_method=True)
+        self.ClearJournal = channel.unary_unary(
+                '/records.RecordsService/ClearJournal',
+                request_serializer=records__pb2.ClearRequest.SerializeToString,
+                response_deserializer=records__pb2.Deleted.FromString,
+                _registered_method=True)
+        self.UpsertJournalVector = channel.unary_unary(
+                '/records.RecordsService/UpsertJournalVector',
+                request_serializer=records__pb2.UpsertJournalVectorRequest.SerializeToString,
+                response_deserializer=records__pb2.Stored.FromString,
+                _registered_method=True)
+        self.CreateTrackerRecord = channel.unary_unary(
+                '/records.RecordsService/CreateTrackerRecord',
+                request_serializer=records__pb2.CreateTrackerRecordRequest.SerializeToString,
+                response_deserializer=records__pb2.TrackerRecord.FromString,
+                _registered_method=True)
+        self.ListTrackerRecords = channel.unary_unary(
+                '/records.RecordsService/ListTrackerRecords',
+                request_serializer=records__pb2.ListTrackerRecordsRequest.SerializeToString,
+                response_deserializer=records__pb2.TrackerRecords.FromString,
+                _registered_method=True)
+        self.RecentTrackerRecords = channel.unary_unary(
+                '/records.RecordsService/RecentTrackerRecords',
+                request_serializer=records__pb2.RecentTrackerRecordsRequest.SerializeToString,
+                response_deserializer=records__pb2.TrackerRecords.FromString,
+                _registered_method=True)
+        self.NewestTrackerRecord = channel.unary_unary(
+                '/records.RecordsService/NewestTrackerRecord',
+                request_serializer=records__pb2.NewestTrackerRecordRequest.SerializeToString,
+                response_deserializer=records__pb2.TrackerRecords.FromString,
+                _registered_method=True)
+        self.TrackerTotals = channel.unary_unary(
+                '/records.RecordsService/TrackerTotals',
+                request_serializer=records__pb2.TrackerTotalsRequest.SerializeToString,
+                response_deserializer=records__pb2.TrackerTotalsResponse.FromString,
+                _registered_method=True)
+        self.UpdateTrackerRecord = channel.unary_unary(
+                '/records.RecordsService/UpdateTrackerRecord',
+                request_serializer=records__pb2.UpdateTrackerRecordRequest.SerializeToString,
+                response_deserializer=records__pb2.TrackerRecord.FromString,
+                _registered_method=True)
+        self.DeleteTrackerRecord = channel.unary_unary(
+                '/records.RecordsService/DeleteTrackerRecord',
+                request_serializer=records__pb2.DeleteRequest.SerializeToString,
+                response_deserializer=records__pb2.Deleted.FromString,
+                _registered_method=True)
+        self.ClearTrackerRecords = channel.unary_unary(
+                '/records.RecordsService/ClearTrackerRecords',
+                request_serializer=records__pb2.ClearRequest.SerializeToString,
+                response_deserializer=records__pb2.Deleted.FromString,
+                _registered_method=True)
 
 
 class RecordsServiceServicer:
@@ -71,6 +151,105 @@ class RecordsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CreateJournalEntry(self, request, context):
+        """Journal. Writes take an idempotency key; a stale version answers
+        FAILED_PRECONDITION, a missing entry NOT_FOUND.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetJournalEntries(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchJournal(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListJournalEntries(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateJournalEntry(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteJournalEntry(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClearJournal(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpsertJournalVector(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateTrackerRecord(self, request, context):
+        """Trackers. Totals are per unit: units are never added together.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListTrackerRecords(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RecentTrackerRecords(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def NewestTrackerRecord(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def TrackerTotals(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateTrackerRecord(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteTrackerRecord(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClearTrackerRecords(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_RecordsServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -83,6 +262,86 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     servicer.Snapshot,
                     request_deserializer=records__pb2.Empty.FromString,
                     response_serializer=records__pb2.SnapshotChunk.SerializeToString,
+            ),
+            'CreateJournalEntry': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateJournalEntry,
+                    request_deserializer=records__pb2.CreateJournalEntryRequest.FromString,
+                    response_serializer=records__pb2.JournalEntry.SerializeToString,
+            ),
+            'GetJournalEntries': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetJournalEntries,
+                    request_deserializer=records__pb2.GetJournalEntriesRequest.FromString,
+                    response_serializer=records__pb2.JournalEntries.SerializeToString,
+            ),
+            'SearchJournal': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchJournal,
+                    request_deserializer=records__pb2.SearchJournalRequest.FromString,
+                    response_serializer=records__pb2.EntryIds.SerializeToString,
+            ),
+            'ListJournalEntries': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListJournalEntries,
+                    request_deserializer=records__pb2.Page.FromString,
+                    response_serializer=records__pb2.JournalEntries.SerializeToString,
+            ),
+            'UpdateJournalEntry': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateJournalEntry,
+                    request_deserializer=records__pb2.UpdateJournalEntryRequest.FromString,
+                    response_serializer=records__pb2.JournalEntry.SerializeToString,
+            ),
+            'DeleteJournalEntry': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteJournalEntry,
+                    request_deserializer=records__pb2.DeleteRequest.FromString,
+                    response_serializer=records__pb2.Deleted.SerializeToString,
+            ),
+            'ClearJournal': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClearJournal,
+                    request_deserializer=records__pb2.ClearRequest.FromString,
+                    response_serializer=records__pb2.Deleted.SerializeToString,
+            ),
+            'UpsertJournalVector': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpsertJournalVector,
+                    request_deserializer=records__pb2.UpsertJournalVectorRequest.FromString,
+                    response_serializer=records__pb2.Stored.SerializeToString,
+            ),
+            'CreateTrackerRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateTrackerRecord,
+                    request_deserializer=records__pb2.CreateTrackerRecordRequest.FromString,
+                    response_serializer=records__pb2.TrackerRecord.SerializeToString,
+            ),
+            'ListTrackerRecords': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTrackerRecords,
+                    request_deserializer=records__pb2.ListTrackerRecordsRequest.FromString,
+                    response_serializer=records__pb2.TrackerRecords.SerializeToString,
+            ),
+            'RecentTrackerRecords': grpc.unary_unary_rpc_method_handler(
+                    servicer.RecentTrackerRecords,
+                    request_deserializer=records__pb2.RecentTrackerRecordsRequest.FromString,
+                    response_serializer=records__pb2.TrackerRecords.SerializeToString,
+            ),
+            'NewestTrackerRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.NewestTrackerRecord,
+                    request_deserializer=records__pb2.NewestTrackerRecordRequest.FromString,
+                    response_serializer=records__pb2.TrackerRecords.SerializeToString,
+            ),
+            'TrackerTotals': grpc.unary_unary_rpc_method_handler(
+                    servicer.TrackerTotals,
+                    request_deserializer=records__pb2.TrackerTotalsRequest.FromString,
+                    response_serializer=records__pb2.TrackerTotalsResponse.SerializeToString,
+            ),
+            'UpdateTrackerRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateTrackerRecord,
+                    request_deserializer=records__pb2.UpdateTrackerRecordRequest.FromString,
+                    response_serializer=records__pb2.TrackerRecord.SerializeToString,
+            ),
+            'DeleteTrackerRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteTrackerRecord,
+                    request_deserializer=records__pb2.DeleteRequest.FromString,
+                    response_serializer=records__pb2.Deleted.SerializeToString,
+            ),
+            'ClearTrackerRecords': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClearTrackerRecords,
+                    request_deserializer=records__pb2.ClearRequest.FromString,
+                    response_serializer=records__pb2.Deleted.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -143,6 +402,438 @@ class RecordsService:
             '/records.RecordsService/Snapshot',
             records__pb2.Empty.SerializeToString,
             records__pb2.SnapshotChunk.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateJournalEntry(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/CreateJournalEntry',
+            records__pb2.CreateJournalEntryRequest.SerializeToString,
+            records__pb2.JournalEntry.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetJournalEntries(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/GetJournalEntries',
+            records__pb2.GetJournalEntriesRequest.SerializeToString,
+            records__pb2.JournalEntries.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchJournal(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/SearchJournal',
+            records__pb2.SearchJournalRequest.SerializeToString,
+            records__pb2.EntryIds.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListJournalEntries(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ListJournalEntries',
+            records__pb2.Page.SerializeToString,
+            records__pb2.JournalEntries.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateJournalEntry(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpdateJournalEntry',
+            records__pb2.UpdateJournalEntryRequest.SerializeToString,
+            records__pb2.JournalEntry.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteJournalEntry(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/DeleteJournalEntry',
+            records__pb2.DeleteRequest.SerializeToString,
+            records__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClearJournal(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ClearJournal',
+            records__pb2.ClearRequest.SerializeToString,
+            records__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpsertJournalVector(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpsertJournalVector',
+            records__pb2.UpsertJournalVectorRequest.SerializeToString,
+            records__pb2.Stored.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateTrackerRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/CreateTrackerRecord',
+            records__pb2.CreateTrackerRecordRequest.SerializeToString,
+            records__pb2.TrackerRecord.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTrackerRecords(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ListTrackerRecords',
+            records__pb2.ListTrackerRecordsRequest.SerializeToString,
+            records__pb2.TrackerRecords.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RecentTrackerRecords(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/RecentTrackerRecords',
+            records__pb2.RecentTrackerRecordsRequest.SerializeToString,
+            records__pb2.TrackerRecords.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def NewestTrackerRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/NewestTrackerRecord',
+            records__pb2.NewestTrackerRecordRequest.SerializeToString,
+            records__pb2.TrackerRecords.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def TrackerTotals(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/TrackerTotals',
+            records__pb2.TrackerTotalsRequest.SerializeToString,
+            records__pb2.TrackerTotalsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateTrackerRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpdateTrackerRecord',
+            records__pb2.UpdateTrackerRecordRequest.SerializeToString,
+            records__pb2.TrackerRecord.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteTrackerRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/DeleteTrackerRecord',
+            records__pb2.DeleteRequest.SerializeToString,
+            records__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClearTrackerRecords(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ClearTrackerRecords',
+            records__pb2.ClearRequest.SerializeToString,
+            records__pb2.Deleted.FromString,
             options,
             channel_credentials,
             insecure,

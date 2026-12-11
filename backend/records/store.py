@@ -2,18 +2,67 @@
 
 from __future__ import annotations
 
+import json
 import os
+import time
 
 from backend import sqlcipher
 
 DB_PATH = os.getenv("RECORDS_DB_PATH", "records.db")
 
 
+class InvalidInput(ValueError):
+    """Bad input, with a message the user can read (INVALID_ARGUMENT)."""
+
+
+class StaleVersion(Exception):
+    """The record changed since its version was read (FAILED_PRECONDITION)."""
+
+
+class NotFound(Exception):
+    """No such record for this user (NOT_FOUND)."""
+
+
 def get_connection():
     return sqlcipher.connect(DB_PATH)
 
 
+def read(work):
+    conn = get_connection()
+    try:
+        return work(conn)
+    finally:
+        conn.close()
+
+
+def write(user_id: int, key: str, work) -> dict:
+    """Run `work(conn)` in one write transaction, once per (user, key): a retry
+    returns the first answer. The answer is stored in the same transaction."""
+    key = (key or "").strip()
+    if not key or len(key) > 128:
+        raise InvalidInput("Idempotency key must contain 1 to 128 characters.")
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT response_json FROM idempotency_keys WHERE user_id = ? AND key = ?",
+                (user_id, key)).fetchone()
+            if row is not None:
+                return json.loads(row["response_json"])
+            answer = work(conn)
+            conn.execute(
+                """INSERT INTO idempotency_keys (user_id, key, response_json, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (user_id, key, json.dumps(answer), int(time.time())))
+            return answer
+    finally:
+        conn.close()
+
+
 def init_db() -> None:
+    from backend.records import journal, trackers
+
     conn = get_connection()
     try:
         with conn:
@@ -27,5 +76,7 @@ def init_db() -> None:
                     PRIMARY KEY (user_id, key)
                 )
             """)
+            journal.create_tables(conn)
+            trackers.create_tables(conn)
     finally:
         conn.close()
