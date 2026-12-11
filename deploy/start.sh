@@ -1,7 +1,8 @@
 #!/bin/sh
-# Single-container start for Render: the gRPC ChatService (owns SQLite and the
-# background workers) on loopback, plus the FastAPI app on $PORT. If either
-# process exits, the container exits so Render restarts it.
+# Single-container start for Render: the gRPC AuthService (users and sessions)
+# and ChatService (chats, the background workers) on loopback, each with its own
+# SQLite file, plus the FastAPI app on $PORT. If any process exits, the
+# container exits so Render restarts it.
 set -eu
 
 if ! [ -w "$(dirname "${DB_PATH:-/data/app.db}")" ]; then
@@ -9,13 +10,25 @@ if ! [ -w "$(dirname "${DB_PATH:-/data/app.db}")" ]; then
   exit 1
 fi
 
+# The services trust only this token. All processes share this container, so
+# a random one is made when none is set; set it yourself to keep it fixed.
+if [ -z "${INTERNAL_SERVICE_TOKEN:-}" ]; then
+  INTERNAL_SERVICE_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+fi
+export INTERNAL_SERVICE_TOKEN
+
+AUTH_BIND=127.0.0.1:50053 AUTH_DB_PATH="${AUTH_DB_PATH:-/data/auth.db}" \
+  python -m backend.auth.main &
+AUTH_PID=$!
+
 GRPC_BIND=127.0.0.1 python -m backend.chat.main &
 SERVICE_PID=$!
 
-# Wait (max 60s) until gRPC accepts connections before serving HTTP.
+# Wait (max 60s) until both services accept connections before serving HTTP.
 python - <<'PY'
 import grpc
-grpc.channel_ready_future(grpc.insecure_channel("127.0.0.1:50051")).result(timeout=60)
+for port in (50053, 50051):
+    grpc.channel_ready_future(grpc.insecure_channel(f"127.0.0.1:{port}")).result(timeout=60)
 PY
 
 # Client addresses for rate limits come from rate_limit.client_address, not
@@ -24,12 +37,13 @@ uvicorn backend.orchestrator.main:app --host 0.0.0.0 --port "${PORT:-8000}" \
   --no-proxy-headers &
 APP_PID=$!
 
-trap 'kill "$SERVICE_PID" "$APP_PID" 2>/dev/null' TERM INT
+trap 'kill "$AUTH_PID" "$SERVICE_PID" "$APP_PID" 2>/dev/null' TERM INT
 
-# Exit as soon as either process dies.
-while kill -0 "$SERVICE_PID" 2>/dev/null && kill -0 "$APP_PID" 2>/dev/null; do
+# Exit as soon as any process dies.
+while kill -0 "$AUTH_PID" 2>/dev/null && kill -0 "$SERVICE_PID" 2>/dev/null \
+    && kill -0 "$APP_PID" 2>/dev/null; do
   sleep 2
 done
-kill "$SERVICE_PID" "$APP_PID" 2>/dev/null || true
+kill "$AUTH_PID" "$SERVICE_PID" "$APP_PID" 2>/dev/null || true
 wait || true
 exit 1

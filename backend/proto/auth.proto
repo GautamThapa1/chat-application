@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package auth;
+
+// The auth service: users, passwords, sessions and timezones. Only the
+// orchestrator calls it. Register, Login, Logout and ValidateSession are public;
+// AuthenticateSession and SetUserTimezone need the internal token.
+service AuthService {
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  rpc Login(LoginRequest) returns (LoginResponse);
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+  // Checks only: does not move the session's idle end.
+  rpc ValidateSession(ValidateSessionRequest) returns (ValidateSessionResponse);
+  // Activity: moves the idle end (at most once a minute). UNAUTHENTICATED if
+  // the session is not live.
+  rpc AuthenticateSession(AuthenticateSessionRequest) returns (AuthenticatedUser);
+  rpc SetUserTimezone(SetUserTimezoneRequest) returns (SetUserTimezoneResponse);
+}
+
+message RegisterRequest {
+  string username = 1;
+  string password = 2;
+}
+message RegisterResponse {
+  int64 user_id = 1;
+}
+message LoginRequest {
+  string username = 1;
+  string password = 2;
+}
+message LoginResponse {
+  string session_token = 1;
+  int64  user_id       = 2;
+}
+message LogoutRequest {
+  string session_token = 1;
+}
+message LogoutResponse {}
+
+message ValidateSessionRequest {
+  string session_token = 1;
+}
+message ValidateSessionResponse {
+  bool   valid    = 1;
+  int64  user_id  = 2;
+  string username = 3;
+}
+
+message AuthenticateSessionRequest {
+  string session_token = 1;
+}
+message AuthenticatedUser {
+  int64  user_id  = 1;
+  string timezone = 2;
+}
+
+message SetUserTimezoneRequest {
+  int64  user_id  = 1;
+  string timezone = 2;
+}
+message SetUserTimezoneResponse {}

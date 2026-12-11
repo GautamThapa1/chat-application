@@ -1,0 +1,173 @@
+"""The auth service over real gRPC, on its own database."""
+
+import asyncio
+import socket
+
+import grpc
+import pytest
+
+from backend.auth import server as auth_server
+from backend.auth import store
+from backend.generated import auth_pb2, auth_pb2_grpc
+
+TOKEN = "internal-test-token"
+INTERNAL = (("x-internal-token", TOKEN),)
+
+
+@pytest.fixture
+def auth_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "auth.db"))
+    monkeypatch.setenv("DATABASE_KEY", "auth-test-key")
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
+    store.init_db()
+
+
+def _run(scenario):
+    async def wrapped():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        server = auth_server.create_server(port=port, host="127.0.0.1")
+        await server.start()
+        channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+        try:
+            await scenario(auth_pb2_grpc.AuthServiceStub(channel))
+        finally:
+            await channel.close()
+            await server.stop(None)
+    asyncio.run(wrapped())
+
+
+async def _code(call):
+    try:
+        await call
+    except grpc.aio.AioRpcError as exc:
+        return exc.code()
+    return grpc.StatusCode.OK
+
+
+def test_register_login_validate_logout(auth_db):
+    async def scenario(stub):
+        user = await stub.Register(auth_pb2.RegisterRequest(
+            username="anna", password="correct-horse"))
+        login = await stub.Login(auth_pb2.LoginRequest(
+            username="anna", password="correct-horse"))
+        assert login.user_id == user.user_id and login.session_token
+        valid = await stub.ValidateSession(auth_pb2.ValidateSessionRequest(
+            session_token=login.session_token))
+        assert (valid.valid, valid.user_id, valid.username) == (True, user.user_id, "anna")
+        assert await _code(stub.Login(auth_pb2.LoginRequest(
+            username="anna", password="wrong-password"))) == grpc.StatusCode.UNAUTHENTICATED
+        await stub.Logout(auth_pb2.LogoutRequest(session_token=login.session_token))
+        gone = await stub.ValidateSession(auth_pb2.ValidateSessionRequest(
+            session_token=login.session_token))
+        assert gone.valid is False
+    _run(scenario)
+
+
+def test_authenticate_session_needs_the_internal_token(auth_db):
+    async def scenario(stub):
+        await stub.Register(auth_pb2.RegisterRequest(username="ben", password="correct-horse"))
+        login = await stub.Login(auth_pb2.LoginRequest(username="ben", password="correct-horse"))
+        request = auth_pb2.AuthenticateSessionRequest(session_token=login.session_token)
+        assert await _code(stub.AuthenticateSession(request)) == grpc.StatusCode.UNAUTHENTICATED
+        found = await stub.AuthenticateSession(request, metadata=INTERNAL)
+        assert (found.user_id, found.timezone) == (login.user_id, "UTC")
+        assert await _code(stub.AuthenticateSession(
+            auth_pb2.AuthenticateSessionRequest(session_token="nope"), metadata=INTERNAL)
+        ) == grpc.StatusCode.UNAUTHENTICATED
+        await stub.SetUserTimezone(auth_pb2.SetUserTimezoneRequest(
+            user_id=login.user_id, timezone="Asia/Kathmandu"), metadata=INTERNAL)
+        found = await stub.AuthenticateSession(request, metadata=INTERNAL)
+        assert found.timezone == "Asia/Kathmandu"
+    _run(scenario)
+
+
+def _expires_at(token):
+    conn = store.get_connection()
+    try:
+        return conn.execute("SELECT expires_at FROM sessions WHERE token_hash = ?",
+                            (store._hash_token(token),)).fetchone()["expires_at"]
+    finally:
+        conn.close()
+
+
+def test_authenticate_moves_idle_end_once_a_minute(auth_db, monkeypatch):
+    user = store.register_user("cara", "correct-horse")
+    clock = [1_000_000]
+    monkeypatch.setattr(store.time, "time", lambda: clock[0])
+    token = store.create_session(user)
+    first = _expires_at(token)
+    clock[0] += 30
+    assert store.get_session_user(token) == user
+    assert _expires_at(token) == first           # under a minute: not moved
+    clock[0] += 60
+    assert store.get_session_user(token) == user
+    assert _expires_at(token) == clock[0] + store.SESSION_TTL_SECONDS
+
+
+def test_validate_session_does_not_move_the_idle_end(auth_db, monkeypatch):
+    user = store.register_user("dev", "correct-horse")
+    clock = [1_000_000]
+    monkeypatch.setattr(store.time, "time", lambda: clock[0])
+    token = store.create_session(user)
+    first = _expires_at(token)
+    clock[0] += 120
+    assert store.get_session_identity(token) == (user, "dev")
+    assert _expires_at(token) == first
+
+
+def test_login_purges_only_sessions(auth_db, monkeypatch):
+    user = store.register_user("eve", "correct-horse")
+    clock = [1_000_000]
+    monkeypatch.setattr(store.time, "time", lambda: clock[0])
+    old = store.create_session(user)
+    clock[0] += store.SESSION_TTL_SECONDS + 1
+    store.create_session(user)
+    conn = store.get_connection()
+    try:
+        tables = {row["name"] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        hashes = [row["token_hash"] for row in conn.execute("SELECT token_hash FROM sessions")]
+    finally:
+        conn.close()
+    assert store._hash_token(old) not in hashes and len(hashes) == 1
+    assert tables <= {"users", "sessions", "sqlite_sequence"}
+
+
+class _MemoryStore:
+    """An S3Store stand-in: objects kept in a dict."""
+
+    def __init__(self):
+        self.objects = {}
+
+    def put_bytes(self, key, data):
+        self.objects[key] = data
+
+    def get_bytes(self, key):
+        return self.objects.get(key)
+
+    def upload_file(self, path, key):
+        with open(path, "rb") as file:
+            self.objects[key] = file.read()
+
+    def download_file(self, key, path):
+        if key not in self.objects:
+            return False
+        with open(path, "wb") as file:
+            file.write(self.objects[key])
+        return True
+
+
+def test_auth_backup_uses_its_own_object_names(auth_db):
+    # Render's free plan has no disk: auth's database survives a deploy only
+    # through its own snapshot, and must never overwrite chat's (app.db.enc).
+    from backend.auth.main import auth_backup
+
+    objects = _MemoryStore()
+    backup = auth_backup(objects, prefix="p/", interval=60)
+    backup.restore_and_claim()
+    store.register_user("fay", "correct-horse")
+
+    assert backup.backup_now() is True
+    assert sorted(objects.objects) == ["p/auth-owner.json", "p/auth.db.enc"]

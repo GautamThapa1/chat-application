@@ -3,9 +3,31 @@
 # Secrets come from a `.env` file next to this file (see README.md).
 
 services:
+  # gRPC AuthService: users, passwords and sessions, on its own database.
+  auth:
+    image: chat-app:local
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "backend.auth.main"]
+    environment:
+      DATABASE_KEY: ${DATABASE_KEY:?Set DATABASE_KEY in .env}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      AUTH_DB_PATH: /data/auth.db
+      AUTH_BIND: 0.0.0.0:50053   # reachable from the other containers only
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      LOG_TIMEZONE: ${LOG_TIMEZONE:-Asia/Kathmandu}
+    volumes:
+      - app_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import grpc; grpc.channel_ready_future(grpc.insecure_channel('127.0.0.1:50053')).result(timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   # gRPC ChatService + SQLite database + shared embedding worker.
   service:
-    build: .
     image: chat-app:local
     restart: unless-stopped
     command: ["python", "-m", "backend.chat.main"]

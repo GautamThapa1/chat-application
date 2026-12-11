@@ -1,0 +1,82 @@
+"""scripts/migrate_auth.py moves users and sessions from the chat DB to auth's."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+from backend.auth import store
+from backend.chat import db
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _script():
+    spec = importlib.util.spec_from_file_location(
+        "migrate_auth", ROOT / "scripts" / "migrate_auth.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def old_chat_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_KEY", "migrate-test-key")
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "app.db"))
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "auth.db"))
+    db.init_db()
+    anna = db.register_user("anna", "correct-horse")
+    ben = db.register_user("ben_b", "battery-staple")
+    db.set_user_timezone(ben, "Asia/Kathmandu")
+    token = db.create_session(anna)
+    chat = db.create_conversation(anna, "Plans")["id"]
+    db.save_conversation(anna, chat, "Hello", "Hi there", "r1")
+    return tmp_path, anna, ben, token, chat
+
+
+def test_migration_moves_users_and_sessions_and_keeps_chats(old_chat_db):
+    tmp_path, anna, ben, token, chat = old_chat_db
+
+    _script().main(["--chat-db", str(tmp_path / "app.db"), "--auth-db", str(tmp_path / "auth.db")])
+
+    assert store.authenticate("anna", "correct-horse") == anna
+    assert store.authenticate("ben_b", "battery-staple") == ben
+    assert store.get_user_timezone(ben) == "Asia/Kathmandu"
+    assert store.get_session_user(token) == anna
+    conn = db.get_connection()
+    try:
+        users = {row["id"]: (row["username"], row["password_hash"])
+                 for row in conn.execute("SELECT id, username, password_hash FROM users")}
+        sessions = conn.execute("SELECT count(*) FROM sessions").fetchone()[0]
+    finally:
+        conn.close()
+    assert users == {anna: (f"user-{anna}", ""), ben: (f"user-{ben}", "")}
+    assert sessions == 0
+    assert [m["content"] for m in db.get_conversation_messages(anna, chat)] == ["Hello", "Hi there"]
+
+
+def test_migration_refuses_a_second_run(old_chat_db):
+    tmp_path = old_chat_db[0]
+    args = ["--chat-db", str(tmp_path / "app.db"), "--auth-db", str(tmp_path / "auth.db")]
+    _script().main(args)
+    with pytest.raises(SystemExit, match="already has users"):
+        _script().main(args)
+
+
+def test_a_run_stopped_before_blanking_chat_is_finished_on_rerun(old_chat_db):
+    tmp_path, anna = old_chat_db[0], old_chat_db[1]
+    args = ["--chat-db", str(tmp_path / "app.db"), "--auth-db", str(tmp_path / "auth.db")]
+    _script().main(args)
+    conn = db.get_connection()  # as if the run had stopped before its second step
+    with conn:
+        conn.execute("UPDATE users SET password_hash = 'scrypt$x' WHERE id = ?", (anna,))
+    conn.close()
+
+    _script().main(args)
+
+    conn = db.get_connection()
+    try:
+        assert conn.execute("SELECT count(*) FROM users WHERE password_hash != ''"
+                            ).fetchone()[0] == 0
+    finally:
+        conn.close()

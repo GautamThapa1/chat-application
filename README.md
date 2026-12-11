@@ -77,6 +77,9 @@ GEMINI_MAX_INPUT_TOKENS=24000
 # Optional: 1 saves the agent graph state per conversation (default 0)
 AGENT_CHECKPOINTS=0
 DATABASE_KEY=your_long_random_database_key
+# Services trust only this shared token (Docker Compose needs it; the Render
+# start script makes a random one when unset). Any long random string.
+INTERNAL_SERVICE_TOKEN=your_long_random_internal_token
 VAPID_PRIVATE_KEY="your VAPID private key in PEM format"
 VAPID_PUBLIC_KEY=your VAPID application server public key
 VAPID_SUBJECT=mailto:you@example.com

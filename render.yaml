@@ -1,9 +1,10 @@
 # Render Blueprint — FREE plan only (no disk, no paid add-ons).
 #
-# One Docker web service runs the gRPC ChatService and the FastAPI app together
-# (deploy/start.sh). The free filesystem is wiped on every deploy/restart/
+# One Docker web service runs the gRPC AuthService, the gRPC ChatService and the
+# FastAPI app together (deploy/start.sh). The free filesystem is wiped on every deploy/restart/
 # spin-down, so the encrypted SQLite file is restored from and backed up to
-# free S3-compatible storage (Backblaze B2) by backend/chat/db_backup.py.
+# free S3-compatible storage (Backblaze B2) by backend/db_backup.py (each
+# service's file under its own name).
 # Secrets marked `sync: false` are typed into the Render dashboard.
 services:
   - type: web
@@ -18,6 +19,10 @@ services:
     envVars:
       - key: DB_PATH
         value: /data/app.db
+      - key: AUTH_DB_PATH
+        value: /data/auth.db   # the auth service's own file (backed up as auth.db.enc)
+      # INTERNAL_SERVICE_TOKEN: optional here; deploy/start.sh makes a random one
+      # per start, since every process shares this container.
       - key: COOKIE_SECURE
         value: "true"
       - key: TRUSTED_CLIENT_IP_HEADER

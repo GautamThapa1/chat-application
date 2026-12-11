@@ -535,6 +535,10 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 ## Configuration
 
 - **Service (required):** `DATABASE_KEY`, `GEMINI_API_KEY`.
+- **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
+  (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (secret, required; Compose reads it from `.env`,
+  `deploy/start.sh` makes a random one when unset, since its processes share one container). Its
+  backup uses the same `BACKUP_S3_*` settings under its own names (`auth.db.enc`, `auth-owner.json`).
 - **Agent:** `AGENT_CHECKPOINTS` (`0` default, `1` saves state).
 - **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
   `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.

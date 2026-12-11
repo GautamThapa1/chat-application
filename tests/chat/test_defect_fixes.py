@@ -10,6 +10,7 @@ import pytest
 from google.genai import types
 
 from backend.generated import chat_pb2
+from backend import sqlcipher
 from backend.chat import auth_interceptor, clear_cards, db, memory_store
 from backend.llm import gemini_chat
 from backend.chat.chat_service import ChatServicer
@@ -223,8 +224,8 @@ def test_expired_sessions_and_old_idempotency_rows_are_purged(user):
 def test_later_connections_skip_passphrase_derivation(user, monkeypatch):
     db.get_connection().close()
     used = []
-    real = db._apply_database_key
-    monkeypatch.setattr(db, "_apply_database_key",
+    real = sqlcipher.apply_key
+    monkeypatch.setattr(sqlcipher, "apply_key",
                         lambda conn, key: used.append(key) or real(conn, key))
 
     db.get_connection().close()
