@@ -5,8 +5,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project overview
 
 Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, tasks
-with Web Push reminders, a journal, number trackers, and PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls a gRPC
-service that runs a LangGraph agent on Gemini and owns the SQLCipher database.
+with Web Push reminders, a journal, number trackers, books read (behind a switch), and
+PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls three
+gRPC services: auth (users and sessions), chat (runs a LangGraph agent on Gemini; owns
+conversations, notes, memories and tasks) and records (journal entries, tracker records and
+books, with the rules for extracting them). Each owns its own SQLCipher file.
 
 [README.md](README.md) covers features and deployment but is stale in places. When this file
 and the source disagree, trust the source and fix this file.
@@ -59,15 +62,24 @@ React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator"
           gRPC auth service (backend/auth/)        gRPC chat service (backend/chat/, grpc.aio;
           users, passwords, sessions, timezones     DB work in a 64-thread pool)
           own SQLCipher file (AUTH_DB_PATH)         ├─ runs the LLM library (backend/llm) ─► Gemini
-                                                    ├─ SQLite + SQLCipher (DB_PATH: chats and all
-                                                    │  saved data, vectors included; users as ids)
-                                                    └─ threads: embeddings, reminders, S3 backup
+                                                    ├─ SQLite + SQLCipher (DB_PATH: chats, notes,
+                                                    │  memories, tasks, vectors; users as ids)
+                                                    ├─ threads: embeddings, reminders, S3 backup
+                                                    │ records.proto :50052 (internal token + user)
+                                                    ▼
+                                   gRPC records service (backend/records/): journal entries,
+                                   tracker records, books; Normalize (extraction rules);
+                                   own SQLCipher file (RECORDS_DB_PATH). Calls nobody.
 ```
 
-Two kinds of package. **Services** have a process, a port, a contract and a database: auth and
-chat (deployed as `service`). **Libraries** have none of those and are imported: `backend/llm`
+The orchestrator also calls records directly for the sidebar's journal, tracker and books lists
+(`backend/orchestrator/records.py`).
+
+Two kinds of package. **Services** have a process, a port, a contract and a database: auth,
+chat (deployed as `service`) and records. **Libraries** have none of those and are imported: `backend/llm`
 (the agent; data only through `backend/llm/ports.py`, which chat implements in
-`backend/chat/llm_data.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
+`backend/chat/llm_data.py`, and `ports.RecordsPort`, implemented in `backend/chat/llm_records.py`
+over `backend/chat/records_client.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
 `backend/db_backup.py`. `tests/test_layout.py` enforces who may import whom.
 
 Despite its name, the orchestrator does **not** run the agent. It handles HTTP, sockets, cookies,
@@ -76,13 +88,14 @@ call. The agent and all data access live in the services.
 
 | Path | Contents |
 |---|---|
-| [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers (sidebar lists: `notes.py`, `tasks.py`, `journal.py`, `trackers.py`, `memories.py`), [websocket.py](backend/orchestrator/websocket.py) |
+| [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers (sidebar lists: `notes.py`, `tasks.py`, `journal.py`, `trackers.py`, `books.py`, `memories.py`; journal, trackers and books call records through `records.py`), [websocket.py](backend/orchestrator/websocket.py) |
 | [backend/auth/](backend/auth/) | Auth service: [main.py](backend/auth/main.py), [servicer.py](backend/auth/servicer.py) (AuthService), [store.py](backend/auth/store.py) (users, sessions), [legacy_import.py](backend/auth/legacy_import.py) (first-start copy of chat's old users) |
 | [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py), [text_items.py](backend/chat/text_items.py) (notes and memories), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py), workers |
+| [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
 | [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/llm/](backend/llm/) | Agent graph, Gemini adapter, tool wrappers |
-| [backend/proto/chat.proto](backend/proto/chat.proto), [auth.proto](backend/proto/auth.proto) | gRPC contracts. `backend/generated/` is generated: never hand-edit it |
+| [backend/proto/chat.proto](backend/proto/chat.proto), [auth.proto](backend/proto/auth.proto), [records.proto](backend/proto/records.proto) | gRPC contracts. `backend/generated/` is generated: never hand-edit it |
 | [backend/llm/embeddings.py](backend/llm/embeddings.py), [vectors.py](backend/chat/vectors.py) | Embedding helpers and vector comparison |
 | [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
 | [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it (`components/library/` is the sidebar library) |
@@ -227,6 +240,26 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   state field. Logs with an amount go to trackers, not the journal: the router prompt says so, and
   code drops a journal hand-off made beside trackers unless the message says "journal"
   (`_amounts_not_journal`, logged as `journal->dropped`).
+- **Books** (only while records lists the type: `RECORDS_BOOKS_ENABLED`; the library asks
+  `books_enabled` at most once a minute per user, `book_question.books_on`, and picks
+  `ROUTER_CONFIG_WITH_BOOKS`, which adds `BOOK_ROUTER_LINES`): `transfer_to_books` is a tool
+  specialist with only `propose_book_record` (a card with Save and Dismiss, no Edit;
+  [book_tools.py](backend/llm/book_tools.py)); `transfer_to_book_question`
+  ([book_question.py](backend/llm/graph/book_question.py)) has no model call and replies in fixed
+  text (`📚 N book(s) finished in <range>:` and one `- *Title* by Author (day)` line each, or
+  `No books finished in <range>.`). A book transfer while books are off counts as unknown. A Save
+  after books were switched off is refused ("Books are turned off.") and the card stays.
+- **Extraction rules live in records:** journal, tracker and book fields go through
+  `Normalize` (date words read in the user's timezone, never the future; tracker amounts must be
+  digits written in the message; units and categories). `ListRecordTypes` publishes each type's
+  tool schema; the library keeps static declarations, kept equal by
+  `test_record_tools_come_from_list_record_types`.
+- **Task snapshot** ([task_snapshot.py](backend/llm/graph/task_snapshot.py)): before the tasks
+  specialist's first call, code runs `list_tasks` and shows it as a model call and its response
+  just before the user's message (with Gemini's `skip_thought_signature_validator` signature),
+  so task questions use current data, not earlier replies. It lives on `TurnControl.task_snapshot`
+  only (never state, history or a checkpoint), its ids count as listed, it is logged as `Tool
+  list_tasks`, and a failed read gives the model "Could not load your tasks right now."
 - **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/llm/graph/web.py), [web_search.py](backend/llm/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
@@ -380,13 +413,19 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   turn's create seed and a nullable `create_anchor` (see Create keys).
 - `reply_changes` holds the update cards of saved replies (`message_id` cascades with the message;
   `kind` note, memory or task; `item_id`; `card_json`), see Cards under a reply.
-- Journal entries are `items` rows of kind `journal` plus `journal_details`; pending changes are
-  record proposals in the graph state (24 h). `init_db` rebuilds an `items` table made before
-  journals.
-- Tracker records are `tracker_records` plus 1–3 `tracker_amounts` (one per unit, exact hundredths
-  in `amount_x100`); pending ones are record proposals (24 h, never summed).
-  A record keeps its chat id without a foreign key, so deleting a chat keeps its records and drops
-  its pending proposals (the checkpoint cascades).
+- **Records' database** (`RECORDS_DB_PATH`) holds `journal_entries` (+ `journal_vectors`, which
+  chat's embedding worker fills through `UpsertJournalVector`), `tracker_records` + 1–3
+  `tracker_amounts` (one per unit, exact hundredths in `amount_x100`), `books` and
+  `idempotency_keys` (every write takes a key; a retry gets the first answer). Pending journal,
+  tracker and book changes are record proposals in chat's graph state (24 h, never summed).
+  Chat keeps only `journal_questions` (per-chat paging state). The old chat tables
+  (`items` rows of kind `journal`, `journal_details`, `tracker_records`) are copied once, keeping
+  ids, by `scripts/migrate_records.py` or `RECORDS_IMPORT_FROM` on records' start (a second run
+  is refused), and are dropped one release later. A record keeps its chat id without a foreign
+  key, so deleting a chat keeps its records and drops its pending proposals (the checkpoint
+  cascades).
+- A `Create*` in records refuses fields that did not go through `Normalize` (it normalises
+  again and compares): the tools call `ports.records().normalize(...)` first.
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
   vector table, `item_vectors` (deleted with its item by cascade). Search compares the query with
   every one of the user's vectors in memory (NumPy); there is no vector index. Chat messages are
@@ -433,7 +472,9 @@ Preserve these when changing code:
 
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
-- Each service alone touches its own database: auth the users and sessions, chat everything else.
+- Each service alone touches its own database: auth the users and sessions, records the journal,
+  tracker records and books, chat everything else. Records calls no other service and no outside
+  API (callers hand in vectors).
   No service imports another, and the orchestrator imports no service (`tests/test_layout.py`).
 - Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
@@ -573,8 +614,12 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 
 - **Service (required):** `DATABASE_KEY`, `GEMINI_API_KEY`.
 - **Records service:** `RECORDS_DB_PATH` (`records.db`; `/data/records.db` in Compose and Render),
-  `RECORDS_BIND` (`127.0.0.1:50052`), `RECORDS_BOOKS_ENABLED` (`0`), `INTERNAL_SERVICE_TOKEN`.
-  Backed up like the others, as `records.db.enc`.
+  `RECORDS_BIND` (`127.0.0.1:50052`), `RECORDS_BOOKS_ENABLED` (`0`; read by records alone: off,
+  books are missing from `ListRecordTypes`, the book RPCs answer `FAILED_PRECONDITION` "Books are
+  turned off.", the router is not offered them and the sidebar hides the Books tab),
+  `RECORDS_IMPORT_FROM` (chat's database file, copied once on start), `INTERNAL_SERVICE_TOKEN`.
+  Callers (chat and the web app) use `RECORDS_TARGET` (`127.0.0.1:50052`). Backed up like the
+  others, as `records.db.enc`.
 - **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
   (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (secret, required; Compose reads it from `.env`,
   `deploy/start.sh` makes a random one when unset, since its processes share one container). Its
@@ -667,5 +712,11 @@ on it, and remove it once fixed.
   `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
   the `item_embedding_dedupe` table (written, never read). Check callers and tests before removing
   them.
+- Plan 2 left unverified live: the agent and routing evaluations before/after the task snapshot
+  and books (they spend Gemini quota; the routing cases `books-*` need `RECORDS_BOOKS_ENABLED=1`),
+  the migration on a copy of a real database, and the books flow by hand in the browser.
+- Records keeps its own copies of the unit aliases (`records/units.py` vs
+  `llm/tracker_units.py`), keyword scoring and the record tool schemas (`records/types.py` vs
+  `gemini_chat.py`; the schemas are tested equal, the aliases are not).
 - One flaky test seen once on 2026-11-30: `test_websocket_maps_stream_events_and_completed_suffix`
   failed in a full run and passed on rerun.

@@ -16,10 +16,11 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Add Many Tasks at Once** — List several tasks in one message (up to 50) and get one summary of what was added and what was not.
 - **Journal** — Mention something that happened and confirm the draft to log it; find entries by date or topic and ask questions answered only from them, with sources (English).
 - **Trackers** — Log amounts like "Spent 450 on lunch" or "Ran 5 km in 28 min", confirm each record on its card, fix one with "sorry, it was 350", and ask totals such as "how much did I spend on food this week?", added up from saved records, never by the AI.
+- **Books Read** (off by default; `RECORDS_BOOKS_ENABLED=1`) — Say "I finished Dune by Frank Herbert yesterday", press Save on the card, and later ask "which books did I finish this month?" for an exact list. A Books tab appears in the sidebar while it is on.
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
 - **gRPC Communication** — Separate application logic from the backend service.
-- **SQLite Storage** — Persistent data storage.
+- **SQLite Storage** — Persistent data storage, one encrypted file per service: auth (users and sessions), chat (conversations, notes, memories, tasks) and records (journal entries, tracker records and books).
 
 ## 🛠 Tech Stack
 
@@ -173,6 +174,10 @@ Open [http://localhost:8000](http://localhost:8000).
 | `DB_PATH` | service | Database file path (default `app.db`) |
 | `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
 | `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
+| `RECORDS_TARGET` | app, service | Address of the records service (Compose sets `records:50052`; local default `127.0.0.1:50052`) |
+| `RECORDS_DB_PATH` | records | Records database file (default `records.db`; `/data/records.db` in Compose and Render) |
+| `RECORDS_BOOKS_ENABLED` | records | `1` turns on books read (default `0`); only records reads it |
+| `RECORDS_IMPORT_FROM` | records | Chat's database file: on start, copies its journal entries and tracker records once (or run `scripts/migrate_records.py`) |
 | `TRACKER_CURRENCY` | service | Label before money in tracker totals (default `Rs`; empty for none) |
 | `VITE_TRACKER_CURRENCY` | frontend build | The same label on tracker cards (default `Rs`), fixed when the frontend is built: a Docker build arg or a Vercel variable |
 
