@@ -1466,10 +1466,12 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         return chat_pb2.SavePushSubscriptionResponse()
 
     async def DeletePushSubscription(self, request, context):
-        success = await asyncio.to_thread(db.delete_push_subscription,
+        # Deleting one that is already gone is fine (a retry, another tab), so
+        # the answer carries nothing (chat.proto).
+        await asyncio.to_thread(db.delete_push_subscription,
             current_user_id(), request.endpoint
         )
-        return chat_pb2.DeletePushSubscriptionResponse(success=success)
+        return chat_pb2.DeletePushSubscriptionResponse()
 
 
 def _conversation_with_messages(user_id: int, conversation_id: int):
