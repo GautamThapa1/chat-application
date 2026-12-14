@@ -14,6 +14,8 @@ def _default_agent_settings(monkeypatch):
     # change how tests run. Tests that need other values set them themselves.
     # Services trust only this token; every test process uses the same one.
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    # Books are off unless a test turns them on (a developer's .env may say 1).
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
     # Chat remembers which users it has seen; each test has a fresh database.
     from backend.chat import local_users
 

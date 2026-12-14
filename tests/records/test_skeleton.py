@@ -23,7 +23,7 @@ def test_call_without_user_id_is_unauthenticated(run_records):
 
 
 def test_list_record_types_has_no_books_when_switched_off(run_records, monkeypatch):
-    monkeypatch.delenv("RECORDS_BOOKS_ENABLED", raising=False)
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
 
     async def scenario(stub, meta):
         types = await stub.ListRecordTypes(records_pb2.Empty(), metadata=meta(1))

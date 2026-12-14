@@ -25,7 +25,7 @@ def test_books_are_listed_newest_first(records_db, on):
 
 
 def test_books_refused_when_switched_off(records_db, run_records, monkeypatch):
-    monkeypatch.delenv("RECORDS_BOOKS_ENABLED", raising=False)
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
     assert "book" not in types.enabled_types()
     with pytest.raises(books.TurnedOff):
         books.create(7, DUNE, "k1")
@@ -43,7 +43,7 @@ def test_books_refused_when_switched_off(records_db, run_records, monkeypatch):
 
 
 def test_list_record_types_offers_books_only_when_enabled(monkeypatch):
-    monkeypatch.delenv("RECORDS_BOOKS_ENABLED", raising=False)
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
     assert [t["name"] for t in types.describe()] == ["journal", "tracker"]
     monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "1")
     assert [t["name"] for t in types.describe()] == ["journal", "tracker", "book"]

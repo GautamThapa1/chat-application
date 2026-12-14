@@ -33,7 +33,7 @@ def router_tools(user_id):
 
 
 def test_router_offers_books_only_when_enabled(user, monkeypatch):
-    monkeypatch.delenv("RECORDS_BOOKS_ENABLED", raising=False)
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
     assert "transfer_to_books" not in router_tools(user)
     book_question._cache.clear()
     monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "1")
@@ -42,7 +42,7 @@ def test_router_offers_books_only_when_enabled(user, monkeypatch):
 
 
 def test_a_book_transfer_while_off_is_unknown(user, monkeypatch):
-    monkeypatch.delenv("RECORDS_BOOKS_ENABLED", raising=False)
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
     models = Models(streams=[[response(call("transfer_to_book_question", instruction="q"))]])
     with pytest.raises(Exception):
         turn(user, models, "which books did I read?")
@@ -51,7 +51,7 @@ def test_a_book_transfer_while_off_is_unknown(user, monkeypatch):
 def test_book_proposal_after_switch_off_is_refused(user, on, monkeypatch):
     chat = db.create_conversation(user, "A")["id"]
     card = park(user, chat, proposals.new("book", "create", DUNE, summary="Dune"))
-    monkeypatch.delenv("RECORDS_BOOKS_ENABLED")
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
     with pytest.raises(db.InvalidInput, match="Books are turned off."):
         save(user, chat, card)
     assert [p["proposal_id"] for p in pending(user, chat)] == [card["proposal_id"]]
