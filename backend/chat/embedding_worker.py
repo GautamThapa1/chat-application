@@ -15,7 +15,8 @@ from backend.llm.embeddings import (
     note_content_hash,
     note_embedding_text,
 )
-from backend.chat import text_items
+from backend.chat import records_client, text_items
+from backend.llm import ports
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,10 @@ class EmbeddingWorker:
         model = embedding_model()
         try:
             jobs = records_client.client().journal_vectors_needed(model, self._batch_size)
+        except ports.RecordsUnavailable:
+            # Expected while records starts (chat starts first); asked again later.
+            logger.info("Records is not reachable yet; journal indexing waits.")
+            return False
         except Exception:
             logger.warning("Could not ask records for journal entries to index.", exc_info=True)
             return False

@@ -160,3 +160,30 @@ def test_worker_restart_reclaims_expired_embedding_job(tmp_path, monkeypatch):
         20, lease_owner=second._lease_owner
     )
     assert [job["id"] for job in reclaimed] == [first_jobs[0]["id"]]
+
+
+def test_journal_entries_without_a_vector_get_one_from_the_worker(tmp_path, monkeypatch):
+    """The worker asks records which journal entries need a vector, embeds them
+    and hands the vectors back (records calls no outside API). Seen in the
+    container: a missing import made this path fail on every poll."""
+    from backend.chat import embedding_worker as worker_module
+    from backend.chat.proposal_testing import add_journal_entry
+    from backend.records import store as records_store
+
+    _setup_database(tmp_path, monkeypatch)
+    user_id = make_user("journal_vectors", "correct-horse")
+    entry_id = add_journal_entry(user_id, {
+        "title": "Hike", "content": "Up the hill", "event_date": "2026-12-01",
+        "category": "personal", "tags": []})
+    monkeypatch.setattr(worker_module, "embed_text", lambda *a, **k: [0.1, 0.2, 0.3])
+
+    worker = worker_module.EmbeddingWorker(batch_size=5, poll_interval=0)
+    assert worker._index_journal(client=None) is True
+
+    conn = records_store.get_connection()
+    try:
+        stored = conn.execute("SELECT entry_id, dimensions FROM journal_vectors").fetchall()
+    finally:
+        conn.close()
+    assert [tuple(row) for row in stored] == [(entry_id, 3)]
+    assert worker._index_journal(client=None) is False  # nothing left to do
