@@ -3,6 +3,8 @@
 import grpc
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat.grpc_test_support import make_user
 from backend.chat.proposal_testing import journal_entry, save, saved_record
 from backend.generated import chat_pb2
@@ -83,7 +85,7 @@ def test_a_tracker_category_card_deletes_only_that_category(user, chat):
     assert clear_cards.list_cards(user, chat) == [
         {"action": "clear_trackers", "scope": "food", "count": 1}]
     assert clear_cards.confirm(user, chat, "clear_trackers")["deleted_count"] == 1
-    assert [r["category"] for r in trackers.list_records(user)] == ["workout"]
+    assert [r["category"] for r in tracker_records(user)] == ["workout"]
 
 
 def test_keep_dismisses_the_card(user, chat):
@@ -219,7 +221,7 @@ def test_the_journal_has_a_card_and_its_edit_cards_cannot_bring_it_back(user, ch
         {"action": "clear_journal", "scope": "", "count": 2}]
 
     assert clear_cards.confirm(user, chat, "clear_journal")["deleted_count"] == 2
-    assert journal.list_entries(user)[0] == []
+    assert journal_entries(user) == []
     with pytest.raises(db.InvalidInput, match="changed after the card"):
         save(user, chat, edit)
     with pytest.raises(db.ConfirmationInvalid):

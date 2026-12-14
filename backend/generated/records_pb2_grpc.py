@@ -88,10 +88,20 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.UpsertJournalVectorRequest.SerializeToString,
                 response_deserializer=records__pb2.Stored.FromString,
                 _registered_method=True)
+        self.JournalVectorsNeeded = channel.unary_unary(
+                '/records.RecordsService/JournalVectorsNeeded',
+                request_serializer=records__pb2.VectorsNeededRequest.SerializeToString,
+                response_deserializer=records__pb2.VectorJobs.FromString,
+                _registered_method=True)
         self.CreateTrackerRecord = channel.unary_unary(
                 '/records.RecordsService/CreateTrackerRecord',
                 request_serializer=records__pb2.CreateTrackerRecordRequest.SerializeToString,
                 response_deserializer=records__pb2.TrackerRecord.FromString,
+                _registered_method=True)
+        self.GetTrackerRecord = channel.unary_unary(
+                '/records.RecordsService/GetTrackerRecord',
+                request_serializer=records__pb2.GetTrackerRecordRequest.SerializeToString,
+                response_deserializer=records__pb2.TrackerRecords.FromString,
                 _registered_method=True)
         self.ListTrackerRecords = channel.unary_unary(
                 '/records.RecordsService/ListTrackerRecords',
@@ -201,8 +211,23 @@ class RecordsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def JournalVectorsNeeded(self, request, context):
+        """Entries with no vector for `model` at their current text, across users
+        (token only: the embedding worker asks, then stores each as its user).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def CreateTrackerRecord(self, request, context):
         """Trackers. Totals are per unit: units are never added together.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetTrackerRecord(self, request, context):
+        """0 or 1
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -303,10 +328,20 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     request_deserializer=records__pb2.UpsertJournalVectorRequest.FromString,
                     response_serializer=records__pb2.Stored.SerializeToString,
             ),
+            'JournalVectorsNeeded': grpc.unary_unary_rpc_method_handler(
+                    servicer.JournalVectorsNeeded,
+                    request_deserializer=records__pb2.VectorsNeededRequest.FromString,
+                    response_serializer=records__pb2.VectorJobs.SerializeToString,
+            ),
             'CreateTrackerRecord': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateTrackerRecord,
                     request_deserializer=records__pb2.CreateTrackerRecordRequest.FromString,
                     response_serializer=records__pb2.TrackerRecord.SerializeToString,
+            ),
+            'GetTrackerRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTrackerRecord,
+                    request_deserializer=records__pb2.GetTrackerRecordRequest.FromString,
+                    response_serializer=records__pb2.TrackerRecords.SerializeToString,
             ),
             'ListTrackerRecords': grpc.unary_unary_rpc_method_handler(
                     servicer.ListTrackerRecords,
@@ -629,6 +664,33 @@ class RecordsService:
             _registered_method=True)
 
     @staticmethod
+    def JournalVectorsNeeded(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/JournalVectorsNeeded',
+            records__pb2.VectorsNeededRequest.SerializeToString,
+            records__pb2.VectorJobs.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def CreateTrackerRecord(request,
             target,
             options=(),
@@ -645,6 +707,33 @@ class RecordsService:
             '/records.RecordsService/CreateTrackerRecord',
             records__pb2.CreateTrackerRecordRequest.SerializeToString,
             records__pb2.TrackerRecord.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTrackerRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/GetTrackerRecord',
+            records__pb2.GetTrackerRecordRequest.SerializeToString,
+            records__pb2.TrackerRecords.FromString,
             options,
             channel_credentials,
             insecure,

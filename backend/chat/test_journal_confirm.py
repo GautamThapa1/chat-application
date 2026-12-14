@@ -6,6 +6,8 @@ import time
 import grpc
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend.chat import db, journal, record_proposals
@@ -29,7 +31,7 @@ def user(tmp_path, monkeypatch):
 
 
 def entries(user_id):
-    return journal.get_entries(user_id, journal.matching_ids(user_id, None, None))
+    return journal_entries(user_id)
 
 
 def pending(user_id, conversation):

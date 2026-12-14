@@ -66,7 +66,7 @@ def _selection(user_id: int, query: dict, question: str, stored: dict | None,
             str(query.get("start") or ""), str(query.get("end") or ""))
         topic = str(query.get("topic") or "").strip()
         vector, model = journal_tools.embed_topic(gemini_client, topic)
-        ids = ports.data().journal_matching_ids(
+        ids = ports.records().journal_matching_ids(
             user_id, start, end, str(query.get("category") or ""), topic, vector, model)
         span = describe_range(start, end)
         # "The second one" still works, but nothing outside the new selection is read.
@@ -147,7 +147,7 @@ async def _answer(query: dict, app_context) -> str:
     span = state["range"]
     no_match = f"I found no journal entries about that for {span}."
     entries = await asyncio.to_thread(
-        ports.data().journal_get_entries, user_id,
+        ports.records().journal_get_entries, user_id,
         list(dict.fromkeys([*state["ids"][start:start + PAGE_SIZE], *state["cited_ids"]])))
     answer, cited = "", []
     if entries:

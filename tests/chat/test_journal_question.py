@@ -5,6 +5,7 @@ import json
 import pytest
 
 from backend.chat.grpc_test_support import make_user
+from backend.chat.proposal_testing import add_journal_entry, delete_journal_entry
 from backend.chat import db, journal, memory_store
 from backend.llm import journal_tools, web_search
 from backend.llm.graph import supervisor
@@ -30,14 +31,9 @@ def chat(user):
 
 
 def add(user_id, title, day="2026-11-12", content="Body", category="work"):
-    conn = db.get_connection()
-    try:
-        with conn:
-            return journal.save_entry(conn, user_id, {
-                "title": title, "content": content, "event_date": day,
-                "category": category, "tags": []})
-    finally:
-        conn.close()
+    return add_journal_entry(user_id, {
+        "title": title, "content": content, "event_date": day,
+        "category": category, "tags": []})
 
 
 class Models:
@@ -146,7 +142,7 @@ def test_pages_past_50(user, chat):
     first = ask(user, chat, models)
     assert first.endswith('Read entries 1–50 of 120. Reply "more" for the next page.')
     add(user, "NEWCOMER")
-    journal.delete_entry(user, ids[60])
+    delete_journal_entry(user, ids[60])
     second = ask(user, chat, models, "more", history=offered())
     assert "Read entries 51–100 of 120" in second
     assert "NEWCOMER" not in models.read_text() and models.read_text().count("[id ") == 49
@@ -296,7 +292,7 @@ def test_a_follow_up_without_self_words_stays_in_the_journal(user, chat, web_sea
 
 
 def test_a_rerouted_journal_question_is_logged(user, chat, web_searches, caplog):
-    caplog.set_level("INFO", logger="backend.chat")
+    caplog.set_level("INFO", logger="backend.llm")
 
     class Question(Models):
         def generate_content_stream(self, *, model, contents, config):
@@ -311,7 +307,7 @@ def test_paging_is_logged(user, chat, caplog):
     entry = add(user, "Alpha")
     models = Models([{"period": "all"}], [cite_first([entry])])
     ask(user, chat, models, "what did I do?")
-    caplog.set_level("INFO", logger="backend.chat")
+    caplog.set_level("INFO", logger="backend.llm")
     caplog.clear()  # only the "more" turn
     ask(user, chat, models, "more", history=offered())
     [route] = [r.route for r in caplog.records if hasattr(r, "route")]

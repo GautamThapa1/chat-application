@@ -1,3 +1,4 @@
+import grpc
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -7,7 +8,17 @@ from fastapi.testclient import TestClient
 from tests.orchestrator.fake_auth import FakeAuth
 from backend.generated import chat_pb2
 from backend.orchestrator.clear_cards import router
-from tests.orchestrator.test_trackers_api import Failure
+
+
+class Failure(grpc.aio.AioRpcError):
+    def __init__(self, code, details):
+        self._c, self._d = code, details
+
+    def code(self):
+        return self._c
+
+    def details(self):
+        return self._d
 
 
 def client(**overrides):

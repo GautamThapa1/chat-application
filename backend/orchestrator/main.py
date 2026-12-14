@@ -22,10 +22,10 @@ from shared_common.common.log import setup_logging  # noqa: E402
 # At import, before uvicorn's first startup line, so every line uses our format.
 setup_logging("orchestrator")
 
-from backend.generated import chat_pb2_grpc, auth_pb2_grpc
+from backend.generated import auth_pb2_grpc, chat_pb2_grpc, records_pb2_grpc
 from backend.orchestrator import (
     clear_cards,
-    attachments, auth, conversations, journal, memories, notes, record_proposals, reminders, tasks,
+    attachments, auth, conversations, journal, memories, notes, record_proposals, records, reminders, tasks,
     trackers,
 )
 from backend.orchestrator.grpc_session import SessionStub
@@ -61,9 +61,14 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     # The auth service: sign-in, and whose session a cookie holds.
     auth_channel = grpc.aio.insecure_channel(os.getenv("AUTH_TARGET", DEFAULT_AUTH_TARGET))
     app.state.auth_stub = auth_pb2_grpc.AuthServiceStub(auth_channel)
+    # The records service: journal entries and tracker records.
+    records_channel = grpc.aio.insecure_channel(
+        os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
+    app.state.records_stub = records_pb2_grpc.RecordsServiceStub(records_channel)
     try:
         yield # pasue point to give handle to FastAPI
     finally:
+        await records_channel.close()
         await auth_channel.close()
         await channel.close()
 

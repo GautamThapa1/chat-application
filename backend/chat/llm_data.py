@@ -8,13 +8,11 @@ own explicitly. It also registers chat's checkpoint provider.
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import date
 from typing import Any
 
 from backend.chat import (
-    checkpoint_store, clear_cards, db, journal, memory_store, record_proposals, text_items,
-    trackers,
+    checkpoint_store, clear_cards, db, journal, memory_store, text_items,
 )
 from backend.llm import ports
 
@@ -130,56 +128,8 @@ class ChatDataAdapter:
     def journal_save_question(self, user_id: int, conversation_id: int, state: dict) -> None:
         return journal.save_question(user_id, conversation_id, state)
 
-    def journal_validate_fields(self, raw: dict) -> dict:
-        return journal.validate_fields(raw)
-
-    def journal_matching_ids(self, user_id: int, start: date | None, end: date | None,
-                             category: str = "", topic: str = "",
-                             query_vector: list[float] | None = None,
-                             model: str = "") -> list[int]:
-        return journal.matching_ids(user_id, start, end, category, topic, query_vector, model)
-
-    def journal_get_entries(self, user_id: int, ids: list[int]) -> list[dict]:
-        return journal.get_entries(user_id, ids)
-
-    def journal_get_entry(self, user_id: int, entry_id: int) -> dict | None:
-        return journal.get_entry(user_id, entry_id)
-
-    def journal_entry_version(self, entry: dict) -> str:
-        return journal.entry_version(entry)
-
-    def apply_record_proposal(self, user_id: int, conversation_id: int, proposal: dict,
-                              edits: dict | None) -> dict:
-        try:
-            return record_proposals.apply(user_id, conversation_id, proposal, edits)
-        except sqlite3.OperationalError:
-            raise ports.RecordsUnavailable from None
-
-    # Trackers
-    def tracker_validate(self, fields: dict) -> dict:
-        return trackers.validate(fields)
-
-    def tracker_get_record(self, user_id: int, record_id: int) -> dict | None:
-        return trackers.get_record(user_id, record_id)
-
-    def tracker_version(self, record: dict) -> str:
-        return trackers.version_of(record)
-
-    def tracker_totals(self, user_id: int, start: date | None, end: date | None,
-                       category: str = "", unit: str = "") -> dict:
-        return trackers.totals(user_id, start, end, category, unit)
-
-    def tracker_records_from_message(self, user_id: int, conversation_id: int,
-                                     source_hash: str, since: int) -> list[dict]:
-        return trackers.records_from_message(user_id, conversation_id, source_hash, since)
-
-    def tracker_newest_record_from(self, user_id: int, conversation_id: int) -> dict | None:
-        return trackers.newest_record_from(user_id, conversation_id)
-
-    def tracker_list_records(self, user_id: int, start: date | None = None,
-                             end: date | None = None, category: str = "") -> list[dict]:
-        return trackers.list_records(user_id, start, end, category)
-
 
 ports.set_default(ChatDataAdapter())
 ports.set_default_checkpoints(checkpoint_store.turn_checkpoint)
+
+from backend.chat import llm_records  # noqa: E402,F401 - registers records access

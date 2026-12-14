@@ -257,26 +257,12 @@ def _tracker_edits(fields: chat_pb2.TrackerFields) -> dict:
     }
 
 
-def _journal_entry(entry: dict) -> chat_pb2.JournalEntry:
-    return chat_pb2.JournalEntry(
-        id=entry["id"], fields=_journal_fields(entry),
-        created_at=str(entry["created_at"] or ""), version=journal.entry_version(entry))
 
 
-def _tracker_record(record: dict) -> chat_pb2.TrackerRecord:
-    return chat_pb2.TrackerRecord(
-        id=record["record_id"], fields=_tracker_fields(record),
-        version=trackers.version_of(record))
 
 
-def _month_so_far(user_id: int):
-    """The first day of this month and today, in the user's timezone."""
-    today = datetime.now(ZoneInfo(db.get_user_timezone(user_id))).date()
-    return today.replace(day=1), today
 
 
-_NO_ENTRY = "Journal entry not found."
-_NO_RECORD = "Record not found."
 _NO_CLEAR_CARD = "This request has expired or was already answered. Ask again."
 _EMPTY_MESSAGE = "Message content must not be empty."
 
@@ -814,92 +800,6 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             status=outcome["status"], message=outcome["message"],
             action=record.get("action", ""),
             record_id=record.get("entry_id") or record.get("record_id") or 0)
-
-    async def ListJournalEntries(self, request, context):
-        try:
-            rows, total = await asyncio.to_thread(
-                journal.list_entries, current_user_id(),
-                limit=request.limit or 20, offset=request.offset)
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        return chat_pb2.ListJournalEntriesResponse(
-            entries=[_journal_entry(row) for row in rows], total_count=total)
-
-    async def UpdateJournalEntry(self, request, context):
-        fields = {name: getattr(request.fields, name) for name in journal.EDITABLE}
-        fields["tags"] = list(fields["tags"])
-        try:
-            entry = await asyncio.to_thread(
-                journal.update_entry_checked, current_user_id(), request.entry_id,
-                fields, request.version)
-        except db.StaleVersion as exc:
-            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        if entry is None:
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_ENTRY)
-        return _journal_entry(entry)
-
-    async def DeleteJournalEntry(self, request, context):
-        try:
-            deleted = await asyncio.to_thread(
-                journal.delete_entry_checked, current_user_id(), request.entry_id,
-                request.version)
-        except db.StaleVersion as exc:
-            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        if not deleted:
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_ENTRY)
-        return chat_pb2.DeleteJournalEntryResponse(success=True)
-
-    async def ListTrackerRecords(self, request, context):
-        user_id = current_user_id()
-
-        def work():
-            records, total = trackers.list_records_page(
-                user_id, limit=request.limit or 20, offset=request.offset)
-            first, today = _month_so_far(user_id)
-            sums = trackers.totals(user_id, first, today)["by_unit"]
-            return records, total, sums, today
-
-        try:
-            records, total, sums, today = await asyncio.to_thread(work)
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        return chat_pb2.ListTrackerRecordsResponse(
-            records=[_tracker_record(record) for record in records],
-            total_count=total,
-            month_totals=[chat_pb2.TrackerAmount(unit=unit, amount=sums[unit] / 100)
-                          for unit in trackers.UNITS if sums.get(unit)],
-            month=today.strftime("%Y-%m"),
-        )
-
-    async def UpdateTrackerRecord(self, request, context):
-        try:
-            record = await asyncio.to_thread(
-                trackers.update_record, current_user_id(), request.record_id,
-                _tracker_edits(request.fields), request.version)
-        except db.StaleVersion as exc:
-            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        if record is None:
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_RECORD)
-        return _tracker_record(record)
-
-    async def DeleteTrackerRecord(self, request, context):
-        try:
-            deleted = await asyncio.to_thread(
-                trackers.delete_record, current_user_id(), request.record_id,
-                request.version)
-        except db.StaleVersion as exc:
-            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        if not deleted:
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_RECORD)
-        return chat_pb2.DeleteTrackerRecordResponse(success=True)
 
     async def ListClearCards(self, request, context):
         cards = await asyncio.to_thread(

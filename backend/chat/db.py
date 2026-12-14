@@ -2072,6 +2072,26 @@ def create_pending_confirmation(
         conn.close()
 
 
+def confirmation_key(conn, user_id: int, action: str, confirmation: tuple) -> str:
+    """A stable name for the pending card a confirmation picks (its token hash),
+    so a delete another service runs for it can be retried once; raises
+    ConfirmationInvalid if there is no such card."""
+    conversation_id, token, *rest = confirmation
+    where = "user_id = ? AND conversation_id = ? AND action = ? AND expires_at > ?"
+    params = [user_id, conversation_id, action, int(time.time())]
+    if token is not None:
+        where += " AND token_hash = ?"
+        params.append(_hash_token(token))
+    if rest:
+        where += " AND scope = ?"
+        params.append(rest[0])
+    row = conn.execute(f"SELECT token_hash FROM pending_confirmations WHERE {where}",
+                       params).fetchone()
+    if row is None:
+        raise ConfirmationInvalid("This confirmation is no longer valid.")
+    return row["token_hash"]
+
+
 def _consume_confirmation(
     conn, user_id: int, action: str, confirmation: tuple[int, str]
 ) -> str:

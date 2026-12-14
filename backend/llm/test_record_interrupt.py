@@ -9,6 +9,8 @@ import json
 
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat import db, journal, record_proposals, trackers
 from backend.chat.checkpoint_store import agent_saver, thread_id_for
 from backend.chat.grpc_test_support import make_user
@@ -59,7 +61,7 @@ def resolve(user_id, conversation_id, proposal_id, decision="save", edits=None):
 
 
 def entries(user_id):
-    return journal.get_entries(user_id, journal.matching_ids(user_id, None, None))
+    return journal_entries(user_id)
 
 
 def test_a_proposal_parks_the_turn_and_writes_nothing(user, chat):
@@ -79,7 +81,7 @@ def test_save_creates_once_with_the_proposal_key(user, chat):
     assert [e["title"] for e in entries(user)] == ["Proposal done"]
     assert pending(user, chat) == []
     # The same key applied again (a crash after the write) returns the first answer.
-    again = ports.data().apply_record_proposal(user, chat, card, None)
+    again = ports.records().apply_record_proposal(user, chat, card, None)
     assert again == outcome["record"] and len(entries(user)) == 1
 
 
@@ -132,7 +134,7 @@ def test_save_while_records_is_down_keeps_the_proposal(user, chat, monkeypatch):
     propose(user, chat, journal_call())
     [card] = pending(user, chat)
 
-    adapter = type(ports.data())
+    adapter = type(ports.records())
     real, is_down = adapter.apply_record_proposal, [True]
 
     def maybe_down(self, *args):
@@ -215,9 +217,9 @@ def test_tracker_proposal_saves_a_record(user, chat):
     [card] = pending(user, chat)
     assert card["type"] == "tracker" and card["fields"]["amounts"] == [
         {"unit": "money", "amount_x100": 30000}]
-    assert trackers.list_records(user) == []
+    assert tracker_records(user) == []
     assert resolve(user, chat, card["proposal_id"])["status"] == "saved"
-    assert [r["category"] for r in trackers.list_records(user)] == ["food"]
+    assert [r["category"] for r in tracker_records(user)] == ["food"]
 
 
 def test_a_failed_turn_leaves_no_pending_card(user, chat):

@@ -1,0 +1,230 @@
+"""Chat's calls to the records service, which holds journal entries and
+tracker records (records.proto).
+
+Synchronous: tools, question nodes and saves call it from worker threads.
+Each call carries the internal token and the user (id and timezone), like
+the orchestrator's calls to a service. Answers are plain dicts in the shapes
+chat used before; errors become chat's own exceptions:
+INVALID_ARGUMENT -> db.InvalidInput, FAILED_PRECONDITION -> db.StaleVersion,
+NOT_FOUND -> RecordNotFound, anything else -> ports.RecordsUnavailable.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from datetime import date
+
+import grpc
+
+from backend.chat import db
+from backend.generated import records_pb2, records_pb2_grpc
+from backend.llm import ports
+
+DEFAULT_TARGET = "127.0.0.1:50052"
+TIMEOUT_SECONDS = 10
+EDITABLE = ("title", "content", "event_date", "category", "tags")
+
+
+class RecordNotFound(LookupError):
+    """No such entry or record for this user."""
+
+
+def _metadata(user_id: int | None) -> tuple:
+    token = os.getenv("INTERNAL_SERVICE_TOKEN", "")
+    if not token:
+        raise RuntimeError("Set INTERNAL_SERVICE_TOKEN: services trust only that token.")
+    if user_id is None:
+        return (("x-internal-token", token),)
+    return (("x-internal-token", token), ("x-user-id", str(int(user_id))),
+            ("x-user-tz", db.get_user_timezone(user_id)))
+
+
+def _day(value: date | None) -> str:
+    return value.isoformat() if value else ""
+
+
+def _entry(entry) -> dict:
+    fields = entry.fields
+    return {"id": entry.id, "title": fields.title, "content": fields.content,
+            "event_date": fields.event_date, "category": fields.category,
+            "tags": list(fields.tags), "version": entry.version,
+            "conversation_id": entry.conversation_id or None, "created_at": entry.created_at}
+
+
+def _journal_fields(fields: dict) -> records_pb2.JournalFields:
+    return records_pb2.JournalFields(**{name: fields[name] for name in EDITABLE})
+
+
+def _amounts(items) -> list[dict]:
+    return [{"unit": a.unit, "amount_x100": a.amount_x100} for a in items]
+
+
+def _record(record) -> dict:
+    fields = record.fields
+    return {"record_id": record.record_id, "category": fields.category,
+            "event_date": fields.event_date, "note": fields.note,
+            "amounts": _amounts(fields.amounts), "version": record.version,
+            "conversation_id": record.conversation_id or None,
+            "source_hash": record.source_hash, "created_at": record.created_at}
+
+
+def _tracker_fields(fields: dict) -> records_pb2.TrackerFields:
+    return records_pb2.TrackerFields(
+        category=fields["category"], event_date=fields["event_date"],
+        note=fields.get("note", ""),
+        amounts=[records_pb2.TrackerAmount(unit=a["unit"], amount_x100=a["amount_x100"])
+                 for a in fields["amounts"]])
+
+
+class RecordsClient:
+    def __init__(self, stub):
+        self._stub = stub
+
+    def _call(self, method: str, request, user_id: int | None):
+        try:
+            return getattr(self._stub, method)(
+                request, metadata=_metadata(user_id), timeout=TIMEOUT_SECONDS)
+        except grpc.RpcError as exc:
+            code = exc.code() if callable(getattr(exc, "code", None)) else None
+            details = exc.details() if callable(getattr(exc, "details", None)) else ""
+            if code == grpc.StatusCode.INVALID_ARGUMENT:
+                raise db.InvalidInput(details) from None
+            if code == grpc.StatusCode.FAILED_PRECONDITION:
+                raise db.StaleVersion(details) from None
+            if code == grpc.StatusCode.NOT_FOUND:
+                raise RecordNotFound(details) from None
+            raise ports.RecordsUnavailable from None
+
+    # ---- Journal ----------------------------------------------------------
+    def journal_create(self, user_id: int, fields: dict, key: str,
+                       conversation_id: int | None = None) -> dict:
+        return _entry(self._call("CreateJournalEntry", records_pb2.CreateJournalEntryRequest(
+            fields=_journal_fields(fields), key=key, conversation_id=conversation_id or 0),
+            user_id))
+
+    def journal_get(self, user_id: int, ids: list[int]) -> list[dict]:
+        if not ids:
+            return []
+        found = self._call("GetJournalEntries",
+                           records_pb2.GetJournalEntriesRequest(ids=list(ids)), user_id)
+        return [_entry(e) for e in found.entries]
+
+    def journal_search(self, user_id: int, start: date | None, end: date | None,
+                       category: str = "", topic: str = "",
+                       vector: list[float] | None = None, model: str = "") -> list[int]:
+        return list(self._call("SearchJournal", records_pb2.SearchJournalRequest(
+            start=_day(start), end=_day(end), category=category or "", topic=topic or "",
+            topic_vector=vector or [], model=model or ""), user_id).ids)
+
+    def journal_page(self, user_id: int, limit: int = 20,
+                     offset: int = 0) -> tuple[list[dict], int]:
+        found = self._call("ListJournalEntries",
+                           records_pb2.Page(limit=limit, offset=offset), user_id)
+        return [_entry(e) for e in found.entries], found.total
+
+    def journal_update(self, user_id: int, entry_id: int, fields: dict, version: str,
+                       key: str) -> dict:
+        return _entry(self._call("UpdateJournalEntry", records_pb2.UpdateJournalEntryRequest(
+            id=entry_id, fields=_journal_fields(fields), version=version, key=key), user_id))
+
+    def journal_delete(self, user_id: int, entry_id: int, version: str, key: str) -> None:
+        self._call("DeleteJournalEntry",
+                   records_pb2.DeleteRequest(id=entry_id, version=version, key=key), user_id)
+
+    def journal_clear(self, user_id: int, key: str) -> int:
+        return self._call("ClearJournal", records_pb2.ClearRequest(key=key), user_id).count
+
+    def journal_upsert_vector(self, user_id: int, entry_id: int, content_hash: str,
+                              model: str, vector: list[float]) -> bool:
+        return self._call("UpsertJournalVector", records_pb2.UpsertJournalVectorRequest(
+            entry_id=entry_id, content_hash=content_hash, model=model, vector=vector),
+            user_id).stored
+
+    def journal_vectors_needed(self, model: str, limit: int = 20) -> list[dict]:
+        found = self._call("JournalVectorsNeeded",
+                           records_pb2.VectorsNeededRequest(model=model, limit=limit), None)
+        return [{"user_id": j.user_id, "entry_id": j.entry_id, "title": j.title,
+                 "content": j.content, "content_hash": j.content_hash} for j in found.jobs]
+
+    # ---- Trackers ---------------------------------------------------------
+    def tracker_create(self, user_id: int, fields: dict, key: str,
+                       conversation_id: int | None = None, source_hash: str = "") -> dict:
+        return _record(self._call("CreateTrackerRecord", records_pb2.CreateTrackerRecordRequest(
+            fields=_tracker_fields(fields), key=key, conversation_id=conversation_id or 0,
+            source_hash=source_hash), user_id))
+
+    def tracker_get(self, user_id: int, record_id: int) -> dict | None:
+        found = self._call("GetTrackerRecord",
+                           records_pb2.GetTrackerRecordRequest(record_id=record_id), user_id)
+        return _record(found.records[0]) if found.records else None
+
+    def tracker_list(self, user_id: int, start: date | None = None, end: date | None = None,
+                     category: str = "", limit: int = 50,
+                     offset: int = 0) -> tuple[list[dict], int]:
+        found = self._call("ListTrackerRecords", records_pb2.ListTrackerRecordsRequest(
+            start=_day(start), end=_day(end), category=category or "", limit=limit,
+            offset=offset), user_id)
+        return [_record(r) for r in found.records], found.total
+
+    def tracker_recent(self, user_id: int, conversation_id: int, source_hash: str,
+                       since: int) -> list[dict]:
+        found = self._call("RecentTrackerRecords", records_pb2.RecentTrackerRecordsRequest(
+            conversation_id=conversation_id, source_hash=source_hash, since=int(since)),
+            user_id)
+        return [_record(r) for r in found.records]
+
+    def tracker_newest(self, user_id: int, conversation_id: int) -> dict | None:
+        found = self._call("NewestTrackerRecord", records_pb2.NewestTrackerRecordRequest(
+            conversation_id=conversation_id), user_id)
+        return _record(found.records[0]) if found.records else None
+
+    def tracker_totals(self, user_id: int, start: date | None, end: date | None,
+                       category: str = "", unit: str = "") -> dict:
+        found = self._call("TrackerTotals", records_pb2.TrackerTotalsRequest(
+            start=_day(start), end=_day(end), category=category or "", unit=unit or ""),
+            user_id)
+        return {
+            "by_unit": {a.unit: a.amount_x100 for a in found.by_unit},
+            "by_category": {c.category: {"count": c.count,
+                                         "by_unit": {a.unit: a.amount_x100 for a in c.by_unit}}
+                            for c in found.by_category},
+            "count": found.count,
+            "records": [_record(r) for r in found.records],
+        }
+
+    def tracker_update(self, user_id: int, record_id: int, fields: dict, version: str,
+                       key: str) -> dict:
+        return _record(self._call("UpdateTrackerRecord", records_pb2.UpdateTrackerRecordRequest(
+            record_id=record_id, fields=_tracker_fields(fields), version=version, key=key),
+            user_id))
+
+    def tracker_delete(self, user_id: int, record_id: int, version: str, key: str) -> None:
+        self._call("DeleteTrackerRecord",
+                   records_pb2.DeleteRequest(id=record_id, version=version, key=key), user_id)
+
+    def tracker_clear(self, user_id: int, category: str, key: str) -> dict:
+        done = self._call("ClearTrackerRecords",
+                          records_pb2.ClearRequest(key=key, category=category or ""), user_id)
+        return {"deleted_count": done.count, "category": done.category}
+
+
+_client: RecordsClient | None = None
+_lock = threading.Lock()
+
+
+def client() -> RecordsClient:
+    """The process's client (RECORDS_TARGET), made on first use."""
+    global _client
+    with _lock:
+        if _client is None:
+            channel = grpc.insecure_channel(os.getenv("RECORDS_TARGET", DEFAULT_TARGET))
+            _client = RecordsClient(records_pb2_grpc.RecordsServiceStub(channel))
+        return _client
+
+
+def use(replacement: RecordsClient | None) -> None:
+    """Replace the process's client (tests use an in-process records)."""
+    global _client
+    with _lock:
+        _client = replacement

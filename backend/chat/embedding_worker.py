@@ -64,7 +64,8 @@ class EmbeddingWorker:
                 self._batch_size, lease_owner=self._lease_owner
             )
             if not item_jobs:
-                self._stop_event.wait(self._poll_interval)
+                if not self._index_journal(client):
+                    self._stop_event.wait(self._poll_interval)
                 continue
             for job in item_jobs:
                 if self._stop_event.is_set():
@@ -100,6 +101,32 @@ class EmbeddingWorker:
                         job["id"],
                         exc_info=True,
                     )
+
+
+    def _index_journal(self, client) -> bool:
+        """Embed journal entries records has no current vector for (records
+        calls no outside API). True if any job was found."""
+        model = embedding_model()
+        try:
+            jobs = records_client.client().journal_vectors_needed(model, self._batch_size)
+        except Exception:
+            logger.warning("Could not ask records for journal entries to index.", exc_info=True)
+            return False
+        for job in jobs:
+            if self._stop_event.is_set():
+                break
+            try:
+                vector = embed_text(
+                    client, note_embedding_text(job["title"], job["content"]),
+                    task_type=DOCUMENT_TASK_TYPE, model=model)
+                records_client.client().journal_upsert_vector(
+                    job["user_id"], job["entry_id"], job["content_hash"], model, vector)
+            except Exception:
+                logger.warning("Could not index journal entry %s; it will be retried.",
+                               job["entry_id"], exc_info=True)
+                self._stop_event.wait(self._poll_interval)
+                return False
+        return bool(jobs)
 
 
 NoteEmbeddingWorker = EmbeddingWorker

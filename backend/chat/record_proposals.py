@@ -4,8 +4,7 @@ A turn that proposes a record parks its conversation's graph thread at
 ``confirm_records`` (backend/llm/graph/confirm.py). Listing reads the parked
 state; a Save or Dismiss resumes the thread under the thread's lock, so two
 answers to one card (a double click, two tabs) apply it once. The save itself
-(``apply``) runs once per proposal id, its retry key, in chat's tables until
-records owns journal and trackers.
+(``apply``) runs once per proposal id, its retry key, in the records service.
 """
 
 from __future__ import annotations
@@ -34,18 +33,12 @@ _CARD_FIELDS = ("proposal_id", "type", "action", "record_id", "base_version", "f
 
 
 def apply(user_id: int, conversation_id: int, proposal: dict, edits: dict | None) -> dict:
-    """Save one proposal exactly once; raises db.InvalidInput for the card."""
-    store = journal if proposal["type"] == "journal" else trackers
-    store.check_edits(user_id, edits)
-
-    def execute(conn) -> dict:
-        if proposal["type"] == "journal":
-            return journal.apply_proposal(conn, user_id, proposal, edits)
-        return trackers.apply_proposal(conn, user_id, conversation_id, proposal, edits)
-
-    return db.run_idempotent_request(
-        user_id, f"proposal:{proposal['proposal_id']}", "record_proposal",
-        {"proposal_id": proposal["proposal_id"]}, execute)
+    """Save one proposal in records exactly once (its id is the retry key);
+    raises db.InvalidInput for the card, ports.RecordsUnavailable if records
+    cannot be reached."""
+    if proposal["type"] == "journal":
+        return journal.apply_proposal(user_id, conversation_id, proposal, edits)
+    return trackers.apply_proposal(user_id, conversation_id, proposal, edits)
 
 
 # One lock per thread, per event loop (an asyncio lock belongs to one loop).

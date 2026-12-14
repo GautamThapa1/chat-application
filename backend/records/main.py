@@ -11,7 +11,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from backend import db_backup
-from backend.records import store
+from backend.records import legacy_import, store
 from backend.records.server import create_server
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,9 @@ async def main() -> None:
     if backup is not None:
         await asyncio.to_thread(backup.restore_and_claim)
     await asyncio.to_thread(store.init_db)
+    # Once: chat's journal entries and tracker records, ids kept (D7).
+    await asyncio.to_thread(
+        legacy_import.import_from_chat_db, os.getenv("RECORDS_IMPORT_FROM", ""))
     if backup is not None:
         backup.start()
     host, _, port = os.getenv("RECORDS_BIND", "127.0.0.1:50052").rpartition(":")

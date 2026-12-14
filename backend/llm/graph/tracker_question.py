@@ -117,7 +117,7 @@ def answer(user_id: int, query: dict, message: str = "") -> str:
     except ports.InvalidInput:
         return BAD_PERIOD
     when = _PERIOD_WORDS.get(period) or describe_range(start, end)
-    found = ports.data().tracker_totals(user_id, start, end, category, unit)
+    found = ports.records().tracker_totals(user_id, start, end, category, unit)
     if not found["count"]:
         return (f"No records{f' for {category}' if category else ''} "
                 f"{'yet' if when == 'all time' else when}.")

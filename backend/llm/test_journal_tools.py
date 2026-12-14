@@ -2,6 +2,8 @@
 
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal, memory_store
 from backend.chat.proposal_testing import pending
@@ -37,17 +39,11 @@ def call(user_id, name, args, control):
 
 
 def entries(user_id):
-    return journal.get_entries(user_id, journal.matching_ids(user_id, None, None))
+    return journal_entries(user_id)
 
 
 def add(user_id, **changes):
-    conn = db.get_connection()
-    try:
-        with conn:
-            return journal.save_entry(
-                conn, user_id, {**ENTRY, "event_date": "2026-01-01", **changes})
-    finally:
-        conn.close()
+    return add_journal_entry(user_id, {**ENTRY, "event_date": "2026-01-01", **changes})
 
 
 def test_propose_saves_no_entry(user, chat):

@@ -31,8 +31,9 @@ AUTH_BIND=127.0.0.1:50053 AUTH_DB_PATH="${AUTH_DB_PATH:-/data/auth.db}" \
   AUTH_IMPORT_FROM="${DB_PATH:-/data/app.db}" python -m backend.auth.main &
 AUTH_PID=$!
 
+# Records copies chat's journal and tracker records once, from chat's file.
 RECORDS_BIND=127.0.0.1:50052 RECORDS_DB_PATH="${RECORDS_DB_PATH:-/data/records.db}" \
-  python -m backend.records.main &
+  RECORDS_IMPORT_FROM="${DB_PATH:-/data/app.db}" python -m backend.records.main &
 RECORDS_PID=$!
 
 # Wait (max 60s) until auth and records accept connections before serving HTTP.

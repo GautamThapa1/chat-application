@@ -114,7 +114,7 @@ def _new(control, action: str, fields: dict, record: dict | None = None,
          source: str = "") -> dict:
     return proposals.new(
         "tracker", action, fields, record_id=record and record["record_id"],
-        base_version=record and ports.data().tracker_version(record) or "",
+        base_version=record and ports.records().tracker_version(record) or "",
         summary=fields["category"], source_hash=source)
 
 
@@ -122,7 +122,7 @@ def _propose(user_id: int, args: dict, control, message: str) -> dict:
     if not _says_what_for(message):
         raise ports.InvalidInput(
             "The message does not say what it was for. Ask the user what it was for.")
-    fields = ports.data().tracker_validate({
+    fields = ports.records().tracker_validate({
         "category": args.get("category"),
         "event_date": _date(user_id, args.get("date")),
         "note": args.get("note", ""),
@@ -143,7 +143,7 @@ def _propose(user_id: int, args: dict, control, message: str) -> dict:
     found = _repeat_of(
         [d for d in _pending(control) if d["source_hash"] == source]
         + [{"kind": "record", **record} for record in
-           ports.data().tracker_records_from_message(
+           ports.records().tracker_records_from_message(
                user_id, control.conversation_id, source, since)],
         fields, control.tracker_seen)
     if found is not None:
@@ -167,7 +167,7 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
     category = str(args.get("category") or "").strip().lower()
     pending = [d for d in _pending(control)
                if d["action"] != "delete" and (not category or d["category"] == category)]
-    record = ports.data().tracker_newest_record_from(user_id, control.conversation_id)
+    record = ports.records().tracker_newest_record_from(user_id, control.conversation_id)
     if record is not None and category and record["category"] != category:
         record = None
     # What was logged last: a record saved after every pending proposal, else
@@ -194,7 +194,7 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
         fields["event_date"] = _date(user_id, args["date"])
     if "note" in args:
         fields["note"] = args["note"]
-    fields = ports.data().tracker_validate(fields)
+    fields = ports.records().tracker_validate(fields)
     if _same(target, fields) and fields["note"] == target["note"]:
         return {"error": "Nothing to change. Ask the user what to correct."}
     if pending:
@@ -209,11 +209,11 @@ def _list(user_id: int, args: dict) -> dict:
     start, end = period_range(
         str(args.get("period") or ""), today_for(user_id),
         str(args.get("start") or ""), str(args.get("end") or ""))
-    return {"records": ports.data().tracker_list_records(user_id, start, end, category)}
+    return {"records": ports.records().tracker_list_records(user_id, start, end, category)}
 
 
 def _delete(user_id: int, args: dict, control) -> dict:
-    record = ports.data().tracker_get_record(user_id, args["record_id"])
+    record = ports.records().tracker_get_record(user_id, args["record_id"])
     if record is None:
         raise ports.InvalidInput("That record was not found.")
     fields = {name: record[name] for name in ("category", "event_date", "note", "amounts")}

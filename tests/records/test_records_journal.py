@@ -156,3 +156,20 @@ def test_rpcs_list_search_and_reject_bad_input(run_records):
         empty = await stub.ListJournalEntries(records_pb2.Page(), metadata=meta(OTHER))
         assert empty.total == 0
     run_records(scenario)
+
+
+def test_vectors_needed_lists_entries_without_a_current_vector(records_db):
+    done = add(title="Indexed")
+    todo = add(title="Not yet")
+    journal.upsert_vector(USER, done["id"], search.content_hash("Indexed", done["content"]),
+                          "m", [1.0])
+    assert [j["entry_id"] for j in journal.vectors_needed("m")] == [todo["id"]]
+    assert len(journal.vectors_needed("other-model")) == 2
+
+
+def test_vectors_needed_is_token_only(run_records):
+    async def scenario(stub, meta):
+        assert await code_of(stub.JournalVectorsNeeded(
+            records_pb2.VectorsNeededRequest(model="m"), metadata=meta(1)[:1])) \
+            == grpc.StatusCode.OK
+    run_records(scenario)

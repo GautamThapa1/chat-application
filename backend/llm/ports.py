@@ -92,6 +92,12 @@ class ChatData(Protocol):
     # Journal
     def journal_load_question(self, user_id: int, conversation_id: int) -> dict | None: ...
     def journal_save_question(self, user_id: int, conversation_id: int, state: dict) -> None: ...
+
+
+@runtime_checkable
+class RecordsPort(Protocol):
+    """Journal entries and tracker records, which the records service holds."""
+
     def journal_validate_fields(self, raw: dict) -> dict: ...
     def journal_matching_ids(self, user_id: int, start: date | None, end: date | None,
                              category: str = "", topic: str = "",
@@ -117,6 +123,21 @@ class ChatData(Protocol):
     def tracker_newest_record_from(self, user_id: int, conversation_id: int) -> dict | None: ...
     def tracker_list_records(self, user_id: int, start: date | None = None,
                              end: date | None = None, category: str = "") -> list[dict]: ...
+
+
+_records: RecordsPort | None = None
+
+
+def set_default_records(records: RecordsPort | None) -> None:
+    """The host's records access (None clears it)."""
+    global _records
+    _records = records
+
+
+def records() -> RecordsPort:
+    if _records is None:
+        raise RuntimeError("No records access registered (ports.set_default_records).")
+    return _records
 
 
 _current: ContextVar[ChatData | None] = ContextVar("llm_chat_data", default=None)

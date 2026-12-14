@@ -5,6 +5,8 @@ from decimal import Decimal
 
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, record_proposals, trackers
 from backend.chat.proposal_testing import dismiss, pending, save, tracker
@@ -70,10 +72,10 @@ def test_amounts_are_shown_in_their_unit(monkeypatch):
 
 def test_a_proposal_saves_nothing_until_saved(user, chat):
     draft = tracker(user, chat, "create", LUNCH)
-    assert trackers.totals(user, None, None)["count"] == 0
+    assert tracker_totals(user, None, None)["count"] == 0
     done = save(user, chat, draft)
     assert done["action"] == "create"
-    assert trackers.totals(user, None, None)["by_unit"] == {"money": 45000}
+    assert tracker_totals(user, None, None)["by_unit"] == {"money": 45000}
     assert save(user, chat, draft) is None  # once only
 
 
@@ -81,7 +83,7 @@ def test_one_record_holds_amounts_in_different_units(user, chat):
     run = {"category": "workout", "event_date": "2026-12-07", "note": "run",
            "amounts": [{"unit": "km", "amount_x100": 500}, {"unit": "min", "amount_x100": 2800}]}
     saved(user, chat, **run)
-    assert trackers.totals(user, None, None) | {"records": []} == {
+    assert tracker_totals(user, None, None) | {"records": []} == {
         "by_unit": {"km": 500, "min": 2800}, "count": 1, "records": [],
         "by_category": {"workout": {"count": 1, "by_unit": {"km": 500, "min": 2800}}}}
     with pytest.raises(db.InvalidInput):
@@ -102,10 +104,10 @@ def test_totals_filter_by_period_category_and_user(user, other_user, chat):
     other_chat = db.create_conversation(other_user, "B")["id"]
     saved(other_user, other_chat, event_date="2026-12-06")
 
-    week = trackers.totals(user, date(2026, 12, 1), date(2026, 12, 7), "food")
+    week = tracker_totals(user, date(2026, 12, 1), date(2026, 12, 7), "food")
     assert week["by_unit"] == {"money": 80000} and week["count"] == 1
     assert [r["category"] for r in week["records"]] == ["food"]
-    assert trackers.totals(user, None, None, unit="money")["count"] == 3
+    assert tracker_totals(user, None, None, unit="money")["count"] == 3
 
 
 def test_an_edit_draft_replaces_the_record_and_changes_nothing_before(user, chat):
@@ -115,16 +117,16 @@ def test_an_edit_draft_replaces_the_record_and_changes_nothing_before(user, chat
         record_id=record["record_id"])
     [listed] = pending(user, chat)
     assert listed["before"]["amounts"] == [{"unit": "money", "amount_x100": 45000}]
-    assert trackers.totals(user, None, None)["by_unit"] == {"money": 45000}
+    assert tracker_totals(user, None, None)["by_unit"] == {"money": 45000}
     save(user, chat, edit)
-    totals = trackers.totals(user, None, None)
+    totals = tracker_totals(user, None, None)
     assert totals["by_unit"] == {"money": 35000} and totals["count"] == 1
 
 
 def test_confirm_applies_card_edits(user, chat):
     draft = tracker(user, chat, "create", LUNCH)
     save(user, chat, draft, {**LUNCH, "category": "entertainment"})
-    assert trackers.totals(user, None, None, "entertainment")["count"] == 1
+    assert tracker_totals(user, None, None, "entertainment")["count"] == 1
 
 
 def test_card_edits_cannot_set_a_future_date(user, chat):
@@ -145,7 +147,7 @@ def test_deleting_the_chat_drops_its_proposals_but_keeps_records(user, chat):
     saved(user, chat)
     tracker(user, chat, "create", LUNCH)
     assert db.delete_conversation(user, chat)
-    assert trackers.totals(user, None, None)["count"] == 1
+    assert tracker_totals(user, None, None)["count"] == 1
     conn = db.get_connection()
     try:
         assert conn.execute("SELECT COUNT(*) FROM agent_checkpoints").fetchone()[0] == 0
@@ -155,9 +157,11 @@ def test_deleting_the_chat_drops_its_proposals_but_keeps_records(user, chat):
 
 def test_records_from_the_same_message_are_found(user, chat):
     saved(user, chat, source_hash="abc")
-    [found] = trackers.records_from_message(user, chat, "abc", since=0)
+    from backend.chat.records_client import client
+
+    [found] = client().tracker_recent(user, chat, "abc", since=0)
     assert found["category"] == "food"
-    assert trackers.records_from_message(user, chat, "other", since=0) == []
+    assert client().tracker_recent(user, chat, "other", since=0) == []
 
 
 def test_the_currency_label_is_a_setting(monkeypatch):

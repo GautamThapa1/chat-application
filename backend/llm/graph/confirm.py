@@ -74,7 +74,7 @@ async def confirm_records_node(state: AgentState, config: RunnableConfig) -> dic
                 proposal["fields"]["event_date"], proposal["fields"]["title"]))
         return {"proposals": rest, "dismissed": dismissed,
                 "last_outcome": _outcome(proposal_id, "dismissed")}
-    data = app_context.get("data") or ports.data()
+    data = ports.records()
     try:
         record = await asyncio.to_thread(
             data.apply_record_proposal, app_context["user_id"],

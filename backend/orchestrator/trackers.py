@@ -7,7 +7,12 @@ import grpc
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from backend.generated import chat_pb2
+from datetime import datetime
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from backend.generated import chat_pb2, records_pb2
+from backend.orchestrator import records
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
@@ -65,7 +70,25 @@ def _message_fields(fields: Fields) -> chat_pb2.TrackerFields:
 
 
 def _record(record) -> dict:
-    return {"record_id": record.id, "version": record.version, **_fields(record.fields)}
+    """A records TrackerRecord for the browser (amounts as display values)."""
+    fields = record.fields
+    return {"record_id": record.record_id, "version": record.version,
+            "category": fields.category, "event_date": fields.event_date, "note": fields.note,
+            "amounts": [{"unit": a.unit, "amount": a.amount_x100 / 100} for a in fields.amounts]}
+
+
+def _x100(amount: float) -> int:
+    value = Decimal(str(amount)) * 100
+    if value != value.to_integral_value():
+        raise HTTPException(status_code=400, detail="An amount can have at most 2 decimal places.")
+    return int(value)
+
+
+def _records_fields(fields: Fields) -> records_pb2.TrackerFields:
+    return records_pb2.TrackerFields(
+        category=fields.category, event_date=fields.event_date, note=fields.note,
+        amounts=[records_pb2.TrackerAmount(unit=a.unit, amount_x100=_x100(a.amount))
+                 for a in fields.amounts])
 
 
 @router.get("/trackers")
@@ -74,22 +97,31 @@ async def list_records(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    result = await _call(request, "ListTrackerRecords",
-                         chat_pb2.ListTrackerRecordsRequest(limit=limit, offset=offset))
+    who = await records.identity(request)
+    try:
+        today = datetime.now(ZoneInfo(who.timezone)).date()
+    except (KeyError, ValueError):
+        today = datetime.now(ZoneInfo("UTC")).date()
+    result = await records.call(request, "ListTrackerRecords",
+                                records_pb2.ListTrackerRecordsRequest(limit=limit, offset=offset),
+                                who)
+    month = await records.call(request, "TrackerTotals", records_pb2.TrackerTotalsRequest(
+        start=today.replace(day=1).isoformat(), end=today.isoformat()), who)
     return {
         "records": [_record(record) for record in result.records],
-        "month": result.month,
-        "month_totals": [{"unit": a.unit, "amount": a.amount} for a in result.month_totals],
-        "pagination": {"limit": limit, "offset": offset, "total_count": result.total_count},
+        "month": today.strftime("%Y-%m"),
+        "month_totals": [{"unit": a.unit, "amount": a.amount_x100 / 100} for a in month.by_unit],
+        "pagination": {"limit": limit, "offset": offset, "total_count": result.total},
     }
 
 
 @router.put("/trackers/{record_id}")
 async def update_record(body: RecordEdit, request: Request, record_id: int = Path(gt=0)):
-    record = await _call(
+    record = await records.call(
         request, "UpdateTrackerRecord",
-        chat_pb2.UpdateTrackerRecordRequest(
-            record_id=record_id, version=body.version, fields=_message_fields(body.fields)))
+        records_pb2.UpdateTrackerRecordRequest(
+            record_id=record_id, version=body.version, key=records.write_key(),
+            fields=_records_fields(body.fields)))
     return _record(record)
 
 
@@ -99,7 +131,7 @@ async def delete_record(
     record_id: int = Path(gt=0),
     version: str = Query(min_length=1, max_length=200),
 ):
-    await _call(
+    await records.call(
         request, "DeleteTrackerRecord",
-        chat_pb2.DeleteTrackerRecordRequest(record_id=record_id, version=version))
+        records_pb2.DeleteRequest(id=record_id, version=version, key=records.write_key()))
     return {"ok": True}

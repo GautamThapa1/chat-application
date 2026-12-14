@@ -3,6 +3,8 @@
 import grpc
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend.chat import db, trackers
@@ -35,7 +37,7 @@ def test_rpcs_list_save_and_dismiss(grpc_runtime):
         amounts=[chat_pb2.TrackerAmount(unit="money", amount=500.25)])
     done = resolve(stub, metadata, chat, first, edits=edits)
     assert done.action == "create" and done.record_id > 0
-    assert trackers.totals(user_id, None, None)["by_unit"] == {"money": 50025}
+    assert tracker_totals(user_id, None, None)["by_unit"] == {"money": 50025}
 
     assert resolve(stub, metadata, chat, second, "dismiss").status == "dismissed"
     for proposal in (first, second):  # saved once, dismissed: both gone
@@ -78,4 +80,4 @@ def test_bad_card_edits_are_refused_and_keep_the_proposal(grpc_runtime, edit):
         assert error.code() == grpc.StatusCode.INVALID_ARGUMENT
     else:
         assert done.status == "refused" and done.message
-    assert len(pending(user_id, chat)) == 1 and trackers.list_records(user_id) == []
+    assert len(pending(user_id, chat)) == 1 and tracker_records(user_id) == []

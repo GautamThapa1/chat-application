@@ -61,3 +61,42 @@ def saved_record(user_id: int, conversation_id: int, fields: dict) -> int:
     """A tracker record saved at once (setup for tests)."""
     return record_proposals.apply(user_id, conversation_id, proposals.new(
         "tracker", "create", trackers.validate(fields)), None)["record_id"]
+
+
+# ---- What records holds (through chat's records client) -----------------------
+def journal_entries(user_id: int) -> list[dict]:
+    from backend.chat.records_client import client
+
+    return client().journal_get(user_id, client().journal_search(user_id, None, None))
+
+
+def add_journal_entry(user_id: int, fields: dict) -> int:
+    """A journal entry saved at once (setup for tests); its id."""
+    import uuid
+
+    from backend.chat.records_client import client
+
+    return client().journal_create(user_id, journal.validate_fields(fields),
+                                   f"test:{uuid.uuid4().hex}")["id"]
+
+
+def tracker_totals(user_id: int, start=None, end=None, category: str = "", unit: str = ""):
+    from backend.chat.records_client import client
+
+    return client().tracker_totals(user_id, start, end, category, unit)
+
+
+def tracker_records(user_id: int) -> list[dict]:
+    from backend.chat.records_client import client
+
+    return client().tracker_list(user_id)[0]
+
+
+def delete_journal_entry(user_id: int, entry_id: int) -> None:
+    """Delete a journal entry at once (setup for tests)."""
+    import uuid
+
+    from backend.chat.records_client import client
+
+    entry = client().journal_get(user_id, [entry_id])[0]
+    client().journal_delete(user_id, entry_id, entry["version"], f"test:{uuid.uuid4().hex}")

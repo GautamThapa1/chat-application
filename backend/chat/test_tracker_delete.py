@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, trackers
 from backend.chat.proposal_testing import pending, save, saved_record, tracker
@@ -40,7 +42,7 @@ def call(user, name, args, control):
 
 
 def record_ids(user):
-    return [r["record_id"] for r in trackers.totals(user, None, None)["records"]]
+    return [r["record_id"] for r in tracker_totals(user, None, None)["records"]]
 
 
 # --- storage ---------------------------------------------------------------------

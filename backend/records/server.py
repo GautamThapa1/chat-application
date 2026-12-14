@@ -18,7 +18,8 @@ from backend.records import journal, store, trackers, types
 
 CHUNK_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
-TOKEN_ONLY_METHODS = frozenset({"/records.RecordsService/Snapshot"})
+TOKEN_ONLY_METHODS = frozenset({"/records.RecordsService/Snapshot",
+                                "/records.RecordsService/JournalVectorsNeeded"})
 
 
 def _snapshot_bytes() -> bytes:
@@ -157,7 +158,16 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
                              list(request.vector))
         return records_pb2.Stored(stored=stored)
 
+    async def JournalVectorsNeeded(self, request, context):
+        jobs = await _call(context, journal.vectors_needed, request.model,
+                           min(max(request.limit or 20, 1), 100))
+        return records_pb2.VectorJobs(jobs=[records_pb2.VectorJob(**job) for job in jobs])
+
     # ---- Trackers ---------------------------------------------------------
+    async def GetTrackerRecord(self, request, context):
+        record = await _call(context, trackers.get, current_user_id(), request.record_id)
+        return _records([record] if record else [])
+
     async def CreateTrackerRecord(self, request, context):
         record = await _call(context, trackers.create, current_user_id(),
                              _tracker_fields(request.fields), request.key,

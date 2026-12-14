@@ -18,3 +18,17 @@ def _default_agent_settings(monkeypatch):
     from backend.chat import local_users
 
     local_users.forget_cache()
+
+
+@pytest.fixture(autouse=True)
+def _records_in_process(tmp_path, monkeypatch):
+    """Chat's records client talks to an in-process records service with its
+    own temporary database (the records tests point it elsewhere)."""
+    from backend.chat import records_client
+    from backend.records import store as records_store
+    from tests.records_inprocess import InProcessStub
+
+    monkeypatch.setattr(records_store, "DB_PATH", str(tmp_path / "records-in-process.db"))
+    records_client.use(records_client.RecordsClient(InProcessStub()))
+    yield
+    records_client.use(None)

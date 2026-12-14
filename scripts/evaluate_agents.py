@@ -35,7 +35,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.chat import db, journal, memory_store, record_proposals, text_items  # noqa: E402
+from backend.chat import (  # noqa: E402
+    db, journal, memory_store, record_proposals, records_client, text_items,
+)
 from backend.chat.chat_service import _time_context  # noqa: E402
 from backend.chat.grpc_test_support import make_user  # noqa: E402
 from backend.llm import proposals  # noqa: E402
@@ -163,10 +165,11 @@ def _seed(user_id: int, chat: int, setup: dict) -> None:
     for title, due in setup.get("tasks", []):
         db.create_task(user_id, title, due)
     for item in setup.get("journal", []):
-        journal._write(lambda conn, item=item: journal.save_entry(conn, user_id, {
+        records_client.client().journal_create(user_id, journal.validate_fields({
             "title": item["title"], "content": item["content"],
             "event_date": _day(user_id, item.get("days_ago", 0)),
-            "category": item.get("category", "personal"), "tags": []}))
+            "category": item.get("category", "personal"), "tags": []}),
+            f"seed:{secrets.token_hex(8)}")
     for item in setup.get("tracker_records", []):
         record_proposals.apply(user_id, chat, proposals.new(
             "tracker", "create", _tracker_fields(user_id, item)), None)

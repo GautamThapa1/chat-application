@@ -7,7 +7,10 @@ import grpc
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from backend.generated import chat_pb2
+from datetime import datetime, timezone
+
+from backend.generated import chat_pb2, records_pb2
+from backend.orchestrator import records
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
@@ -56,8 +59,9 @@ def _fields(fields) -> dict:
 
 
 def _entry(entry) -> dict:
+    created = datetime.fromtimestamp(entry.created_at, timezone.utc)
     return {"entry_id": entry.id, **_fields(entry.fields),
-            "created_at": entry.created_at, "version": entry.version}
+            "created_at": created.strftime("%Y-%m-%d %H:%M:%S"), "version": entry.version}
 
 
 @router.get("/journal")
@@ -66,22 +70,21 @@ async def list_entries(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    result = await _call(
-        request, "ListJournalEntries",
-        chat_pb2.ListJournalEntriesRequest(limit=limit, offset=offset))
+    result = await records.call(
+        request, "ListJournalEntries", records_pb2.Page(limit=limit, offset=offset))
     return {
         "entries": [_entry(entry) for entry in result.entries],
-        "pagination": {"limit": limit, "offset": offset, "total_count": result.total_count},
+        "pagination": {"limit": limit, "offset": offset, "total_count": result.total},
     }
 
 
 @router.put("/journal/{entry_id}")
 async def update_entry(body: EntryEdit, request: Request, entry_id: int = Path(gt=0)):
-    entry = await _call(
+    entry = await records.call(
         request, "UpdateJournalEntry",
-        chat_pb2.UpdateJournalEntryRequest(
-            entry_id=entry_id, version=body.version,
-            fields=chat_pb2.JournalFields(**body.fields.model_dump())))
+        records_pb2.UpdateJournalEntryRequest(
+            id=entry_id, version=body.version, key=records.write_key(),
+            fields=records_pb2.JournalFields(**body.fields.model_dump())))
     return _entry(entry)
 
 
@@ -91,7 +94,7 @@ async def delete_entry(
     entry_id: int = Path(gt=0),
     version: str = Query(min_length=1, max_length=200),
 ):
-    await _call(
+    await records.call(
         request, "DeleteJournalEntry",
-        chat_pb2.DeleteJournalEntryRequest(entry_id=entry_id, version=version))
+        records_pb2.DeleteRequest(id=entry_id, version=version, key=records.write_key()))
     return {"ok": True}

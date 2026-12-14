@@ -12,7 +12,7 @@ single delete (one card per item). Confirming names the card but cannot widen it
 import secrets
 import time
 
-from backend.chat import db, journal, memory_store, text_items, trackers
+from backend.chat import db, journal, memory_store, records_client, text_items, trackers
 
 # action -> (the delete-all that runs on confirm, what it deletes)
 ACTIONS = {
@@ -80,13 +80,12 @@ def _count(conn, user_id: int, action: str, scope: str) -> int:
         sql, params = "SELECT COUNT(*) FROM items WHERE user_id = ? AND kind = 'note'", [user_id]
     elif action == "clear_tasks":
         sql, params = "SELECT COUNT(*) FROM tasks WHERE user_id = ?", [user_id]
-    elif action in ("clear_memories", "clear_journal"):
-        kind = "memory" if action == "clear_memories" else "journal"
-        sql, params = "SELECT COUNT(*) FROM items WHERE user_id = ? AND kind = ?", [user_id, kind]
+    elif action == "clear_memories":
+        sql, params = "SELECT COUNT(*) FROM items WHERE user_id = ? AND kind = 'memory'", [user_id]
+    elif action == "clear_journal":  # journal and trackers live in records
+        return records_client.client().journal_page(user_id, 1, 0)[1]
     else:
-        sql, params = "SELECT COUNT(*) FROM tracker_records WHERE user_id = ?", [user_id]
-        if scope:
-            sql, params = sql + " AND category = ?", [user_id, scope]
+        return records_client.client().tracker_list(user_id, category=scope, limit=1)[1]
     return conn.execute(sql, params).fetchone()[0]
 
 

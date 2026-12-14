@@ -3,6 +3,8 @@ without the card, nothing is guessed, and repeats make nothing new."""
 
 import pytest
 
+from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, record_proposals, trackers
 from backend.llm.graph.supervisor import AGENTS, agent_prompt
@@ -77,7 +79,7 @@ def test_one_activity_with_two_numbers_is_one_record(user, turns):
     assert result["status"] == "🔢 Record draft ready"
     [draft] = turns.drafts()
     assert amounts(draft) == [("km", 500), ("min", 2800)]
-    assert trackers.totals(user, None, None)["count"] == 0  # nothing saved yet
+    assert tracker_totals(user, None, None)["count"] == 0  # nothing saved yet
 
 
 def test_two_records_in_one_message_make_two_drafts(user, turns):
@@ -132,7 +134,7 @@ def test_a_correction_after_saving_makes_an_edit_draft(user, turns):
     [draft] = turns.drafts()
     assert draft["action"] == "edit"
     assert amounts(draft) == [("money", 35000)]
-    assert trackers.totals(user, None, None)["by_unit"] == {"money": 30000}  # until saved
+    assert tracker_totals(user, None, None)["by_unit"] == {"money": 30000}  # until saved
 
 
 def test_an_ambiguous_correction_changes_nothing(user, turns):
@@ -223,7 +225,7 @@ def test_a_second_specialist_repeating_a_record_makes_no_duplicate(user, turns):
 
 def test_a_correction_fixes_what_was_logged_last_not_an_older_draft(user, turns, monkeypatch):
     clock = [1_000_000]
-    monkeypatch.setattr(trackers.time, "time", lambda: clock[0])
+    monkeypatch.setattr("backend.records.trackers.time.time", lambda: clock[0])
     monkeypatch.setattr("backend.llm.tracker_tools.time.time", lambda: clock[0])
     monkeypatch.setattr("backend.llm.proposals.time.time", lambda: clock[0])
     message = "spent 450 on lunch and 300 on coffee"
@@ -246,7 +248,7 @@ def test_a_correction_fixes_what_was_logged_last_not_an_older_draft(user, turns,
 
 def test_a_pending_draft_is_a_repeat_whatever_its_age(user, turns, monkeypatch):
     clock = [1_000_000]
-    monkeypatch.setattr(trackers.time, "time", lambda: clock[0])
+    monkeypatch.setattr("backend.records.trackers.time.time", lambda: clock[0])
     monkeypatch.setattr("backend.llm.tracker_tools.time.time", lambda: clock[0])
     first = call(user, "propose_tracker_record", COFFEE, turns.next(), "spent 300 on coffee")
     clock[0] += 3600

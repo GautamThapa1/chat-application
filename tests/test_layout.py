@@ -108,3 +108,18 @@ def test_every_backend_package_is_in_the_table():
              if (p.is_dir() and (p / "__init__.py").exists()) or p.suffix == ".py"}
     known = {name.split(".")[1] for name in ALLOWED} | {"generated", "proto"}
     assert {n.removesuffix(".py") for n in names if n != "__init__.py"} <= known
+
+
+def test_chat_has_no_sql_on_record_tables():
+    """Journal entries and tracker records live in records (backend/records)."""
+    import re
+
+    sql = re.compile(r"\b(?:FROM|INTO|UPDATE|TABLE|JOIN)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"
+                     r"(journal_details|journal_entries|tracker_records|tracker_amounts)\b",
+                     re.IGNORECASE)
+    found = [
+        f"{path.relative_to(ROOT)}: {match}"
+        for path in _code_files("backend.chat")
+        for match in sql.findall(path.read_text())
+    ]
+    assert found == []

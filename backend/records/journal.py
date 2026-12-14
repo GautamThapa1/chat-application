@@ -270,3 +270,25 @@ def search_ids(user_id: int, start: date | None, end: date | None, category: str
         ranked.append((0.7 * meaning + 0.3 * word, row["id"]))
     ranked.sort(key=lambda pair: -pair[0])
     return [entry_id for _, entry_id in ranked] + unindexed
+
+
+def vectors_needed(model: str, limit: int = 20) -> list[dict]:
+    """Entries (any user) whose vector for `model` is missing or older than their text."""
+    def work(conn):
+        rows = conn.execute(
+            """SELECT e.id, e.user_id, e.title, e.content, v.content_hash, v.model
+                 FROM journal_entries AS e LEFT JOIN journal_vectors AS v ON v.entry_id = e.id
+                ORDER BY e.id""").fetchall()
+        jobs = []
+        for row in rows:
+            current = search.content_hash(row["title"], row["content"])
+            if row["model"] == model and row["content_hash"] == current:
+                continue
+            jobs.append({"user_id": row["user_id"], "entry_id": row["id"],
+                         "title": row["title"], "content": row["content"],
+                         "content_hash": current})
+            if len(jobs) >= limit:
+                break
+        return jobs
+
+    return store.read(work)

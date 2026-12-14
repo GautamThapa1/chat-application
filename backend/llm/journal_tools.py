@@ -55,12 +55,12 @@ def _list(user_id: int, args: dict, gemini_client) -> dict:
         _text(args, "period"), today_for(user_id), _text(args, "start"), _text(args, "end"))
     topic = _text(args, "topic")
     vector, model = embed_topic(gemini_client, topic)
-    ids = ports.data().journal_matching_ids(
+    ids = ports.records().journal_matching_ids(
         user_id, start, end, _text(args, "category"), topic, vector, model)
     pages = max(1, -(-len(ids) // PAGE_SIZE))
     if page > pages:
         raise ports.InvalidInput(f"There are only {pages} pages.")
-    chosen = ports.data().journal_get_entries(user_id, ids[(page - 1) * PAGE_SIZE:page * PAGE_SIZE])
+    chosen = ports.records().journal_get_entries(user_id, ids[(page - 1) * PAGE_SIZE:page * PAGE_SIZE])
     return {
         "entries": [{**entry, "content": shortened(entry["content"])} for entry in chosen],
         "page": page, "pages": pages, "total": len(ids),
@@ -92,11 +92,11 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
             entry_id = int(entry_id)
         if not isinstance(entry_id, int) or not 1 <= entry_id < 2**63:
             raise ports.InvalidInput("The entry_id must be a positive integer.")
-        entry = ports.data().journal_get_entry(user_id, entry_id)
+        entry = ports.records().journal_get_entry(user_id, entry_id)
         if entry is None:
             return dict(_NOT_FOUND)
-        version = ports.data().journal_entry_version(entry)
-    before = None if entry is None else ports.data().journal_validate_fields(entry)
+        version = ports.records().journal_entry_version(entry)
+    before = None if entry is None else ports.records().journal_validate_fields(entry)
     if name == "delete_journal_entry":
         action, fields = "delete", before
     else:
@@ -104,7 +104,7 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
         if entry is None or _text(args, "date"):
             changes["event_date"] = resolve_event_date(
                 _text(args, "date"), today_for(user_id)).isoformat()
-        fields = ports.data().journal_validate_fields({**(entry or {}), **changes})
+        fields = ports.records().journal_validate_fields({**(entry or {}), **changes})
         opened = action == "edit" and not changes  # the user edits it on the card
         if action == "edit" and not opened and fields == before:
             raise ports.InvalidInput(
@@ -115,7 +115,7 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
         key = proposals.event_key(fields["event_date"], fields["title"])
         if regenerating and any(
                 saved["title"].casefold() == fields["title"].casefold()
-                for saved in ports.data().journal_get_entries(user_id, ports.data().journal_matching_ids(
+                for saved in ports.records().journal_get_entries(user_id, ports.records().journal_matching_ids(
                     user_id, date.fromisoformat(fields["event_date"]),
                     date.fromisoformat(fields["event_date"]), "", "", None, ""))):
             raise ports.InvalidInput("This entry is already saved. Say so.")
