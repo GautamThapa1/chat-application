@@ -90,13 +90,14 @@ jobs:
       - name: Smoke test the image
         run: |
           docker run --rm chat-app:ci python -c \
-            "import backend.orchestrator.main, backend.chat.main; print('imports ok')"
+            "import backend.orchestrator.main, backend.chat.main, backend.auth.main, backend.records.main; print('imports ok')"
 
       # 3) Prove compose.yaml is valid (dummy secrets; nothing is started).
       - name: Validate compose file
         env:
           GEMINI_API_KEY: dummy
           DATABASE_KEY: dummy
+          INTERNAL_SERVICE_TOKEN: dummy
         run: docker compose config --quiet
 
       # 4) Publish only from main or a version tag, never from pull requests.
