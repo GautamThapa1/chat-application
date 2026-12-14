@@ -714,7 +714,11 @@ on it, and remove it once fixed.
   `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
   the `item_embedding_dedupe` table (written, never read). Check callers and tests before removing
   them.
-- Not yet run: `scripts/migrate_records.py` on a copy of a real database. Live evaluations of
+- `scripts/migrate_records.py` ran on 2026-12-14 against a copy of the Docker volume's
+  `app.db` (no journal or tracker rows yet), with sample journal entries, a vector and tracker
+  records added in the old format: ids, fields, vectors and amounts matched, records read them,
+  a second run was refused and new ids came after the old ones. Not yet run against the live
+  host's database. Live evaluations of
   2026-12-14 passed (routing core 44/44 with books on; agent core with the snapshot fix). The
   routing cases `books-*` need a records service with `RECORDS_BOOKS_ENABLED=1`.
 - Records keeps its own copies of the unit tables, field cleaning, keyword scoring and the record
