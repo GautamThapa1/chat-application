@@ -4476,6 +4476,8 @@ test("the books tab shows only while books are switched on", async () => {
   const on = await boot({ db: { ...libraryDb(), books: [{ id: 4, ...bookDraft() }] } });
   await tick(20);
   assert.ok(on.$("#library-tab-books"));
+  // Its own icon: the journal's book icon would make two tabs look the same.
+  assert.notEqual(on.$("#library-tab-books").innerHTML, on.$("#library-tab-journal").innerHTML);
   await act(() => on.store.actions.openSection("books"));
   await tick(20);
   assert.deepEqual(on.store.state.library.books.items.map((b) => b.title), ["Dune"]);

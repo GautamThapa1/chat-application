@@ -256,7 +256,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `test_record_tools_come_from_list_record_types`.
 - **Task snapshot** ([task_snapshot.py](backend/llm/graph/task_snapshot.py)): before the tasks
   specialist's first call, code runs `list_tasks` and shows it as a model call and its response
-  just before the user's message (with Gemini's `skip_thought_signature_validator` signature),
+  right after the user's message (with Gemini's `skip_thought_signature_validator` signature;
+  Gemini answers 400 to a model function call that does not follow a user turn or a function
+  response, seen live when it came before the message; test fakes skip it with `is_snapshot`),
   so task questions use current data, not earlier replies. It lives on `TurnControl.task_snapshot`
   only (never state, history or a checkpoint), its ids count as listed, it is logged as `Tool
   list_tasks`, and a failed read gives the model "Could not load your tasks right now."
@@ -712,11 +714,11 @@ on it, and remove it once fixed.
   `embed_text_async`, the `embedding`/`embedding_model` fields of `SearchConversationsRequest`, and
   the `item_embedding_dedupe` table (written, never read). Check callers and tests before removing
   them.
-- Plan 2 left unverified live: the agent and routing evaluations before/after the task snapshot
-  and books (they spend Gemini quota; the routing cases `books-*` need `RECORDS_BOOKS_ENABLED=1`),
-  the migration on a copy of a real database, and the books flow by hand in the browser.
-- Records keeps its own copies of the unit aliases (`records/units.py` vs
-  `llm/tracker_units.py`), keyword scoring and the record tool schemas (`records/types.py` vs
-  `gemini_chat.py`; the schemas are tested equal, the aliases are not).
+- Not yet run: `scripts/migrate_records.py` on a copy of a real database. Live evaluations of
+  2026-12-14 passed (routing core 44/44 with books on; agent core with the snapshot fix). The
+  routing cases `books-*` need a records service with `RECORDS_BOOKS_ENABLED=1`.
+- Records keeps its own copies of the unit tables, field cleaning, keyword scoring and the record
+  tool schemas (layout forbids sharing). Tests keep the tables, cleaners and schemas equal
+  (`tests/records/test_normalize.py`); keyword scoring is not compared.
 - One flaky test seen once on 2026-11-30: `test_websocket_maps_stream_events_and_completed_suffix`
   failed in a full run and passed on rerun.

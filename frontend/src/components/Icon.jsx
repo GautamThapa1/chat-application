@@ -68,6 +68,14 @@ const PATHS = {
       <path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" />
     </>
   ),
+  // Books on a shelf (the journal uses `book`).
+  shelf: (
+    <>
+      <path d="M4 4h3v16H4zM9 4h3v16H9z" />
+      <path d="m14.5 5.2 2.9-.8 3.6 15-2.9.8z" />
+      <path d="M2 20h20" />
+    </>
+  ),
   chart: (
     <>
       <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />

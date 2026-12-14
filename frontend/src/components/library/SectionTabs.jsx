@@ -10,7 +10,7 @@ export const SECTION_LABELS = {
 
 const ICONS = {
   chats: "chat", notes: "note", tasks: "tasks", journal: "book",
-  trackers: "chart", books: "book", memories: "memory",
+  trackers: "chart", books: "shelf", memories: "memory",
 };
 
 /** The row of icons that picks what the sidebar lists. Arrow keys move along it. */

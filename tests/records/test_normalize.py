@@ -157,3 +157,38 @@ def test_amounts_are_exact_hundredths():
 def test_numbers_in_reads_digits_with_commas():
     assert units.numbers_in("Spent 1,250.50 and 300") == {Decimal("1250.50"), Decimal("300")}
     assert units.numbers_in("Ran 5km in 28min") == {Decimal("5"), Decimal("28")}
+
+
+def test_records_and_the_library_read_units_and_categories_alike():
+    """records/units.py and records/trackers.py copy the library's tables
+    (the layout forbids sharing); they must stay equal."""
+    from backend.llm import tracker_units
+
+    assert units.ALIASES == tracker_units.ALIASES
+    assert trackers.UNITS == tracker_units.UNITS
+    assert trackers.CATEGORIES == tracker_units.CATEGORIES
+    assert trackers.MAX_AMOUNTS == tracker_units.MAX_AMOUNTS
+    assert trackers.MAX_NOTE_CHARS == tracker_units.MAX_NOTE_CHARS
+
+
+@pytest.mark.parametrize("fields", [
+    {"title": " Hike ", "content": " Up ", "event_date": "2026-12-01", "category": "personal",
+     "tags": ["Hills", "hills", " x ", ""]},
+    {"title": "T", "content": "C", "event_date": "2026-12-01", "category": "work", "tags": None},
+])
+def test_chat_cleans_journal_card_edits_as_records_does(fields):
+    """Chat cleans a card's edits before the save; records refuses fields it
+    would clean differently, so the two cleaners must agree."""
+    from backend.chat import journal as chat_journal
+
+    assert chat_journal.validate_fields(fields) == journal.validate_fields(fields)
+
+
+@pytest.mark.parametrize("fields", [
+    {"category": " Food ", "event_date": "2026-12-01", "note": "  hot   lunch ",
+     "amounts": [{"unit": "min", "amount_x100": 100}, {"unit": "money", "amount_x100": 5}]},
+])
+def test_chat_cleans_tracker_card_edits_as_records_does(fields):
+    from backend.chat import trackers as chat_trackers
+
+    assert chat_trackers.validate(fields) == trackers.validate(fields)
