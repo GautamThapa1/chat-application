@@ -134,3 +134,11 @@ def test_no_user_text_reaches_the_logs_when_stop_is_claimed(caplog):
     assert claimed.claims and failed.claims, "both stops really claimed"
     assert "RuntimeError" in caplog.text, "the failed claim was logged by its type"
     assert not any(marker in r.getMessage() for r in caplog.records)
+
+
+def test_api_answers_are_never_cached_by_the_browser():
+    """Seen live: a tab reopened with Ctrl+Shift+T replayed a cached 401 from
+    /api/me without asking the server, and showed the login form."""
+    api, _ = client()
+    for path in ("/api/me", "/api/health"):
+        assert api.get(path).headers.get("cache-control") == "no-store", path

@@ -92,6 +92,7 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
   const respond = (path, options) => {
     const method = options.method || "GET";
     db.calls.push(`${method} ${path}`);
+    (db.cacheModes ??= []).push(options.cache);
     if (path === "/api/me") {
       if (db.meFailures > 0) {
         db.meFailures -= 1;
@@ -4510,4 +4511,13 @@ test("a refused book save shows why on the card", async () => {
   page.click(page.$$(".book-card button").find((b) => b.textContent === "Save"));
   await tick(20);
   assert.equal(page.$(".book-card .pending-error").textContent, "Books are turned off.");
+});
+
+
+test("API requests never use the browser's cache", async () => {
+  // A tab reopened with Ctrl+Shift+T once replayed a cached 401 from /api/me.
+  const page = await boot();
+  await tick(20);
+  assert.ok(page.db.cacheModes.length > 0);
+  assert.ok(page.db.cacheModes.every((mode) => mode === "no-store"), String(page.db.cacheModes));
 });

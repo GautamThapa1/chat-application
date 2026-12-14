@@ -346,7 +346,9 @@ const WS_URL = (import.meta.env.VITE_WS_URL || "").replace(/\/+$/, "");
 
 async function api(path, method = "GET", body) {
   // "include" sends the session cookie to the API subdomain as well.
-  const options = { method, headers: {}, credentials: "include" };
+  // "no-store": never answer from the browser's cache (a restored tab once
+  // replayed a cached 401 from /api/me and showed the login form).
+  const options = { method, headers: {}, credentials: "include", cache: "no-store" };
   if (body instanceof FormData) {
     options.body = body; // the browser sets the multipart Content-Type
   } else if (body !== undefined) {

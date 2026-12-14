@@ -94,6 +94,18 @@ async def default_rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def no_store_api(request: Request, call_next):
+    """API answers depend on the session, so the browser must never reuse one.
+    Seen live: a tab reopened with Ctrl+Shift+T replayed a cached 401 from
+    /api/me and showed the login form. Routes that set their own caching
+    (attachment downloads) keep it."""
+    response = await call_next(request)
+    if request.url.path.startswith("/api/") and "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 # Outside the rate limit, so a 429 is traced and logged too.
 app.middleware("http")(trace_requests)
 
