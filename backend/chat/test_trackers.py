@@ -11,7 +11,7 @@ from backend.chat.grpc_test_support import make_user
 from backend.chat import db, record_proposals, trackers
 from backend.chat.proposal_testing import dismiss, pending, save, tracker
 from backend.llm import proposals
-from backend.llm.tracker_units import normalize_unit, numbers_in, to_x100, format_amount
+from backend.llm.tracker_units import format_amount
 
 LUNCH = {"category": "food", "event_date": "2026-12-07", "note": "lunch",
          "amounts": [{"unit": "money", "amount_x100": 45000}]}
@@ -39,27 +39,6 @@ def saved(user_id, conversation_id, source_hash="", **changes):
     return record_proposals.apply(user_id, conversation_id, proposals.new(
         "tracker", "create", trackers.validate({**LUNCH, **changes}),
         source_hash=source_hash), None)
-
-
-def test_aliases_map_to_units_with_their_factor():
-    assert normalize_unit("Rupees") == ("money", Decimal(1))
-    assert normalize_unit("hours") == ("min", Decimal(60))
-    assert normalize_unit("m") == ("km", Decimal("0.001"))
-    with pytest.raises(db.InvalidInput):
-        normalize_unit("parsecs")
-
-
-def test_amounts_are_exact_hundredths():
-    assert to_x100("12.50") == 1250
-    assert to_x100(5) == 500
-    for bad in ("0", "-3", "1.234", "1000000001", "lots"):
-        with pytest.raises(db.InvalidInput):
-            to_x100(bad)
-
-
-def test_numbers_in_reads_digits_with_commas():
-    assert numbers_in("Spent 1,250.50 and 300") == {Decimal("1250.50"), Decimal("300")}
-    assert numbers_in("Ran 5km in 28min") == {Decimal("5"), Decimal("28")}
 
 
 def test_amounts_are_shown_in_their_unit(monkeypatch):

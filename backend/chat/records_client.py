@@ -96,6 +96,14 @@ class RecordsClient:
                 raise RecordNotFound(details) from None
             raise ports.RecordsUnavailable from None
 
+    def normalize(self, user_id: int, type_name: str, action: str, fields: dict,
+                  source_text: str) -> dict:
+        import json
+
+        return json.loads(self._call("Normalize", records_pb2.NormalizeRequest(
+            type=type_name, action=action, fields_json=json.dumps(fields),
+            source_text=source_text or ""), user_id).fields_json)
+
     # ---- Journal ----------------------------------------------------------
     def journal_create(self, user_id: int, fields: dict, key: str,
                        conversation_id: int | None = None) -> dict:

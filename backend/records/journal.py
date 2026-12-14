@@ -112,7 +112,7 @@ def _get(conn, user_id: int, entry_id: int) -> dict | None:
 
 def create(user_id: int, fields: dict, key: str, conversation_id: int | None = None,
            timezone: str | None = None) -> dict:
-    clean = validate_fields(fields, timezone)
+    clean = store.normalised(validate_fields(fields, timezone), fields)
 
     def work(conn):
         entry_id = conn.execute(

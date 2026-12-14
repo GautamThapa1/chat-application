@@ -13,6 +13,10 @@ from backend.llm import ports
 
 
 class RecordsAdapter:
+    def normalize(self, user_id: int, type_name: str, action: str, fields: dict,
+                  source_text: str = "") -> dict:
+        return client().normalize(user_id, type_name, action, fields, source_text)
+
     # Journal
     def journal_validate_fields(self, raw: dict) -> dict:
         return journal.validate_fields(raw)
@@ -38,9 +42,6 @@ class RecordsAdapter:
         return record_proposals.apply(user_id, conversation_id, proposal, edits)
 
     # Trackers
-    def tracker_validate(self, fields: dict) -> dict:
-        return trackers.validate(fields)
-
     def tracker_get_record(self, user_id: int, record_id: int) -> dict | None:
         return client().tracker_get(user_id, record_id)
 

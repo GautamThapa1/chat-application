@@ -136,7 +136,7 @@ def _put_amounts(conn, record_id: int, amounts: list[dict]) -> None:
 
 def create(user_id: int, fields: dict, key: str, conversation_id: int | None = None,
            source_hash: str = "", timezone: str | None = None) -> dict:
-    clean = validate(fields, timezone)
+    clean = store.normalised(validate(fields, timezone), fields)
 
     def work(conn):
         record_id = conn.execute(

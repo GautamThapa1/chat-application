@@ -10,7 +10,7 @@ from backend.records import journal, search, store
 from tests.records.conftest import code_of
 
 ENTRY = {"title": "Proposal done", "content": "Sent it to the client.",
-         "event_date": "2026-12-04", "category": "work", "tags": ["Client", "client", "x"]}
+         "event_date": "2026-12-04", "category": "work", "tags": ["client", "x"]}
 USER, OTHER = 7, 8
 
 

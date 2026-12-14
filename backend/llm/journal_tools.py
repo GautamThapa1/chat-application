@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from backend.llm.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
 from backend.llm import ports, proposals
-from backend.llm.journal_dates import period_range, resolve_event_date
+from backend.llm.journal_dates import period_range
 
 logger = logging.getLogger(__name__)
 
@@ -102,9 +102,9 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
     else:
         action = "create" if entry is None else "edit"
         if entry is None or _text(args, "date"):
-            changes["event_date"] = resolve_event_date(
-                _text(args, "date"), today_for(user_id)).isoformat()
-        fields = ports.records().journal_validate_fields({**(entry or {}), **changes})
+            changes["date"] = _text(args, "date")
+        fields = ports.records().normalize(
+            user_id, "journal", action, {**(before or {}), **changes})
         opened = action == "edit" and not changes  # the user edits it on the card
         if action == "edit" and not opened and fields == before:
             raise ports.InvalidInput(

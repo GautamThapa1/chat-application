@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
 
@@ -14,7 +15,7 @@ from backend.generated import records_pb2, records_pb2_grpc
 from datetime import date
 
 from backend.internal_auth import InternalInterceptor, current_timezone, current_user_id
-from backend.records import journal, store, trackers, types
+from backend.records import journal, normalize, store, trackers, types
 
 CHUNK_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
@@ -109,7 +110,20 @@ def _records(found, total=None) -> records_pb2.TrackerRecords:
 class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
     async def ListRecordTypes(self, request, context):
         return records_pb2.RecordTypes(
-            types=[records_pb2.RecordType(name=name) for name in types.enabled_types()])
+            types=[records_pb2.RecordType(
+                name=t["name"], prompt_section=t["prompt_section"],
+                tool_declarations_json=json.dumps(t["tool_declarations"]))
+                for t in types.describe()])
+
+    async def Normalize(self, request, context):
+        def work():
+            try:
+                fields = json.loads(request.fields_json or "{}")
+            except ValueError:
+                raise store.InvalidInput("The fields must be JSON.") from None
+            return normalize.normalize(request.type, request.action, fields,
+                                       request.source_text, current_timezone())
+        return records_pb2.NormalizeResponse(fields_json=json.dumps(await _call(context, work)))
 
     # ---- Journal ----------------------------------------------------------
     async def CreateJournalEntry(self, request, context):

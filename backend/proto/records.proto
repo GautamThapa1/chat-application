@@ -9,6 +9,9 @@ package records;
 service RecordsService {
   // The record types on offer, with the schema the LLM fills in for each.
   rpc ListRecordTypes(Empty) returns (RecordTypes);
+  // What the model filled in, read against the user's words and timezone
+  // (x-user-tz); INVALID_ARGUMENT carries a message the model reads.
+  rpc Normalize(NormalizeRequest) returns (NormalizeResponse);
   // A consistent copy of the whole database, for backups (token only, no user).
   rpc Snapshot(Empty) returns (stream SnapshotChunk);
 
@@ -44,6 +47,15 @@ message RecordType {
   string name                   = 1;
   string tool_declarations_json = 2;
   string prompt_section         = 3;
+}
+message NormalizeRequest {
+  string type        = 1;
+  string action      = 2;
+  string fields_json = 3;
+  string source_text = 4;
+}
+message NormalizeResponse {
+  string fields_json = 1;
 }
 message RecordTypes {
   repeated RecordType types = 1;

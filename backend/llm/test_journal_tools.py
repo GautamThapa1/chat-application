@@ -7,7 +7,6 @@ from backend.chat.proposal_testing import add_journal_entry, journal_entries, tr
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal, memory_store
 from backend.chat.proposal_testing import pending
-from backend.llm.journal_dates import resolve_event_date
 from backend.llm.journal_tools import today_for
 from backend.llm import gemini_chat, proposals
 from backend.llm.graph.supervisor import agent_prompt
@@ -202,7 +201,7 @@ def test_regenerating_after_dismiss_offers_the_draft_again(user, chat):
 
 
 def test_regenerating_after_save_offers_no_second_copy(user, chat):
-    add(user, event_date=resolve_event_date("", today_for(user)).isoformat())
+    add(user, event_date=today_for(user).isoformat())
     control = regenerating(chat)
     again = call(user, "propose_journal_entry", {**ENTRY, "date": ""}, control)
     assert "already saved" in again["error"] and control.proposals == []

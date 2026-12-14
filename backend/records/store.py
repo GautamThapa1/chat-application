@@ -15,6 +15,15 @@ class InvalidInput(ValueError):
     """Bad input, with a message the user can read (INVALID_ARGUMENT)."""
 
 
+def normalised(clean: dict, given: dict) -> dict:
+    """`clean` if `given` already held exactly those values; a create takes
+    only fields that went through Normalize (records normalises again and
+    compares)."""
+    if any(given.get(name) != value for name, value in clean.items()):
+        raise InvalidInput("These fields are not normalised. Normalize them first.")
+    return clean
+
+
 class StaleVersion(Exception):
     """The record changed since its version was read (FAILED_PRECONDITION)."""
 

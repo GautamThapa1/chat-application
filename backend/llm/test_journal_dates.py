@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from backend.chat import db
-from backend.llm.journal_dates import describe_range, period_range, resolve_event_date
+from backend.llm.journal_dates import describe_range, period_range
 
 TODAY = date(2026, 12, 4)  # a Friday
 
@@ -40,21 +40,6 @@ def test_custom_period():
 def test_bad_periods(args):
     with pytest.raises(db.InvalidInput):
         period_range(args[0], TODAY, *args[1:])
-
-
-@pytest.mark.parametrize("text, expected", [
-    ("", TODAY), ("today", TODAY), ("Yesterday", date(2026, 12, 3)),
-    ("last friday", date(2026, 11, 27)), ("last thursday", date(2026, 12, 3)),
-    ("2026-11-02", date(2026, 11, 2)),
-])
-def test_event_dates(text, expected):
-    assert resolve_event_date(text, TODAY) == expected
-
-
-@pytest.mark.parametrize("text", ["2026-12-05", "a while ago", "tomorrow"])
-def test_future_or_vague_dates_are_refused(text):
-    with pytest.raises(db.InvalidInput):
-        resolve_event_date(text, TODAY)
 
 
 @pytest.mark.parametrize("start, end, expected", [

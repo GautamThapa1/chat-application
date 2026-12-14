@@ -8,14 +8,12 @@ correction picks the obvious record or asks.
 import hashlib
 import re
 import time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from backend.llm import ports, proposals
-from backend.llm.journal_dates import period_range, resolve_event_date
+from backend.llm.journal_dates import period_range
 from backend.llm.journal_tools import today_for
-from backend.llm.tracker_units import (
-    ALIASES, normalize_unit, number_counts, numbers_in, to_x100,
-)
+from backend.llm.tracker_units import ALIASES, number_counts
 
 MAX_DRAFTS_PER_REPLY = 5
 REPEAT_WINDOW_SECONDS = 600
@@ -33,33 +31,9 @@ def _source_hash(message: str) -> str:
     return hashlib.sha256(" ".join(message.lower().split()).encode()).hexdigest()
 
 
-def _amounts(items, message: str) -> list[dict]:
-    """[{"amount", "unit"}] as said -> [{"unit", "amount_x100"}], or ports.InvalidInput."""
-    if not isinstance(items, list) or not items:
-        raise ports.InvalidInput("Give at least one amount with its unit.")
-    said = numbers_in(message)
-    clean = []
-    for item in items:
-        if not isinstance(item, dict):
-            raise ports.InvalidInput("Each amount needs an amount and a unit.")
-        try:
-            value = Decimal(str(item.get("amount")))
-        except (InvalidOperation, ValueError):
-            raise ports.InvalidInput("Each amount must be a number.") from None
-        if value not in said:
-            raise ports.InvalidInput(
-                f"Amount {item.get('amount')} is not in the user's message. "
-                "Ask the user for it.")
-        unit, factor = normalize_unit(str(item.get("unit") or ""))
-        clean.append({"unit": unit, "amount_x100": to_x100(value * factor)})
-    return clean
-
-
-def _date(user_id: int, text) -> str:
-    try:
-        return resolve_event_date(str(text or ""), today_for(user_id)).isoformat()
-    except ports.InvalidInput as exc:
-        raise ports.InvalidInput(str(exc).replace("A journal date", "A record's date")) from None
+def _normalize(user_id: int, action: str, fields: dict, message: str) -> dict:
+    """Records' rules: amounts the user wrote, units, date words, categories."""
+    return ports.records().normalize(user_id, "tracker", action, fields, message)
 
 
 def _merge(old: list[dict], new: list[dict]) -> list[dict]:
@@ -122,12 +96,10 @@ def _propose(user_id: int, args: dict, control, message: str) -> dict:
     if not _says_what_for(message):
         raise ports.InvalidInput(
             "The message does not say what it was for. Ask the user what it was for.")
-    fields = ports.records().tracker_validate({
-        "category": args.get("category"),
-        "event_date": _date(user_id, args.get("date")),
-        "note": args.get("note", ""),
-        "amounts": _amounts(args.get("amounts"), message),
-    })
+    fields = _normalize(user_id, "create", {
+        "category": args.get("category"), "date": str(args.get("date") or ""),
+        "note": args.get("note", ""), "amounts": args.get("amounts"),
+    }, message)
     # Another specialist of this reply may draft the same record again (a split
     # hand-off). Identical records are kept apart only as often as the message
     # writes their amount ("300 and 300 on coffee").
@@ -189,12 +161,13 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
         "note": target["note"], "amounts": target["amounts"],
     }
     if "amounts" in args:
-        fields["amounts"] = _merge(target["amounts"], _amounts(args["amounts"], message))
+        said = _normalize(user_id, "edit", {**fields, "amounts": args["amounts"]}, message)
+        fields["amounts"] = _merge(target["amounts"], said["amounts"])
     if args.get("date"):
-        fields["event_date"] = _date(user_id, args["date"])
+        fields["date"] = str(args["date"])
     if "note" in args:
         fields["note"] = args["note"]
-    fields = ports.records().tracker_validate(fields)
+    fields = _normalize(user_id, "edit", fields, message)
     if _same(target, fields) and fields["note"] == target["note"]:
         return {"error": "Nothing to change. Ask the user what to correct."}
     if pending:

@@ -47,7 +47,7 @@ from backend.llm.tools import ALL_TOOL_NAMES  # noqa: E402
 from backend.llm.gemini_chat import WRITE_TOOLS  # noqa: E402
 from backend.llm.journal_tools import today_for  # noqa: E402
 from backend.llm.tracker_tools import _source_hash  # noqa: E402
-from backend.llm.tracker_units import to_x100  # noqa: E402
+from backend.records.units import to_x100  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
 from scripts.eval_budget import Budget, is_quota_error, pick, print_compare  # noqa: E402
 from scripts.evaluate_web_search import (  # noqa: E402

@@ -98,6 +98,11 @@ class ChatData(Protocol):
 class RecordsPort(Protocol):
     """Journal entries and tracker records, which the records service holds."""
 
+    # Records' extraction rules: date words in the user's timezone, amounts the
+    # user wrote, units and categories. Raises InvalidInput (the model reads it).
+    def normalize(self, user_id: int, type_name: str, action: str, fields: dict,
+                  source_text: str = "") -> dict: ...
+
     def journal_validate_fields(self, raw: dict) -> dict: ...
     def journal_matching_ids(self, user_id: int, start: date | None, end: date | None,
                              category: str = "", topic: str = "",
@@ -113,7 +118,6 @@ class RecordsPort(Protocol):
                               edits: dict | None) -> dict: ...
 
     # Trackers
-    def tracker_validate(self, fields: dict) -> dict: ...
     def tracker_get_record(self, user_id: int, record_id: int) -> dict | None: ...
     def tracker_version(self, record: dict) -> str: ...
     def tracker_totals(self, user_id: int, start: date | None, end: date | None,

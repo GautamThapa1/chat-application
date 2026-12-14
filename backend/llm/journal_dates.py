@@ -8,32 +8,6 @@ PERIODS = (
     "today", "yesterday", "this_week", "last_week", "this_month", "last_month",
     "this_year", "all", "custom",
 )
-_WEEKDAYS = (
-    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
-)
-
-
-def resolve_event_date(text: str, today: date) -> date:
-    """`""`, today, yesterday, `last <weekday>` or YYYY-MM-DD; never the future."""
-    value = (text or "").strip().lower()
-    if value in ("", "today"):
-        return today
-    if value == "yesterday":
-        return today - timedelta(days=1)
-    weekday = value.removeprefix("last ")
-    if value.startswith("last ") and weekday in _WEEKDAYS:
-        back = (today.weekday() - _WEEKDAYS.index(weekday)) % 7 or 7
-        return today - timedelta(days=back)
-    try:
-        day = date.fromisoformat(value)
-    except ValueError:
-        raise ports.InvalidInput(
-            "The date must be today, yesterday, 'last <weekday>' or YYYY-MM-DD. "
-            "Ask the user which day if it is unclear."
-        ) from None
-    if day > today:
-        raise ports.InvalidInput("A journal date cannot be in the future.")
-    return day
 
 
 def period_range(

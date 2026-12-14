@@ -43,6 +43,11 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.Empty.SerializeToString,
                 response_deserializer=records__pb2.RecordTypes.FromString,
                 _registered_method=True)
+        self.Normalize = channel.unary_unary(
+                '/records.RecordsService/Normalize',
+                request_serializer=records__pb2.NormalizeRequest.SerializeToString,
+                response_deserializer=records__pb2.NormalizeResponse.FromString,
+                _registered_method=True)
         self.Snapshot = channel.unary_stream(
                 '/records.RecordsService/Snapshot',
                 request_serializer=records__pb2.Empty.SerializeToString,
@@ -149,6 +154,14 @@ class RecordsServiceServicer:
 
     def ListRecordTypes(self, request, context):
         """The record types on offer, with the schema the LLM fills in for each.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Normalize(self, request, context):
+        """What the model filled in, read against the user's words and timezone
+        (x-user-tz); INVALID_ARGUMENT carries a message the model reads.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -283,6 +296,11 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     request_deserializer=records__pb2.Empty.FromString,
                     response_serializer=records__pb2.RecordTypes.SerializeToString,
             ),
+            'Normalize': grpc.unary_unary_rpc_method_handler(
+                    servicer.Normalize,
+                    request_deserializer=records__pb2.NormalizeRequest.FromString,
+                    response_serializer=records__pb2.NormalizeResponse.SerializeToString,
+            ),
             'Snapshot': grpc.unary_stream_rpc_method_handler(
                     servicer.Snapshot,
                     request_deserializer=records__pb2.Empty.FromString,
@@ -410,6 +428,33 @@ class RecordsService:
             '/records.RecordsService/ListRecordTypes',
             records__pb2.Empty.SerializeToString,
             records__pb2.RecordTypes.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Normalize(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/Normalize',
+            records__pb2.NormalizeRequest.SerializeToString,
+            records__pb2.NormalizeResponse.FromString,
             options,
             channel_credentials,
             insecure,
