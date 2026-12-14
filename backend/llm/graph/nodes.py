@@ -255,11 +255,13 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         return _with_time(base, control.time_context, handoff_note)
 
     if spec.name == "tasks" and agent_calls == 0 and not control.task_snapshot:
-        # The latest tasks, read now (Task 6b); the user's message stays last.
+        # The latest tasks, read now (Task 6b), right after the user's message:
+        # Gemini takes a model function call only after a user turn or a
+        # function response (seen live: 400 when it came first).
         control.task_snapshot.update(
             snapshot=await asyncio.to_thread(
                 task_snapshot.fetch, app_context["user_id"], control),
-            at=max(len(contents) - 1, 0))
+            at=len(contents))
 
     def sent(contents):
         """What the model is sent: the tasks snapshot added, never stored."""

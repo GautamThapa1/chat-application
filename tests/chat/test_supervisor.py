@@ -41,7 +41,10 @@ def response(*parts):
 
 def _after_tools(contents):
     """True for a model call that follows tool results."""
-    return any(p.function_response for p in contents[-1].parts or [])
+    from backend.llm.graph.task_snapshot import is_snapshot
+
+    # The tasks snapshot (Task 6b) is not a tool round of the model's own.
+    return any(p.function_response and not is_snapshot(p) for p in contents[-1].parts or [])
 
 
 class Models:

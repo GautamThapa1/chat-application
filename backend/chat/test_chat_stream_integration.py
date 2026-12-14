@@ -1,4 +1,5 @@
 import json
+from backend.llm.graph.task_snapshot import is_snapshot  # the tasks snapshot is not a tool round
 import socket
 import threading
 import time
@@ -86,7 +87,7 @@ class _Models:
         return SimpleNamespace(total_tokens=1)
 
     def generate_content_stream(self, *, model, contents, config):
-        after_tools = any(p.function_response for p in contents[-1].parts or [])
+        after_tools = any(p.function_response and not is_snapshot(p) for p in contents[-1].parts or [])
 
         # Only a fixed list can be looked at without consuming it.
         upcoming = self.chunks if isinstance(self.chunks, (list, tuple)) else ()

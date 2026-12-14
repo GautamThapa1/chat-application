@@ -1,5 +1,6 @@
 """The web specialist: one tool-less reading call, a reply the backend builds."""
 
+from backend.llm.graph.task_snapshot import is_snapshot  # the tasks snapshot is not a tool round
 import datetime
 import json
 import logging
@@ -98,7 +99,7 @@ class Models:
         return SimpleNamespace(total_tokens=1)
 
     def generate_content_stream(self, *, model, contents, config):
-        if any(p.function_response for p in contents[-1].parts or []):
+        if any(p.function_response and not is_snapshot(p) for p in contents[-1].parts or []):
             yield self.replies.pop(0)
             return
         self.calls.append((list(contents), config))

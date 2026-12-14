@@ -6,6 +6,7 @@ input from them. The checkpoint is a per-conversation record of the last turn.
 
 from types import SimpleNamespace
 
+from backend.llm.graph.task_snapshot import is_snapshot  # the tasks snapshot is not a tool round
 import pytest
 from google.genai import types
 from langchain_core.messages import AIMessage, ToolMessage
@@ -45,7 +46,7 @@ def response(*parts):
 
 def _after_tools(contents):
     """True for a model call that follows tool results."""
-    return any(p.function_response for p in contents[-1].parts or [])
+    return any(p.function_response and not is_snapshot(p) for p in contents[-1].parts or [])
 
 
 class Models:

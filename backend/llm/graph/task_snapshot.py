@@ -2,7 +2,8 @@
 first call: earlier replies in the history may be out of date.
 
 The snapshot is the `list_tasks` result, shown to the model as a call it
-made and its response, placed just before the user's message. It lives on
+made and its response, placed right after the user's message (Gemini takes a
+model function call only after a user turn or a function response). It lives on
 the turn's TurnControl only, never in contents, history or a checkpoint.
 """
 
@@ -18,6 +19,13 @@ from backend.llm import flow, gemini_chat
 UNAVAILABLE = {"error": "Could not load your tasks right now."}
 # Gemini 3 asks for a thought signature on a function call it did not make.
 _SKIP_SIGNATURE = b"skip_thought_signature_validator"
+
+
+def is_snapshot(part) -> bool:
+    """True for the snapshot's function response (fakes in tests tell it apart)."""
+    response = getattr(part, "function_response", None)
+    return bool(response and response.name == "list_tasks" and (
+        "fetched_at" in (response.response or {}) or response.response == UNAVAILABLE))
 
 
 def fetch(user_id: int, control) -> dict:
@@ -47,5 +55,6 @@ def contents_with(snapshot: dict) -> list[types.Content]:
 
 
 def insert(contents: list, snapshot: dict, at: int) -> list:
-    """A copy of `contents` with the snapshot before index `at` (the user's message)."""
+    """A copy of `contents` with the snapshot at index `at` (after the user's message,
+    before the specialist's own calls)."""
     return [*contents[:at], *contents_with(snapshot), *contents[at:]]
