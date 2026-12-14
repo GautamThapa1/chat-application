@@ -41,6 +41,13 @@ class RecordsAdapter:
                               edits: dict | None) -> dict:
         return record_proposals.apply(user_id, conversation_id, proposal, edits)
 
+    # Books
+    def books_enabled(self, user_id: int) -> bool:
+        return client().books_enabled(user_id)
+
+    def book_list(self, user_id: int, start: date | None, end: date | None) -> list[dict]:
+        return client().book_list(user_id, start, end)[0]
+
     # Trackers
     def tracker_get_record(self, user_id: int, record_id: int) -> dict | None:
         return client().tracker_get(user_id, record_id)

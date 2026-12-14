@@ -18,7 +18,7 @@ from datetime import date
 
 from langgraph.types import Command
 
-from backend.chat import db, journal, trackers
+from backend.chat import books, db, journal, trackers
 from backend.chat.checkpoint_store import agent_saver, thread_id_for
 from backend.llm import proposals as proposal_rules
 from backend.llm.graph.confirm import CONFIRM, EXPIRED, NOT_PENDING
@@ -38,6 +38,8 @@ def apply(user_id: int, conversation_id: int, proposal: dict, edits: dict | None
     cannot be reached."""
     if proposal["type"] == "journal":
         return journal.apply_proposal(user_id, conversation_id, proposal, edits)
+    if proposal["type"] == "book":
+        return books.apply_proposal(user_id, conversation_id, proposal, edits)
     return trackers.apply_proposal(user_id, conversation_id, proposal, edits)
 
 
@@ -83,7 +85,7 @@ async def _parked(user_id: int, conversation_id: int) -> list[dict]:
 
 
 def _card(user_id: int, proposal: dict) -> dict:
-    store = journal if proposal["type"] == "journal" else trackers
+    store = {"journal": journal, "book": books}.get(proposal["type"], trackers)
     return {**{name: proposal.get(name) for name in _CARD_FIELDS},
             "before": store.card_before(user_id, proposal),
             "unchanged": bool(proposal.get("opened"))}

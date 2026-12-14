@@ -106,13 +106,14 @@ def test_normalize_over_grpc(run_records, at):
     run_records(scenario)
 
 
-def test_record_tools_come_from_list_record_types():
+def test_record_tools_come_from_list_record_types(monkeypatch):
     """The library's proposal tools take their parameters from the schema
     records publishes, so the two cannot drift apart."""
     from backend.llm.schemas import DECLARATIONS_BY_NAME, google_schema_to_json_schema
 
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "1")
     published = {t["name"]: t for t in types.describe()}
-    for name in ("journal", "tracker"):
+    for name in ("journal", "tracker", "book"):
         for tool in published[name]["tool_declarations"]:
             ours = google_schema_to_json_schema(DECLARATIONS_BY_NAME[tool["name"]].parameters)
             assert ours == tool["parameters"], tool["name"]

@@ -168,10 +168,12 @@ const WRITE_TOOLS = new Set([
   "delete_task", "clear_tasks", "propose_journal_entry", "update_journal_entry",
   "delete_journal_entry", "propose_tracker_record", "correct_tracker_record",
   "delete_tracker_record", "clear_tracker_records", "clear_memories", "clear_journal",
+  "propose_book_record",
 ]);
 
 // ---------- The sidebar library ----------
-export const LIBRARY_SECTIONS = ["chats", "notes", "tasks", "journal", "trackers", "memories"];
+// "books" shows only while the server has books switched on (library.booksEnabled).
+export const LIBRARY_SECTIONS = ["chats", "notes", "tasks", "journal", "trackers", "books", "memories"];
 export const LIBRARY_PAGE = 20;
 
 // The library section each data-changing tool (and delete-all card) touches.
@@ -185,6 +187,7 @@ export const SECTION_FOR_TOOL = {
   clear_journal: "journal",
   propose_tracker_record: "trackers", correct_tracker_record: "trackers",
   delete_tracker_record: "trackers", clear_tracker_records: "trackers",
+  propose_book_record: "books",
 };
 
 // The library section each delete-all card empties (its `action`, not a tool name).
@@ -204,6 +207,7 @@ const LIBRARY = {
   journal: { id: "entry_id", list: "/api/journal", key: "entries", paged: true, versioned: true },
   trackers: { id: "record_id", list: "/api/trackers", key: "records", paged: true, versioned: true },
   tasks: { id: "task_id", list: "/api/tasks", key: "tasks", item: "task" },
+  books: { id: "id", list: "/api/books", key: "books", paged: true },
 };
 
 export const libraryId = (section, item) => item[LIBRARY[section].id];
@@ -217,7 +221,7 @@ function emptySection() {
 }
 
 function emptyLibrary() {
-  const library = { section: "chats" };
+  const library = { section: "chats", booksEnabled: false };
   for (const name of Object.keys(LIBRARY)) library[name] = emptySection();
   return library;
 }
@@ -455,6 +459,7 @@ export function createChatStore() {
         journalDrafts: [], // journal changes waiting for confirmation
         journalSeq: 0,
         trackerDrafts: [], // tracker records waiting for confirmation
+        bookDrafts: [], // books waiting for confirmation
         clearCards: [], // delete-alls waiting for the user's "Delete all"
         clearSeq: 0,
         conversationId, // the delete-all routes are per conversation
@@ -551,7 +556,8 @@ export function createChatStore() {
       if (!response.ok) throw new Error(errorMessage(response.data));
       const items = response.data[spec.key] || [];
       section.items = more ? [...section.items, ...items] : items;
-      section.total = response.data.pagination?.total_count ?? items.length;
+      section.total = response.data.pagination?.total_count ?? response.data.total ?? items.length;
+      if (name === "books") state.library.booksEnabled = Boolean(response.data.enabled);
       if (name === "trackers") {
         section.month = response.data.month || "";
         section.monthTotals = response.data.month_totals || [];
@@ -656,6 +662,7 @@ export function createChatStore() {
     journal: "Delete this journal entry? This cannot be undone.",
     trackers: "Delete this record? This cannot be undone.",
     tasks: "Delete this task? This cannot be undone.",
+    books: "Delete this book? This cannot be undone.",
   };
 
   async function deleteLibraryItem(name, id) {
@@ -939,6 +946,7 @@ export function createChatStore() {
     void connectWebSocket();
     void loadConversations();
     void syncTaskReminderSettings();
+    void loadSection("books"); // also tells whether books are switched on
   }
 
   /** Returns true when the user is now signed in. */
@@ -1918,6 +1926,7 @@ export function createChatStore() {
     const journalPending = chat.journalDrafts.some((draft) => !draft.done);
     chat.journalDrafts = [];
     chat.trackerDrafts = [];
+    chat.bookDrafts = [];
     chat.clearCards = [];
     startGeneration(chat, { requestId, mode: "message", prompt: text, attachments: images });
     chat.generation.journalPending = journalPending;
@@ -2535,6 +2544,7 @@ export function createChatStore() {
       if (generation !== userStateGeneration || seq !== chat.journalSeq || !response.ok) return;
       chat.journalDrafts = response.data.journal;
       chat.trackerDrafts = response.data.trackers;
+      chat.bookDrafts = response.data.books || [];
       emit();
     } catch {
       // The cards come back with the next load.
@@ -2650,6 +2660,35 @@ export function createChatStore() {
         draft.done = { create: "Saved", edit: "Record updated", delete: "Record deleted" }[draft.action];
       } else {
         chat.trackerDrafts = chat.trackerDrafts.filter((item) => item.proposal_id !== draft.proposal_id);
+      }
+    } catch (error) {
+      draft.error = error instanceof Error ? error.message : "The request failed.";
+    } finally {
+      draft.busy = false;
+      emit();
+    }
+  }
+
+  async function answerBookDraft(chat, draft, confirm) {
+    if (draft.busy || draft.done) return;
+    const generation = userStateGeneration;
+    draft.busy = true;
+    draft.error = "";
+    emit();
+    try {
+      const response = await answerProposal(chat, draft, confirm);
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      chat.journalSeq += 1; // a list requested earlier is out of date
+      if (confirm) {
+        markLibraryStale(["books"]);
+        draft.done = "Saved";
+      } else {
+        chat.bookDrafts = chat.bookDrafts.filter((item) => item.proposal_id !== draft.proposal_id);
       }
     } catch (error) {
       draft.error = error instanceof Error ? error.message : "The request failed.";
@@ -2858,6 +2897,7 @@ export function createChatStore() {
       discardDraft,
       answerJournalDraft,
       answerTrackerDraft,
+      answerBookDraft,
       answerClearCard,
       answerConfirm,
       reloadConversation,

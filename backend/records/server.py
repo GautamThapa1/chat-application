@@ -15,7 +15,7 @@ from backend.generated import records_pb2, records_pb2_grpc
 from datetime import date
 
 from backend.internal_auth import InternalInterceptor, current_timezone, current_user_id
-from backend.records import journal, normalize, store, trackers, types
+from backend.records import books, journal, normalize, store, trackers, types
 
 CHUNK_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
@@ -57,6 +57,8 @@ async def _call(context, work, *args, **kwargs):
         await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
     except store.NotFound as exc:
         await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+    except books.TurnedOff as exc:
+        await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
     except ValueError:
         await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
 
@@ -107,6 +109,14 @@ def _records(found, total=None) -> records_pb2.TrackerRecords:
         total=len(found) if total is None else total)
 
 
+def _book(book: dict) -> records_pb2.Book:
+    return records_pb2.Book(
+        id=book["id"], conversation_id=book["conversation_id"] or 0,
+        created_at=book["created_at"], fields=records_pb2.BookFields(
+            title=book["title"], author=book["author"], finished_on=book["finished_on"],
+            rating=book["rating"]))
+
+
 class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
     async def ListRecordTypes(self, request, context):
         return records_pb2.RecordTypes(
@@ -124,6 +134,26 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
             return normalize.normalize(request.type, request.action, fields,
                                        request.source_text, current_timezone())
         return records_pb2.NormalizeResponse(fields_json=json.dumps(await _call(context, work)))
+
+    # ---- Books --------------------------------------------------------------
+    async def CreateBook(self, request, context):
+        f = request.fields
+        book = await _call(context, books.create, current_user_id(),
+                           {"title": f.title, "author": f.author,
+                            "finished_on": f.finished_on, "rating": f.rating},
+                           request.key, request.conversation_id or None, current_timezone())
+        return _book(book)
+
+    async def ListBooks(self, request, context):
+        def work():
+            return books.list_books(current_user_id(), _day(request.start), _day(request.end),
+                                    request.limit or books.MAX_LISTED, request.offset)
+        found, total = await _call(context, work)
+        return records_pb2.Books(books=[_book(b) for b in found], total=total)
+
+    async def DeleteBook(self, request, context):
+        await _call(context, books.delete, current_user_id(), request.id, request.key)
+        return records_pb2.Deleted(count=1)
 
     # ---- Journal ----------------------------------------------------------
     async def CreateJournalEntry(self, request, context):

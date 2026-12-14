@@ -236,6 +236,11 @@ def _tracker_fields(values: dict) -> chat_pb2.TrackerFields:
 
 
 def _record_proposal(card: dict) -> chat_pb2.RecordProposal:
+    if card["type"] == "book":
+        return chat_pb2.RecordProposal(
+            proposal_id=card["proposal_id"], type="book", action=card["action"],
+            record_id=card["record_id"] or 0, unchanged=card["unchanged"],
+            created_at=card["created_at"], book=chat_pb2.BookFields(**card["fields"]))
     journal_type = card["type"] == "journal"
     fields, before = card["fields"], card.get("before")
     convert = _journal_fields if journal_type else _tracker_fields

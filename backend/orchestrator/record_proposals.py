@@ -22,6 +22,13 @@ class Answer(BaseModel):
     tracker_edits: trackers.Fields | None = None
 
 
+def _book_card(proposal) -> dict:
+    book = proposal.book
+    return {"proposal_id": proposal.proposal_id, "action": proposal.action,
+            "title": book.title, "author": book.author, "finished_on": book.finished_on,
+            "rating": book.rating}
+
+
 def _card(proposal) -> dict:
     if proposal.type == "journal":
         fields, before, id_name = journal._fields, "journal_before", "entry_id"
@@ -45,6 +52,7 @@ async def list_proposals(request: Request, conversation_id: int = Path(gt=0)):
     return {
         "journal": [_card(p) for p in result.proposals if p.type == "journal"],
         "trackers": [_card(p) for p in result.proposals if p.type == "tracker"],
+        "books": [_book_card(p) for p in result.proposals if p.type == "book"],
     }
 
 

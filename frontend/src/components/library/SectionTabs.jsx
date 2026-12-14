@@ -5,12 +5,12 @@ import Icon from "../Icon.jsx";
 
 export const SECTION_LABELS = {
   chats: "Chats", notes: "Notes", tasks: "Tasks", journal: "Journal",
-  trackers: "Trackers", memories: "Memories",
+  trackers: "Trackers", books: "Books", memories: "Memories",
 };
 
 const ICONS = {
   chats: "chat", notes: "note", tasks: "tasks", journal: "book",
-  trackers: "chart", memories: "memory",
+  trackers: "chart", books: "book", memories: "memory",
 };
 
 /** The row of icons that picks what the sidebar lists. Arrow keys move along it. */
@@ -18,14 +18,16 @@ export default function SectionTabs() {
   const { state, actions } = useStore();
   const current = state.library.section;
   const refs = useRef({});
+  // Books show only while the server has them switched on.
+  const sections = LIBRARY_SECTIONS.filter((name) => name !== "books" || state.library.booksEnabled);
 
   const move = (event) => {
-    const at = LIBRARY_SECTIONS.indexOf(current);
+    const at = sections.indexOf(current);
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     let next;
-    if (step) next = LIBRARY_SECTIONS[(at + step + LIBRARY_SECTIONS.length) % LIBRARY_SECTIONS.length];
-    else if (event.key === "Home") next = LIBRARY_SECTIONS[0];
-    else if (event.key === "End") next = LIBRARY_SECTIONS[LIBRARY_SECTIONS.length - 1];
+    if (step) next = sections[(at + step + sections.length) % sections.length];
+    else if (event.key === "Home") next = sections[0];
+    else if (event.key === "End") next = sections[sections.length - 1];
     else return;
     event.preventDefault();
     void actions.openSection(next);
@@ -34,7 +36,7 @@ export default function SectionTabs() {
 
   return (
     <div id="library-tabs" className="library-tabs" role="tablist" aria-label="Show in sidebar">
-      {LIBRARY_SECTIONS.map((name) => {
+      {sections.map((name) => {
         const selected = name === current;
         return (
           <button

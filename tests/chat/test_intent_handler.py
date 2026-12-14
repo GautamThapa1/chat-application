@@ -73,6 +73,7 @@ def test_native_tools_declare_all_supported_operations():
         "delete_journal_entry",
         "clear_memories",
         "clear_journal",
+        "propose_book_record",
     }
 
 
@@ -484,7 +485,8 @@ def test_every_tool_that_changes_data_is_blocked_without_write_permission():
     }
     # A proposal only makes a draft, so regenerate may offer it again.
     for name in sorted(gemini_chat.WRITE_TOOLS
-                       - {"propose_journal_entry", "propose_tracker_record"}):
+                       - {"propose_journal_entry", "propose_tracker_record",
+                          "propose_book_record"}):
         allowed = gemini_chat._TOOL_FIELDS[name][1]
         result = gemini_chat.dispatch_tool_call(
             name, {key: arguments[key] for key in allowed}, user_id=1,

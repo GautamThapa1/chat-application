@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from google.genai import types
 
 from backend.llm.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.llm import journal_tools, ports, tracker_tools, tracker_units
+from backend.llm import book_tools, journal_tools, ports, tracker_tools, tracker_units
 from backend.llm.turn_control import TurnControl
 
 logger = logging.getLogger(__name__)
@@ -477,6 +477,24 @@ FUNCTION_DECLARATIONS += [
             "entertainment, workout, reading or other. Omit for every record."))}),
     ),
 ]
+FUNCTION_DECLARATIONS += [
+    types.FunctionDeclaration(
+        name="propose_book_record",
+        description=(
+            "Draft a record of a book the user finished reading. It is saved only "
+            "after the user confirms its card."
+        ),
+        parameters=_object_schema({
+            "title": _schema("STRING", description="The book's title."),
+            "author": _schema("STRING", description="The author, if the user named one."),
+            "date": _schema("STRING", description=(
+                "When they finished it: today, yesterday, 'last <weekday>' or "
+                "YYYY-MM-DD. Omit for today.")),
+            "rating": _schema("INTEGER", description="1 to 5, only if the user gave one."),
+        }, required=["title"]),
+    ),
+]
+BOOK_TOOLS = frozenset({"propose_book_record"})
 TRACKER_TOOLS = frozenset({
     "propose_tracker_record", "correct_tracker_record", "list_tracker_records",
     "delete_tracker_record",
@@ -541,6 +559,7 @@ _TOOL_FIELDS = {
     "list_tracker_records": (set(), {"period", "start", "end", "category"}),
     "delete_tracker_record": ({"record_id"}, {"record_id"}),
     "clear_tracker_records": (set(), {"category"}),
+    "propose_book_record": ({"title"}, {"title", "author", "date", "rating"}),
 }
 
 
@@ -555,7 +574,7 @@ WRITE_TOOLS = frozenset({
     "delete_task", "clear_tasks", "propose_journal_entry",
     "update_journal_entry", "delete_journal_entry", "propose_tracker_record",
     "correct_tracker_record", "delete_tracker_record", "clear_tracker_records",
-    "clear_memories", "clear_journal",
+    "clear_memories", "clear_journal", "propose_book_record",
 })
 # Adds a regenerated reply may make. They are keyed on the turn (_create_key),
 # which a regeneration shares with the original, so an item still there is
@@ -566,7 +585,7 @@ REGENERATE_ADDS = frozenset({"save_note", "save_memory", "create_task", "create_
 
 def _allowed_while_regenerating(name: str, control: TurnControl) -> bool:
     # A proposal saves nothing, so a regenerated reply may offer it again.
-    if name in {"propose_journal_entry", "propose_tracker_record"}:
+    if name in {"propose_journal_entry", "propose_tracker_record", "propose_book_record"}:
         return True
     keyed = control.conversation_id is not None and control.turn_anchor is not None
     return name in REGENERATE_ADDS and keyed
@@ -1206,6 +1225,9 @@ def _dispatch_tool_call(
     if name in JOURNAL_TOOLS:
         return ToolExecutionResult(
             journal_tools.run(name, args, user_id, control, gemini_client))
+
+    if name in BOOK_TOOLS:
+        return ToolExecutionResult(book_tools.run(name, args, user_id, control))
 
     if name in TRACKER_TOOLS:
         return ToolExecutionResult(

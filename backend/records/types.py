@@ -74,6 +74,24 @@ TYPES = {
                   _TRACKER_FIELDS, []),
         ],
     },
+    "book": {
+        "prompt_section": "Books read: a book the user finished, with its title, author, "
+                          "the day they finished it and an optional rating from 1 to 5.",
+        "tool_declarations": [
+            _tool("propose_book_record",
+                  "Draft a record of a book the user finished reading. It is saved only "
+                  "after the user confirms its card.",
+                  {"title": {"type": "string", "description": "The book's title."},
+                   "author": {"type": "string",
+                              "description": "The author, if the user named one."},
+                   "date": {"type": "string", "description": (
+                       "When they finished it: today, yesterday, 'last <weekday>' or "
+                       "YYYY-MM-DD. Omit for today.")},
+                   "rating": {"type": "integer",
+                              "description": "1 to 5, only if the user gave one."}},
+                  ["title"]),
+        ],
+    },
 }
 
 

@@ -12,6 +12,12 @@ service RecordsService {
   // What the model filled in, read against the user's words and timezone
   // (x-user-tz); INVALID_ARGUMENT carries a message the model reads.
   rpc Normalize(NormalizeRequest) returns (NormalizeResponse);
+
+  // Books, only while RECORDS_BOOKS_ENABLED is on; off, they answer
+  // FAILED_PRECONDITION "Books are turned off."
+  rpc CreateBook(CreateBookRequest) returns (Book);
+  rpc ListBooks(ListBooksRequest) returns (Books);
+  rpc DeleteBook(DeleteBookRequest) returns (Deleted);
   // A consistent copy of the whole database, for backups (token only, no user).
   rpc Snapshot(Empty) returns (stream SnapshotChunk);
 
@@ -56,6 +62,37 @@ message NormalizeRequest {
 }
 message NormalizeResponse {
   string fields_json = 1;
+}
+message BookFields {
+  string title       = 1;
+  string author      = 2;
+  string finished_on = 3;  // YYYY-MM-DD
+  int32  rating      = 4;  // 0 for none, else 1-5
+}
+message Book {
+  int64      id              = 1;
+  BookFields fields          = 2;
+  int64      conversation_id = 3;
+  int64      created_at      = 4;
+}
+message Books {
+  repeated Book books = 1;
+  int64 total         = 2;
+}
+message CreateBookRequest {
+  BookFields fields          = 1;
+  string     key             = 2;
+  int64      conversation_id = 3;
+}
+message ListBooksRequest {
+  string start  = 1;  // YYYY-MM-DD or empty
+  string end    = 2;
+  int32  limit  = 3;
+  int32  offset = 4;
+}
+message DeleteBookRequest {
+  int64  id  = 1;
+  string key = 2;
 }
 message RecordTypes {
   repeated RecordType types = 1;

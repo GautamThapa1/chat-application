@@ -77,6 +77,13 @@ def _tracker_fields(fields: dict) -> records_pb2.TrackerFields:
                  for a in fields["amounts"]])
 
 
+def _book(book) -> dict:
+    fields = book.fields
+    return {"id": book.id, "title": fields.title, "author": fields.author,
+            "finished_on": fields.finished_on, "rating": fields.rating,
+            "conversation_id": book.conversation_id or None, "created_at": book.created_at}
+
+
 class RecordsClient:
     def __init__(self, stub):
         self._stub = stub
@@ -103,6 +110,26 @@ class RecordsClient:
         return json.loads(self._call("Normalize", records_pb2.NormalizeRequest(
             type=type_name, action=action, fields_json=json.dumps(fields),
             source_text=source_text or ""), user_id).fields_json)
+
+    # ---- Books ------------------------------------------------------------
+    def books_enabled(self, user_id: int) -> bool:
+        found = self._call("ListRecordTypes", records_pb2.Empty(), user_id)
+        return any(t.name == "book" for t in found.types)
+
+    def book_create(self, user_id: int, fields: dict, key: str,
+                    conversation_id: int | None = None) -> dict:
+        return _book(self._call("CreateBook", records_pb2.CreateBookRequest(
+            fields=records_pb2.BookFields(**fields), key=key,
+            conversation_id=conversation_id or 0), user_id))
+
+    def book_list(self, user_id: int, start: date | None = None, end: date | None = None,
+                  limit: int = 100, offset: int = 0) -> tuple[list[dict], int]:
+        found = self._call("ListBooks", records_pb2.ListBooksRequest(
+            start=_day(start), end=_day(end), limit=limit, offset=offset), user_id)
+        return [_book(b) for b in found.books], found.total
+
+    def book_delete(self, user_id: int, book_id: int, key: str) -> None:
+        self._call("DeleteBook", records_pb2.DeleteBookRequest(id=book_id, key=key), user_id)
 
     # ---- Journal ----------------------------------------------------------
     def journal_create(self, user_id: int, fields: dict, key: str,

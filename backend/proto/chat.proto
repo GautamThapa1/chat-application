@@ -202,7 +202,7 @@ message TrackerFields {
 // lives in the conversation's parked agent state, not in a table.
 message RecordProposal {
   string proposal_id            = 1;
-  string type                   = 2;  // "journal" or "tracker"
+  string type                   = 2;  // "journal", "tracker" or "book"
   string action                 = 3;  // "create", "edit" or "delete"
   int64 record_id               = 4;  // the entry or record; 0 for "create"
   JournalFields journal         = 5;  // type "journal"
@@ -211,6 +211,14 @@ message RecordProposal {
   TrackerFields tracker_before  = 8;  // "edit" only
   bool unchanged                = 9;  // opened for the user to edit by hand
   int64 created_at              = 10;
+  BookFields book               = 11;  // type "book" (create only)
+}
+
+message BookFields {
+  string title       = 1;
+  string author      = 2;
+  string finished_on = 3;  // YYYY-MM-DD
+  int32  rating      = 4;  // 0 for none
 }
 
 message ListRecordProposalsRequest {

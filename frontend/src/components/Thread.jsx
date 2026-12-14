@@ -7,6 +7,7 @@ import SavedCard from "./SavedCard.jsx";
 import DoneCard from "./DoneCard.jsx";
 import UndoCard from "./UndoCard.jsx";
 import TrackerCard from "./TrackerCard.jsx";
+import BookCard from "./BookCard.jsx";
 import { CardLabel } from "./draftParts.jsx";
 import ClearCard from "./ClearCard.jsx";
 import Markdown from "./Markdown.jsx";
@@ -428,6 +429,11 @@ function ThreadContent() {
       {chat.trackerDrafts.length > 0 && (
         <div className="tool-results record-grid" aria-label="Record drafts">
           {chat.trackerDrafts.map((draft) => <TrackerCard key={draft.proposal_id} chat={chat} draft={draft} />)}
+        </div>
+      )}
+      {chat.bookDrafts?.length > 0 && (
+        <div className="tool-results" aria-label="Book drafts">
+          {chat.bookDrafts.map((draft) => <BookCard key={draft.proposal_id} chat={chat} draft={draft} />)}
         </div>
       )}
       {chat.clearCards.length > 0 && (

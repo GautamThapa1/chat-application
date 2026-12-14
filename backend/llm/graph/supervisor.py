@@ -25,6 +25,7 @@ from langgraph.prebuilt import tools_condition
 
 from backend.llm import ports
 from backend.llm import journal_tools
+from backend.llm.graph import book_question
 from backend.llm.graph.nodes import (
     EMPTY_REPLY,
     AgentSpec,
@@ -72,25 +73,32 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("propose_tracker_record", "correct_tracker_record", "list_tracker_records",
          "delete_tracker_record", "clear_tracker_records"),
     ),
+    "books": (
+        COMMON + ("Using tools",) + CARE,
+        ("propose_book_record",),
+    ),
     # Not a tool loop (see journal_question.py).
     "journal_question": (("Formatting",) + CARE, ()),
     # Not a tool loop (see web.py): one reading call that can call nothing.
     "web": (("Formatting",) + CARE, ()),
 }
-SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers")  # the agents that run tools
+SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers", "books")  # run tools
 WEB = "web"
 QUESTION = "journal_question"
 JOURNAL_AGENTS = ("journal", QUESTION)
 TRACKER_QUESTION = "tracker_question"  # code only: no model call (tracker_question.py)
-ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION)
-ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION)
+BOOK_QUESTION = "book_question"  # code only: no model call (book_question.py)
+BOOK_AGENTS = ("books", BOOK_QUESTION)  # offered only while records lists books
+ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION)
+ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION)
 _PAGE_WORDS = {"more", "show more", "next page"}
 # How a part that did not fit is named to the user.
 _LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question",
-           TRACKER_QUESTION: "totals question"}
+           TRACKER_QUESTION: "totals question", BOOK_QUESTION: "books question"}
 _SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 _TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
+_BOOK_QUERY_FIELDS = ("period", "start", "end")
 
 
 def prompt_sections(prompt: str) -> dict[str, str]:
@@ -211,13 +219,47 @@ def _specialist_spec(name: str) -> AgentSpec:
 
 
 SPECIALIST_SPECS = {name: _specialist_spec(name) for name in SPECIALISTS}
-ROUTER_CONFIG = types.GenerateContentConfig(
-    system_instruction=agent_prompt("router"),
-    tools=[types.Tool(function_declarations=TRANSFERS)],
-    tool_config=types.ToolConfig(
-        function_calling_config=types.FunctionCallingConfig(mode="AUTO")
+BOOK_TRANSFERS = [
+    _transfer("books", "draft a record of a book the user finished reading"),
+    types.FunctionDeclaration(
+        name=f"transfer_to_{BOOK_QUESTION}",
+        description="Answer which books the user finished in a period. Code lists them.",
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "instruction": types.Schema(type="STRING"),
+                "period": types.Schema(type="STRING", description=(
+                    "today, yesterday, this_week, last_week, this_month, last_month, "
+                    "this_year, all or custom.")),
+                "start": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+                "end": types.Schema(type="STRING", description="YYYY-MM-DD, for custom."),
+            },
+            required=["instruction"],
+        ),
     ),
-)
+]
+# The router lines for books, added only while records lists them.
+BOOK_ROUTER_LINES = """# Books
+- A book the user says they finished: transfer_to_books (it drafts a card), not
+  the journal or trackers.
+- Which books they finished, or how many: transfer_to_book_question with the
+  period."""
+
+
+def _router_config(with_books: bool) -> types.GenerateContentConfig:
+    prompt = agent_prompt("router")
+    return types.GenerateContentConfig(
+        system_instruction=f"{prompt}\n\n{BOOK_ROUTER_LINES}" if with_books else prompt,
+        tools=[types.Tool(function_declarations=TRANSFERS + (
+            BOOK_TRANSFERS if with_books else []))],
+        tool_config=types.ToolConfig(
+            function_calling_config=types.FunctionCallingConfig(mode="AUTO")
+        ),
+    )
+
+
+ROUTER_CONFIG = _router_config(False)
+ROUTER_CONFIG_WITH_BOOKS = _router_config(True)
 
 
 def known_agent(name: str) -> str | None:
@@ -320,9 +362,12 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
             log_route(route, page=True)
             return {"route": route}
 
+    with_books = await asyncio.to_thread(book_question.books_on, app_context["user_id"])
     _, calls, streamed_text, finish_reason, empty = await stream_model_call(
         app_context, contents=list(state.get("contents", [])),
-        config=_with_time(ROUTER_CONFIG, control.time_context), writer=writer, agent="router",
+        config=_with_time(ROUTER_CONFIG_WITH_BOOKS if with_books else ROUTER_CONFIG,
+                          control.time_context),
+        writer=writer, agent="router",
     )
     if empty:  # answered directly with the fixed reply
         streamed_text, finish_reason = EMPTY_REPLY, None
@@ -331,6 +376,8 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     route, unknown, renamed = [], [], []
     for call in calls:
         agent = known_agent(call.name or "")
+        if agent in BOOK_AGENTS and not with_books:
+            agent = None  # books were not offered this turn
         if agent is None:
             unknown.append(call.name or "")
         elif agent != (call.name or "").removeprefix("transfer_to_"):
@@ -344,9 +391,10 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         elif agent in ROUTABLE:
             instruction = str((call.args or {}).get("instruction", "")).strip()
             step = {"agent": agent, "instruction": instruction}
-            if agent in (QUESTION, TRACKER_QUESTION):
+            if agent in (QUESTION, TRACKER_QUESTION, BOOK_QUESTION):
                 args = call.args or {}
-                fields = _QUERY_FIELDS if agent == QUESTION else _TRACKER_QUERY_FIELDS
+                fields = {QUESTION: _QUERY_FIELDS, TRACKER_QUESTION: _TRACKER_QUERY_FIELDS,
+                          BOOK_QUESTION: _BOOK_QUERY_FIELDS}[agent]
                 step["query"] = {name: args[name] for name in fields if name in args}
             route.append(step)
     if calls and not route:

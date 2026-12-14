@@ -164,11 +164,19 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       return json({
         journal: structuredClone(db.journalDrafts?.[proposalList[1]] || []),
         trackers: structuredClone(db.trackerDrafts?.[proposalList[1]] || []),
+        books: structuredClone(db.bookDrafts?.[proposalList[1]] || []),
       });
     }
     const proposalOne = path.match(/^\/api\/conversations\/(\d+)\/record-proposals\/([\w-]+)$/);
     if (proposalOne && method === "POST") {
       const id = proposalOne[2];
+      const isBook = (db.bookDrafts?.[proposalOne[1]] || []).some((d) => d.proposal_id === id);
+      if (isBook) {
+        if (db.bookError) return json({ detail: db.bookError }, 409);
+        (db.bookSent ??= []).push({ id, body: options.body && JSON.parse(options.body) });
+        db.bookDrafts = {};
+        return json({ status: "saved", action: "create", record_id: 1 });
+      }
       const isTracker = (db.trackerDrafts?.[proposalOne[1]] || []).some((d) => d.proposal_id === id);
       const error = isTracker ? db.trackerError : db.journalError;
       if (error) return json({ detail: error }, 409);
@@ -177,6 +185,11 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       if (isTracker) db.trackerDrafts = {};
       else db.journalDrafts = {};
       return json({ status: "saved", action: "create", record_id: 1 });
+    }
+    if (path.startsWith("/api/books") && method === "GET") {
+      return db.books
+        ? json({ enabled: true, books: structuredClone(db.books), total: db.books.length })
+        : json({ enabled: false, books: [], total: 0 });
     }
     const clearList = path.match(/^\/api\/conversations\/(\d+)\/clear-cards$/);
     if (clearList) {
@@ -4447,4 +4460,52 @@ test("a bulk revision changed since says so and offers no Undo", async () => {
   assert.deepEqual(put.body.expected, { title: "Pay rent today", due_at_utc: "", legacy_due_date: "" });
   assert.match(page.threadText(), /Could not undo task: It was changed since/);
   assert.equal(summaryButtons(page, "Undo").length, 0);
+});
+
+
+// ---------- Books (behind RECORDS_BOOKS_ENABLED) ----------
+const bookDraft = (changes = {}) => ({
+  proposal_id: "b1", action: "create", title: "Dune", author: "Frank Herbert",
+  finished_on: "2026-12-10", rating: 4, ...changes,
+});
+
+test("the books tab shows only while books are switched on", async () => {
+  const off = await boot();
+  await tick(20);
+  assert.equal(off.$("#library-tab-books"), null);
+  const on = await boot({ db: { ...libraryDb(), books: [{ id: 4, ...bookDraft() }] } });
+  await tick(20);
+  assert.ok(on.$("#library-tab-books"));
+  await act(() => on.store.actions.openSection("books"));
+  await tick(20);
+  assert.deepEqual(on.store.state.library.books.items.map((b) => b.title), ["Dune"]);
+});
+
+test("a book card shows the book and saves once", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  const card = page.$(".book-card");
+  for (const part of ["Book read", "Dune", "Frank Herbert", "★★★★☆"]) {
+    assert.ok(card.textContent.includes(part), part);
+  }
+  const save = page.$$(".book-card button").find((b) => b.textContent === "Save");
+  page.click(save);
+  page.click(save);
+  await tick(20);
+  assert.equal(page.db.bookSent.length, 1);
+  assert.deepEqual(page.db.bookSent[0], { id: "b1", body: { decision: "save" } });
+  assert.match(page.$(".book-card").textContent, /Saved/);
+});
+
+test("a refused book save shows why on the card", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft()] };
+  page.db.bookError = "Books are turned off.";
+  await page.open("Chat A");
+  await tick(20);
+  page.click(page.$$(".book-card button").find((b) => b.textContent === "Save"));
+  await tick(20);
+  assert.equal(page.$(".book-card .pending-error").textContent, "Books are turned off.");
 });

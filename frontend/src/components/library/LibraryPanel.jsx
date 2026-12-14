@@ -1,6 +1,7 @@
 import { useStore } from "../../StoreContext.js";
 import Notice from "../Notice.jsx";
 import Spinner from "../Spinner.jsx";
+import BooksList from "./BooksList.jsx";
 import JournalList from "./JournalList.jsx";
 import { SECTION_LABELS } from "./SectionTabs.jsx";
 import TaskList from "./TaskList.jsx";
@@ -12,6 +13,7 @@ const EMPTY = {
   tasks: "No tasks yet. Ask Luma to remind you of something.",
   journal: "No journal entries yet. Tell Luma about your day.",
   trackers: "Nothing tracked yet. Tell Luma something like “ran 5 km”.",
+  books: "No books yet. Tell Luma when you finish one.",
   memories: "Luma remembers things only when you ask it to.",
 };
 
@@ -19,6 +21,7 @@ function List({ section }) {
   if (section === "tasks") return <TaskList />;
   if (section === "journal") return <JournalList />;
   if (section === "trackers") return <TrackerList />;
+  if (section === "books") return <BooksList />;
   return <TextItemList section={section} />;
 }
 
