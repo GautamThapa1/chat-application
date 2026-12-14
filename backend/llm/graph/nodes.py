@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -18,6 +19,7 @@ from backend.llm.adapter import (
     tool_messages_to_gemini_content,
 )
 from backend.llm import flow
+from backend.llm.graph import task_snapshot
 from backend.llm.graph.state import AgentState
 from backend.llm.config import (
     MAX_TOOL_ROUNDS,
@@ -252,11 +254,25 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
     def configured(base):
         return _with_time(base, control.time_context, handoff_note)
 
+    if spec.name == "tasks" and agent_calls == 0 and not control.task_snapshot:
+        # The latest tasks, read now (Task 6b); the user's message stays last.
+        control.task_snapshot.update(
+            snapshot=await asyncio.to_thread(
+                task_snapshot.fetch, app_context["user_id"], control),
+            at=max(len(contents) - 1, 0))
+
+    def sent(contents):
+        """What the model is sent: the tasks snapshot added, never stored."""
+        if spec.name != "tasks" or not control.task_snapshot:
+            return contents
+        return task_snapshot.insert(
+            contents, control.task_snapshot["snapshot"], control.task_snapshot["at"])
+
     pending_tools = _pending_tool_messages(messages)
     if agent_calls == 0:  # this agent's first call of the turn streams
         separator = "\n\n" if emitted_text else ""
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
-            app_context, contents=contents, config=configured(spec.tool_config),
+            app_context, contents=sent(contents), config=configured(spec.tool_config),
             writer=writer, separator=separator, agent=spec.name,
         )
         if empty:
@@ -289,7 +305,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         generation_config = spec.final_config if no_tools else spec.tool_config
         separator = "\n\n" if emitted_text else ""
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
-            app_context, contents=contents, config=configured(generation_config),
+            app_context, contents=sent(contents), config=configured(generation_config),
             writer=writer, separator=separator, agent=spec.name,
         )
         if empty:

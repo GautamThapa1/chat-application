@@ -71,6 +71,8 @@ class TurnControl:
     # {"task_id": {ids}, ...}: ids that list, search or create results gave
     # this turn. A change by id must use one of them (gemini_chat._unseen_id).
     seen_ids: dict = field(default_factory=dict)
+    # The tasks specialist's {"snapshot", "at"} for this turn (Task 6b).
+    task_snapshot: dict = field(default_factory=dict)
 
     # Parts of the message the router had no room for.
     skipped: list = field(default_factory=list)

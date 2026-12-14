@@ -308,7 +308,9 @@ def test_a_turn_with_an_image_checkpoints_no_image_bytes(user):
     assert "Done." in "".join(e[1] for e in events if e[0] in ("chunk", "final"))
     assert len(models.contents) == 2  # tool round: the model saw the image both times
     for sent in models.contents:
-        assert sent[0].parts[1].inline_data.data == SECRET
+        # The user message (a tasks snapshot may come before it, Task 6b).
+        assert any(p.inline_data and p.inline_data.data == SECRET
+                   for content in sent for p in content.parts or [])
     assert saved_state(user, chat) is not None
     assert SECRET not in _all_stored_bytes()
 
@@ -346,7 +348,9 @@ def test_a_turn_with_a_pdf_checkpoints_no_pdf_bytes(user):
 
     assert len(models.contents) == 2  # the model saw the PDF on both rounds
     for sent in models.contents:
-        assert sent[0].parts[1].inline_data.data == PDF_SECRET
-        assert sent[0].parts[1].inline_data.mime_type == "application/pdf"
+        # The user message (a tasks snapshot may come before it, Task 6b).
+        assert any(p.inline_data and p.inline_data.data == PDF_SECRET
+                   and p.inline_data.mime_type == "application/pdf"
+                   for content in sent for p in content.parts or [])
     assert saved_state(user, chat) is not None
     assert b"DISTINCTIVE-PDF" not in _all_stored_bytes()

@@ -439,4 +439,5 @@ def test_a_call_past_the_round_limit_is_logged_as_refused(user, caplog):
     turn(user, models)
     tools = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Tool ")]
     assert tools.count("Tool list_tasks refused ms=0 reason=no_rounds_left") == 1
-    assert len([t for t in tools if " ok " in t]) == 5
+    # Five rounds ran, after the snapshot read before the first call (Task 6b).
+    assert len([t for t in tools if " ok " in t]) == 1 + 5
