@@ -835,9 +835,25 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def DeleteCheckpointThread(self, request, context):
         # A failed or stopped turn drops its thread, so it leaves no cards.
+        # Under the thread's lock, so it never races a card's Save or Dismiss.
         await self._own_thread(context, request.thread_id)
-        await asyncio.to_thread(checkpoint_store.agent_saver().delete_thread, request.thread_id)
+        user_id, conversation_id = (int(part) for part in request.thread_id.split(":"))
+        await record_proposals.forget_thread(user_id, conversation_id)
         return chat_pb2.DeleteCheckpointThreadResponse()
+
+    async def TypedAnswer(self, request, context):
+        """A typed yes or no to the journal card the last reply offered,
+        answered here, where card answers hold the thread's lock."""
+        await self._own_conversation(context, request.conversation_id)
+        try:
+            history = json.loads(request.history_json or "[]")
+        except ValueError:
+            history = None
+        if not isinstance(history, list):
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        reply = await record_proposals.typed_answer(
+            current_user_id(), request.conversation_id, request.message, history)
+        return chat_pb2.TypedAnswerResponse(answered=reply is not None, reply=reply or "")
 
     async def ReserveWebSearch(self, request, context):
         if min(request.daily_limit, request.monthly_limit, request.user_monthly_limit) < 1:

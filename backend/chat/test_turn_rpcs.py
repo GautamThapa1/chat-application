@@ -257,3 +257,49 @@ def test_save_turn_refuses_bad_change_cards(grpc_runtime):
             conversation_id=conversation, mode="message", request_id="r1", message="q",
             reply="a", change_cards_json="{}"), metadata=metadata)
     assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+def test_typed_answer_leaves_ordinary_messages_to_the_model(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    got = stub.TypedAnswer(chat_pb2.TypedAnswerRequest(
+        conversation_id=conversation, message="yes",
+        history_json='[{"role": "assistant", "content": "Hi"}]'), metadata=metadata)
+    assert not got.answered
+
+
+def test_typed_answer_uses_record_proposals(grpc_runtime, monkeypatch):
+    from backend.chat import record_proposals
+
+    seen = {}
+
+    async def fake(user_id, conversation_id, message, history):
+        seen.update(user_id=user_id, message=message, history=history)
+        return "Dismissed. Nothing was saved."
+
+    monkeypatch.setattr(record_proposals, "typed_answer", fake)
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    got = stub.TypedAnswer(chat_pb2.TypedAnswerRequest(
+        conversation_id=conversation, message="no", history_json="[]"), metadata=metadata)
+    assert got.answered and got.reply == "Dismissed. Nothing was saved."
+    assert seen == {"user_id": user_id, "message": "no", "history": []}
+
+
+def test_delete_checkpoint_thread_takes_the_proposal_lock(grpc_runtime, monkeypatch):
+    from backend.chat import record_proposals
+
+    calls = []
+
+    async def fake(user_id, conversation_id):
+        calls.append((user_id, conversation_id))
+
+    monkeypatch.setattr(record_proposals, "forget_thread", fake)
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    stub.DeleteCheckpointThread(chat_pb2.DeleteCheckpointThreadRequest(
+        thread_id=thread_id_for(user_id, conversation)), metadata=metadata)
+    assert calls == [(user_id, conversation)]

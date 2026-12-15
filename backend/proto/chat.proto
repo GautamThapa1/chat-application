@@ -713,6 +713,15 @@ message KeepLatestCheckpointRequest { string thread_id = 1; }
 message KeepLatestCheckpointResponse {}
 message DeleteCheckpointThreadRequest { string thread_id = 1; }
 message DeleteCheckpointThreadResponse {}
+message TypedAnswerRequest {
+  int64 conversation_id = 1;
+  string message = 2;
+  string history_json = 3;
+}
+message TypedAnswerResponse {
+  bool answered = 1;
+  string reply = 2;
+}
 
 // One web search attempt, counted only if every cap allows it. The caller
 // passes the limits (it reads the WEB_SEARCH_* settings).
@@ -802,6 +811,7 @@ service ChatService {
   rpc PutCheckpointWrites(PutCheckpointWritesRequest) returns (PutCheckpointWritesResponse);
   rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
   rpc DeleteCheckpointThread(DeleteCheckpointThreadRequest) returns (DeleteCheckpointThreadResponse);
+  rpc TypedAnswer(TypedAnswerRequest) returns (TypedAnswerResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
   rpc SaveTurn(SaveTurnRequest) returns (SaveTurnResponse);
