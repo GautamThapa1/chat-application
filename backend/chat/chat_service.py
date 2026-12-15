@@ -833,6 +833,32 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         )
         return chat_pb2.ReserveWebSearchResponse(allowed=allowed)
 
+    async def _own_conversation(self, context, conversation_id: int) -> None:
+        if await asyncio.to_thread(
+            db.get_conversation, current_user_id(), conversation_id
+        ) is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+
+    async def GetJournalQuestion(self, request, context):
+        await self._own_conversation(context, request.conversation_id)
+        state = await asyncio.to_thread(
+            journal.load_question, current_user_id(), request.conversation_id)
+        if state is None:
+            return chat_pb2.GetJournalQuestionResponse(found=False)
+        return chat_pb2.GetJournalQuestionResponse(found=True, state_json=json.dumps(state))
+
+    async def PutJournalQuestion(self, request, context):
+        await self._own_conversation(context, request.conversation_id)
+        try:
+            state = json.loads(request.state_json)
+        except ValueError:
+            state = None
+        if not isinstance(state, dict):
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        await asyncio.to_thread(
+            journal.save_question, current_user_id(), request.conversation_id, state)
+        return chat_pb2.PutJournalQuestionResponse()
+
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,
             current_user_id(), request.conversation_id, request.draft_id

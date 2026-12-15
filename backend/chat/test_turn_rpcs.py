@@ -91,3 +91,48 @@ def test_reserve_web_search_refuses_non_positive_limits(grpc_runtime):
     with pytest.raises(grpc.RpcError) as error:
         stub.ReserveWebSearch(chat_pb2.ReserveWebSearchRequest(), metadata=metadata)
     assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+def test_journal_question_state_round_trips(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+
+    empty = stub.GetJournalQuestion(
+        chat_pb2.GetJournalQuestionRequest(conversation_id=conversation), metadata=metadata)
+    assert not empty.found
+    stub.PutJournalQuestion(
+        chat_pb2.PutJournalQuestionRequest(conversation_id=conversation,
+                                           state_json='{"ids": [3, 1]}'),
+        metadata=metadata)
+    got = stub.GetJournalQuestion(
+        chat_pb2.GetJournalQuestionRequest(conversation_id=conversation), metadata=metadata)
+    assert got.found and got.state_json == '{"ids": [3, 1]}'
+
+
+def test_journal_question_state_refuses_another_users_chat_and_bad_json(grpc_runtime):
+    _, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    other = make_user("third_user", "correct-horse")
+    theirs = db.create_conversation(other, "Theirs")["id"]
+    with pytest.raises(grpc.RpcError) as error:
+        stub.PutJournalQuestion(
+            chat_pb2.PutJournalQuestionRequest(conversation_id=theirs, state_json="{}"),
+            metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.NOT_FOUND
+    with pytest.raises(grpc.RpcError) as error:
+        stub.GetJournalQuestion(
+            chat_pb2.GetJournalQuestionRequest(conversation_id=theirs), metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.NOT_FOUND
+
+
+def test_journal_question_state_refuses_bad_json(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    with pytest.raises(grpc.RpcError) as error:
+        stub.PutJournalQuestion(
+            chat_pb2.PutJournalQuestionRequest(conversation_id=conversation,
+                                               state_json="not json"),
+            metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT

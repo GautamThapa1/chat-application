@@ -124,6 +124,16 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.ReserveWebSearchRequest.SerializeToString,
                 response_deserializer=chat__pb2.ReserveWebSearchResponse.FromString,
                 _registered_method=True)
+        self.GetJournalQuestion = channel.unary_unary(
+                '/chat.ChatService/GetJournalQuestion',
+                request_serializer=chat__pb2.GetJournalQuestionRequest.SerializeToString,
+                response_deserializer=chat__pb2.GetJournalQuestionResponse.FromString,
+                _registered_method=True)
+        self.PutJournalQuestion = channel.unary_unary(
+                '/chat.ChatService/PutJournalQuestion',
+                request_serializer=chat__pb2.PutJournalQuestionRequest.SerializeToString,
+                response_deserializer=chat__pb2.PutJournalQuestionResponse.FromString,
+                _registered_method=True)
         self.DeleteStoppedDraft = channel.unary_unary(
                 '/chat.ChatService/DeleteStoppedDraft',
                 request_serializer=chat__pb2.DeleteStoppedDraftRequest.SerializeToString,
@@ -397,6 +407,18 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ReserveWebSearch(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetJournalQuestion(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PutJournalQuestion(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -693,6 +715,16 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.ReserveWebSearch,
                     request_deserializer=chat__pb2.ReserveWebSearchRequest.FromString,
                     response_serializer=chat__pb2.ReserveWebSearchResponse.SerializeToString,
+            ),
+            'GetJournalQuestion': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetJournalQuestion,
+                    request_deserializer=chat__pb2.GetJournalQuestionRequest.FromString,
+                    response_serializer=chat__pb2.GetJournalQuestionResponse.SerializeToString,
+            ),
+            'PutJournalQuestion': grpc.unary_unary_rpc_method_handler(
+                    servicer.PutJournalQuestion,
+                    request_deserializer=chat__pb2.PutJournalQuestionRequest.FromString,
+                    response_serializer=chat__pb2.PutJournalQuestionResponse.SerializeToString,
             ),
             'DeleteStoppedDraft': grpc.unary_unary_rpc_method_handler(
                     servicer.DeleteStoppedDraft,
@@ -1346,6 +1378,60 @@ class ChatService:
             '/chat.ChatService/ReserveWebSearch',
             chat__pb2.ReserveWebSearchRequest.SerializeToString,
             chat__pb2.ReserveWebSearchResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetJournalQuestion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/GetJournalQuestion',
+            chat__pb2.GetJournalQuestionRequest.SerializeToString,
+            chat__pb2.GetJournalQuestionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PutJournalQuestion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/PutJournalQuestion',
+            chat__pb2.PutJournalQuestionRequest.SerializeToString,
+            chat__pb2.PutJournalQuestionResponse.FromString,
             options,
             channel_credentials,
             insecure,

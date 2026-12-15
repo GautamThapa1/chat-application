@@ -721,6 +721,18 @@ message ReserveWebSearchRequest {
 }
 message ReserveWebSearchResponse { bool allowed = 1; }
 
+// The chat's latest journal question (journal_questions), as JSON.
+message GetJournalQuestionRequest { int64 conversation_id = 1; }
+message GetJournalQuestionResponse {
+  bool found = 1;
+  string state_json = 2;
+}
+message PutJournalQuestionRequest {
+  int64 conversation_id = 1;
+  string state_json = 2;
+}
+message PutJournalQuestionResponse {}
+
 service ChatService {
   rpc SendMessage(ChatMessage) returns (ChatResponse);
   rpc StreamMessage(ChatTurnRequest) returns (stream ChatEvent);
@@ -740,6 +752,8 @@ service ChatService {
   rpc PutCheckpointWrites(PutCheckpointWritesRequest) returns (PutCheckpointWritesResponse);
   rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
+  rpc GetJournalQuestion(GetJournalQuestionRequest) returns (GetJournalQuestionResponse);
+  rpc PutJournalQuestion(PutJournalQuestionRequest) returns (PutJournalQuestionResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
   rpc ListRecordProposals(ListRecordProposalsRequest) returns (ListRecordProposalsResponse);
   rpc ResolveRecordProposal(ResolveRecordProposalRequest) returns (ResolveRecordProposalResponse);
