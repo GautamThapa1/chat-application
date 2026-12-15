@@ -51,6 +51,22 @@ service RecordsService {
   rpc StoreEmbedding(StoreEmbeddingRequest) returns (Stored);
   rpc FailEmbedding(FailEmbeddingRequest) returns (Empty);
 
+  // Tasks, reminders and push subscriptions (plan 2b). Deadlines are read in
+  // the identity's timezone (x-user-tz).
+  rpc CreateTask(CreateTaskRequest) returns (TaskJson);
+  rpc UpdateTask(UpdateTaskRequest) returns (TaskJson);
+  rpc CompleteTask(TaskWrite) returns (TaskDone);
+  rpc ReopenTask(TaskWrite) returns (TaskDone);
+  rpc DeleteTask(TaskWrite) returns (TaskDone);
+  rpc ClearTasks(ClearTasksRequest) returns (Deleted);
+  rpc GetTask(TaskRef) returns (TaskJson);
+  rpc ListTasks(Empty) returns (TaskList);
+  rpc SavePushSubscription(PushSubscriptionRequest) returns (Empty);
+  rpc DeletePushSubscription(PushSubscriptionRequest) returns (Empty);
+  // Token-only: the web app's reminder worker.
+  rpc ClaimDueReminders(ClaimDueRemindersRequest) returns (DueReminders);
+  rpc AckReminder(AckReminderRequest) returns (Empty);
+
   // Trackers. Totals are per unit: units are never added together.
   rpc CreateTrackerRecord(CreateTrackerRecordRequest) returns (TrackerRecord);
   rpc GetTrackerRecord(GetTrackerRecordRequest) returns (TrackerRecords);  // 0 or 1
@@ -129,6 +145,62 @@ message StoreEmbeddingRequest {
   string model = 4;
   string content_hash = 5;
 }
+message CreateTaskRequest {
+  string title = 1;
+  string due_at_local = 2;  // empty: no deadline
+  string key = 3;
+}
+message UpdateTaskRequest {
+  int64 id = 1;
+  string title = 2;          // empty: keep the title
+  string due_at_local = 3;   // empty clears the deadline, unless keep_deadline
+  bool keep_deadline = 4;
+  bool deadline_only = 5;    // the model's update_task (operation update_task)
+  string key = 6;
+  string expected_json = 7;  // an Undo's undo.after; empty: the last write wins
+}
+message TaskWrite {
+  int64 id = 1;
+  string key = 2;
+}
+message TaskDone { bool success = 1; }
+message ClearTasksRequest { string key = 1; }
+message TaskRef { int64 id = 1; }
+message TaskJson { string task_json = 1; }
+message TaskList { string tasks_json = 1; }
+message PushSubscriptionRequest {
+  string endpoint = 1;
+  string p256dh = 2;
+  string auth = 3;
+}
+message PushSubscription {
+  string endpoint = 1;
+  string p256dh = 2;
+  string auth = 3;
+}
+message DueReminder {
+  int64 task_id = 1;
+  int64 user_id = 2;
+  string title = 3;
+  int64 due_at_utc = 4;
+  string timezone = 5;
+  bool sendable = 6;
+  repeated PushSubscription subscriptions = 7;
+}
+message ClaimDueRemindersRequest {
+  int32 limit = 1;
+  string lease_owner = 2;
+}
+message DueReminders { repeated DueReminder reminders = 1; }
+message AckReminderRequest {
+  int64 task_id = 1;
+  int64 user_id = 2;
+  string lease_owner = 3;
+  bool sent = 4;
+  string error = 5;
+  repeated string gone_endpoints = 6;
+}
+
 message FailEmbeddingRequest {
   int64 item_id = 1;
   string error = 2;  // an exception type name, never a message

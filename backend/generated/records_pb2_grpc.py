@@ -163,6 +163,66 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.FailEmbeddingRequest.SerializeToString,
                 response_deserializer=records__pb2.Empty.FromString,
                 _registered_method=True)
+        self.CreateTask = channel.unary_unary(
+                '/records.RecordsService/CreateTask',
+                request_serializer=records__pb2.CreateTaskRequest.SerializeToString,
+                response_deserializer=records__pb2.TaskJson.FromString,
+                _registered_method=True)
+        self.UpdateTask = channel.unary_unary(
+                '/records.RecordsService/UpdateTask',
+                request_serializer=records__pb2.UpdateTaskRequest.SerializeToString,
+                response_deserializer=records__pb2.TaskJson.FromString,
+                _registered_method=True)
+        self.CompleteTask = channel.unary_unary(
+                '/records.RecordsService/CompleteTask',
+                request_serializer=records__pb2.TaskWrite.SerializeToString,
+                response_deserializer=records__pb2.TaskDone.FromString,
+                _registered_method=True)
+        self.ReopenTask = channel.unary_unary(
+                '/records.RecordsService/ReopenTask',
+                request_serializer=records__pb2.TaskWrite.SerializeToString,
+                response_deserializer=records__pb2.TaskDone.FromString,
+                _registered_method=True)
+        self.DeleteTask = channel.unary_unary(
+                '/records.RecordsService/DeleteTask',
+                request_serializer=records__pb2.TaskWrite.SerializeToString,
+                response_deserializer=records__pb2.TaskDone.FromString,
+                _registered_method=True)
+        self.ClearTasks = channel.unary_unary(
+                '/records.RecordsService/ClearTasks',
+                request_serializer=records__pb2.ClearTasksRequest.SerializeToString,
+                response_deserializer=records__pb2.Deleted.FromString,
+                _registered_method=True)
+        self.GetTask = channel.unary_unary(
+                '/records.RecordsService/GetTask',
+                request_serializer=records__pb2.TaskRef.SerializeToString,
+                response_deserializer=records__pb2.TaskJson.FromString,
+                _registered_method=True)
+        self.ListTasks = channel.unary_unary(
+                '/records.RecordsService/ListTasks',
+                request_serializer=records__pb2.Empty.SerializeToString,
+                response_deserializer=records__pb2.TaskList.FromString,
+                _registered_method=True)
+        self.SavePushSubscription = channel.unary_unary(
+                '/records.RecordsService/SavePushSubscription',
+                request_serializer=records__pb2.PushSubscriptionRequest.SerializeToString,
+                response_deserializer=records__pb2.Empty.FromString,
+                _registered_method=True)
+        self.DeletePushSubscription = channel.unary_unary(
+                '/records.RecordsService/DeletePushSubscription',
+                request_serializer=records__pb2.PushSubscriptionRequest.SerializeToString,
+                response_deserializer=records__pb2.Empty.FromString,
+                _registered_method=True)
+        self.ClaimDueReminders = channel.unary_unary(
+                '/records.RecordsService/ClaimDueReminders',
+                request_serializer=records__pb2.ClaimDueRemindersRequest.SerializeToString,
+                response_deserializer=records__pb2.DueReminders.FromString,
+                _registered_method=True)
+        self.AckReminder = channel.unary_unary(
+                '/records.RecordsService/AckReminder',
+                request_serializer=records__pb2.AckReminderRequest.SerializeToString,
+                response_deserializer=records__pb2.Empty.FromString,
+                _registered_method=True)
         self.CreateTrackerRecord = channel.unary_unary(
                 '/records.RecordsService/CreateTrackerRecord',
                 request_serializer=records__pb2.CreateTrackerRecordRequest.SerializeToString,
@@ -382,6 +442,81 @@ class RecordsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CreateTask(self, request, context):
+        """Tasks, reminders and push subscriptions (plan 2b). Deadlines are read in
+        the identity's timezone (x-user-tz).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CompleteTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReopenTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClearTasks(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListTasks(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SavePushSubscription(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeletePushSubscription(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClaimDueReminders(self, request, context):
+        """Token-only: the web app's reminder worker.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AckReminder(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def CreateTrackerRecord(self, request, context):
         """Trackers. Totals are per unit: units are never added together.
         """
@@ -564,6 +699,66 @@ def add_RecordsServiceServicer_to_server(servicer, server):
             'FailEmbedding': grpc.unary_unary_rpc_method_handler(
                     servicer.FailEmbedding,
                     request_deserializer=records__pb2.FailEmbeddingRequest.FromString,
+                    response_serializer=records__pb2.Empty.SerializeToString,
+            ),
+            'CreateTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateTask,
+                    request_deserializer=records__pb2.CreateTaskRequest.FromString,
+                    response_serializer=records__pb2.TaskJson.SerializeToString,
+            ),
+            'UpdateTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateTask,
+                    request_deserializer=records__pb2.UpdateTaskRequest.FromString,
+                    response_serializer=records__pb2.TaskJson.SerializeToString,
+            ),
+            'CompleteTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.CompleteTask,
+                    request_deserializer=records__pb2.TaskWrite.FromString,
+                    response_serializer=records__pb2.TaskDone.SerializeToString,
+            ),
+            'ReopenTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReopenTask,
+                    request_deserializer=records__pb2.TaskWrite.FromString,
+                    response_serializer=records__pb2.TaskDone.SerializeToString,
+            ),
+            'DeleteTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteTask,
+                    request_deserializer=records__pb2.TaskWrite.FromString,
+                    response_serializer=records__pb2.TaskDone.SerializeToString,
+            ),
+            'ClearTasks': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClearTasks,
+                    request_deserializer=records__pb2.ClearTasksRequest.FromString,
+                    response_serializer=records__pb2.Deleted.SerializeToString,
+            ),
+            'GetTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTask,
+                    request_deserializer=records__pb2.TaskRef.FromString,
+                    response_serializer=records__pb2.TaskJson.SerializeToString,
+            ),
+            'ListTasks': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTasks,
+                    request_deserializer=records__pb2.Empty.FromString,
+                    response_serializer=records__pb2.TaskList.SerializeToString,
+            ),
+            'SavePushSubscription': grpc.unary_unary_rpc_method_handler(
+                    servicer.SavePushSubscription,
+                    request_deserializer=records__pb2.PushSubscriptionRequest.FromString,
+                    response_serializer=records__pb2.Empty.SerializeToString,
+            ),
+            'DeletePushSubscription': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeletePushSubscription,
+                    request_deserializer=records__pb2.PushSubscriptionRequest.FromString,
+                    response_serializer=records__pb2.Empty.SerializeToString,
+            ),
+            'ClaimDueReminders': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimDueReminders,
+                    request_deserializer=records__pb2.ClaimDueRemindersRequest.FromString,
+                    response_serializer=records__pb2.DueReminders.SerializeToString,
+            ),
+            'AckReminder': grpc.unary_unary_rpc_method_handler(
+                    servicer.AckReminder,
+                    request_deserializer=records__pb2.AckReminderRequest.FromString,
                     response_serializer=records__pb2.Empty.SerializeToString,
             ),
             'CreateTrackerRecord': grpc.unary_unary_rpc_method_handler(
@@ -1290,6 +1485,330 @@ class RecordsService:
             target,
             '/records.RecordsService/FailEmbedding',
             records__pb2.FailEmbeddingRequest.SerializeToString,
+            records__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/CreateTask',
+            records__pb2.CreateTaskRequest.SerializeToString,
+            records__pb2.TaskJson.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpdateTask',
+            records__pb2.UpdateTaskRequest.SerializeToString,
+            records__pb2.TaskJson.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CompleteTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/CompleteTask',
+            records__pb2.TaskWrite.SerializeToString,
+            records__pb2.TaskDone.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReopenTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ReopenTask',
+            records__pb2.TaskWrite.SerializeToString,
+            records__pb2.TaskDone.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/DeleteTask',
+            records__pb2.TaskWrite.SerializeToString,
+            records__pb2.TaskDone.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClearTasks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ClearTasks',
+            records__pb2.ClearTasksRequest.SerializeToString,
+            records__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/GetTask',
+            records__pb2.TaskRef.SerializeToString,
+            records__pb2.TaskJson.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTasks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ListTasks',
+            records__pb2.Empty.SerializeToString,
+            records__pb2.TaskList.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SavePushSubscription(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/SavePushSubscription',
+            records__pb2.PushSubscriptionRequest.SerializeToString,
+            records__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeletePushSubscription(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/DeletePushSubscription',
+            records__pb2.PushSubscriptionRequest.SerializeToString,
+            records__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClaimDueReminders(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ClaimDueReminders',
+            records__pb2.ClaimDueRemindersRequest.SerializeToString,
+            records__pb2.DueReminders.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AckReminder(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/AckReminder',
+            records__pb2.AckReminderRequest.SerializeToString,
             records__pb2.Empty.FromString,
             options,
             channel_credentials,

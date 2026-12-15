@@ -15,14 +15,16 @@ from backend.generated import records_pb2, records_pb2_grpc
 from datetime import date
 
 from backend.internal_auth import InternalInterceptor, current_timezone, current_user_id
-from backend.records import books, items, journal, normalize, store, trackers, types
+from backend.records import books, items, journal, normalize, store, tasks, trackers, types
 
 CHUNK_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 TOKEN_ONLY_METHODS = frozenset({"/records.RecordsService/Snapshot",
                                 "/records.RecordsService/JournalVectorsNeeded",
                                 "/records.RecordsService/ClaimEmbeddingJobs",
-                                "/records.RecordsService/FailEmbedding"})
+                                "/records.RecordsService/FailEmbedding",
+                                "/records.RecordsService/ClaimDueReminders",
+                                "/records.RecordsService/AckReminder"})
 
 
 def _snapshot_bytes() -> bytes:
@@ -272,6 +274,101 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
 
     async def FailEmbedding(self, request, context):
         await _call(context, items.record_failure, request.item_id, request.error)
+        return records_pb2.Empty()
+
+    # ---- Tasks, reminders, push subscriptions (plan 2b) -----------------------
+    async def CreateTask(self, request, context):
+        task = await _call(context, tasks.create, current_user_id(), request.title,
+                           request.due_at_local, current_timezone(), request.key)
+        return records_pb2.TaskJson(task_json=json.dumps(task))
+
+    async def UpdateTask(self, request, context):
+        expected = None
+        if request.expected_json:
+            try:
+                expected = json.loads(request.expected_json)
+            except ValueError:
+                expected = []
+            if not isinstance(expected, dict):
+                await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        if request.deadline_only:
+            task = await _call(context, tasks.update_deadline, current_user_id(), request.id,
+                               request.due_at_local, current_timezone(), request.key)
+        else:
+            task = await _call(context, tasks.edit, current_user_id(), request.id,
+                               request.title or None,
+                               None if request.keep_deadline else request.due_at_local,
+                               current_timezone(), request.key, expected)
+        return records_pb2.TaskJson(task_json=json.dumps(task))
+
+    async def CompleteTask(self, request, context):
+        done = await _call(context, tasks.complete, current_user_id(), request.id, request.key)
+        return records_pb2.TaskDone(success=done["success"])
+
+    async def ReopenTask(self, request, context):
+        done = await _call(context, tasks.reopen, current_user_id(), request.id, request.key)
+        return records_pb2.TaskDone(success=done["success"])
+
+    async def DeleteTask(self, request, context):
+        done = await _call(context, tasks.delete, current_user_id(), request.id, request.key)
+        return records_pb2.TaskDone(success=done["success"])
+
+    async def ClearTasks(self, request, context):
+        done = await _call(context, tasks.clear, current_user_id(), request.key)
+        return records_pb2.Deleted(count=done["deleted_count"])
+
+    async def GetTask(self, request, context):
+        task = await _call(context, tasks.get, current_user_id(), request.id)
+        if task is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Task not found.")
+        return records_pb2.TaskJson(task_json=json.dumps(task))
+
+    async def ListTasks(self, request, context):
+        found = await _call(context, tasks.list_all, current_user_id())
+        return records_pb2.TaskList(tasks_json=json.dumps(found))
+
+    async def SavePushSubscription(self, request, context):
+        await _call(context, tasks.save_push_subscription, current_user_id(),
+                    request.endpoint, request.p256dh, request.auth)
+        return records_pb2.Empty()
+
+    async def DeletePushSubscription(self, request, context):
+        await _call(context, tasks.delete_push_subscription, current_user_id(),
+                    request.endpoint)
+        return records_pb2.Empty()
+
+    async def ClaimDueReminders(self, request, context):
+        if not 1 <= request.limit <= 100 or not request.lease_owner:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+
+        def claim():
+            found = []
+            for job in tasks.claim_due_task_reminders(request.limit,
+                                                      lease_owner=request.lease_owner):
+                found.append(records_pb2.DueReminder(
+                    task_id=job["task_id"], user_id=job["user_id"], title=job["title"],
+                    due_at_utc=job["due_at_utc"], timezone=job["timezone"] or "UTC",
+                    sendable=tasks.task_reminder_is_sendable(job["task_id"],
+                                                             request.lease_owner),
+                    subscriptions=[records_pb2.PushSubscription(**sub) for sub in
+                                   tasks.get_push_subscriptions(job["user_id"])]))
+            return found
+
+        return records_pb2.DueReminders(reminders=await _call(context, claim))
+
+    async def AckReminder(self, request, context):
+        def ack():
+            # Only the task owner's subscriptions, whatever user_id the caller sent.
+            owner = tasks.task_owner(request.task_id)
+            for endpoint in request.gone_endpoints if owner is not None else ():
+                tasks.delete_push_subscription_by_endpoint(owner, endpoint)
+            if request.sent:
+                tasks.mark_task_reminder_sent(request.task_id, request.lease_owner)
+            else:
+                tasks.record_task_reminder_failure(
+                    request.task_id, request.lease_owner, request.error[:500] or "Not sent.")
+
+        await _call(context, ack)
         return records_pb2.Empty()
 
     # ---- Trackers ---------------------------------------------------------
