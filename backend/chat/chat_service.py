@@ -273,6 +273,27 @@ _NO_CLEAR_CARD = "This request has expired or was already answered. Ask again."
 _EMPTY_MESSAGE = "Message content must not be empty."
 
 
+async def _check_turn_request(context, request, mode: str) -> None:
+    """The checks every turn request passes (StreamMessage, GetTurnContext)."""
+    if request.conversation_id < 1:
+        await context.abort(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            "conversation_id must be a positive integer.",
+        )
+    if mode not in {"message", "edit", "regenerate"}:
+        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
+    if mode == "edit" and request.message_id < 1:
+        await context.abort(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            "message_id must be a positive integer.",
+        )
+    if mode == "regenerate" and request.assistant_message_id < 1:
+        await context.abort(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            "assistant_message_id must be a positive integer.",
+        )
+
+
 def _load_history_for_mode(
     request,
     user_id: int,
@@ -458,23 +479,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         context.add_done_callback(lambda _context: cancelled.set())
         mode = request.mode or "message"
 
-        if request.conversation_id < 1:
-            await context.abort(
-                grpc.StatusCode.INVALID_ARGUMENT,
-                "conversation_id must be a positive integer.",
-            )
-        if mode not in {"message", "edit", "regenerate"}:
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
-        if mode == "edit" and request.message_id < 1:
-            await context.abort(
-                grpc.StatusCode.INVALID_ARGUMENT,
-                "message_id must be a positive integer.",
-            )
-        if mode == "regenerate" and request.assistant_message_id < 1:
-            await context.abort(
-                grpc.StatusCode.INVALID_ARGUMENT,
-                "assistant_message_id must be a positive integer.",
-            )
+        await _check_turn_request(context, request, mode)
 
         logger.info("StreamMessage started")
 
@@ -864,6 +869,34 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await asyncio.to_thread(
             journal.save_question, current_user_id(), request.conversation_id, state)
         return chat_pb2.PutJournalQuestionResponse()
+
+    async def GetTurnContext(self, request, context):
+        """What a turn run outside chat reads before generation: today's
+        _prepare_turn, with attachment ids and types instead of bytes (the
+        caller fetches each file with GetAttachment)."""
+        mode = request.mode or "message"
+        await _require_within_limits(
+            context, message=request.message, request_id=request.request_id)
+        await _check_turn_request(context, request, mode)
+        user_id = current_user_id()
+        try:
+            (revision, message, history, replace_assistant_id, anchor, create_anchor,
+             seed, images) = await asyncio.to_thread(_prepare_turn, request, user_id, mode)
+        except db.ConversationNotFound:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+        except _ConversationMessageNotFound as exc:
+            await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+        except attachments.AttachmentUnavailable as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        return chat_pb2.TurnContext(
+            revision=revision, message=message, history_json=json.dumps(history),
+            replace_assistant_id=replace_assistant_id or 0, anchor=anchor,
+            create_anchor=create_anchor, seed=seed,
+            attachments=[chat_pb2.TurnAttachment(id=i["id"], mime=i["mime"])
+                         for i in images],
+        )
 
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,

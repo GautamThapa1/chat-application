@@ -156,3 +156,42 @@ def test_delete_checkpoint_thread_drops_it_and_refuses_others(grpc_runtime):
         stub.DeleteCheckpointThread(chat_pb2.DeleteCheckpointThreadRequest(thread_id=theirs),
                                     metadata=metadata)
     assert error.value.code() == grpc.StatusCode.NOT_FOUND
+
+
+@pytest.mark.parametrize("mode", ["message", "edit", "regenerate"])
+def test_get_turn_context_matches_prepare_turn(grpc_runtime, mode):
+    import json
+    from backend.chat import chat_service
+
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    db.save_conversation(user_id, conversation, "first question", "first answer", "r1")
+    rows = db.get_conversation_messages(user_id, conversation)
+    request = chat_pb2.ChatTurnRequest(
+        conversation_id=conversation, mode=mode, request_id="r2",
+        message="new words" if mode != "regenerate" else "",
+        message_id=rows[0]["id"] if mode == "edit" else 0,
+        assistant_message_id=rows[1]["id"] if mode == "regenerate" else 0,
+    )
+
+    got = stub.GetTurnContext(request, metadata=metadata)
+    (revision, message, history, replace_id, anchor, create_anchor, seed,
+     images) = chat_service._prepare_turn(request, user_id, mode)
+
+    assert got.revision == revision and got.message == message
+    assert json.loads(got.history_json) == history
+    assert got.replace_assistant_id == (replace_id or 0)
+    assert (got.anchor, got.create_anchor, got.seed) == (anchor, create_anchor, seed)
+    assert [(a.id, a.mime) for a in got.attachments] == [(i["id"], i["mime"]) for i in images]
+
+
+def test_get_turn_context_refuses_another_users_chat(grpc_runtime):
+    _, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    other = make_user("fifth_user", "correct-horse")
+    theirs = db.create_conversation(other, "Theirs")["id"]
+    with pytest.raises(grpc.RpcError) as error:
+        stub.GetTurnContext(chat_pb2.ChatTurnRequest(conversation_id=theirs, message="hi",
+                                                     request_id="r"), metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.NOT_FOUND

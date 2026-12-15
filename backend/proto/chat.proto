@@ -735,6 +735,23 @@ message PutJournalQuestionRequest {
 }
 message PutJournalQuestionResponse {}
 
+// What a turn reads before generation (GetTurnContext). History is the whole
+// conversation as JSON; the caller trims it to its token budget.
+message TurnAttachment {
+  int64 id = 1;
+  string mime = 2;
+}
+message TurnContext {
+  string revision = 1;
+  string message = 2;
+  string history_json = 3;
+  int64 replace_assistant_id = 4;  // 0: none
+  int64 anchor = 5;
+  int64 create_anchor = 6;
+  string seed = 7;
+  repeated TurnAttachment attachments = 8;
+}
+
 service ChatService {
   rpc SendMessage(ChatMessage) returns (ChatResponse);
   rpc StreamMessage(ChatTurnRequest) returns (stream ChatEvent);
@@ -755,6 +772,7 @@ service ChatService {
   rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
   rpc DeleteCheckpointThread(DeleteCheckpointThreadRequest) returns (DeleteCheckpointThreadResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
+  rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
   rpc GetJournalQuestion(GetJournalQuestionRequest) returns (GetJournalQuestionResponse);
   rpc PutJournalQuestion(PutJournalQuestionRequest) returns (PutJournalQuestionResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
