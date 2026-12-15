@@ -1,0 +1,76 @@
+"""The RPCs a turn run by the orchestrator needs from chat (plan 3, task 1)."""
+
+import grpc
+import pytest
+
+from backend.chat import db
+from backend.chat.checkpoint_store import thread_id_for
+from backend.chat.grpc_test_support import make_user
+from backend.chat.test_chat_stream_integration import _Client, grpc_runtime  # noqa: F401
+from backend.generated import chat_pb2
+
+
+def _put(stub, metadata, thread, checkpoint_id, parent="", body=b"state"):
+    return stub.PutCheckpoint(
+        chat_pb2.PutCheckpointRequest(
+            thread_id=thread, checkpoint_ns="", checkpoint_id=checkpoint_id,
+            parent_checkpoint_id=parent, checkpoint_type="msgpack", checkpoint=body,
+            metadata_type="msgpack", metadata=b"meta",
+        ),
+        metadata=metadata,
+    )
+
+
+def test_checkpoint_rpcs_round_trip_and_keep_latest(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    thread = thread_id_for(user_id, conversation)
+
+    _put(stub, metadata, thread, "0001", body=b"first")
+    _put(stub, metadata, thread, "0002", parent="0001", body=b"second")
+    stub.PutCheckpointWrites(
+        chat_pb2.PutCheckpointWritesRequest(
+            thread_id=thread, checkpoint_ns="", checkpoint_id="0002", task_id="t1",
+            task_path="", replace=False,
+            writes=[chat_pb2.CheckpointWrite(idx=0, channel="c", value_type="msgpack",
+                                             value=b"w")],
+        ),
+        metadata=metadata,
+    )
+
+    latest = stub.GetCheckpoint(
+        chat_pb2.GetCheckpointRequest(thread_id=thread, checkpoint_ns=""), metadata=metadata
+    )
+    assert latest.found and latest.checkpoint_id == "0002"
+    assert latest.checkpoint == b"second" and latest.parent_checkpoint_id == "0001"
+    assert [(w.task_id, w.channel, w.value) for w in latest.writes] == [("t1", "c", b"w")]
+
+    older = stub.GetCheckpoint(
+        chat_pb2.GetCheckpointRequest(thread_id=thread, checkpoint_ns="", checkpoint_id="0001"),
+        metadata=metadata,
+    )
+    assert older.found and older.checkpoint == b"first"
+
+    stub.KeepLatestCheckpoint(chat_pb2.KeepLatestCheckpointRequest(thread_id=thread),
+                              metadata=metadata)
+    gone = stub.GetCheckpoint(
+        chat_pb2.GetCheckpointRequest(thread_id=thread, checkpoint_ns="", checkpoint_id="0001"),
+        metadata=metadata,
+    )
+    assert not gone.found
+
+
+def test_checkpoint_rpcs_refuse_another_users_thread(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    other = make_user("other_user", "correct-horse")
+    conversation = db.create_conversation(other, "Theirs")["id"]
+    thread = thread_id_for(other, conversation)
+
+    with pytest.raises(grpc.RpcError) as error:
+        _put(stub, metadata, thread, "0001")
+    assert error.value.code() == grpc.StatusCode.NOT_FOUND
+    with pytest.raises(grpc.RpcError) as error:
+        stub.GetCheckpoint(chat_pb2.GetCheckpointRequest(thread_id=thread), metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.NOT_FOUND

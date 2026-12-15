@@ -99,6 +99,26 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.SaveStoppedDraftRequest.SerializeToString,
                 response_deserializer=chat__pb2.SaveStoppedDraftResponse.FromString,
                 _registered_method=True)
+        self.GetCheckpoint = channel.unary_unary(
+                '/chat.ChatService/GetCheckpoint',
+                request_serializer=chat__pb2.GetCheckpointRequest.SerializeToString,
+                response_deserializer=chat__pb2.GetCheckpointResponse.FromString,
+                _registered_method=True)
+        self.PutCheckpoint = channel.unary_unary(
+                '/chat.ChatService/PutCheckpoint',
+                request_serializer=chat__pb2.PutCheckpointRequest.SerializeToString,
+                response_deserializer=chat__pb2.PutCheckpointResponse.FromString,
+                _registered_method=True)
+        self.PutCheckpointWrites = channel.unary_unary(
+                '/chat.ChatService/PutCheckpointWrites',
+                request_serializer=chat__pb2.PutCheckpointWritesRequest.SerializeToString,
+                response_deserializer=chat__pb2.PutCheckpointWritesResponse.FromString,
+                _registered_method=True)
+        self.KeepLatestCheckpoint = channel.unary_unary(
+                '/chat.ChatService/KeepLatestCheckpoint',
+                request_serializer=chat__pb2.KeepLatestCheckpointRequest.SerializeToString,
+                response_deserializer=chat__pb2.KeepLatestCheckpointResponse.FromString,
+                _registered_method=True)
         self.DeleteStoppedDraft = channel.unary_unary(
                 '/chat.ChatService/DeleteStoppedDraft',
                 request_serializer=chat__pb2.DeleteStoppedDraftRequest.SerializeToString,
@@ -342,6 +362,30 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def SaveStoppedDraft(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetCheckpoint(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PutCheckpoint(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PutCheckpointWrites(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def KeepLatestCheckpoint(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -613,6 +657,26 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.SaveStoppedDraft,
                     request_deserializer=chat__pb2.SaveStoppedDraftRequest.FromString,
                     response_serializer=chat__pb2.SaveStoppedDraftResponse.SerializeToString,
+            ),
+            'GetCheckpoint': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCheckpoint,
+                    request_deserializer=chat__pb2.GetCheckpointRequest.FromString,
+                    response_serializer=chat__pb2.GetCheckpointResponse.SerializeToString,
+            ),
+            'PutCheckpoint': grpc.unary_unary_rpc_method_handler(
+                    servicer.PutCheckpoint,
+                    request_deserializer=chat__pb2.PutCheckpointRequest.FromString,
+                    response_serializer=chat__pb2.PutCheckpointResponse.SerializeToString,
+            ),
+            'PutCheckpointWrites': grpc.unary_unary_rpc_method_handler(
+                    servicer.PutCheckpointWrites,
+                    request_deserializer=chat__pb2.PutCheckpointWritesRequest.FromString,
+                    response_serializer=chat__pb2.PutCheckpointWritesResponse.SerializeToString,
+            ),
+            'KeepLatestCheckpoint': grpc.unary_unary_rpc_method_handler(
+                    servicer.KeepLatestCheckpoint,
+                    request_deserializer=chat__pb2.KeepLatestCheckpointRequest.FromString,
+                    response_serializer=chat__pb2.KeepLatestCheckpointResponse.SerializeToString,
             ),
             'DeleteStoppedDraft': grpc.unary_unary_rpc_method_handler(
                     servicer.DeleteStoppedDraft,
@@ -1131,6 +1195,114 @@ class ChatService:
             '/chat.ChatService/SaveStoppedDraft',
             chat__pb2.SaveStoppedDraftRequest.SerializeToString,
             chat__pb2.SaveStoppedDraftResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCheckpoint(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/GetCheckpoint',
+            chat__pb2.GetCheckpointRequest.SerializeToString,
+            chat__pb2.GetCheckpointResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PutCheckpoint(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/PutCheckpoint',
+            chat__pb2.PutCheckpointRequest.SerializeToString,
+            chat__pb2.PutCheckpointResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PutCheckpointWrites(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/PutCheckpointWrites',
+            chat__pb2.PutCheckpointWritesRequest.SerializeToString,
+            chat__pb2.PutCheckpointWritesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def KeepLatestCheckpoint(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/KeepLatestCheckpoint',
+            chat__pb2.KeepLatestCheckpointRequest.SerializeToString,
+            chat__pb2.KeepLatestCheckpointResponse.FromString,
             options,
             channel_credentials,
             insecure,

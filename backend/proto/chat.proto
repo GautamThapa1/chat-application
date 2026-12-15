@@ -663,6 +663,55 @@ message ListNotesResponse {
   int32 total_count   = 2;
 }
 
+
+// Checkpoints for the orchestrator's RPC-backed LangGraph saver. Blobs are
+// serialized by the caller; chat stores them as they are.
+message CheckpointWrite {
+  string task_id = 1;
+  int32 idx = 2;
+  string channel = 3;
+  string value_type = 4;
+  bytes value = 5;
+}
+message GetCheckpointRequest {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  string checkpoint_id = 3;  // empty: the newest
+}
+message GetCheckpointResponse {
+  bool found = 1;
+  string checkpoint_id = 2;
+  string parent_checkpoint_id = 3;
+  string checkpoint_type = 4;
+  bytes checkpoint = 5;
+  string metadata_type = 6;
+  bytes metadata = 7;
+  repeated CheckpointWrite writes = 8;
+}
+message PutCheckpointRequest {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  string checkpoint_id = 3;
+  string parent_checkpoint_id = 4;
+  string checkpoint_type = 5;
+  bytes checkpoint = 6;
+  string metadata_type = 7;
+  bytes metadata = 8;
+}
+message PutCheckpointResponse {}
+message PutCheckpointWritesRequest {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  string checkpoint_id = 3;
+  string task_id = 4;
+  string task_path = 5;
+  bool replace = 6;  // special writes (errors, interrupts) replace
+  repeated CheckpointWrite writes = 7;
+}
+message PutCheckpointWritesResponse {}
+message KeepLatestCheckpointRequest { string thread_id = 1; }
+message KeepLatestCheckpointResponse {}
+
 service ChatService {
   rpc SendMessage(ChatMessage) returns (ChatResponse);
   rpc StreamMessage(ChatTurnRequest) returns (stream ChatEvent);
@@ -677,6 +726,10 @@ service ChatService {
   rpc SaveConversation(SaveConversationRequest) returns (SaveConversationResponse);
   rpc ClaimStop(ClaimStopRequest) returns (ClaimStopResponse);
   rpc SaveStoppedDraft(SaveStoppedDraftRequest) returns (SaveStoppedDraftResponse);
+  rpc GetCheckpoint(GetCheckpointRequest) returns (GetCheckpointResponse);
+  rpc PutCheckpoint(PutCheckpointRequest) returns (PutCheckpointResponse);
+  rpc PutCheckpointWrites(PutCheckpointWritesRequest) returns (PutCheckpointWritesResponse);
+  rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
   rpc ListRecordProposals(ListRecordProposalsRequest) returns (ListRecordProposalsResponse);
   rpc ResolveRecordProposal(ResolveRecordProposalRequest) returns (ResolveRecordProposalResponse);

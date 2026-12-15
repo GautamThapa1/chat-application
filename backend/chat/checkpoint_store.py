@@ -110,18 +110,20 @@ class SqlCipherSaver(BaseCheckpointSaver[str]):
         thread_id = configurable["thread_id"]
         ns = configurable.get("checkpoint_ns", "")
         checkpoint_id = get_checkpoint_id(config)
-        query = "SELECT * FROM agent_checkpoints WHERE thread_id = ? AND checkpoint_ns = ?"
-        params: list[Any] = [thread_id, ns]
-        if checkpoint_id:
-            query += " AND checkpoint_id = ?"
-            params.append(checkpoint_id)
-        query += " ORDER BY checkpoint_id DESC LIMIT 1"
-        conn = db.get_connection()
-        try:
-            row = conn.execute(query, params).fetchone()
-            return self._tuple(conn, row) if row else None
-        finally:
-            conn.close()
+        raw = get_raw(thread_id, ns, checkpoint_id or "")
+        if raw is None:
+            return None
+        return CheckpointTuple(
+            config=_thread_config(thread_id, ns, raw["checkpoint_id"]),
+            checkpoint=self.serde.loads_typed((raw["checkpoint_type"], raw["checkpoint"])),
+            metadata=self.serde.loads_typed((raw["metadata_type"], raw["metadata"])),
+            parent_config=(_thread_config(thread_id, ns, raw["parent_checkpoint_id"])
+                           if raw["parent_checkpoint_id"] else None),
+            pending_writes=[
+                (w["task_id"], w["channel"], self.serde.loads_typed((w["value_type"], w["value"])))
+                for w in raw["writes"]
+            ],
+        )
 
     def list(
         self,
@@ -172,26 +174,12 @@ class SqlCipherSaver(BaseCheckpointSaver[str]):
         configurable = config["configurable"]
         thread_id = configurable["thread_id"]
         ns = configurable.get("checkpoint_ns", "")
-        user_id, conversation_id = _owner(thread_id)
         checkpoint_type, checkpoint_blob = self.serde.dumps_typed(strip_images(checkpoint))
         metadata_type, metadata_blob = self.serde.dumps_typed(
             get_checkpoint_metadata(config, metadata)
         )
-        conn = db.get_connection()
-        try:
-            with conn:
-                conn.execute(
-                    """INSERT OR REPLACE INTO agent_checkpoints
-                       (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
-                        user_id, conversation_id, checkpoint_type, checkpoint,
-                        metadata_type, metadata)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (thread_id, ns, checkpoint["id"], configurable.get("checkpoint_id"),
-                     user_id, conversation_id, checkpoint_type, checkpoint_blob,
-                     metadata_type, metadata_blob),
-                )
-        finally:
-            conn.close()
+        put_raw(thread_id, ns, checkpoint["id"], configurable.get("checkpoint_id") or "",
+                checkpoint_type, checkpoint_blob, metadata_type, metadata_blob)
         return _thread_config(thread_id, ns, checkpoint["id"])
 
     def put_writes(
@@ -207,22 +195,10 @@ class SqlCipherSaver(BaseCheckpointSaver[str]):
         rows = []
         for index, (channel, value) in enumerate(writes):
             value_type, value_blob = self.serde.dumps_typed(strip_images(value))
-            rows.append((*key, task_id, WRITES_IDX_MAP.get(channel, index),
-                         channel, value_type, value_blob, task_path))
+            rows.append((WRITES_IDX_MAP.get(channel, index), channel, value_type, value_blob))
         # Special writes (errors, interrupts) replace; ordinary ones keep the first.
-        verb = "REPLACE" if all(channel in WRITES_IDX_MAP for channel, _ in writes) else "IGNORE"
-        conn = db.get_connection()
-        try:
-            with conn:
-                conn.executemany(
-                    f"""INSERT OR {verb} INTO agent_checkpoint_writes
-                        (thread_id, checkpoint_ns, checkpoint_id, task_id, idx,
-                         channel, value_type, value, task_path)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    rows,
-                )
-        finally:
-            conn.close()
+        replace = all(channel in WRITES_IDX_MAP for channel, _ in writes)
+        put_writes_raw(*key, task_id, task_path, rows, replace)
 
     def delete_thread(self, thread_id: str) -> None:
         conn = db.get_connection()
@@ -297,6 +273,85 @@ __all__ = ["SqlCipherSaver", "thread_id_for"]
 
 
 _saver: SqlCipherSaver | None = None
+
+
+def owns_thread(user_id: int, thread_id: str) -> bool:
+    """True when ``thread_id`` names one of ``user_id``'s own conversations."""
+    try:
+        owner, _ = _owner(thread_id)
+    except (ValueError, IndexError):
+        return False
+    return owner == user_id
+
+
+def get_raw(thread_id: str, ns: str, checkpoint_id: str) -> dict | None:
+    """The newest checkpoint of a thread (or the named one), blobs as stored."""
+    query = "SELECT * FROM agent_checkpoints WHERE thread_id = ? AND checkpoint_ns = ?"
+    params: list[Any] = [thread_id, ns]
+    if checkpoint_id:
+        query += " AND checkpoint_id = ?"
+        params.append(checkpoint_id)
+    query += " ORDER BY checkpoint_id DESC LIMIT 1"
+    conn = db.get_connection()
+    try:
+        row = conn.execute(query, params).fetchone()
+        if row is None:
+            return None
+        writes = conn.execute(
+            """SELECT task_id, idx, channel, value_type, value FROM agent_checkpoint_writes
+                WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?
+                ORDER BY task_id, idx""",
+            (thread_id, ns, row["checkpoint_id"]),
+        ).fetchall()
+        return {
+            "checkpoint_id": row["checkpoint_id"],
+            "parent_checkpoint_id": row["parent_checkpoint_id"] or "",
+            "checkpoint_type": row["checkpoint_type"], "checkpoint": row["checkpoint"],
+            "metadata_type": row["metadata_type"], "metadata": row["metadata"],
+            "writes": [dict(w) for w in writes],
+        }
+    finally:
+        conn.close()
+
+
+def put_raw(thread_id: str, ns: str, checkpoint_id: str, parent_id: str,
+            checkpoint_type: str, checkpoint: bytes, metadata_type: str,
+            metadata: bytes) -> None:
+    user_id, conversation_id = _owner(thread_id)
+    conn = db.get_connection()
+    try:
+        with conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO agent_checkpoints
+                   (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
+                    user_id, conversation_id, checkpoint_type, checkpoint,
+                    metadata_type, metadata)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (thread_id, ns, checkpoint_id, parent_id or None, user_id, conversation_id,
+                 checkpoint_type, checkpoint, metadata_type, metadata),
+            )
+    finally:
+        conn.close()
+
+
+def put_writes_raw(thread_id: str, ns: str, checkpoint_id: str, task_id: str,
+                   task_path: str, writes: Sequence[tuple[int, str, str, bytes]],
+                   replace: bool) -> None:
+    """Store ``(idx, channel, value_type, value)`` writes for one task."""
+    verb = "REPLACE" if replace else "IGNORE"
+    conn = db.get_connection()
+    try:
+        with conn:
+            conn.executemany(
+                f"""INSERT OR {verb} INTO agent_checkpoint_writes
+                    (thread_id, checkpoint_ns, checkpoint_id, task_id, idx,
+                     channel, value_type, value, task_path)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [(thread_id, ns, checkpoint_id, task_id, idx, channel, vtype, value, task_path)
+                 for idx, channel, vtype, value in writes],
+            )
+    finally:
+        conn.close()
 
 
 def agent_saver() -> SqlCipherSaver:

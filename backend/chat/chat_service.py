@@ -16,6 +16,7 @@ from google.genai import errors as genai_errors
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.chat import clear_cards, journal, record_proposals
 from backend.chat import attachments, db, memory_store, text_items, trackers
+from backend.chat import checkpoint_store
 from backend.chat.checkpoint_store import turn_checkpoint
 from backend.chat.llm_data import ChatDataAdapter
 from backend.llm.tracker_units import to_x100
@@ -774,6 +775,54 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         return chat_pb2.SaveStoppedDraftResponse(outcome=outcome)
+
+    async def _own_thread(self, context, thread_id: str) -> None:
+        # Another user's thread (or a malformed id) is NOT_FOUND, never 403.
+        if not checkpoint_store.owns_thread(current_user_id(), thread_id):
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Thread not found.")
+
+    async def GetCheckpoint(self, request, context):
+        await self._own_thread(context, request.thread_id)
+        raw = await asyncio.to_thread(
+            checkpoint_store.get_raw, request.thread_id, request.checkpoint_ns,
+            request.checkpoint_id,
+        )
+        if raw is None:
+            return chat_pb2.GetCheckpointResponse(found=False)
+        return chat_pb2.GetCheckpointResponse(
+            found=True,
+            checkpoint_id=raw["checkpoint_id"],
+            parent_checkpoint_id=raw["parent_checkpoint_id"],
+            checkpoint_type=raw["checkpoint_type"], checkpoint=raw["checkpoint"],
+            metadata_type=raw["metadata_type"], metadata=raw["metadata"],
+            writes=[chat_pb2.CheckpointWrite(**w) for w in raw["writes"]],
+        )
+
+    async def PutCheckpoint(self, request, context):
+        await self._own_thread(context, request.thread_id)
+        await _require_text(context, request.checkpoint_id)
+        await asyncio.to_thread(
+            checkpoint_store.put_raw, request.thread_id, request.checkpoint_ns,
+            request.checkpoint_id, request.parent_checkpoint_id, request.checkpoint_type,
+            request.checkpoint, request.metadata_type, request.metadata,
+        )
+        return chat_pb2.PutCheckpointResponse()
+
+    async def PutCheckpointWrites(self, request, context):
+        await self._own_thread(context, request.thread_id)
+        await _require_text(context, request.checkpoint_id, request.task_id)
+        await asyncio.to_thread(
+            checkpoint_store.put_writes_raw, request.thread_id, request.checkpoint_ns,
+            request.checkpoint_id, request.task_id, request.task_path,
+            [(w.idx, w.channel, w.value_type, w.value) for w in request.writes],
+            request.replace,
+        )
+        return chat_pb2.PutCheckpointWritesResponse()
+
+    async def KeepLatestCheckpoint(self, request, context):
+        await self._own_thread(context, request.thread_id)
+        await asyncio.to_thread(checkpoint_store.agent_saver().keep_latest, request.thread_id)
+        return chat_pb2.KeepLatestCheckpointResponse()
 
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,
