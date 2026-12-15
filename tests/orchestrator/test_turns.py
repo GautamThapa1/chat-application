@@ -111,3 +111,24 @@ def test_turns_beyond_the_limit_are_refused_as_resource_exhausted(chat):
 
     assert asyncio.run(go()) == grpc.StatusCode.RESOURCE_EXHAUSTED
     assert turns.MAX_CONCURRENT_TURNS == 40
+
+
+def test_a_turn_reaches_records_through_the_web_apps_own_port(chat, monkeypatch):
+    """In production the library's records port is RemoteRecords, which takes
+    the user from the running turn; it must work inside a real turn."""
+    from backend.chat import data_rpc
+    from backend.llm import ports
+    from backend.llm.graph import book_question
+    from backend.orchestrator.llm_ports import RemoteRecords
+
+    user_id, _, _, sync_stub = chat
+    asked = []
+    monkeypatch.setattr(data_rpc._records, "books_enabled",
+                        lambda user: asked.append(user) or False)
+    monkeypatch.setattr(ports, "_records", RemoteRecords(sync_stub))
+    book_question._cache.clear()
+
+    events = run_turn(chat, _Client([_chunk("Hi.")]), request_id="records-req")
+
+    assert events[-1].WhichOneof("payload") == "completed"
+    assert asked == [user_id]
