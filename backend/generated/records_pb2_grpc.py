@@ -113,6 +113,56 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.VectorsNeededRequest.SerializeToString,
                 response_deserializer=records__pb2.VectorJobs.FromString,
                 _registered_method=True)
+        self.SaveItem = channel.unary_unary(
+                '/records.RecordsService/SaveItem',
+                request_serializer=records__pb2.SaveItemRequest.SerializeToString,
+                response_deserializer=records__pb2.ItemJson.FromString,
+                _registered_method=True)
+        self.UpdateItem = channel.unary_unary(
+                '/records.RecordsService/UpdateItem',
+                request_serializer=records__pb2.UpdateItemRequest.SerializeToString,
+                response_deserializer=records__pb2.ItemJson.FromString,
+                _registered_method=True)
+        self.DeleteItem = channel.unary_unary(
+                '/records.RecordsService/DeleteItem',
+                request_serializer=records__pb2.DeleteItemRequest.SerializeToString,
+                response_deserializer=records__pb2.DeleteItemResponse.FromString,
+                _registered_method=True)
+        self.ClearItems = channel.unary_unary(
+                '/records.RecordsService/ClearItems',
+                request_serializer=records__pb2.ClearItemsRequest.SerializeToString,
+                response_deserializer=records__pb2.Deleted.FromString,
+                _registered_method=True)
+        self.GetItem = channel.unary_unary(
+                '/records.RecordsService/GetItem',
+                request_serializer=records__pb2.ItemRef.SerializeToString,
+                response_deserializer=records__pb2.ItemJson.FromString,
+                _registered_method=True)
+        self.ListItems = channel.unary_unary(
+                '/records.RecordsService/ListItems',
+                request_serializer=records__pb2.ListItemsRequest.SerializeToString,
+                response_deserializer=records__pb2.ItemPage.FromString,
+                _registered_method=True)
+        self.SearchItems = channel.unary_unary(
+                '/records.RecordsService/SearchItems',
+                request_serializer=records__pb2.SearchItemsRequest.SerializeToString,
+                response_deserializer=records__pb2.ItemPage.FromString,
+                _registered_method=True)
+        self.ClaimEmbeddingJobs = channel.unary_unary(
+                '/records.RecordsService/ClaimEmbeddingJobs',
+                request_serializer=records__pb2.ClaimEmbeddingJobsRequest.SerializeToString,
+                response_deserializer=records__pb2.EmbeddingJobs.FromString,
+                _registered_method=True)
+        self.StoreEmbedding = channel.unary_unary(
+                '/records.RecordsService/StoreEmbedding',
+                request_serializer=records__pb2.StoreEmbeddingRequest.SerializeToString,
+                response_deserializer=records__pb2.Stored.FromString,
+                _registered_method=True)
+        self.FailEmbedding = channel.unary_unary(
+                '/records.RecordsService/FailEmbedding',
+                request_serializer=records__pb2.FailEmbeddingRequest.SerializeToString,
+                response_deserializer=records__pb2.Empty.FromString,
+                _registered_method=True)
         self.CreateTrackerRecord = channel.unary_unary(
                 '/records.RecordsService/CreateTrackerRecord',
                 request_serializer=records__pb2.CreateTrackerRecordRequest.SerializeToString,
@@ -267,6 +317,71 @@ class RecordsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SaveItem(self, request, context):
+        """Notes and memories (plan 2b). Item JSON carries the fields chat's tools
+        returned; writes take an idempotency key (a reused key with other
+        arguments is ALREADY_EXISTS).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateItem(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteItem(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClearItems(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetItem(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListItems(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchItems(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClaimEmbeddingJobs(self, request, context):
+        """Embedding jobs: Claim and Fail are token-only (jobs span users); Store
+        runs as the item's user.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def StoreEmbedding(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FailEmbedding(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def CreateTrackerRecord(self, request, context):
         """Trackers. Totals are per unit: units are never added together.
         """
@@ -400,6 +515,56 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     servicer.JournalVectorsNeeded,
                     request_deserializer=records__pb2.VectorsNeededRequest.FromString,
                     response_serializer=records__pb2.VectorJobs.SerializeToString,
+            ),
+            'SaveItem': grpc.unary_unary_rpc_method_handler(
+                    servicer.SaveItem,
+                    request_deserializer=records__pb2.SaveItemRequest.FromString,
+                    response_serializer=records__pb2.ItemJson.SerializeToString,
+            ),
+            'UpdateItem': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateItem,
+                    request_deserializer=records__pb2.UpdateItemRequest.FromString,
+                    response_serializer=records__pb2.ItemJson.SerializeToString,
+            ),
+            'DeleteItem': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteItem,
+                    request_deserializer=records__pb2.DeleteItemRequest.FromString,
+                    response_serializer=records__pb2.DeleteItemResponse.SerializeToString,
+            ),
+            'ClearItems': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClearItems,
+                    request_deserializer=records__pb2.ClearItemsRequest.FromString,
+                    response_serializer=records__pb2.Deleted.SerializeToString,
+            ),
+            'GetItem': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetItem,
+                    request_deserializer=records__pb2.ItemRef.FromString,
+                    response_serializer=records__pb2.ItemJson.SerializeToString,
+            ),
+            'ListItems': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListItems,
+                    request_deserializer=records__pb2.ListItemsRequest.FromString,
+                    response_serializer=records__pb2.ItemPage.SerializeToString,
+            ),
+            'SearchItems': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchItems,
+                    request_deserializer=records__pb2.SearchItemsRequest.FromString,
+                    response_serializer=records__pb2.ItemPage.SerializeToString,
+            ),
+            'ClaimEmbeddingJobs': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimEmbeddingJobs,
+                    request_deserializer=records__pb2.ClaimEmbeddingJobsRequest.FromString,
+                    response_serializer=records__pb2.EmbeddingJobs.SerializeToString,
+            ),
+            'StoreEmbedding': grpc.unary_unary_rpc_method_handler(
+                    servicer.StoreEmbedding,
+                    request_deserializer=records__pb2.StoreEmbeddingRequest.FromString,
+                    response_serializer=records__pb2.Stored.SerializeToString,
+            ),
+            'FailEmbedding': grpc.unary_unary_rpc_method_handler(
+                    servicer.FailEmbedding,
+                    request_deserializer=records__pb2.FailEmbeddingRequest.FromString,
+                    response_serializer=records__pb2.Empty.SerializeToString,
             ),
             'CreateTrackerRecord': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateTrackerRecord,
@@ -856,6 +1021,276 @@ class RecordsService:
             '/records.RecordsService/JournalVectorsNeeded',
             records__pb2.VectorsNeededRequest.SerializeToString,
             records__pb2.VectorJobs.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SaveItem(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/SaveItem',
+            records__pb2.SaveItemRequest.SerializeToString,
+            records__pb2.ItemJson.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateItem(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpdateItem',
+            records__pb2.UpdateItemRequest.SerializeToString,
+            records__pb2.ItemJson.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteItem(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/DeleteItem',
+            records__pb2.DeleteItemRequest.SerializeToString,
+            records__pb2.DeleteItemResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClearItems(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ClearItems',
+            records__pb2.ClearItemsRequest.SerializeToString,
+            records__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetItem(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/GetItem',
+            records__pb2.ItemRef.SerializeToString,
+            records__pb2.ItemJson.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListItems(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ListItems',
+            records__pb2.ListItemsRequest.SerializeToString,
+            records__pb2.ItemPage.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchItems(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/SearchItems',
+            records__pb2.SearchItemsRequest.SerializeToString,
+            records__pb2.ItemPage.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClaimEmbeddingJobs(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ClaimEmbeddingJobs',
+            records__pb2.ClaimEmbeddingJobsRequest.SerializeToString,
+            records__pb2.EmbeddingJobs.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StoreEmbedding(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/StoreEmbedding',
+            records__pb2.StoreEmbeddingRequest.SerializeToString,
+            records__pb2.Stored.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FailEmbedding(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/FailEmbedding',
+            records__pb2.FailEmbeddingRequest.SerializeToString,
+            records__pb2.Empty.FromString,
             options,
             channel_credentials,
             insecure,

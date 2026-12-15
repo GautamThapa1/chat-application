@@ -15,12 +15,14 @@ from backend.generated import records_pb2, records_pb2_grpc
 from datetime import date
 
 from backend.internal_auth import InternalInterceptor, current_timezone, current_user_id
-from backend.records import books, journal, normalize, store, trackers, types
+from backend.records import books, items, journal, normalize, store, trackers, types
 
 CHUNK_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 TOKEN_ONLY_METHODS = frozenset({"/records.RecordsService/Snapshot",
-                                "/records.RecordsService/JournalVectorsNeeded"})
+                                "/records.RecordsService/JournalVectorsNeeded",
+                                "/records.RecordsService/ClaimEmbeddingJobs",
+                                "/records.RecordsService/FailEmbedding"})
 
 
 def _snapshot_bytes() -> bytes:
@@ -51,6 +53,10 @@ async def _call(context, work, *args, **kwargs):
     """Run a store function in a thread; map its errors to gRPC codes."""
     try:
         return await asyncio.to_thread(work, *args, **kwargs)
+    except items.IdempotencyConflict as exc:
+        await context.abort(grpc.StatusCode.ALREADY_EXISTS, str(exc))
+    except items.IdempotencyInProgress as exc:
+        await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
     except store.InvalidInput as exc:
         await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
     except store.StaleVersion as exc:
@@ -206,6 +212,67 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
         jobs = await _call(context, journal.vectors_needed, request.model,
                            min(max(request.limit or 20, 1), 100))
         return records_pb2.VectorJobs(jobs=[records_pb2.VectorJob(**job) for job in jobs])
+
+    # ---- Notes and memories (plan 2b) ----------------------------------------
+    async def SaveItem(self, request, context):
+        item = await _call(context, items.save, request.kind, current_user_id(),
+                           request.title, request.content, request.key)
+        return records_pb2.ItemJson(item_json=json.dumps(item))
+
+    async def UpdateItem(self, request, context):
+        expected = None
+        if request.expected_json:
+            try:
+                expected = json.loads(request.expected_json)
+            except ValueError:
+                expected = []
+            if not isinstance(expected, dict):
+                await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        item = await _call(context, items.update, request.kind, current_user_id(), request.id,
+                           request.title, request.content, request.key, expected)
+        return records_pb2.ItemJson(item_json=json.dumps(item))
+
+    async def DeleteItem(self, request, context):
+        done = await _call(context, items.delete, request.kind, current_user_id(), request.id,
+                           request.key)
+        return records_pb2.DeleteItemResponse(success=done["success"])
+
+    async def ClearItems(self, request, context):
+        done = await _call(context, items.clear, request.kind, current_user_id(), request.key)
+        return records_pb2.Deleted(count=done["deleted_count"])
+
+    async def GetItem(self, request, context):
+        item = await _call(context, items.get, request.kind, current_user_id(), request.id)
+        if item is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Not found.")
+        return records_pb2.ItemJson(item_json=json.dumps(item))
+
+    async def ListItems(self, request, context):
+        rows, total = await _call(context, items.list_page, request.kind, current_user_id(),
+                                  request.limit or 20, request.offset)
+        return records_pb2.ItemPage(items_json=json.dumps(rows), total_count=total)
+
+    async def SearchItems(self, request, context):
+        rows = await _call(context, items.search, request.kind, current_user_id(),
+                           request.keyword, list(request.query_vector), request.model,
+                           request.limit or 20)
+        return records_pb2.ItemPage(items_json=json.dumps(rows), total_count=len(rows))
+
+    async def ClaimEmbeddingJobs(self, request, context):
+        jobs = await _call(context, items.claim_jobs, request.limit, request.lease_owner)
+        return records_pb2.EmbeddingJobs(jobs=[records_pb2.EmbeddingJob(
+            item_id=j["id"], user_id=j["user_id"], kind=j["kind"], title=j["title"],
+            content=j["content"]) for j in jobs])
+
+    async def StoreEmbedding(self, request, context):
+        stored = await _call(context, items.store_embedding, request.kind, current_user_id(),
+                             request.item_id, list(request.vector), request.model,
+                             request.content_hash)
+        return records_pb2.Stored(stored=stored)
+
+    async def FailEmbedding(self, request, context):
+        await _call(context, items.record_failure, request.item_id, request.error)
+        return records_pb2.Empty()
 
     # ---- Trackers ---------------------------------------------------------
     async def GetTrackerRecord(self, request, context):

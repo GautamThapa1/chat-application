@@ -70,7 +70,7 @@ def write(user_id: int, key: str, work) -> dict:
 
 
 def init_db() -> None:
-    from backend.records import books, journal, trackers
+    from backend.records import books, items, journal, trackers
 
     conn = get_connection()
     try:
@@ -88,5 +88,6 @@ def init_db() -> None:
             journal.create_tables(conn)
             trackers.create_tables(conn)
             books.create_tables(conn)
+            items.create_tables(conn)
     finally:
         conn.close()

@@ -84,3 +84,16 @@ def is_relevant(similarity: float | None, score: float) -> bool:
     if similarity is None:
         return False
     return MIN_SIMILARITY is None or similarity >= MIN_SIMILARITY
+
+
+def keyword_scores(rows, query: str) -> dict[int, float]:
+    """Row id to score, for the rows that match at all (chat's search_text)."""
+    scores = {row["id"]: keyword_score(query, row["title"], row["content"]) for row in rows}
+    return {row_id: score for row_id, score in scores.items() if score > 0}
+
+
+def rank_by_keywords(rows, query: str) -> list[dict]:
+    """Matching rows, best first; equal scores keep their id order."""
+    scores = keyword_scores(rows, query)
+    matches = [dict(row) for row in rows if row["id"] in scores]
+    return sorted(matches, key=lambda row: (-scores[row["id"]], row["id"]))

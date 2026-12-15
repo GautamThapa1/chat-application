@@ -35,6 +35,22 @@ service RecordsService {
   // (token only: the embedding worker asks, then stores each as its user).
   rpc JournalVectorsNeeded(VectorsNeededRequest) returns (VectorJobs);
 
+  // Notes and memories (plan 2b). Item JSON carries the fields chat's tools
+  // returned; writes take an idempotency key (a reused key with other
+  // arguments is ALREADY_EXISTS).
+  rpc SaveItem(SaveItemRequest) returns (ItemJson);
+  rpc UpdateItem(UpdateItemRequest) returns (ItemJson);
+  rpc DeleteItem(DeleteItemRequest) returns (DeleteItemResponse);
+  rpc ClearItems(ClearItemsRequest) returns (Deleted);
+  rpc GetItem(ItemRef) returns (ItemJson);
+  rpc ListItems(ListItemsRequest) returns (ItemPage);
+  rpc SearchItems(SearchItemsRequest) returns (ItemPage);
+  // Embedding jobs: Claim and Fail are token-only (jobs span users); Store
+  // runs as the item's user.
+  rpc ClaimEmbeddingJobs(ClaimEmbeddingJobsRequest) returns (EmbeddingJobs);
+  rpc StoreEmbedding(StoreEmbeddingRequest) returns (Stored);
+  rpc FailEmbedding(FailEmbeddingRequest) returns (Empty);
+
   // Trackers. Totals are per unit: units are never added together.
   rpc CreateTrackerRecord(CreateTrackerRecordRequest) returns (TrackerRecord);
   rpc GetTrackerRecord(GetTrackerRecordRequest) returns (TrackerRecords);  // 0 or 1
@@ -48,6 +64,75 @@ service RecordsService {
 }
 
 message Empty {}
+
+message ItemRef {
+  string kind = 1;  // note or memory
+  int64 id = 2;
+}
+message ItemJson { string item_json = 1; }
+message SaveItemRequest {
+  string kind = 1;
+  string title = 2;
+  string content = 3;
+  string key = 4;
+}
+message UpdateItemRequest {
+  string kind = 1;
+  int64 id = 2;
+  string title = 3;
+  string content = 4;
+  string key = 5;
+  string expected_json = 6;  // an Undo's undo.after; empty: the last write wins
+}
+message DeleteItemRequest {
+  string kind = 1;
+  int64 id = 2;
+  string key = 3;
+}
+message DeleteItemResponse { bool success = 1; }
+message ClearItemsRequest {
+  string kind = 1;
+  string key = 2;
+}
+message ListItemsRequest {
+  string kind = 1;
+  int32 limit = 2;
+  int32 offset = 3;
+}
+message SearchItemsRequest {
+  string kind = 1;
+  string keyword = 2;
+  repeated float query_vector = 3;  // empty: keywords only
+  string model = 4;
+  int32 limit = 5;
+}
+message ItemPage {
+  string items_json = 1;  // a JSON list
+  int32 total_count = 2;
+}
+message EmbeddingJob {
+  int64 item_id = 1;
+  int64 user_id = 2;
+  string kind = 3;
+  string title = 4;
+  string content = 5;
+}
+message ClaimEmbeddingJobsRequest {
+  int32 limit = 1;
+  string lease_owner = 2;
+}
+message EmbeddingJobs { repeated EmbeddingJob jobs = 1; }
+message StoreEmbeddingRequest {
+  string kind = 1;
+  int64 item_id = 2;
+  repeated float vector = 3;
+  string model = 4;
+  string content_hash = 5;
+}
+message FailEmbeddingRequest {
+  int64 item_id = 1;
+  string error = 2;  // an exception type name, never a message
+}
 
 message RecordType {
   string name                   = 1;
