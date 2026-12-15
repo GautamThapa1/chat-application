@@ -87,6 +87,24 @@ class TurnRejected(Exception):
         return self._details
 
 
+def startup_summary() -> str:
+    """The turn settings the web app runs with, for its startup line. Names,
+    models and on/off only: a secret is never printed."""
+    import os
+
+    from backend.llm.embeddings import embedding_model
+
+    def on(*names: str) -> str:
+        return "on" if all(os.getenv(name) for name in names) else "off"
+
+    return (
+        f"model={os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')} "
+        f"embeddings={embedding_model()} "
+        f"max_input_tokens={os.getenv('GEMINI_MAX_INPUT_TOKENS', '24000')} "
+        f"web_search={on('TAVILY_API_KEY')} push={on('VAPID_PRIVATE_KEY', 'VAPID_SUBJECT')}"
+    )
+
+
 def change_cards(tool: str, result) -> list[dict]:
     """The Undo cards a saved reply keeps from one streamed tool result (as chat
     kept them): an update with an `undo`, and each create_tasks revision as the

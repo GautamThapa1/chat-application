@@ -1,6 +1,7 @@
 """FastAPI orchestrator: WebSocket bridge to the internal gRPC ChatService."""
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -95,6 +96,7 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     reminders = ReminderWorker.from_env(sync_stub)  # Web Push goes out from here too
     if reminders is not None:
         reminders.start()
+    logging.getLogger(__name__).info("Web app runs turns: %s", turns.startup_summary())
     try:
         yield # pasue point to give handle to FastAPI
     finally:

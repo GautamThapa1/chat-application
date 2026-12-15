@@ -139,3 +139,19 @@ def test_trace_context_closed_from_another_context_does_not_raise():
     manager = log.trace_context("t-2")
     contextvars.copy_context().run(manager.__enter__)
     contextvars.copy_context().run(manager.__exit__, None, None, None)
+
+
+def test_the_web_app_startup_line_names_turn_settings_but_never_secrets(monkeypatch):
+    from backend.orchestrator import turns
+    secrets = {"GEMINI_API_KEY": "AIza-secret-1", "TAVILY_API_KEY": "tvly-secret-3",
+               "VAPID_PRIVATE_KEY": "vapid-secret-4"}
+    for name, value in secrets.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-test")
+    monkeypatch.setenv("VAPID_SUBJECT", "mailto:x@example.com")
+
+    line = turns.startup_summary()
+
+    assert "model=gemini-test" in line and "web_search=on" in line and "push=on" in line
+    assert "max_input_tokens=" in line and "embeddings=" in line
+    assert not any(value in line for value in secrets.values())
