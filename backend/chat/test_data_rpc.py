@@ -62,3 +62,30 @@ def test_turn_create_adds_then_returns_the_same_item(grpc_runtime):
     _, _, again = _call(stub, metadata, "turn_create", **args)
     assert again["item"]["id"] == first["item"]["id"]
     assert len(db.search_notes(user_id, "Plan")) == 1
+
+
+def test_call_data_serves_the_records_port_with_iso_dates(grpc_runtime, monkeypatch):
+    from backend.chat import data_rpc
+
+    seen = {}
+
+    def fake_totals(user_id, start, end, category="", unit=""):
+        seen.update(user_id=user_id, start=start, end=end, category=category)
+        return {"rows": []}
+
+    monkeypatch.setattr(data_rpc._records, "tracker_totals", fake_totals)
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    kind, _, result = _call(stub, metadata, "tracker_totals",
+                            start="2026-12-01", end=None, category="food")
+    from datetime import date
+    assert kind == "" and result == {"rows": []}
+    assert seen == {"user_id": user_id, "start": date(2026, 12, 1), "end": None,
+                    "category": "food"}
+
+
+def test_records_port_methods_without_a_user_take_none():
+    from backend.chat import data_rpc
+
+    assert data_rpc.call(7, "tracker_version", {"record": {"version": "v3"}}) == \
+        data_rpc._records.tracker_version({"version": "v3"})

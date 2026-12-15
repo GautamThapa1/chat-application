@@ -9,10 +9,13 @@ arguments can never pick another user. A create keyed on the turn arrives as one
 
 from __future__ import annotations
 
+import inspect
+from datetime import date
 from typing import Any
 
 from backend.chat import db
 from backend.chat.llm_data import ChatDataAdapter
+from backend.chat.llm_records import RecordsAdapter
 from backend.llm import ports
 
 METHODS = frozenset({
@@ -27,7 +30,22 @@ METHODS = frozenset({
     "turn_create",
 })
 
+# ports.RecordsPort, still answered through chat (which calls records) while
+# llm_records needs chat's journal, trackers and record_proposals modules.
+RECORD_METHODS = frozenset({
+    "normalize", "journal_matching_ids", "journal_get_entries", "journal_get_entry",
+    "apply_record_proposal", "books_enabled", "book_list", "tracker_get_record",
+    "tracker_totals", "tracker_records_from_message", "tracker_newest_record_from",
+    "tracker_list_records",
+})
+# RecordsPort methods that take no user.
+PURE_RECORD_METHODS = frozenset({
+    "journal_validate_fields", "journal_entry_version", "tracker_version",
+})
+_DATE_ARGS = ("start", "end")
+
 _adapter = ChatDataAdapter()
+_records = RecordsAdapter()
 
 
 class UnknownCall(ValueError):
@@ -52,15 +70,30 @@ def _turn_create(user_id: int, kind: str, title: str, key: str, claimed: list,
 
 def call(user_id: int, method: str, args: Any) -> Any:
     """Run one allowed data method for ``user_id``; raises UnknownCall."""
-    if method not in METHODS:
-        raise UnknownCall("Unknown data method.")
     if not isinstance(args, dict) or "user_id" in args:
         raise UnknownCall("Invalid arguments.")
-    target = _turn_create if method == "turn_create" else getattr(_adapter, method)
+    args = dict(args)
     try:
-        return target(user_id, **args)
-    except TypeError as exc:  # wrong argument names or count
+        for name in _DATE_ARGS:
+            if args.get(name) is not None:
+                args[name] = date.fromisoformat(args[name])
+    except (TypeError, ValueError) as exc:
         raise UnknownCall("Invalid arguments.") from exc
+    if method in PURE_RECORD_METHODS:
+        target, leading = getattr(_records, method), ()
+    elif method in RECORD_METHODS:
+        target, leading = getattr(_records, method), (user_id,)
+    elif method == "turn_create":
+        target, leading = _turn_create, (user_id,)
+    elif method in METHODS:
+        target, leading = getattr(_adapter, method), (user_id,)
+    else:
+        raise UnknownCall("Unknown data method.")
+    try:  # wrong argument names or count; a TypeError inside still fails loudly
+        inspect.signature(target).bind(*leading, **args)
+    except TypeError as exc:
+        raise UnknownCall("Invalid arguments.") from exc
+    return target(*leading, **args)
 
 
 ERROR_KINDS = (
