@@ -134,6 +134,11 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.ChatTurnRequest.SerializeToString,
                 response_deserializer=chat__pb2.TurnContext.FromString,
                 _registered_method=True)
+        self.SaveTurn = channel.unary_unary(
+                '/chat.ChatService/SaveTurn',
+                request_serializer=chat__pb2.SaveTurnRequest.SerializeToString,
+                response_deserializer=chat__pb2.SaveTurnResponse.FromString,
+                _registered_method=True)
         self.GetJournalQuestion = channel.unary_unary(
                 '/chat.ChatService/GetJournalQuestion',
                 request_serializer=chat__pb2.GetJournalQuestionRequest.SerializeToString,
@@ -429,6 +434,12 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetTurnContext(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SaveTurn(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -747,6 +758,11 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.GetTurnContext,
                     request_deserializer=chat__pb2.ChatTurnRequest.FromString,
                     response_serializer=chat__pb2.TurnContext.SerializeToString,
+            ),
+            'SaveTurn': grpc.unary_unary_rpc_method_handler(
+                    servicer.SaveTurn,
+                    request_deserializer=chat__pb2.SaveTurnRequest.FromString,
+                    response_serializer=chat__pb2.SaveTurnResponse.SerializeToString,
             ),
             'GetJournalQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.GetJournalQuestion,
@@ -1464,6 +1480,33 @@ class ChatService:
             '/chat.ChatService/GetTurnContext',
             chat__pb2.ChatTurnRequest.SerializeToString,
             chat__pb2.TurnContext.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SaveTurn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/SaveTurn',
+            chat__pb2.SaveTurnRequest.SerializeToString,
+            chat__pb2.SaveTurnResponse.FromString,
             options,
             channel_credentials,
             insecure,

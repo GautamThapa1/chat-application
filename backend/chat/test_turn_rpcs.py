@@ -195,3 +195,65 @@ def test_get_turn_context_refuses_another_users_chat(grpc_runtime):
         stub.GetTurnContext(chat_pb2.ChatTurnRequest(conversation_id=theirs, message="hi",
                                                      request_id="r"), metadata=metadata)
     assert error.value.code() == grpc.StatusCode.NOT_FOUND
+
+
+def _replies(user_id, conversation):
+    return [(m["role"], m["content"]) for m in db.get_conversation_messages(user_id, conversation)]
+
+
+def test_save_turn_is_atomic_and_idempotent(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    request = chat_pb2.SaveTurnRequest(conversation_id=conversation, mode="message",
+                                       request_id="r1", message="question", reply="answer")
+    first = stub.SaveTurn(request, metadata=metadata)
+    again = stub.SaveTurn(request, metadata=metadata)
+    assert first.outcome == "saved" and again.outcome == "saved"
+    assert _replies(user_id, conversation) == [("user", "question"), ("assistant", "answer")]
+
+
+def test_save_turn_regenerate_replaces_the_reply(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    db.save_conversation(user_id, conversation, "question", "old", "r1")
+    reply_id = db.get_conversation_messages(user_id, conversation)[1]["id"]
+    stub.SaveTurn(chat_pb2.SaveTurnRequest(
+        conversation_id=conversation, mode="regenerate", request_id="r2", reply="new",
+        assistant_message_id=reply_id, replace_assistant_id=reply_id), metadata=metadata)
+    assert _replies(user_id, conversation) == [("user", "question"), ("assistant", "new")]
+
+
+def test_save_turn_respects_a_stop_claim(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    unclaimed = stub.SaveTurn(chat_pb2.SaveTurnRequest(
+        conversation_id=conversation, mode="message", request_id="r0", message="q",
+        reply="part", stopped=True), metadata=metadata)
+    assert unclaimed.outcome == "not_claimed"
+    assert _replies(user_id, conversation) == []
+
+    assert db.claim_stop(user_id, conversation, "r1") == "claimed"
+    with pytest.raises(grpc.RpcError) as error:
+        stub.SaveTurn(chat_pb2.SaveTurnRequest(
+            conversation_id=conversation, mode="message", request_id="r1", message="q",
+            reply="part and more"), metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.ABORTED
+    stopped = stub.SaveTurn(chat_pb2.SaveTurnRequest(
+        conversation_id=conversation, mode="message", request_id="r1", message="q",
+        reply="part", stopped=True), metadata=metadata)
+    assert stopped.outcome == "saved"
+    assert _replies(user_id, conversation) == [("user", "q"), ("assistant", "part")]
+
+
+def test_save_turn_refuses_bad_change_cards(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    with pytest.raises(grpc.RpcError) as error:
+        stub.SaveTurn(chat_pb2.SaveTurnRequest(
+            conversation_id=conversation, mode="message", request_id="r1", message="q",
+            reply="a", change_cards_json="{}"), metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT

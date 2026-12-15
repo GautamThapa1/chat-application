@@ -737,6 +737,24 @@ message PutJournalQuestionResponse {}
 
 // What a turn reads before generation (GetTurnContext). History is the whole
 // conversation as JSON; the caller trims it to its token budget.
+// Save a turn run outside chat (SaveTurn). Field names match ChatTurnRequest.
+message SaveTurnRequest {
+  int64 conversation_id = 1;
+  string mode = 2;
+  string request_id = 3;
+  string message = 4;
+  string reply = 5;
+  repeated int64 attachment_ids = 6;
+  int64 message_id = 7;
+  int64 assistant_message_id = 8;
+  int64 replace_assistant_id = 9;   // 0: none
+  string change_cards_json = 10;    // the reply's update cards, a JSON list
+  repeated string keep_clear_cards = 11;
+  bool stopped = 12;                // save a Stop's text, only under a claim
+  string revision = 13;             // for a stopped edit or regeneration
+}
+message SaveTurnResponse { string outcome = 1; }
+
 message TurnAttachment {
   int64 id = 1;
   string mime = 2;
@@ -773,6 +791,7 @@ service ChatService {
   rpc DeleteCheckpointThread(DeleteCheckpointThreadRequest) returns (DeleteCheckpointThreadResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
+  rpc SaveTurn(SaveTurnRequest) returns (SaveTurnResponse);
   rpc GetJournalQuestion(GetJournalQuestionRequest) returns (GetJournalQuestionResponse);
   rpc PutJournalQuestion(PutJournalQuestionRequest) returns (PutJournalQuestionResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);

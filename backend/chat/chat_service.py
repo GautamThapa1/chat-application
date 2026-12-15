@@ -156,10 +156,12 @@ def _change_cards(tool: str, result) -> list[dict]:
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
                replace_assistant_id: int | None, clear_cards_asked: list[str] = (),
-               changes: list[dict] = ()) -> None:
+               changes: list[dict] = ()) -> str:
     """Commit a finished reply (one complete sync unit, run in a thread).
 
-    `changes` (the turn's update cards) are kept with the saved reply."""
+    `changes` (the turn's update cards) are kept with the saved reply.
+    Returns the outcome ("saved", or "already_completed" for a new message
+    whose request was saved before)."""
     if mode == "edit":
         if not db.replace_edited_turn(
             user_id,
@@ -171,6 +173,7 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             changes=list(changes),
         ):
             raise ValueError("Could not save the edited message.")
+        return "saved"
     elif replace_assistant_id is not None:
         replaced = db.replace_assistant_response(
             user_id,
@@ -182,8 +185,9 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
         )
         if not replaced:
             raise ValueError("Could not replace the assistant response.")
+        return "saved"
     else:
-        db.save_conversation(
+        return db.save_conversation(
             user_id,
             request.conversation_id,
             message,
@@ -897,6 +901,44 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             attachments=[chat_pb2.TurnAttachment(id=i["id"], mime=i["mime"])
                          for i in images],
         )
+
+    async def SaveTurn(self, request, context):
+        """Save a turn run outside chat, in one transaction keyed by
+        request_id: today's final save, or (stopped) the save of a Stop's
+        text, which writes only under a Stop claim. A full save that finds a
+        Stop claim answers ABORTED (ReplyStopped)."""
+        mode = request.mode or "message"
+        if mode not in {"message", "edit", "regenerate"}:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid message mode.")
+        await _require_text(context, request.request_id)
+        await _require_within_limits(
+            context, message=request.message, request_id=request.request_id)
+        try:
+            changes = json.loads(request.change_cards_json or "[]")
+        except ValueError:
+            changes = None
+        if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        user_id = current_user_id()
+        try:
+            if request.stopped:
+                outcome = await asyncio.to_thread(
+                    _save_claimed_stop, request, user_id, mode, request.reply,
+                    request.revision)
+            else:
+                outcome = await asyncio.to_thread(
+                    _save_turn, request, user_id, mode, request.message, request.reply,
+                    request.replace_assistant_id or None, list(request.keep_clear_cards),
+                    changes)
+        except db.ReplyStopped:
+            await context.abort(grpc.StatusCode.ABORTED, "The reply was stopped.")
+        except db.ConversationNotFound:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        logger.info("SaveTurn %s user=%s conversation=%s mode=%s",
+                    outcome, user_id, request.conversation_id, mode)
+        return chat_pb2.SaveTurnResponse(outcome=outcome)
 
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,
