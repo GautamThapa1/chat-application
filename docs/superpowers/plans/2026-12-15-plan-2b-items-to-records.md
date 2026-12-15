@@ -8,13 +8,13 @@ also handles the answers to journal, tracker and book cards, so chat calls no ot
 
 **Architecture:**
 - Records gains three stores: items (notes and memories), tasks and pushes. It also takes over the
-  turn-keyed create logic (`run_turn_create`) and a one-time, id-keeping import from chat's file.
+  turn-keyed create logic (`run_turn_create`), the lasting Undo cards (`reply_changes`, kept next
+  to the items they undo) and a one-time, id-keeping import from chat's file.
 - The orchestrator's ports and sidebar routes call records directly. The record-proposal logic
   (`record_proposals`, journal/tracker/book apply and card text) moves to `backend/orchestrator/`.
 - Chat keeps:
   - conversations, attachments, checkpoints, turn seeds, turn markers;
-  - lasting cards (`reply_changes`), delete-card confirmations, the web-search quota and
-    journal-question state.
+  - delete-card confirmations, the web-search quota and journal-question state.
 
 **Tech Stack:** Python 3.12, grpc.aio, SQLCipher, LangGraph, FastAPI.
 
@@ -46,6 +46,11 @@ Read it and `git log` first.
   - `expected` refuses with `FAILED_PRECONDITION` (HTTP 409) if the item differs, or if a task is
     done since.
   - A sidebar write sends no `expected`.
+- **Lasting cards live in records** (user's decision of 2026-12-15). An item write drops its cards
+  in the same transaction, as chat does today: no filtering when a chat loads. A reply's cards are
+  stored after `SaveTurn`, keyed by `request_id`. The cards follow conversation changes: deleting a
+  chat drops them, an edit moves them to the new reply, and a regenerate drops those of the
+  replies it removes.
 - **Deleted text leaves no trace in chat.** After a note, memory or task is deleted or cleared,
   chat drops that user's unparked checkpoints (`ForgetUnparked`) and lasting cards for it. Records
   blanks the text in its stored retry answers.
@@ -66,8 +71,9 @@ Read it and `git log` first.
    the import copies leases cleared and `sent` rows as sent.
 3. **A regenerate after the switch,** of a turn whose creates were made before it, returns the same
    items rather than duplicates. Pinned by Task 4: it imports the turn-keyed retry records.
-4. **A lasting Undo card for an item changed since** is hidden on reload, with nothing written in
-   chat. Pinned by Task 5's `test_conversation_hides_cards_whose_item_changed_in_records`.
+4. **A lasting Undo card for an item changed since** is gone on reload, because records dropped it
+   in the write's own transaction. Pinned by Task 3's
+   `test_item_write_drops_its_cards_in_the_same_transaction`.
 5. **Two tabs answering one journal card** after the lock moves to the web app apply it once.
    Pinned by Task 6's `test_two_answers_to_one_card_apply_it_once`.
 
@@ -138,7 +144,7 @@ Read it and `git log` first.
 - [ ] Run, expect FAIL. Implement by porting. Run, expect PASS. Run `make test`.
 - [ ] Commit `feat(records): tasks, reminders and push subscriptions`.
 
-### Task 3: Turn-keyed creates in records
+### Task 3: Turn-keyed creates and lasting cards in records
 
 **Files:**
 - Create: `backend/records/turn_creates.py` (port of `db.run_turn_create` and its helpers)
@@ -150,6 +156,16 @@ Read it and `git log` first.
 - Consumes the Task 1 and Task 2 stores.
 - Produces `TurnCreate(kind: note|memory|task, key, fields_json, claimed: repeated (operation,
   id)) -> outcome, item_json, used_key, claimed`. Outcomes are as today (Global Constraints).
+- Produces the lasting cards. `reply_changes` moves here, with `conversation_id` and `message_id`
+  as plain numbers (no foreign key; records calls nobody). The RPCs:
+  - `StoreReplyChanges(conversation_id, message_id, cards_json, key)`: one per item, the newest
+    wins, kept only if the item still equals `undo.after`.
+  - `ListReplyChanges(conversation_id) -> map message_id -> cards`. A corrupt row is skipped with
+    a WARNING.
+  - `MoveReplyChanges(conversation_id, from_message_ids, to_message_id, key)`.
+  - `DropReplyChanges(conversation_id, message_ids | all)`.
+- Every item write (update, delete, clear, complete, reopen, a turn create's revision) drops that
+  item's rows in its own transaction (port of `db.drop_reply_changes`).
 - The anchor and seed stay in chat (`turn_seed`), and the key arrives built.
 
 - [ ] Write the failing tests:
@@ -158,8 +174,11 @@ Read it and `git log` first.
   - `test_reworded_rerun_revises_with_undo`
   - `test_claimed_item_is_not_returned_twice`
   - `test_deleted_item_drops_its_turn_keys`
+  - `test_item_write_drops_its_cards_in_the_same_transaction` (Review Focus 4; one per write kind)
+  - `test_store_reply_changes_retry_stores_once_and_newest_wins`
+  - `test_move_and_drop_reply_changes`
 - [ ] Run, expect FAIL. Port. Run, expect PASS. Run `make test`.
-- [ ] Commit `feat(records): turn-keyed creates`.
+- [ ] Commit `feat(records): turn-keyed creates and lasting cards`.
 
 ### Task 4: One-time import from chat
 
@@ -174,7 +193,8 @@ Read it and `git log` first.
   - items, `item_vectors`, `item_embedding_jobs`;
   - tasks, `task_reminders` (leases cleared), `push_subscriptions`;
   - the `api_idempotency` rows whose operation is a note, memory or task write (turn keys
-    included).
+    included);
+  - `reply_changes`.
 - Its own marker row refuses a second run, even though the journal import already ran.
 - `RECORDS_IMPORT_FROM` runs it at start, like the journal batch.
 
@@ -200,7 +220,12 @@ Read it and `git log` first.
     on chat.
   - `notes.py`, `memories.py`, `tasks.py`, `reminders.py` (sidebar and push routes call records)
   - `embeddings_worker.py` and `reminders_worker.py`: their stubs point to records
-  - `conversations.py`: lasting cards are filtered by `GetItem`/`GetTask`
+  - `conversations.py`: `GET /api/conversations/{id}` joins chat's messages with records'
+    `ListReplyChanges` by message id
+  - `turns.py`: after `SaveTurn` answers `saved` with the reply's message id, the turn calls
+    `StoreReplyChanges` (key `cards:<request_id>`). Edit and regenerate call `MoveReplyChanges` /
+    `DropReplyChanges` with the message ids `SaveTurn` reports removed. Deleting a conversation
+    calls `DropReplyChanges(all)`.
   - `clear_cards` routes: chat `ClaimClearCard` returns the action, scope and key without
     consuming it. Then records clears with key `clear:<card>`. Then chat `FinishClearCard` and
     `ForgetUnparked`.
@@ -208,7 +233,9 @@ Read it and `git log` first.
     embedding and reminder RPCs, and `CallData`'s item methods.
 - Test:
   - `tests/orchestrator/test_items_routes.py`
-  - `test_conversation_hides_cards_whose_item_changed_in_records` (Review Focus 4)
+  - `test_a_saved_reply_keeps_its_cards_after_reload`
+  - `test_edit_moves_cards_and_regenerate_drops_removed_replies_cards`
+  - `test_deleting_a_conversation_drops_its_cards`
   - `test_delete_card_retry_deletes_once`
   - `test_deleting_a_note_forgets_unparked_checkpoints`
   - the ported `backend/chat/test_turn_creates.py`, `test_reply_changes.py`,
@@ -216,6 +243,8 @@ Read it and `git log` first.
 
 **Interfaces:**
 - Consumes Tasks 1 to 3.
+- Produces: `SaveTurn` additionally answers `message_id` (the saved reply) and
+  `removed_message_ids`. Chat stops storing cards.
 - Produces these chat RPCs:
   - `ClaimClearCard(conversation_id, action, scope) -> key, action, scope`
   - `FinishClearCard(conversation_id, action, scope)`
