@@ -17,10 +17,12 @@ Browser ──HTTP + /ws──► Orchestrator (FastAPI; the only process with o
         ┌────────────────┼──────────────────────┐
         ▼                ▼                      ▼
    Auth service     Chat service           Records service
-   users,           conversations,         notes, tasks, memories, journal,
-   sessions         messages, replies,     trackers, books; extraction rules;
-                    files, cards,          vectors, reminders queue
-                    checkpoints
+   users,           conversations,         journal, trackers, books;
+   sessions         messages, replies,     extraction rules; journal
+                    files, cards,          vectors
+                    checkpoints; notes,
+                    tasks, memories,
+                    vectors, job queues
 ```
 
 - **A message:**
@@ -36,6 +38,12 @@ Browser ──HTTP + /ws──► Orchestrator (FastAPI; the only process with o
 
 **Depends on:** [Plan 1](2026-12-11-auth-service-llm-library.md) and
 [Plan 2](2026-12-11-records-service.md).
+
+**Scope change (2026-12-15, option B):** Plan 2 as built moved only journal, trackers and
+books into records; notes, tasks, memories, vectors, push subscriptions, reminders and the
+embedding queue are still in chat. This plan keeps them there: the job-claim RPCs that Tasks 3
+and 4 use are added to **chat**, not records, and the orchestrator's data port for notes, tasks
+and memories calls chat. Moving them into records is a later, separate plan ("Plan 2b").
 
 **Spec:** the user's design of 2026-12-11. The orchestrator is the only process that calls
 outside APIs; chat handles chatting and replies; records extracts and saves.
@@ -165,8 +173,10 @@ The user chose this on 2026-12-11. These keep it as safe as possible:
   records; delete `backend/chat/embedding_worker.py`
 
 **Interfaces:**
-- The worker loops `records.ClaimEmbeddingJobs` → `backend.llm.embeddings` →
-  `records.StoreVectors`, with today's retry and lease behavior.
+- The worker loops `chat.ClaimEmbeddingJobs` → `backend.llm.embeddings` →
+  `chat.StoreVectors` (notes and memories), with today's retry and lease behavior. Journal
+  vectors keep going to `records.UpsertJournalVector`.
+- Search RPCs on chat take a `query_vector` from the orchestrator.
 
 - [ ] Write the failing tests:
   - `test_saved_note_gets_a_vector_from_the_orchestrator_worker`
@@ -182,7 +192,8 @@ The user chose this on 2026-12-11. These keep it as safe as possible:
   the library inside the orchestrator since Task 2)
 
 **Interfaces:**
-- **Reminders:** loop `records.ClaimDueReminders` → Web Push → `AckReminder(sent|gone|retry)`.
+- **Reminders:** loop `chat.ClaimDueReminders` → Web Push → `chat.AckReminder(sent|gone|retry)`;
+  `gone` deletes that subscription.
 - **Backups:** every `BACKUP_INTERVAL_SECONDS`, stream `Snapshot` from auth, chat and records,
   and upload each to `BACKUP_S3_PREFIX/<service>/`. Chat and auth gain `Snapshot` like records.
 
