@@ -713,6 +713,34 @@ message KeepLatestCheckpointRequest { string thread_id = 1; }
 message KeepLatestCheckpointResponse {}
 message DeleteCheckpointThreadRequest { string thread_id = 1; }
 message DeleteCheckpointThreadResponse {}
+// Embedding jobs for the orchestrator's worker (plan 3). Claim and Fail are
+// token-only (jobs span users); Store runs as the job's user.
+message EmbeddingJob {
+  int64 item_id = 1;
+  int64 user_id = 2;
+  string kind = 3;  // note or memory
+  string title = 4;
+  string content = 5;
+}
+message ClaimEmbeddingJobsRequest {
+  int32 limit = 1;
+  string lease_owner = 2;
+}
+message ClaimEmbeddingJobsResponse { repeated EmbeddingJob jobs = 1; }
+message StoreEmbeddingRequest {
+  string kind = 1;
+  int64 item_id = 2;
+  repeated float vector = 3;
+  string model = 4;
+  string content_hash = 5;
+}
+message StoreEmbeddingResponse { bool indexed = 1; }
+message FailEmbeddingRequest {
+  int64 item_id = 1;
+  string error = 2;  // an exception type name, never a message
+}
+message FailEmbeddingResponse {}
+
 message TypedAnswerRequest {
   int64 conversation_id = 1;
   string message = 2;
@@ -811,6 +839,9 @@ service ChatService {
   rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
   rpc DeleteCheckpointThread(DeleteCheckpointThreadRequest) returns (DeleteCheckpointThreadResponse);
   rpc TypedAnswer(TypedAnswerRequest) returns (TypedAnswerResponse);
+  rpc ClaimEmbeddingJobs(ClaimEmbeddingJobsRequest) returns (ClaimEmbeddingJobsResponse);
+  rpc StoreEmbedding(StoreEmbeddingRequest) returns (StoreEmbeddingResponse);
+  rpc FailEmbedding(FailEmbeddingRequest) returns (FailEmbeddingResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
   rpc SaveTurn(SaveTurnRequest) returns (SaveTurnResponse);

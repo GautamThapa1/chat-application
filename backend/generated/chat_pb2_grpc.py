@@ -124,6 +124,21 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.TypedAnswerRequest.SerializeToString,
                 response_deserializer=chat__pb2.TypedAnswerResponse.FromString,
                 _registered_method=True)
+        self.ClaimEmbeddingJobs = channel.unary_unary(
+                '/chat.ChatService/ClaimEmbeddingJobs',
+                request_serializer=chat__pb2.ClaimEmbeddingJobsRequest.SerializeToString,
+                response_deserializer=chat__pb2.ClaimEmbeddingJobsResponse.FromString,
+                _registered_method=True)
+        self.StoreEmbedding = channel.unary_unary(
+                '/chat.ChatService/StoreEmbedding',
+                request_serializer=chat__pb2.StoreEmbeddingRequest.SerializeToString,
+                response_deserializer=chat__pb2.StoreEmbeddingResponse.FromString,
+                _registered_method=True)
+        self.FailEmbedding = channel.unary_unary(
+                '/chat.ChatService/FailEmbedding',
+                request_serializer=chat__pb2.FailEmbeddingRequest.SerializeToString,
+                response_deserializer=chat__pb2.FailEmbeddingResponse.FromString,
+                _registered_method=True)
         self.ReserveWebSearch = channel.unary_unary(
                 '/chat.ChatService/ReserveWebSearch',
                 request_serializer=chat__pb2.ReserveWebSearchRequest.SerializeToString,
@@ -427,6 +442,24 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def TypedAnswer(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClaimEmbeddingJobs(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def StoreEmbedding(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FailEmbedding(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -759,6 +792,21 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.TypedAnswer,
                     request_deserializer=chat__pb2.TypedAnswerRequest.FromString,
                     response_serializer=chat__pb2.TypedAnswerResponse.SerializeToString,
+            ),
+            'ClaimEmbeddingJobs': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimEmbeddingJobs,
+                    request_deserializer=chat__pb2.ClaimEmbeddingJobsRequest.FromString,
+                    response_serializer=chat__pb2.ClaimEmbeddingJobsResponse.SerializeToString,
+            ),
+            'StoreEmbedding': grpc.unary_unary_rpc_method_handler(
+                    servicer.StoreEmbedding,
+                    request_deserializer=chat__pb2.StoreEmbeddingRequest.FromString,
+                    response_serializer=chat__pb2.StoreEmbeddingResponse.SerializeToString,
+            ),
+            'FailEmbedding': grpc.unary_unary_rpc_method_handler(
+                    servicer.FailEmbedding,
+                    request_deserializer=chat__pb2.FailEmbeddingRequest.FromString,
+                    response_serializer=chat__pb2.FailEmbeddingResponse.SerializeToString,
             ),
             'ReserveWebSearch': grpc.unary_unary_rpc_method_handler(
                     servicer.ReserveWebSearch,
@@ -1442,6 +1490,87 @@ class ChatService:
             '/chat.ChatService/TypedAnswer',
             chat__pb2.TypedAnswerRequest.SerializeToString,
             chat__pb2.TypedAnswerResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClaimEmbeddingJobs(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ClaimEmbeddingJobs',
+            chat__pb2.ClaimEmbeddingJobsRequest.SerializeToString,
+            chat__pb2.ClaimEmbeddingJobsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StoreEmbedding(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/StoreEmbedding',
+            chat__pb2.StoreEmbeddingRequest.SerializeToString,
+            chat__pb2.StoreEmbeddingResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FailEmbedding(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/FailEmbedding',
+            chat__pb2.FailEmbeddingRequest.SerializeToString,
+            chat__pb2.FailEmbeddingResponse.FromString,
             options,
             channel_credentials,
             insecure,

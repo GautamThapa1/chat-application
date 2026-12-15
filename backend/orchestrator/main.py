@@ -1,5 +1,6 @@
 """FastAPI orchestrator: WebSocket bridge to the internal gRPC ChatService."""
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -25,6 +26,7 @@ setup_logging("orchestrator")
 
 from backend.llm import ports
 from backend.orchestrator import turns
+from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator.llm_ports import RemoteRecords
 from backend.generated import auth_pb2_grpc, chat_pb2_grpc, records_pb2_grpc
 from backend.orchestrator import (
@@ -82,9 +84,18 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
         chat_aio=app.state.grpc_stub, chat_sync=sync_stub, gemini_client=gemini_client,
         gemini_aio=gemini_client.aio,
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    # Embeddings for search are made here too (the services call no outside API).
+    records_sync_channel = grpc.insecure_channel(
+        os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
+    embeddings = EmbeddingWorker.from_gemini(
+        gemini_client, chat_stub=sync_stub,
+        records_stub=records_pb2_grpc.RecordsServiceStub(records_sync_channel))
+    embeddings.start()
     try:
         yield # pasue point to give handle to FastAPI
     finally:
+        await asyncio.to_thread(embeddings.stop)
+        records_sync_channel.close()
         sync_channel.close()
         gemini_client.close()
         await records_channel.close()

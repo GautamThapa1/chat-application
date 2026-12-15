@@ -588,6 +588,32 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             return chat_pb2.DataCallResponse(error_kind=kind, error_message=str(exc))
         return chat_pb2.DataCallResponse(result_json=json.dumps(result))
 
+    async def ClaimEmbeddingJobs(self, request, context):
+        if not 1 <= request.limit <= 100:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        jobs = await asyncio.to_thread(
+            text_items.get_pending, request.limit, request.lease_owner or None)
+        return chat_pb2.ClaimEmbeddingJobsResponse(jobs=[
+            chat_pb2.EmbeddingJob(item_id=j["id"], user_id=j["user_id"], kind=j["kind"],
+                                  title=j["title"], content=j["content"]) for j in jobs])
+
+    async def StoreEmbedding(self, request, context):
+        kind = text_items.KINDS.get(request.kind)
+        if kind is None:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        try:
+            indexed = await asyncio.to_thread(
+                text_items.upsert_embedding, kind, current_user_id(), request.item_id,
+                list(request.vector), request.model, request.content_hash)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        return chat_pb2.StoreEmbeddingResponse(indexed=indexed)
+
+    async def FailEmbedding(self, request, context):
+        await asyncio.to_thread(text_items.record_failure, request.item_id,
+                                request.error[:100] or "error")
+        return chat_pb2.FailEmbeddingResponse()
+
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,
             current_user_id(), request.conversation_id, request.draft_id
@@ -1317,6 +1343,13 @@ GRPC_MESSAGE_OPTIONS = [
 ]
 
 
+# Background jobs that span users: the internal token alone (no x-user-id).
+TOKEN_ONLY_METHODS = frozenset({
+    "/chat.ChatService/ClaimEmbeddingJobs",
+    "/chat.ChatService/FailEmbedding",
+})
+
+
 def create_server(port: int = 50051, host: str | None = None) -> grpc.aio.Server:
     """An unstarted async server; the caller awaits ``server.start()``."""
     # Loopback by default (safe for local runs). In Docker the orchestrator is a
@@ -1324,7 +1357,9 @@ def create_server(port: int = 50051, host: str | None = None) -> grpc.aio.Server
     # on the private compose network (it is never published to the host).
     host = host or os.getenv("GRPC_BIND", "127.0.0.1")
     server = grpc.aio.server(
-        interceptors=[InternalInterceptor(on_user=local_users.ensure)], options=GRPC_MESSAGE_OPTIONS
+        interceptors=[InternalInterceptor(
+            on_user=local_users.ensure, token_only_methods=TOKEN_ONLY_METHODS)],
+        options=GRPC_MESSAGE_OPTIONS
     )
     chat_pb2_grpc.add_ChatServiceServicer_to_server(
         ChatServicer(),

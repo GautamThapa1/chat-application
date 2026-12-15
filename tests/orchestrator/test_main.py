@@ -44,6 +44,8 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
     fake_sync_channel = SimpleNamespace(close=Mock())
     monkeypatch.setattr(main.grpc, "insecure_channel", Mock(return_value=fake_sync_channel))
     monkeypatch.setattr(main.ports, "set_default_records", Mock())
+    worker = Mock()
+    monkeypatch.setattr(main.EmbeddingWorker, "from_gemini", Mock(return_value=worker))
 
     app = FastAPI()
 
@@ -60,11 +62,13 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
         assert [c.args for c in fake_stub_factory.call_args_list] == [
             (fake_channel,), (fake_sync_channel,)]
         assert app.state.turn_runner.gemini_client is fake_gemini
+        worker.start.assert_called_once()
 
         assert fake_channel.close.await_count == 0
 
     assert fake_channel.close.await_count == 3  # the chat, auth and records channels
-    fake_sync_channel.close.assert_called_once()
+    assert fake_sync_channel.close.call_count == 2  # chat's and records' sync channels
+    worker.stop.assert_called_once()
     fake_gemini.close.assert_called_once()
 
 

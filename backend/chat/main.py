@@ -12,7 +12,6 @@ from dotenv import load_dotenv
 from backend.chat import db, db_backup
 from backend.chat.chat_service import create_server
 from backend.chat.db import init_db
-from backend.chat.embedding_worker import EmbeddingWorker
 from backend.chat.task_reminder_worker import TaskReminderWorker
 
 logger = logging.getLogger(__name__)
@@ -87,9 +86,7 @@ async def main() -> None:
 
     loop.add_signal_handler(signal.SIGTERM, _on_sigterm)
     await server.start()
-    embedding_worker = EmbeddingWorker()
     task_reminder_worker = TaskReminderWorker()
-    embedding_worker.start()
     task_reminder_worker.start()
     if backup is not None:
         backup.start()
@@ -107,7 +104,6 @@ async def main() -> None:
             await task
         await server.stop(grace=1)
         await asyncio.to_thread(task_reminder_worker.stop)
-        await asyncio.to_thread(embedding_worker.stop)
         if backup is not None:
             # final snapshot after all writers stopped
             await asyncio.to_thread(backup.stop)
