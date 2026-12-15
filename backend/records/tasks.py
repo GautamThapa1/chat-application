@@ -557,6 +557,7 @@ def edit_in_transaction(conn, user_id: int, task_id: int, title: str | None,
         return {"found": False}
     old = _task_from_row(task)
     check_expected(expected, old)
+    items.drop_reply_changes(conn, user_id, "task", task_id)
     before = {key: old[key] for key in ("title", "due_at_utc", "legacy_due_date", "timezone")}
     if title is not None:
         conn.execute("UPDATE tasks SET title = ? WHERE id = ? AND user_id = ?",
@@ -596,6 +597,7 @@ def complete(user_id: int, task_id: int, key: str) -> dict:
     def execute(conn) -> dict:
         updated = conn.execute("UPDATE tasks SET completed = 1 WHERE id = ? AND user_id = ?",
                                (task_id, user_id)).rowcount
+        items.drop_reply_changes(conn, user_id, "task", task_id)
         if updated:
             conn.execute("""UPDATE task_reminders SET status = 'cancelled', lease_owner = NULL,
                                    lease_until = 0
@@ -615,6 +617,7 @@ def reopen(user_id: int, task_id: int, key: str) -> dict:
             return {"success": False}
         conn.execute("UPDATE tasks SET completed = 0 WHERE id = ? AND user_id = ?",
                      (task_id, user_id))
+        items.drop_reply_changes(conn, user_id, "task", task_id)
         reminder = conn.execute("SELECT status FROM task_reminders WHERE task_id = ?",
                                 (task_id,)).fetchone()
         if task["due_at_utc"] is not None and (reminder is None
@@ -632,6 +635,7 @@ def delete_in_transaction(conn, user_id: int, task_id: int) -> dict:
     deleted = conn.execute("DELETE FROM tasks WHERE id = ? AND user_id = ?",
                            (task_id, user_id)).rowcount
     items.forget_stored_text(conn, user_id, TASK_WRITES, task_id)
+    items.drop_reply_changes(conn, user_id, "task", task_id)
     return {"success": deleted > 0}
 
 
@@ -645,6 +649,7 @@ def clear(user_id: int, key: str) -> dict:
         conn.execute("DELETE FROM task_reminders WHERE user_id = ?", (user_id,))
         deleted = conn.execute("DELETE FROM tasks WHERE user_id = ?", (user_id,)).rowcount
         items.forget_stored_text(conn, user_id, TASK_WRITES)
+        items.drop_reply_changes(conn, user_id, "task")
         return {"deleted_count": deleted}
 
     return items.run_idempotent(user_id, key, "clear_tasks", {}, execute)

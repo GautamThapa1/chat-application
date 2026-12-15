@@ -15,7 +15,9 @@ from backend.generated import records_pb2, records_pb2_grpc
 from datetime import date
 
 from backend.internal_auth import InternalInterceptor, current_timezone, current_user_id
-from backend.records import books, items, journal, normalize, store, tasks, trackers, types
+from backend.records import (
+    books, items, journal, normalize, store, tasks, trackers, turn_creates, types,
+)
 
 CHUNK_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
@@ -369,6 +371,44 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
                     request.task_id, request.lease_owner, request.error[:500] or "Not sent.")
 
         await _call(context, ack)
+        return records_pb2.Empty()
+
+    # ---- Turn creates and lasting cards (plan 2b) ----------------------------
+    async def TurnCreate(self, request, context):
+        try:
+            fields = json.loads(request.fields_json or "{}")
+        except ValueError:
+            fields = None
+        done = await _call(context, turn_creates.turn_create, current_user_id(), request.kind,
+                           request.key, fields,
+                           [[c.operation, c.id] for c in request.claimed], current_timezone())
+        return records_pb2.TurnCreateResponse(
+            outcome=done["outcome"], item_json=json.dumps(done["item"]), used_key=done["used"],
+            claimed=[records_pb2.ClaimedItem(operation=op, id=i) for op, i in done["claimed"]])
+
+    async def StoreReplyChanges(self, request, context):
+        try:
+            cards = json.loads(request.cards_json or "[]")
+        except ValueError:
+            cards = None
+        await _call(context, turn_creates.store_reply_changes, current_user_id(),
+                    request.conversation_id, request.message_id, cards, request.key)
+        return records_pb2.Empty()
+
+    async def ListReplyChanges(self, request, context):
+        cards = await _call(context, turn_creates.list_reply_changes, current_user_id(),
+                            request.conversation_id)
+        return records_pb2.ReplyChanges(cards_json=json.dumps(cards))
+
+    async def MoveReplyChanges(self, request, context):
+        await _call(context, turn_creates.move_reply_changes, current_user_id(),
+                    request.conversation_id, list(request.from_message_ids),
+                    request.to_message_id)
+        return records_pb2.Empty()
+
+    async def DropReplyChanges(self, request, context):
+        await _call(context, turn_creates.drop_conversation_changes, current_user_id(),
+                    request.conversation_id, None if request.all else list(request.message_ids))
         return records_pb2.Empty()
 
     # ---- Trackers ---------------------------------------------------------

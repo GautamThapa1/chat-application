@@ -67,6 +67,13 @@ service RecordsService {
   rpc ClaimDueReminders(ClaimDueRemindersRequest) returns (DueReminders);
   rpc AckReminder(AckReminderRequest) returns (Empty);
 
+  // Creates keyed on a chat turn, and the lasting Undo cards (plan 2b).
+  rpc TurnCreate(TurnCreateRequest) returns (TurnCreateResponse);
+  rpc StoreReplyChanges(StoreReplyChangesRequest) returns (Empty);
+  rpc ListReplyChanges(ConversationRef) returns (ReplyChanges);
+  rpc MoveReplyChanges(MoveReplyChangesRequest) returns (Empty);
+  rpc DropReplyChanges(DropReplyChangesRequest) returns (Empty);
+
   // Trackers. Totals are per unit: units are never added together.
   rpc CreateTrackerRecord(CreateTrackerRecordRequest) returns (TrackerRecord);
   rpc GetTrackerRecord(GetTrackerRecordRequest) returns (TrackerRecords);  // 0 or 1
@@ -145,6 +152,41 @@ message StoreEmbeddingRequest {
   string model = 4;
   string content_hash = 5;
 }
+message ClaimedItem {
+  string operation = 1;
+  int64 id = 2;
+}
+message TurnCreateRequest {
+  string kind = 1;         // note, memory or task
+  string key = 2;          // turn:<hash>:<slot>
+  string fields_json = 3;  // {title, content} or {title, due_at_local}
+  repeated ClaimedItem claimed = 4;
+}
+message TurnCreateResponse {
+  string outcome = 1;      // created, repeated or revised
+  string item_json = 2;
+  string used_key = 3;
+  repeated ClaimedItem claimed = 4;
+}
+message ConversationRef { int64 conversation_id = 1; }
+message StoreReplyChangesRequest {
+  int64 conversation_id = 1;
+  int64 message_id = 2;
+  string cards_json = 3;   // a JSON list of {tool, result}
+  string key = 4;
+}
+message ReplyChanges { string cards_json = 1; }  // {message_id: [card, ...]}
+message MoveReplyChangesRequest {
+  int64 conversation_id = 1;
+  repeated int64 from_message_ids = 2;
+  int64 to_message_id = 3;
+}
+message DropReplyChangesRequest {
+  int64 conversation_id = 1;
+  repeated int64 message_ids = 2;
+  bool all = 3;            // the whole conversation (it was deleted)
+}
+
 message CreateTaskRequest {
   string title = 1;
   string due_at_local = 2;  // empty: no deadline

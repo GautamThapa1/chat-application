@@ -223,6 +223,31 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.AckReminderRequest.SerializeToString,
                 response_deserializer=records__pb2.Empty.FromString,
                 _registered_method=True)
+        self.TurnCreate = channel.unary_unary(
+                '/records.RecordsService/TurnCreate',
+                request_serializer=records__pb2.TurnCreateRequest.SerializeToString,
+                response_deserializer=records__pb2.TurnCreateResponse.FromString,
+                _registered_method=True)
+        self.StoreReplyChanges = channel.unary_unary(
+                '/records.RecordsService/StoreReplyChanges',
+                request_serializer=records__pb2.StoreReplyChangesRequest.SerializeToString,
+                response_deserializer=records__pb2.Empty.FromString,
+                _registered_method=True)
+        self.ListReplyChanges = channel.unary_unary(
+                '/records.RecordsService/ListReplyChanges',
+                request_serializer=records__pb2.ConversationRef.SerializeToString,
+                response_deserializer=records__pb2.ReplyChanges.FromString,
+                _registered_method=True)
+        self.MoveReplyChanges = channel.unary_unary(
+                '/records.RecordsService/MoveReplyChanges',
+                request_serializer=records__pb2.MoveReplyChangesRequest.SerializeToString,
+                response_deserializer=records__pb2.Empty.FromString,
+                _registered_method=True)
+        self.DropReplyChanges = channel.unary_unary(
+                '/records.RecordsService/DropReplyChanges',
+                request_serializer=records__pb2.DropReplyChangesRequest.SerializeToString,
+                response_deserializer=records__pb2.Empty.FromString,
+                _registered_method=True)
         self.CreateTrackerRecord = channel.unary_unary(
                 '/records.RecordsService/CreateTrackerRecord',
                 request_serializer=records__pb2.CreateTrackerRecordRequest.SerializeToString,
@@ -517,6 +542,37 @@ class RecordsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def TurnCreate(self, request, context):
+        """Creates keyed on a chat turn, and the lasting Undo cards (plan 2b).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def StoreReplyChanges(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListReplyChanges(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def MoveReplyChanges(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DropReplyChanges(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def CreateTrackerRecord(self, request, context):
         """Trackers. Totals are per unit: units are never added together.
         """
@@ -759,6 +815,31 @@ def add_RecordsServiceServicer_to_server(servicer, server):
             'AckReminder': grpc.unary_unary_rpc_method_handler(
                     servicer.AckReminder,
                     request_deserializer=records__pb2.AckReminderRequest.FromString,
+                    response_serializer=records__pb2.Empty.SerializeToString,
+            ),
+            'TurnCreate': grpc.unary_unary_rpc_method_handler(
+                    servicer.TurnCreate,
+                    request_deserializer=records__pb2.TurnCreateRequest.FromString,
+                    response_serializer=records__pb2.TurnCreateResponse.SerializeToString,
+            ),
+            'StoreReplyChanges': grpc.unary_unary_rpc_method_handler(
+                    servicer.StoreReplyChanges,
+                    request_deserializer=records__pb2.StoreReplyChangesRequest.FromString,
+                    response_serializer=records__pb2.Empty.SerializeToString,
+            ),
+            'ListReplyChanges': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListReplyChanges,
+                    request_deserializer=records__pb2.ConversationRef.FromString,
+                    response_serializer=records__pb2.ReplyChanges.SerializeToString,
+            ),
+            'MoveReplyChanges': grpc.unary_unary_rpc_method_handler(
+                    servicer.MoveReplyChanges,
+                    request_deserializer=records__pb2.MoveReplyChangesRequest.FromString,
+                    response_serializer=records__pb2.Empty.SerializeToString,
+            ),
+            'DropReplyChanges': grpc.unary_unary_rpc_method_handler(
+                    servicer.DropReplyChanges,
+                    request_deserializer=records__pb2.DropReplyChangesRequest.FromString,
                     response_serializer=records__pb2.Empty.SerializeToString,
             ),
             'CreateTrackerRecord': grpc.unary_unary_rpc_method_handler(
@@ -1809,6 +1890,141 @@ class RecordsService:
             target,
             '/records.RecordsService/AckReminder',
             records__pb2.AckReminderRequest.SerializeToString,
+            records__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def TurnCreate(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/TurnCreate',
+            records__pb2.TurnCreateRequest.SerializeToString,
+            records__pb2.TurnCreateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StoreReplyChanges(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/StoreReplyChanges',
+            records__pb2.StoreReplyChangesRequest.SerializeToString,
+            records__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListReplyChanges(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ListReplyChanges',
+            records__pb2.ConversationRef.SerializeToString,
+            records__pb2.ReplyChanges.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def MoveReplyChanges(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/MoveReplyChanges',
+            records__pb2.MoveReplyChangesRequest.SerializeToString,
+            records__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DropReplyChanges(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/DropReplyChanges',
+            records__pb2.DropReplyChangesRequest.SerializeToString,
             records__pb2.Empty.FromString,
             options,
             channel_credentials,

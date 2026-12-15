@@ -203,6 +203,17 @@ def forget_stored_text(conn, user_id: int, operations: tuple[str, ...],
             (json.dumps(stored, sort_keys=True), user_id, row["idempotency_key"]))
 
 
+def drop_reply_changes(conn, user_id: int, kind: str, item_id: int | None = None) -> None:
+    """Forget the lasting Undo cards of an item (no id: of every item of the
+    kind): it changed or went, so their `before` must not be written back.
+    Call it inside the transaction that changes the item (turn_creates.py)."""
+    if item_id is None:
+        conn.execute("DELETE FROM reply_changes WHERE user_id = ? AND kind = ?", (user_id, kind))
+    else:
+        conn.execute("DELETE FROM reply_changes WHERE user_id = ? AND kind = ? AND item_id = ?",
+                     (user_id, kind, item_id))
+
+
 def check_expected(expected: dict | None, current: dict) -> None:
     """Refuse an Undo whose item no longer holds what the change wrote
     (`expected` is the card's `undo.after`); None checks nothing."""
@@ -357,6 +368,8 @@ def update_in_transaction(conn, kind: str, user_id: int, item_id: int, title: st
     check_expected(expected, {"title": old["title"], "content": old["content"]})
     conn.execute("UPDATE items SET title = ?, content = ? WHERE id = ? AND user_id = ? AND kind = ?",
                  (title, content, item_id, user_id, kind))
+    # An earlier reply's Undo card would write back text this replaced.
+    drop_reply_changes(conn, user_id, kind, item_id)
     conn.execute("DELETE FROM item_vectors WHERE item_id = ?", (item_id,))
     queue_embedding(conn, item_id, user_id)
     return {"found": True, **_result(item_id, title, content),
@@ -381,6 +394,7 @@ def delete_in_transaction(conn, kind: str, user_id: int, item_id: int) -> dict:
     if not deleted.rowcount:
         return {"success": False}
     forget_stored_text(conn, user_id, _WRITE_OPS[kind], item_id)
+    drop_reply_changes(conn, user_id, kind, item_id)
     return {"success": True}
 
 
@@ -398,6 +412,7 @@ def clear(kind: str, user_id: int, key: str) -> dict:
         count = conn.execute("DELETE FROM items WHERE user_id = ? AND kind = ?",
                              (user_id, kind)).rowcount
         forget_stored_text(conn, user_id, _WRITE_OPS[kind])
+        drop_reply_changes(conn, user_id, kind)
         return {"deleted_count": count}
 
     return run_idempotent(user_id, key, f"clear_{kind}s", {}, execute)
