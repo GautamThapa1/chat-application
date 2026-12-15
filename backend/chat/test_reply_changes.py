@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from backend.llm import runner as llm_runner
+
 from backend.chat.grpc_test_support import make_user
 from backend.chat import chat_service, db, memory_store, text_items
 from backend.chat.test_chat_stream import (  # noqa: F401 (the fixture)
@@ -231,7 +233,7 @@ def _turn(events, failure=None):
 
 def _stream(chat_setup, monkeypatch, events, failure=None, **request):
     user_id, token, conversation_id, handler_for = chat_setup
-    monkeypatch.setattr(chat_service.gemini_chat, "run_turn_async", _turn(events, failure))
+    monkeypatch.setattr(llm_runner, "run_turn_async", _turn(events, failure))
     handler = handler_for(_GeminiClient([]))
     return list(handler.unary_stream(
         _request(conversation_id, mode="message", **request), _Context(token)))
@@ -277,7 +279,7 @@ def test_a_stopped_or_failed_reply_stores_nothing(chat_setup, monkeypatch):
     assert db.list_reply_changes(user_id, conversation_id) == {}
 
     # Stop: the stream ends quietly and the orchestrator saves the partial text.
-    monkeypatch.setattr(chat_service.gemini_chat, "run_turn_async", _turn([
+    monkeypatch.setattr(llm_runner, "run_turn_async", _turn([
         ("tool_result", "update_note", card["result"]), ("chunk", "Partial"),
         ("chunk", "more")]))
     context = _Context(token)
@@ -340,7 +342,7 @@ def test_get_conversation_lists_the_cards_with_the_messages(chat, monkeypatch):
     note_id = saved_note(chat)
     reply = assistant_id(user, conversation)
     monkeypatch.setattr(chat_service, "current_user_id", lambda: user)
-    servicer = chat_service.ChatServicer(gemini_client=None, model="test-model")
+    servicer = chat_service.ChatServicer()
 
     response = asyncio.run(servicer.GetConversation(
         chat_service.chat_pb2.GetConversationRequest(conversation_id=conversation),

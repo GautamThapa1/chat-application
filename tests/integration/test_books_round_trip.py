@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import grpc
 import pytest
+
+from backend.chat.test_chat_stream_integration import _TurnStub
 from google.genai import types
 
 from backend.chat import db, records_client
@@ -84,15 +86,14 @@ def services(tmp_path, monkeypatch):
     records_client.use(records_client.RecordsClient(
         records_pb2_grpc.RecordsServiceStub(records_channel)))
     gemini = SimpleNamespace(models=_Models())
-    chat = ThreadedServer(lambda: chat_server(
-        port=chat_port, host="127.0.0.1", gemini_client=gemini,
-        gemini_aio=as_async_client(gemini), model="round-trip-model"))
+    chat = ThreadedServer(lambda: chat_server(port=chat_port, host="127.0.0.1"))
     chat_channel = grpc.insecure_channel(f"127.0.0.1:{chat_port}")
     grpc.channel_ready_future(chat_channel).result(timeout=5)
     user = make_user("reader", "correct-horse")
     yield SimpleNamespace(
         user=user, meta=internal_metadata(user), script=gemini.models.script,
-        chat=chat_pb2_grpc.ChatServiceStub(chat_channel),
+        # Turns run in the orchestrator (plan 3), against this chat server.
+        chat=_TurnStub(chat_pb2_grpc.ChatServiceStub(chat_channel), gemini, chat_port),
         records=records_pb2_grpc.RecordsServiceStub(records_channel))
     chat_channel.close()
     records_channel.close()

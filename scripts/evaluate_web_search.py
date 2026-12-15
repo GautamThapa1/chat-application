@@ -43,7 +43,13 @@ sys.path.insert(0, str(ROOT))
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db  # noqa: E402
 from backend.llm import web_search
-from backend.chat.chat_service import _time_context  # noqa: E402
+from backend.chat import db as _chat_db  # noqa: E402
+from backend.orchestrator.turns import time_context as _zone_time_context  # noqa: E402
+
+
+def _time_context(user_id: int) -> str:
+    """Today's date line for the user's prompt, as the orchestrator writes it."""
+    return _zone_time_context(_chat_db.get_user_timezone(user_id))
 from backend.llm.graph import web  # noqa: E402
 from backend.llm.runner import run_turn_async  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
@@ -401,7 +407,8 @@ def main(argv=None) -> None:
 
     from google import genai
 
-    from backend.chat.main import apply_env_settings, build_http_options
+    from backend.chat.main import apply_env_settings
+    from backend.orchestrator.turns import build_http_options
 
     apply_env_settings()
     key = os.getenv("GEMINI_API_KEY")

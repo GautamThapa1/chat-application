@@ -648,14 +648,13 @@ def test_trace_context_resets_after_exit():
 
 
 @pytest.mark.asyncio
-async def test_trace_id_crosses_grpc_stream_and_resets(monkeypatch):
+async def test_trace_id_crosses_grpc_and_resets(monkeypatch):
     observed = []
 
     class TraceServicer(chat_pb2_grpc.ChatServiceServicer):
-        async def StreamMessage(self, request, context):
+        async def ClaimStop(self, request, context):
             observed.append(get_trace_id())
-            yield chat_pb2.ChatEvent(started=chat_pb2.Started())
-            observed.append(get_trace_id())
+            return chat_pb2.ClaimStopResponse(outcome="claimed")
 
     server = grpc.aio.server(interceptors=[InternalInterceptor()])
     chat_pb2_grpc.add_ChatServiceServicer_to_server(TraceServicer(), server)
@@ -665,21 +664,15 @@ async def test_trace_id_crosses_grpc_stream_and_resets(monkeypatch):
     stub = chat_pb2_grpc.ChatServiceStub(channel)
     try:
         with trace_context("trace-roundtrip"):
-            [event async for event in stub.StreamMessage(
-                chat_pb2.ChatTurnRequest(),
-                metadata=internal_metadata(1) + (("x-trace-id", "trace-roundtrip"),))]
-        [event async for event in stub.StreamMessage(
-            chat_pb2.ChatTurnRequest(), metadata=internal_metadata(1))]
+            await stub.ClaimStop(
+                chat_pb2.ClaimStopRequest(),
+                metadata=internal_metadata(1) + (("x-trace-id", "trace-roundtrip"),))
+        await stub.ClaimStop(chat_pb2.ClaimStopRequest(), metadata=internal_metadata(1))
     finally:
         await channel.close()
         await server.stop(grace=None)
 
-    assert observed == [
-        "trace-roundtrip",
-        "trace-roundtrip",
-        "-",
-        "-",
-    ]
+    assert observed == ["trace-roundtrip", "-"]
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ internal token and that user's id and timezone (see backend/internal_auth.py).
 
 from __future__ import annotations
 
+import contextlib
 import os
 from dataclasses import dataclass
 
@@ -94,8 +95,11 @@ class _TurnStream:
         identity = await self._session.identity()
         if self._cancelled:
             return
-        async for event in self._runner.stream(self._request, identity):
-            yield event
+        # aclosing: closing this stream closes the turn too, so its cleanup
+        # (a claimed Stop's save) runs then, not at garbage collection.
+        async with contextlib.aclosing(self._runner.stream(self._request, identity)) as events:
+            async for event in events:
+                yield event
 
     def cancel(self) -> bool:
         self._cancelled = True

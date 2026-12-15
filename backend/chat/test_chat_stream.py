@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import socket
 import sqlite3
@@ -95,8 +96,68 @@ class _GeminiClient:
         self.models = _Models(responses, failure=failure, calls=calls)
 
 
+class _ChatServer:
+    """Chat's gRPC server on a free local port, for the turn's RPCs."""
+
+    def __init__(self):
+        import socket
+
+        from backend.chat.chat_service import create_server
+        from backend.chat.grpc_test_support import ThreadedServer
+
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        self._server = ThreadedServer(lambda: create_server(
+            port=self.port, host="127.0.0.1"))
+        self.sync_channel = grpc.insecure_channel(f"127.0.0.1:{self.port}")
+        grpc.channel_ready_future(self.sync_channel).result(timeout=5)
+
+    def close(self):
+        self.sync_channel.close()
+        self._server.stop()
+
+
+async def _orchestrated_turn(server, client, request, context):
+    """One turn, run as the orchestrator runs it. A refusal is the context's
+    abort (as the old stream's was); cancelling the context is the Stop."""
+    import threading
+
+    from backend.generated import chat_pb2_grpc
+    from backend.orchestrator import turns
+    from backend.orchestrator.grpc_session import Identity
+
+    user_id = int(dict(context.invocation_metadata())["x-user-id"])
+    cancelled = threading.Event()
+    context.add_done_callback(lambda _context: cancelled.set())
+    async with grpc.aio.insecure_channel(f"127.0.0.1:{server.port}") as channel:
+        runner = turns.TurnRunner(
+            chat_aio=chat_pb2_grpc.ChatServiceStub(channel),
+            chat_sync=chat_pb2_grpc.ChatServiceStub(server.sync_channel),
+            gemini_client=client, gemini_aio=as_async_client(client), model="test-model")
+        try:
+            # aclosing: closing this stream at a yield closes the turn too, so
+            # its cleanup (a claimed Stop's save) runs now.
+            async with contextlib.aclosing(runner.stream(
+                    request, Identity(user_id=user_id, timezone="UTC"), cancelled)) as events:
+                async for event in events:
+                    yield event
+        except turns.TurnRejected as exc:
+            await context.abort(exc.code(), exc.details())
+        finally:
+            if runner._background:  # let a dropped turn's state be forgotten
+                await asyncio.wait(set(runner._background), timeout=5)
+
+
 @pytest.fixture
 def chat_setup(tmp_path, monkeypatch):
+    servers = []
+    yield from _chat_setup(tmp_path, monkeypatch, servers)
+    for server in servers:
+        server.close()
+
+
+def _chat_setup(tmp_path, monkeypatch, servers):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
     monkeypatch.setenv("DATABASE_KEY", "test-database-key")
     db.init_db()
@@ -104,24 +165,19 @@ def chat_setup(tmp_path, monkeypatch):
     token = user_id  # the identity a call carries
     conversation = db.create_conversation(user_id, "New chat")
 
+    # Turns run in the orchestrator (plan 3): each one goes through its
+    # TurnRunner, against a real chat server in this process.
+    server = _ChatServer()
+    servers.append(server)
+
     def handler_for(client):
-        servicer = ChatServicer(
-            gemini_client=client, model="test-model", gemini_aio=as_async_client(client)
-        )
-        details = type("Details", (), {"method": "/chat.ChatService/StreamMessage"})()
-
-        async def continuation(_details):
-            return grpc.unary_stream_rpc_method_handler(servicer.StreamMessage)
-
-        handler = asyncio.run(InternalInterceptor().intercept_service(continuation, details))
-        # The tests step the async stream synchronously, one event per next().
         return SimpleNamespace(
             unary_stream=lambda request, context: iterate_async(
-                lambda: handler.unary_stream(request, context)
+                lambda: _orchestrated_turn(server, client, request, context)
             )
         )
 
-    return user_id, token, conversation["id"], handler_for
+    yield user_id, token, conversation["id"], handler_for
 
 
 def _chunk(text):
@@ -306,7 +362,7 @@ def test_stream_message_serializes_tool_results_with_sequential_indexes(
         yield "final", "Done."
 
     monkeypatch.setattr(
-        "backend.chat.chat_service.gemini_chat.run_turn_async", run_turn_async
+        "backend.llm.runner.run_turn_async", run_turn_async
     )
     handler = handler_for(_GeminiClient([]))
 
@@ -516,7 +572,7 @@ def test_stop_before_saving_keeps_the_old_answer(chat_setup):
 @pytest.mark.parametrize("limit, failure", [(-1, None), (180, httpx.ReadTimeout("slow"))])
 def test_timeouts_end_with_an_error_and_save_nothing(chat_setup, monkeypatch, limit, failure):
     user_id, token, conversation_id, handler_for = chat_setup
-    monkeypatch.setattr("backend.chat.chat_service.TURN_TIMEOUT_SECONDS", limit)
+    monkeypatch.setattr("backend.orchestrator.turns.TURN_TIMEOUT_SECONDS", limit)
     client = _GeminiClient([], failure=failure)
 
     events = list(handler_for(client).unary_stream(
@@ -663,12 +719,6 @@ def test_thought_parts_are_not_streamed(chat_setup):
     assert events[-1].completed.full_text == "Answer"
 
 
-def test_servicer_needs_an_async_client_when_given_a_gemini_client():
-    with pytest.raises(ValueError, match="async Gemini client"):
-        ChatServicer(gemini_client=_GeminiClient([]))
-    ChatServicer()  # auth and database RPCs need no Gemini client
-
-
 # --- Stop, cancellation and the turn time limit, over a real grpc.aio server.
 
 
@@ -703,28 +753,85 @@ class _AioModels:
         return stream()
 
 
+class _TurnCall:
+    """A turn run by the orchestrator's TurnRunner as a task, read like a
+    streaming gRPC call. cancel() cancels the task, as a Stop does now."""
+
+    def __init__(self, runner, request, who):
+        self._events: asyncio.Queue = asyncio.Queue()
+        self._task = asyncio.ensure_future(self._pump(runner, request, who))
+
+    async def _pump(self, runner, request, who):
+        try:
+            async with contextlib.aclosing(runner.stream(request, who)) as events:
+                async for event in events:
+                    await self._events.put(event)
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:
+            await self._events.put(exc)
+        finally:
+            self._events.put_nowait(grpc.aio.EOF)
+
+    async def read(self):
+        item = await self._events.get()
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def __aiter__(self):
+        return self._iterate()
+
+    async def _iterate(self):
+        while (item := await self.read()) is not grpc.aio.EOF:
+            yield item
+
+    def cancel(self):
+        return self._task.cancel()
+
+
+class _TurnStub:
+    """Chat's stub, with StreamMessage run in the orchestrator (plan 3)."""
+
+    def __init__(self, chat_stub, runner, who):
+        self._chat, self._runner, self._who = chat_stub, runner, who
+
+    def StreamMessage(self, request, metadata=None, **_kwargs):
+        return _TurnCall(self._runner, request, self._who)
+
+    def __getattr__(self, name):
+        return getattr(self._chat, name)
+
+
 @pytest_asyncio.fixture
 async def aio_chat(chat_setup):
+    from backend.orchestrator import turns
+    from backend.orchestrator.grpc_session import Identity
+
     user_id, token, conversation_id, _ = chat_setup
     models = _AioModels([])
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    server = chat_service.create_server(
-        port=port, host="127.0.0.1", gemini_client=SimpleNamespace(models=None),
-        model="test-model", gemini_aio=SimpleNamespace(models=models),
-    )
+    server = chat_service.create_server(port=port, host="127.0.0.1")
     await server.start()
     channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+    sync_channel = grpc.insecure_channel(f"127.0.0.1:{port}")
+    chat_stub = chat_pb2_grpc.ChatServiceStub(channel)
+    runner = turns.TurnRunner(
+        chat_aio=chat_stub, chat_sync=chat_pb2_grpc.ChatServiceStub(sync_channel),
+        gemini_client=SimpleNamespace(models=None), gemini_aio=SimpleNamespace(models=models),
+        model="test-model")
     try:
         yield SimpleNamespace(
             user_id=user_id,
             conversation_id=conversation_id,
             models=models,
-            stub=chat_pb2_grpc.ChatServiceStub(channel),
+            stub=_TurnStub(chat_stub, runner, Identity(user_id=user_id, timezone="UTC")),
             metadata=internal_metadata(token),
         )
     finally:
+        sync_channel.close()
         await channel.close()
         await server.stop(grace=None)
 
@@ -958,13 +1065,13 @@ async def test_a_failed_service_stop_save_leaves_the_backup_to_the_orchestrator(
     monkeypatch.setattr(db, "save_conversation", broken)
     await _claim_and_cancel(aio_chat, _request(aio_chat.conversation_id))
 
-    assert "Stop save failed: OperationalError" in caplog.text
+    assert "Stop save failed: UNKNOWN" in caplog.text
     assert _messages(aio_chat) == []
 
 
 @pytest.mark.asyncio
 async def test_turn_timeout_sends_error(aio_chat, monkeypatch):
-    monkeypatch.setattr(chat_service, "TURN_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr("backend.orchestrator.turns.TURN_TIMEOUT_SECONDS", 0.2)
     aio_chat.models.scripts = [([_chunk("Slow")], True)]
 
     started = time.monotonic()

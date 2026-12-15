@@ -1,8 +1,7 @@
-import inspect
+from backend.chat import main
+from backend.orchestrator import turns
 
-from backend.chat import chat_service, main
 
-
-def test_db_executor_exceeds_stream_slots():
-    default = inspect.signature(chat_service.create_server).parameters["max_concurrent_streams"].default
-    assert main.DB_EXECUTOR_THREADS >= default + 24
+def test_db_executor_exceeds_the_turns_that_call_it():
+    # Every running turn's data calls run in chat's database threads.
+    assert main.DB_EXECUTOR_THREADS >= turns.MAX_CONCURRENT_TURNS + 24

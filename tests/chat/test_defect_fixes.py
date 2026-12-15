@@ -19,7 +19,7 @@ from backend.chat.chat_service import ChatServicer
 from backend.chat.grpc_test_support import call_async
 from backend.llm.fake_async import collect_turn
 from backend.llm.fake_async import router_handoff
-from backend.chat.main import build_http_options
+from backend.orchestrator.turns import build_http_options
 from backend.llm.turn_control import TurnControl
 
 
@@ -374,7 +374,10 @@ def test_model_is_told_the_current_time(user):
 
 def test_time_context_uses_the_users_timezone(user):
     db.set_user_timezone(user, "Asia/Kathmandu")
-    from backend.chat.chat_service import _time_context
+    from backend.orchestrator.turns import time_context
+
+    def _time_context(user_id):
+        return time_context(db.get_user_timezone(user_id))
 
     assert "Asia/Kathmandu" in _time_context(user)
 

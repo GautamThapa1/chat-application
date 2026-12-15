@@ -413,8 +413,9 @@ async def _run_generation_with_trace(
             attachment_ids=gen.attachment_ids,
         ))
         saw_terminal = False
+        events = stream.__aiter__()
         try:
-            async for event in stream:
+            async for event in events:
                 if saw_terminal:
                     raise ValueError("Chat stream returned events after termination.")
                 payload = event.WhichOneof("payload")
@@ -452,6 +453,13 @@ async def _run_generation_with_trace(
                     raise ValueError("Chat stream returned an unknown event.")
         except asyncio.CancelledError:
             stream.cancel()
+            # A Stop that lands while an event is being sent leaves the turn
+            # waiting at a yield: close it now, so its cleanup (the claimed
+            # Stop's save) runs before the backup save below.
+            aclose = getattr(events, "aclose", None)
+            if aclose is not None:
+                with contextlib.suppress(Exception):
+                    await aclose()
             raise
         except (grpc.aio.AioRpcError, turns.TurnRejected) as exc:
             log.error("gRPC stream failed: %s", exc.code())

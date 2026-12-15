@@ -116,6 +116,43 @@ class _Client:
         )
 
 
+class _TurnStub:
+    """Chat's stub, with StreamMessage run by the orchestrator's TurnRunner
+    (plan 3) against this chat server; every other RPC goes to chat."""
+
+    def __init__(self, chat_stub, client, port):
+        self._chat, self._client, self._port = chat_stub, client, port
+
+    def __getattr__(self, name):
+        return getattr(self._chat, name)
+
+    def StreamMessage(self, request, metadata=(), timeout=None):
+        import asyncio
+        import contextlib
+
+        from backend.chat.grpc_test_support import iterate_async
+        from backend.orchestrator import turns
+        from backend.orchestrator.grpc_session import Identity
+
+        user_id = int(dict(metadata)["x-user-id"])
+        sync_stub = self._chat
+
+        async def run():
+            async with grpc.aio.insecure_channel(f"127.0.0.1:{self._port}") as channel:
+                runner = turns.TurnRunner(
+                    chat_aio=chat_pb2_grpc.ChatServiceStub(channel), chat_sync=sync_stub,
+                    gemini_client=self._client, gemini_aio=as_async_client(self._client),
+                    model="integration-model")
+                async with contextlib.aclosing(runner.stream(
+                        request, Identity(user_id=user_id, timezone="UTC"))) as events:
+                    async for event in events:
+                        yield event
+                if runner._background:
+                    await asyncio.wait(set(runner._background), timeout=5)
+
+        return iterate_async(run)
+
+
 @pytest.fixture
 def grpc_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
@@ -127,22 +164,15 @@ def grpc_runtime(tmp_path, monkeypatch):
     metadata = internal_metadata(user_id)
     resources = []
 
-    def start_server(client, *, max_concurrent_streams=40):
+    def start_server(client):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        server = ThreadedServer(lambda: create_server(
-            port=port,
-            host="127.0.0.1",
-            gemini_client=client,
-            gemini_aio=as_async_client(client),
-            model="integration-model",
-            max_concurrent_streams=max_concurrent_streams,
-        ))
+        server = ThreadedServer(lambda: create_server(port=port, host="127.0.0.1"))
         channel = grpc.insecure_channel(f"127.0.0.1:{port}")
         grpc.channel_ready_future(channel).result(timeout=5)
         resources.append((server, channel))
-        return chat_pb2_grpc.ChatServiceStub(channel)
+        return _TurnStub(chat_pb2_grpc.ChatServiceStub(channel), client, port)
 
     yield user_id, token, conversation["id"], metadata, start_server
 
@@ -345,84 +375,6 @@ def test_real_grpc_regenerate_replaces_target_and_removes_later_turns(grpc_runti
         ("user", "First question"),
         ("assistant", "Regenerated answer"),
     ]
-
-
-def test_real_grpc_cancel_saves_nothing_after_blocking_gemini_read_returns(
-    grpc_runtime,
-):
-    user_id, _, conversation_id, metadata, start_server = grpc_runtime
-    read_blocked = threading.Event()
-    release_read = threading.Event()
-    stream_closed = threading.Event()
-
-    def generate_chunks():
-        try:
-            yield _chunk("Partial response")
-            read_blocked.set()
-            release_read.wait(timeout=5)
-            yield _chunk("This chunk is discarded")
-        finally:
-            stream_closed.set()
-
-    client = _Client(generate_chunks())
-    stub = start_server(client)
-    call = stub.StreamMessage(
-        _request(conversation_id, request_id="cancel-request"),
-        metadata=metadata,
-    )
-
-    assert next(call).WhichOneof("payload") == "started"
-    first_chunk = next(call)
-    assert first_chunk.chunk.content == "Partial response"
-    assert read_blocked.wait(timeout=2)
-
-    assert call.cancel()
-    assert not stream_closed.wait(timeout=0.1)
-    release_read.set()
-    assert stream_closed.wait(timeout=5)
-    time.sleep(0.2)  # the stream is closed; nothing may be written afterwards
-
-    assert db.get_conversation_messages(user_id, conversation_id) == []
-
-
-def test_stream_limit_fails_fast_with_resource_exhausted(grpc_runtime):
-    _, _, conversation_id, metadata, start_server = grpc_runtime
-    read_blocked = threading.Event()
-    release_read = threading.Event()
-    stream_closed = threading.Event()
-
-    def generate_chunks():
-        try:
-            yield _chunk("Holding the stream slot")
-            read_blocked.set()
-            release_read.wait(timeout=5)
-            yield _chunk("Final")
-        finally:
-            stream_closed.set()
-
-    stub = start_server(
-        _Client(generate_chunks()),
-        max_concurrent_streams=1,
-    )
-    first_call = stub.StreamMessage(
-        _request(conversation_id, request_id="stream-1"),
-        metadata=metadata,
-    )
-    assert next(first_call).WhichOneof("payload") == "started"
-    assert next(first_call).chunk.content == "Holding the stream slot"
-    assert read_blocked.wait(timeout=2)
-
-    second_call = stub.StreamMessage(
-        _request(conversation_id, request_id="stream-2"),
-        metadata=metadata,
-    )
-    with pytest.raises(grpc.RpcError) as error:
-        list(second_call)
-    assert error.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
-
-    first_call.cancel()
-    release_read.set()
-    assert stream_closed.wait(timeout=5)
 
 
 def test_real_grpc_regenerate_re_adds_once_but_changes_nothing_else(grpc_runtime):

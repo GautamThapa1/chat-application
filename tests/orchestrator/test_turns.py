@@ -30,10 +30,7 @@ def chat(tmp_path, monkeypatch):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    unused = _Client()
-    server = ThreadedServer(lambda: create_server(
-        port=port, host="127.0.0.1", gemini_client=unused,
-        gemini_aio=as_async_client(unused), model="unused"))
+    server = ThreadedServer(lambda: create_server(port=port, host="127.0.0.1"))
     sync_channel = grpc.insecure_channel(f"127.0.0.1:{port}")
     grpc.channel_ready_future(sync_channel).result(timeout=5)
     yield user_id, conversation, port, chat_pb2_grpc.ChatServiceStub(sync_channel)
@@ -96,3 +93,21 @@ def test_a_failed_turn_saves_nothing_and_ends_with_an_error(chat):
     assert events[-1].WhichOneof("payload") in ("error", "completed")
     if events[-1].WhichOneof("payload") == "error":
         assert _messages(user_id, conversation) == []
+
+
+def test_turns_beyond_the_limit_are_refused_as_resource_exhausted(chat):
+    user_id, conversation, port, sync_stub = chat
+
+    async def go():
+        runner = turns.TurnRunner(chat_aio=None, chat_sync=sync_stub, gemini_client=None,
+                                  gemini_aio=None, model="m", max_concurrent_turns=1)
+        await runner._slots.acquire()  # one turn is running
+        request = chat_pb2.ChatTurnRequest(conversation_id=conversation, message="hi",
+                                           request_id="r")
+        with pytest.raises(turns.TurnRejected) as error:
+            [e async for e in runner.stream(request, Identity(user_id=user_id,
+                                                              timezone="UTC"))]
+        return error.value.code()
+
+    assert asyncio.run(go()) == grpc.StatusCode.RESOURCE_EXHAUSTED
+    assert turns.MAX_CONCURRENT_TURNS == 40

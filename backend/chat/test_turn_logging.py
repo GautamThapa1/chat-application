@@ -140,7 +140,7 @@ def test_no_user_text_reaches_the_logs_when_stop_is_claimed(chat_setup, caplog):
     from backend.chat.chat_service import ChatServicer
 
     _, token, conversation_id, _ = chat_setup
-    servicer = ChatServicer(model="test-model")
+    servicer = ChatServicer()
     details = type("Details", (), {"method": "/chat.ChatService/ClaimStop"})()
 
     async def continuation(_details):
@@ -181,6 +181,8 @@ def test_no_user_text_reaches_the_logs_when_the_service_saves_a_stop(
         db.claim_stop(user_id, conversation_id, "request-1")
         context.cancel()
         assert list(events) == []
-    expected = "Stop save failed: ValueError" if fails else "Stop saved by the service: saved"
+    # Chat refuses the failed save as INVALID_ARGUMENT, never with its text.
+    expected = ("Stop save failed: INVALID_ARGUMENT" if fails
+                else "Stop saved by the turn: saved")
     assert expected in caplog.text
     assert SECRET not in caplog.text

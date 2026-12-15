@@ -38,7 +38,13 @@ sys.path.insert(0, str(ROOT))
 from backend.chat import (  # noqa: E402
     db, journal, memory_store, record_proposals, records_client, text_items,
 )
-from backend.chat.chat_service import _time_context  # noqa: E402
+from backend.chat import db as _chat_db  # noqa: E402
+from backend.orchestrator.turns import time_context as _zone_time_context  # noqa: E402
+
+
+def _time_context(user_id: int) -> str:
+    """Today's date line for the user's prompt, as the orchestrator writes it."""
+    return _zone_time_context(_chat_db.get_user_timezone(user_id))
 from backend.chat.grpc_test_support import make_user  # noqa: E402
 from backend.llm import proposals  # noqa: E402
 from backend.llm.fake_async import as_async_client  # noqa: E402
@@ -369,7 +375,8 @@ def main(argv=None) -> None:
 
     from google import genai
 
-    from backend.chat.main import apply_env_settings, build_http_options
+    from backend.chat.main import apply_env_settings
+    from backend.orchestrator.turns import build_http_options
 
     apply_env_settings()
     import os

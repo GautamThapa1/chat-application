@@ -9,7 +9,7 @@ from google.genai import types
 
 from backend.chat import db
 from backend.llm.fake_async import collect_turn
-from backend.chat.main import build_http_options
+from backend.orchestrator.turns import build_http_options
 from backend.llm.fake_async import router_handoff
 from backend.llm.turn_control import TurnControl, TurnStopped, TurnTimedOut
 

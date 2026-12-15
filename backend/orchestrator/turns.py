@@ -20,6 +20,7 @@ status code and details, as the old stream's abort did.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import threading
@@ -42,6 +43,7 @@ from backend.orchestrator.llm_ports import RemoteData, RpcCheckpointSaver, turn_
 logger = logging.getLogger(__name__)
 
 TURN_TIMEOUT_SECONDS = 180
+MAX_CONCURRENT_TURNS = 40  # as chat capped its streams
 CHAT_STREAM_ERROR_MESSAGE = "Something went wrong. Please try again."
 _GEMINI_RATE_LIMITED = 429
 _RPC_TIMEOUT_SECONDS = 30
@@ -152,13 +154,15 @@ class TurnRunner:
     """Runs turns: chat's stubs (async for the turn's own calls, sync for the
     library's ports, which run in worker threads) and the Gemini clients."""
 
-    def __init__(self, *, chat_aio, chat_sync, gemini_client, gemini_aio, model: str) -> None:
+    def __init__(self, *, chat_aio, chat_sync, gemini_client, gemini_aio, model: str,
+                 max_concurrent_turns: int = MAX_CONCURRENT_TURNS) -> None:
         self.chat_aio = chat_aio
         self.chat_sync = chat_sync
         self.gemini_client = gemini_client
         self.gemini_aio = gemini_aio
         self.model = model
         self._background: set = set()
+        self._slots = asyncio.Semaphore(max_concurrent_turns)
 
     async def _rpc(self, who: Identity, method: str, message):
         return await getattr(self.chat_aio, method)(
@@ -199,6 +203,16 @@ class TurnRunner:
     async def stream(self, request, who: Identity,
                      cancelled: threading.Event | None = None) -> AsyncIterator:
         """Run one turn and yield chat_pb2.ChatEvent messages."""
+        if self._slots.locked():
+            raise TurnRejected(grpc.StatusCode.RESOURCE_EXHAUSTED,
+                               "Too many active chat streams.")
+        async with self._slots:
+            async with contextlib.aclosing(self._stream(request, who, cancelled)) as events:
+                async for event in events:
+                    yield event
+
+    async def _stream(self, request, who: Identity,
+                      cancelled: threading.Event | None = None) -> AsyncIterator:
         # Read by tool code in worker threads, so it stays a threading.Event.
         cancelled = cancelled or threading.Event()
         mode = request.mode or "message"
@@ -212,14 +226,18 @@ class TurnRunner:
                 turn_log["outcome"] = "rejected"
                 raise
             except Exception as exc:
-                logger.error("Turn failed before generation: %s", type(exc).__name__)
+                logger.error("Generation failed before it started: %s", type(exc).__name__)
                 yield chat_pb2.ChatEvent(
                     request_id=request.request_id,
                     error=chat_pb2.ChatError(message=CHAT_STREAM_ERROR_MESSAGE))
                 return
-            async for event in self._generate(request, who, mode, context, images,
-                                              cancelled, usage, turn_log):
-                yield event
+            # aclosing: a close at a yield reaches _generate, whose handler
+            # keeps a claimed Stop's text.
+            async with contextlib.aclosing(self._generate(
+                    request, who, mode, context, images, cancelled, usage,
+                    turn_log)) as events:
+                async for event in events:
+                    yield event
         finally:
             if turn_log.get("graph_ran") and turn_log["outcome"] != "completed":
                 # A failed or stopped turn leaves no journal or tracker card.
@@ -366,7 +384,7 @@ class TurnRunner:
                                      completed=chat_pb2.Completed(full_text=full_text))
         except grpc.aio.AioRpcError as exc:
             if exc.code() != grpc.StatusCode.ABORTED or not full_text:
-                logger.error("Turn failed: chat answered %s", exc.code())
+                logger.error("Generation failed: chat answered %s", exc.code())
                 yield chat_pb2.ChatEvent(
                     request_id=request.request_id,
                     error=chat_pb2.ChatError(message=CHAT_STREAM_ERROR_MESSAGE))
@@ -398,7 +416,7 @@ class TurnRunner:
                 raise TurnRejected(grpc.StatusCode.RESOURCE_EXHAUSTED,
                                    "The model's rate limit was reached.") from None
             turn_log["outcome"] = "timeout" if isinstance(exc, TimeoutError) else "error"
-            logger.exception("Turn failed")
+            logger.exception("Generation failed")
             yield chat_pb2.ChatEvent(request_id=request.request_id,
                                      error=chat_pb2.ChatError(message=CHAT_STREAM_ERROR_MESSAGE))
 
@@ -409,6 +427,7 @@ def _report_stop_save(save: "asyncio.Future") -> None:
         return
     error = save.exception()
     if error is not None:
-        logger.warning("Stop save failed: %s", type(error).__name__)
+        code = error.code().name if isinstance(error, grpc.aio.AioRpcError) else None
+        logger.warning("Stop save failed: %s", code or type(error).__name__)
     else:
-        logger.info("Stop save %s", save.result().outcome)
+        logger.info("Stop saved by the turn: %s", save.result().outcome)
