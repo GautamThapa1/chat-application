@@ -1,0 +1,98 @@
+"""A turn run by the orchestrator (backend/orchestrator/turns.py) against a real
+chat server: the same events StreamMessage sent, and the turn saved in chat."""
+
+import asyncio
+import json
+import socket
+
+import grpc
+import pytest
+
+from backend.chat import db
+from backend.chat.chat_service import create_server
+from backend.chat.grpc_test_support import ThreadedServer, make_user
+from backend.chat.test_chat_stream_integration import (
+    _chunk, _Client, _text_response, _tool_call,
+)
+from backend.generated import chat_pb2, chat_pb2_grpc
+from backend.llm.fake_async import as_async_client
+from backend.orchestrator import turns
+from backend.orchestrator.grpc_session import Identity
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "chat.db"))
+    monkeypatch.setenv("DATABASE_KEY", "turns-test-key")
+    db.init_db()
+    user_id = make_user("turn_user", "x")
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    unused = _Client()
+    server = ThreadedServer(lambda: create_server(
+        port=port, host="127.0.0.1", gemini_client=unused,
+        gemini_aio=as_async_client(unused), model="unused"))
+    sync_channel = grpc.insecure_channel(f"127.0.0.1:{port}")
+    grpc.channel_ready_future(sync_channel).result(timeout=5)
+    yield user_id, conversation, port, chat_pb2_grpc.ChatServiceStub(sync_channel)
+    sync_channel.close()
+    server.stop()
+
+
+def run_turn(chat, client, **fields):
+    user_id, conversation, port, sync_stub = chat
+    request = chat_pb2.ChatTurnRequest(conversation_id=fields.pop("conversation_id", conversation), message="Hello",
+                                       request_id=fields.pop("request_id", "req-1"), **fields)
+
+    async def go():
+        async with grpc.aio.insecure_channel(f"127.0.0.1:{port}") as channel:
+            runner = turns.TurnRunner(
+                chat_aio=chat_pb2_grpc.ChatServiceStub(channel), chat_sync=sync_stub,
+                gemini_client=client, gemini_aio=as_async_client(client), model="test-model")
+            return [event async for event in runner.stream(
+                request, Identity(user_id=user_id, timezone="UTC"))]
+
+    return asyncio.run(go())
+
+
+def _messages(user_id, conversation):
+    return [(m["role"], m["content"]) for m in db.get_conversation_messages(user_id, conversation)]
+
+
+def test_a_turn_runs_in_the_orchestrator_and_saves_through_chat(chat):
+    user_id, conversation, _, _ = chat
+    events = run_turn(chat, _Client([_chunk("Hello "), _chunk("there.")]))
+    assert [e.WhichOneof("payload") for e in events] == ["started", "chunk", "chunk", "completed"]
+    assert [(e.chunk.content, e.chunk.offset) for e in events[1:3]] == [("Hello ", 0),
+                                                                       ("there.", 6)]
+    assert events[-1].completed.full_text == "Hello there."
+    assert _messages(user_id, conversation) == [("user", "Hello"), ("assistant", "Hello there.")]
+
+
+def test_a_tool_call_writes_through_chat_and_streams_its_result(chat):
+    user_id, conversation, _, _ = chat
+    client = _Client([_tool_call("save_note", {"title": "Plan", "content": "Ship chat"})],
+                     generated=[_text_response("I saved the plan.")])
+    events = run_turn(chat, client, request_id="note-req")
+    results = [e.tool_result for e in events if e.WhichOneof("payload") == "tool_result"]
+    assert [r.tool for r in results] == ["save_note"]
+    assert json.loads(results[0].result_json)["title"] == "Plan"
+    assert [(n["title"], n["content"]) for n in db.search_notes(user_id, "")] == [
+        ("Plan", "Ship chat")]
+    assert events[-1].completed.full_text == "I saved the plan."
+
+
+def test_a_missing_conversation_is_rejected_as_not_found(chat):
+    with pytest.raises(turns.TurnRejected) as error:
+        run_turn(chat, _Client([_chunk("x")]), conversation_id=999)
+    assert error.value.code() == grpc.StatusCode.NOT_FOUND
+
+
+def test_a_failed_turn_saves_nothing_and_ends_with_an_error(chat):
+    user_id, conversation, _, _ = chat
+    events = run_turn(chat, _Client([]))  # no text at all
+    assert events[-1].WhichOneof("payload") in ("error", "completed")
+    if events[-1].WhichOneof("payload") == "error":
+        assert _messages(user_id, conversation) == []

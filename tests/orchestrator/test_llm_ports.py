@@ -84,3 +84,15 @@ def test_rpc_checkpoint_saver_round_trips_through_chat(remote):
     assert found.pending_writes == [("task-1", "channel", "value")]
     saver.delete_thread(thread)
     assert saver.get_tuple(config) is None
+
+
+def test_remote_records_without_an_identity_uses_the_turns(remote):
+    from backend.orchestrator.llm_ports import turn_identity
+
+    user_id, _, stub, who = remote
+    shared = RemoteRecords(stub)
+    with pytest.raises(RuntimeError):
+        shared.books_enabled(user_id)
+    with turn_identity(who):
+        with pytest.raises(PermissionError):
+            shared.books_enabled(user_id + 1)

@@ -1,0 +1,400 @@
+"""One chat turn, run in the orchestrator (plan 3).
+
+The turn reads its context from chat (``GetTurnContext``), runs the LLM library
+(Gemini calls from here; data through chat's ``CallData``; graph state through
+chat's checkpoint RPCs), and saves through ``SaveTurn``, which commits the whole
+turn in one transaction. It yields the same ``ChatEvent`` messages chat's
+``StreamMessage`` sent, so the WebSocket bridge and the browser see no change,
+and the same Stop guarantees hold:
+
+- a reply is saved only on success, or on a claimed Stop with its partial text
+  (``SaveTurn(stopped=True)``, which writes nothing without a claim);
+- a full save that finds a Stop claim (``ABORTED``) keeps the whole text as the
+  stopped reply, and the stream ends with no terminal event;
+- the final save is shielded, so a cancel landing mid-save still commits.
+
+A request chat refuses before the turn starts raises ``TurnRejected`` with chat's
+status code and details, as the old stream's abort did.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+import time
+from datetime import datetime
+from typing import AsyncIterator
+from zoneinfo import ZoneInfo
+
+import grpc
+from google.genai import errors as genai_errors
+
+from backend.generated import chat_pb2
+from backend.llm import runner
+from backend.llm.turn_control import TurnControl, TurnStopped
+from backend.llm.usage import TurnUsage, metered
+from backend.orchestrator.grpc_session import Identity, internal_metadata
+from backend.orchestrator.llm_ports import RemoteData, RpcCheckpointSaver, turn_identity
+
+logger = logging.getLogger(__name__)
+
+TURN_TIMEOUT_SECONDS = 180
+CHAT_STREAM_ERROR_MESSAGE = "Something went wrong. Please try again."
+_GEMINI_RATE_LIMITED = 429
+_RPC_TIMEOUT_SECONDS = 30
+
+# Kept equal to backend/chat/db.py CHANGE_CARDS (the layout forbids sharing).
+CHANGE_CARDS = {
+    "update_note": ("note", "note_id"),
+    "save_note": ("note", "note_id"),
+    "update_memory": ("memory", "memory_id"),
+    "save_memory": ("memory", "memory_id"),
+    "update_task": ("task", "task_id"),
+    "create_task": ("task", "task_id"),
+}
+_BULK_UPDATE_STATUS = "📅 Task deadline updated"
+
+
+class TurnRejected(Exception):
+    """Chat refused the turn before it started (code and details as chat sent them)."""
+
+    def __init__(self, code: grpc.StatusCode, details: str) -> None:
+        super().__init__(details)
+        self._code, self._details = code, details
+
+    def code(self) -> grpc.StatusCode:
+        return self._code
+
+    def details(self) -> str:
+        return self._details
+
+
+def change_cards(tool: str, result) -> list[dict]:
+    """The Undo cards a saved reply keeps from one streamed tool result (as chat
+    kept them): an update with an `undo`, and each create_tasks revision as the
+    single update_task card of that task; never a `changed_since` result."""
+    if not isinstance(result, dict):
+        return []
+    if tool == "create_tasks":
+        return [
+            {"tool": "update_task", "result": {
+                **{k: v for k, v in entry.items() if k != "position"},
+                "status": _BULK_UPDATE_STATUS}}
+            for entry in result.get("updated") or []
+            if isinstance(entry, dict) and isinstance(entry.get("undo"), dict)
+            and isinstance(entry.get("task_id"), int)
+        ]
+    kind = CHANGE_CARDS.get(tool)
+    if (kind is None or result.get("changed_since")
+            or not isinstance(result.get("undo"), dict)
+            or not isinstance(result.get(kind[1]), int)):
+        return []
+    return [{"tool": tool, "result": result}]
+
+
+def time_context(timezone: str) -> str:
+    """Tell the model today's date, so relative dates are not guessed."""
+    try:
+        zone = ZoneInfo(timezone)
+    except Exception:
+        zone, timezone = ZoneInfo("UTC"), "UTC"
+    now = datetime.now(zone)
+    return (
+        f"The current date and time for this user is {now:%A, %Y-%m-%d %H:%M} "
+        f"({timezone}). Work out relative dates from it, and ask if a date is ambiguous."
+    )
+
+
+def log_turn(turn_log: dict, usage: TurnUsage) -> None:
+    """How a turn ended, how long it took, what it cost and which tools ran.
+    Names and numbers only: never the message, reply or tool arguments."""
+    turn = {
+        "outcome": turn_log["outcome"],
+        "mode": turn_log["mode"],
+        "ms": int((time.monotonic() - turn_log["started"]) * 1000),
+        "model_calls": usage.model_calls,
+        "tokens_in": usage.tokens_in,
+        "tokens_out": usage.tokens_out,
+        "tools": list(turn_log["tools"]),
+    }
+    level = logging.INFO if turn["outcome"] in ("completed", "stopped") else logging.WARNING
+    logger.log(
+        level,
+        "Turn %s mode=%s ms=%d model_calls=%d tokens_in=%d tokens_out=%d tools=%s",
+        turn["outcome"], turn["mode"], turn["ms"], turn["model_calls"],
+        turn["tokens_in"], turn["tokens_out"], ",".join(turn["tools"]) or "-",
+        extra={"turn": turn},
+    )
+
+
+async def _fixed_turn(reply: str):
+    """A reply the application wrote itself, with no model call."""
+    yield ("chunk", reply)
+
+
+class TurnRunner:
+    """Runs turns: chat's stubs (async for the turn's own calls, sync for the
+    library's ports, which run in worker threads) and the Gemini clients."""
+
+    def __init__(self, *, chat_aio, chat_sync, gemini_client, gemini_aio, model: str) -> None:
+        self.chat_aio = chat_aio
+        self.chat_sync = chat_sync
+        self.gemini_client = gemini_client
+        self.gemini_aio = gemini_aio
+        self.model = model
+        self._background: set = set()
+
+    async def _rpc(self, who: Identity, method: str, message):
+        return await getattr(self.chat_aio, method)(
+            message, metadata=internal_metadata(who.user_id, who.timezone),
+            timeout=_RPC_TIMEOUT_SECONDS)
+
+    async def _context(self, request, who: Identity):
+        try:
+            context = await self._rpc(who, "GetTurnContext", request)
+            images = []
+            for attachment in context.attachments:
+                data = await self._rpc(who, "GetAttachment", chat_pb2.GetAttachmentRequest(
+                    attachment_id=attachment.id))
+                images.append({"id": attachment.id, "mime": data.mime, "data": data.data})
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() in (grpc.StatusCode.NOT_FOUND, grpc.StatusCode.INVALID_ARGUMENT,
+                              grpc.StatusCode.FAILED_PRECONDITION):
+                raise TurnRejected(exc.code(), exc.details() or "") from None
+            raise
+        return context, images
+
+    def _forget_turn_state(self, who: Identity, conversation_id: int) -> None:
+        """Drop the conversation's saved agent state in the background (it may
+        run while the turn is being cancelled, so it is not awaited)."""
+        thread = f"{int(who.user_id)}:{int(conversation_id)}"
+
+        async def forget():
+            try:
+                await self._rpc(who, "DeleteCheckpointThread",
+                                chat_pb2.DeleteCheckpointThreadRequest(thread_id=thread))
+            except Exception as exc:
+                logger.warning("Could not drop the turn's state: %s", type(exc).__name__)
+
+        task = asyncio.ensure_future(forget())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def stream(self, request, who: Identity,
+                     cancelled: threading.Event | None = None) -> AsyncIterator:
+        """Run one turn and yield chat_pb2.ChatEvent messages."""
+        # Read by tool code in worker threads, so it stays a threading.Event.
+        cancelled = cancelled or threading.Event()
+        mode = request.mode or "message"
+        usage = TurnUsage()
+        turn_log = {"outcome": "error", "mode": mode, "tools": [],
+                    "started": time.monotonic()}
+        try:
+            try:
+                context, images = await self._context(request, who)
+            except TurnRejected:
+                turn_log["outcome"] = "rejected"
+                raise
+            except Exception as exc:
+                logger.error("Turn failed before generation: %s", type(exc).__name__)
+                yield chat_pb2.ChatEvent(
+                    request_id=request.request_id,
+                    error=chat_pb2.ChatError(message=CHAT_STREAM_ERROR_MESSAGE))
+                return
+            async for event in self._generate(request, who, mode, context, images,
+                                              cancelled, usage, turn_log):
+                yield event
+        finally:
+            if turn_log.get("graph_ran") and turn_log["outcome"] != "completed":
+                # A failed or stopped turn leaves no journal or tracker card.
+                self._forget_turn_state(who, request.conversation_id)
+            log_turn(turn_log, usage)
+
+    async def _generate(self, request, who, mode, context, images, cancelled, usage,
+                        turn_log):
+        message = context.message
+        history = json.loads(context.history_json)
+        revision = context.revision
+        chunks: list[str] = []
+        offset = 0
+        tool_result_index = 0
+        changes: list[dict] = []  # the turn's Undo cards, saved with a finished reply
+        ended = False  # a terminal event was sent, or the stop is handled
+        full_text = ""
+
+        def save_request(reply: str, stopped: bool, clear_cards=()) -> chat_pb2.SaveTurnRequest:
+            return chat_pb2.SaveTurnRequest(
+                conversation_id=request.conversation_id, mode=mode,
+                request_id=request.request_id, message=message if not stopped else request.message,
+                reply=reply, attachment_ids=list(request.attachment_ids),
+                message_id=request.message_id,
+                assistant_message_id=request.assistant_message_id,
+                replace_assistant_id=context.replace_assistant_id,
+                change_cards_json=json.dumps(changes if not stopped else []),
+                keep_clear_cards=list(clear_cards), stopped=stopped, revision=revision)
+
+        async def save_stop(text: str) -> None:
+            """After a claimed Stop, keep `text` (SaveTurn writes nothing without
+            the claim). Shielded like the final save; the bridge's own save after
+            the Stop is the backup."""
+            nonlocal ended
+            ended = True
+            if not text.strip():
+                return
+            save = asyncio.ensure_future(self._rpc(who, "SaveTurn", save_request(text, True)))
+            try:
+                await asyncio.shield(save)
+            except asyncio.CancelledError:
+                await asyncio.wait({save})
+                _report_stop_save(save)
+                raise
+            except Exception:
+                pass  # reported below; the bridge's save remains
+            _report_stop_save(save)
+
+        try:
+            yield chat_pb2.ChatEvent(request_id=request.request_id,
+                                     started=chat_pb2.Started(revision=revision))
+            if cancelled.is_set():
+                turn_log["outcome"] = "stopped"
+                return  # Stop: end quietly, no text to keep
+            answered = None
+            if mode == "message" and not request.attachment_ids:
+                typed = await self._rpc(who, "TypedAnswer", chat_pb2.TypedAnswerRequest(
+                    conversation_id=request.conversation_id, message=message,
+                    history_json=context.history_json))
+                answered = typed.reply if typed.answered else None
+            control = TurnControl(
+                allow_writes=mode != "regenerate",
+                can_confirm=mode == "message",
+                conversation_id=request.conversation_id,
+                turn_anchor=context.anchor,
+                create_anchor=context.create_anchor,
+                create_seed=context.seed,
+                cancelled=cancelled,
+                deadline=time.monotonic() + TURN_TIMEOUT_SECONDS,
+                time_context=time_context(who.timezone),
+                editing=mode == "edit",
+            )
+            turn_log["graph_ran"] = not answered
+            with turn_identity(who):
+                turn = _fixed_turn(answered) if answered else runner.run_turn_async(
+                    message, self.gemini_client, metered(self.gemini_aio, usage), self.model,
+                    history, who.user_id, request.request_id, images=images, control=control,
+                    data=RemoteData(self.chat_sync, who),
+                    checkpointer=RpcCheckpointSaver(self.chat_sync, who),
+                    thread_id=f"{int(who.user_id)}:{int(request.conversation_id)}",
+                )
+                # The limit covers each await on the turn, never a yield.
+                deadline = asyncio.get_running_loop().time() + TURN_TIMEOUT_SECONDS
+                try:
+                    while True:
+                        async with asyncio.timeout_at(deadline):
+                            try:
+                                kind, *payload = await anext(turn)
+                            except StopAsyncIteration:
+                                break
+                        if cancelled.is_set():
+                            turn_log["outcome"] = "stopped"
+                            await save_stop("".join(chunks))
+                            return  # Stop: end quietly
+                        if kind == "chunk":
+                            text = payload[0]
+                            chunks.append(text)
+                            yield chat_pb2.ChatEvent(
+                                request_id=request.request_id,
+                                chunk=chat_pb2.TextChunk(content=text, offset=offset))
+                            offset += len(text)
+                        elif kind == "tool_result":
+                            tool, result = payload
+                            turn_log["tools"].append(tool)
+                            changes.extend(change_cards(tool, result))
+                            yield chat_pb2.ChatEvent(
+                                request_id=request.request_id,
+                                tool_result=chat_pb2.ToolResult(
+                                    index=tool_result_index, tool=tool,
+                                    result_json=json.dumps(result)))
+                            tool_result_index += 1
+                        elif kind == "final":
+                            chunks.append(payload[0])
+                        else:
+                            raise ValueError(f"Unknown Gemini turn event: {kind!r}.")
+                finally:
+                    await turn.aclose()
+
+            # Stop may arrive while the last read is still in flight.
+            if cancelled.is_set():
+                turn_log["outcome"] = "stopped"
+                await save_stop("".join(chunks))
+                return
+
+            full_text = "".join(chunks)
+            if not full_text:
+                raise ValueError("Gemini returned an empty response.")
+
+            # Shielded: a cancel during the save must not leave half a turn, so a
+            # started save always runs to its commit (or failure) in chat.
+            save = asyncio.ensure_future(self._rpc(
+                who, "SaveTurn", save_request(full_text, False, control.clear_cards)))
+            try:
+                await asyncio.shield(save)
+            except asyncio.CancelledError:
+                await asyncio.wait({save})
+                if not save.cancelled() and save.exception() is None:
+                    ended = True  # the full reply is saved: no stop save
+                raise
+
+            turn_log["outcome"] = "completed"  # saved: the reply is kept
+            ended = True
+            yield chat_pb2.ChatEvent(request_id=request.request_id,
+                                     completed=chat_pb2.Completed(full_text=full_text))
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() != grpc.StatusCode.ABORTED or not full_text:
+                logger.error("Turn failed: chat answered %s", exc.code())
+                yield chat_pb2.ChatEvent(
+                    request_id=request.request_id,
+                    error=chat_pb2.ChatError(message=CHAT_STREAM_ERROR_MESSAGE))
+                return
+            # A Stop claimed this reply during its final save: the whole text is
+            # kept as the stopped reply (or draft), not lost.
+            turn_log["outcome"] = "stopped"
+            await save_stop(full_text)
+            return
+        except (asyncio.CancelledError, GeneratorExit):
+            # Stop cancelled the task, which aborts the in-flight Gemini read.
+            # Tool code in threads sees the flag, so no new model or tool call
+            # starts. A claimed Stop keeps the text so far; the bridge's own
+            # save is the backup. A plain disconnect (no claim) saves nothing.
+            cancelled.set()
+            turn_log["outcome"] = "stopped"
+            if not ended:
+                await save_stop("".join(chunks))
+            raise
+        except TurnStopped:
+            cancelled.set()
+            turn_log["outcome"] = "stopped"
+            await save_stop("".join(chunks))
+            return
+        except Exception as exc:
+            if isinstance(exc, genai_errors.APIError) and exc.code == _GEMINI_RATE_LIMITED:
+                # Shown as "busy": waiting helps, unlike after other failures.
+                turn_log["outcome"] = "rate_limited"
+                raise TurnRejected(grpc.StatusCode.RESOURCE_EXHAUSTED,
+                                   "The model's rate limit was reached.") from None
+            turn_log["outcome"] = "timeout" if isinstance(exc, TimeoutError) else "error"
+            logger.exception("Turn failed")
+            yield chat_pb2.ChatEvent(request_id=request.request_id,
+                                     error=chat_pb2.ChatError(message=CHAT_STREAM_ERROR_MESSAGE))
+
+
+def _report_stop_save(save: "asyncio.Future") -> None:
+    """Log how the save of a claimed Stop went: never its text."""
+    if save.cancelled():
+        return
+    error = save.exception()
+    if error is not None:
+        logger.warning("Stop save failed: %s", type(error).__name__)
+    else:
+        logger.info("Stop save %s", save.result().outcome)

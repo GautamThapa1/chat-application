@@ -12,10 +12,12 @@ The library calls ports from worker threads, so these use a synchronous stub.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import random
 from collections.abc import AsyncIterator, Iterator, Sequence
+from contextvars import ContextVar
 from datetime import date
 from typing import Any
 
@@ -46,15 +48,37 @@ _ERRORS = {
 }
 
 
+# The identity of the turn running in this context (worker threads started with
+# asyncio.to_thread inherit it). RemoteRecords is the library's one process-wide
+# records port, so it takes the user from here.
+_turn_identity: ContextVar[Identity | None] = ContextVar("turn_identity", default=None)
+
+
+@contextlib.contextmanager
+def turn_identity(identity: Identity):
+    token = _turn_identity.set(identity)
+    try:
+        yield
+    finally:
+        _turn_identity.reset(token)
+
+
 class _Remote:
     """Calls ``CallData`` for the methods of ``protocol``, as ``identity``."""
 
     protocol: type = object
     _pure: frozenset[str] = frozenset()  # methods that take no user_id
 
-    def __init__(self, stub, identity: Identity) -> None:
+    def __init__(self, stub, identity: Identity | None = None) -> None:
         self._stub = stub
-        self._identity = identity
+        self._fixed = identity  # None: the current turn's (turn_identity)
+
+    @property
+    def _identity(self) -> Identity:
+        found = self._fixed or _turn_identity.get()
+        if found is None:
+            raise RuntimeError("No turn identity for a port call.")
+        return found
 
     def _metadata(self) -> tuple:
         return internal_metadata(self._identity.user_id, self._identity.timezone)
