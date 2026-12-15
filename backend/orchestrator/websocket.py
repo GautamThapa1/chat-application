@@ -26,6 +26,7 @@ import grpc
 from fastapi import WebSocket, WebSocketDisconnect
 
 from backend.generated import chat_pb2
+from backend.orchestrator import turns
 from backend.orchestrator.rate_limit import message_limit_retry_after
 from shared_common.common.log import trace_context
 
@@ -452,7 +453,7 @@ async def _run_generation_with_trace(
         except asyncio.CancelledError:
             stream.cancel()
             raise
-        except grpc.aio.AioRpcError as exc:
+        except (grpc.aio.AioRpcError, turns.TurnRejected) as exc:
             log.error("gRPC stream failed: %s", exc.code())
             # FAILED_PRECONDITION carries only the service's attachment
             # messages (an image expired, foreign or already sent), written

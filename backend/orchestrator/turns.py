@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 import grpc
 from google.genai import errors as genai_errors
+from google.genai import types
 
 from backend.generated import chat_pb2
 from backend.llm import runner
@@ -44,6 +45,19 @@ TURN_TIMEOUT_SECONDS = 180
 CHAT_STREAM_ERROR_MESSAGE = "Something went wrong. Please try again."
 _GEMINI_RATE_LIMITED = 429
 _RPC_TIMEOUT_SECONDS = 30
+REQUEST_TIMEOUT_MS = 60_000  # per attempt; the SDK retries only 503, stream_model_call a timeout
+REQUEST_ATTEMPTS = 2
+
+
+def build_http_options() -> types.HttpOptions:
+    """Time limit and retry rules for the turn's Gemini requests."""
+    retry_options = types.HttpRetryOptions(
+        attempts=REQUEST_ATTEMPTS, initial_delay=1, max_delay=5, http_status_codes=[503])
+    # Without this header the SDK asks the server to end every request after
+    # the network timeout, which would cut off long replies.
+    return types.HttpOptions(
+        timeout=REQUEST_TIMEOUT_MS, retry_options=retry_options,
+        headers={"X-Server-Timeout": str(TURN_TIMEOUT_SECONDS)})
 
 # Kept equal to backend/chat/db.py CHANGE_CARDS (the layout forbids sharing).
 CHANGE_CARDS = {

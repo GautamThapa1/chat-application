@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import grpc
+from google import genai
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,6 +23,9 @@ from shared_common.common.log import setup_logging  # noqa: E402
 # At import, before uvicorn's first startup line, so every line uses our format.
 setup_logging("orchestrator")
 
+from backend.llm import ports
+from backend.orchestrator import turns
+from backend.orchestrator.llm_ports import RemoteRecords
 from backend.generated import auth_pb2_grpc, chat_pb2_grpc, records_pb2_grpc
 from backend.orchestrator import (
     clear_cards,
@@ -65,9 +69,24 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     records_channel = grpc.aio.insecure_channel(
         os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
     app.state.records_stub = records_pb2_grpc.RecordsServiceStub(records_channel)
+    # Turns run here (plan 3): Gemini is called from this process only. The
+    # library's ports run in worker threads, so they use a synchronous channel.
+    sync_channel = grpc.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS)
+    sync_stub = chat_pb2_grpc.ChatServiceStub(sync_channel)
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("Set GEMINI_API_KEY: the web app runs the chat turns.")
+    gemini_client = genai.Client(api_key=api_key, http_options=turns.build_http_options())
+    ports.set_default_records(RemoteRecords(sync_stub))
+    app.state.turn_runner = turns.TurnRunner(
+        chat_aio=app.state.grpc_stub, chat_sync=sync_stub, gemini_client=gemini_client,
+        gemini_aio=gemini_client.aio,
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     try:
         yield # pasue point to give handle to FastAPI
     finally:
+        sync_channel.close()
+        gemini_client.close()
         await records_channel.close()
         await auth_channel.close()
         await channel.close()

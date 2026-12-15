@@ -37,6 +37,13 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
     monkeypatch.setenv("RECORDS_TARGET", "records:50052")
     setup_logging = Mock()
     monkeypatch.setattr(main, "setup_logging", setup_logging)
+    # Turns run in the web app (plan 3): a Gemini client and a sync chat channel.
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    fake_gemini = SimpleNamespace(aio=object(), close=Mock())
+    monkeypatch.setattr(main.genai, "Client", Mock(return_value=fake_gemini))
+    fake_sync_channel = SimpleNamespace(close=Mock())
+    monkeypatch.setattr(main.grpc, "insecure_channel", Mock(return_value=fake_sync_channel))
+    monkeypatch.setattr(main.ports, "set_default_records", Mock())
 
     app = FastAPI()
 
@@ -50,15 +57,19 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
             ("service:50051",), ("auth:50053",), ("records:50052",)]
         assert fake_channel_factory.call_args_list[0].kwargs == {
             "options": main.GRPC_MESSAGE_OPTIONS}
-        fake_stub_factory.assert_called_once_with(fake_channel)
+        assert [c.args for c in fake_stub_factory.call_args_list] == [
+            (fake_channel,), (fake_sync_channel,)]
+        assert app.state.turn_runner.gemini_client is fake_gemini
 
         assert fake_channel.close.await_count == 0
 
     assert fake_channel.close.await_count == 3  # the chat, auth and records channels
+    fake_sync_channel.close.assert_called_once()
+    fake_gemini.close.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_lifespan_does_not_require_gemini_api_key(monkeypatch):
+async def test_lifespan_requires_gemini_api_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
     monkeypatch.setattr(
@@ -74,10 +85,9 @@ async def test_lifespan_does_not_require_gemini_api_key(monkeypatch):
     monkeypatch.setattr(main.auth_pb2_grpc, "AuthServiceStub", Mock(return_value=object()))
     monkeypatch.setattr(main.records_pb2_grpc, "RecordsServiceStub", Mock(return_value=object()))
 
-    app = FastAPI()
-
-    async with main.lifespan(app):
-        assert hasattr(app.state, "grpc_stub")
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        async with main.lifespan(FastAPI()):
+            pass
 
 
 @pytest.mark.asyncio

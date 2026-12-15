@@ -81,6 +81,27 @@ class _Stream:
         return self._call.cancel() if self._call is not None else True
 
 
+class _TurnStream:
+    """A turn run here by the TurnRunner, as the session's user, started when
+    first read (like _Stream). A Stop cancels the task reading it, which
+    reaches the running turn directly."""
+
+    def __init__(self, session: "SessionStub", runner, request):
+        self._session, self._runner, self._request = session, runner, request
+        self._cancelled = False
+
+    async def __aiter__(self):
+        identity = await self._session.identity()
+        if self._cancelled:
+            return
+        async for event in self._runner.stream(self._request, identity):
+            yield event
+
+    def cancel(self) -> bool:
+        self._cancelled = True
+        return True
+
+
 class SessionStub:
     """A service stub whose every call is made as the session's user.
 
@@ -92,11 +113,14 @@ class SessionStub:
         self.stub = state.grpc_stub
         self._auth = state.auth_stub
         self._token = token
+        self._turns = getattr(state, "turn_runner", None)
 
     async def identity(self, timeout: float | None = None) -> Identity:
         return await authenticate(self._auth, self._token, timeout)
 
     def __getattr__(self, name):
+        if name == "StreamMessage" and self._turns is not None:
+            return lambda request, **kwargs: _TurnStream(self, self._turns, request)
         rpc = getattr(self.stub, name)
         if name in STREAMING:
             return lambda request, **kwargs: _Stream(self, rpc, request, kwargs)

@@ -94,3 +94,25 @@ async def test_the_auth_check_has_a_deadline():
     assert seen["timeout"] == 2  # the caller's deadline covers the auth hop too
     await SessionStub(state, "tok").ClaimStop("req")
     assert seen["timeout"] == 5  # and there is always one
+
+
+@pytest.mark.asyncio
+async def test_a_turn_goes_to_the_turn_runner_as_the_session_user():
+    seen = []
+
+    class Runner:
+        async def stream(self, request, who):
+            seen.append((request, who.user_id))
+            yield "started"
+
+    state = _state(StreamMessage=None)
+    state.turn_runner = Runner()
+    stream = SessionStub(state, "tok").StreamMessage("turn")
+    assert seen == [] and state.auth_stub.authenticated == []  # nothing run yet
+    assert [event async for event in stream] == ["started"]
+    assert state.auth_stub.authenticated == ["tok"]
+    assert seen[0][0] == "turn" and seen[0][1] == int(dict(USER_METADATA)["x-user-id"])
+
+    cancelled = SessionStub(state, "tok").StreamMessage("turn")
+    cancelled.cancel()
+    assert [event async for event in cancelled] == []
