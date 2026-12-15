@@ -121,6 +121,7 @@ class FakeStub:
         return chat_pb2.ClaimStopResponse(outcome=self.claim_outcome)
 
     async def SaveStoppedDraft(self, request, timeout=None):
+        self.order.append("save")
         self.draft_attempts += 1
         if self.draft_attempts <= self.draft_failures:
             raise RuntimeError("database is busy")
@@ -128,6 +129,7 @@ class FakeStub:
         return chat_pb2.SaveStoppedDraftResponse(outcome=self.draft_outcome)
 
     async def SaveConversation(self, request, timeout=None):
+        self.order.append("save")
         self.save_attempts += 1
         if self.save_error is not None and (
             self.save_failures is None or self.save_attempts <= self.save_failures
@@ -948,7 +950,9 @@ async def test_stop_claims_before_cancelling():
 
     saved = await stop_reply(stub, LiveWebSocket())
 
-    assert stub.order == ["claim", "cancel"]
+    # The shown text is saved right after the claim, before cancelling, so a
+    # crash of this process after the claim loses nothing; saved once.
+    assert stub.order == ["claim", "save", "cancel"]
     request, timeout = stub.claims[0]
     assert (request.conversation_id, request.request_id) == (3, "request-1")
     assert timeout == websocket_module._CLAIM_STOP_TIMEOUT_SECONDS == 2
@@ -990,7 +994,7 @@ async def test_stop_still_cancels_when_the_claim_fails():
 
     saved = await stop_reply(stub, LiveWebSocket())
 
-    assert stub.order == ["claim", "cancel"]
+    assert stub.order == ["claim", "cancel", "save"]  # no claim: the backup save only
     assert [r.assistant_content for r in saved] == ["partial"]
 
 

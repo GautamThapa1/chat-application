@@ -110,6 +110,9 @@ class Generation:
     task: asyncio.Task | None = None
     stopping: bool = False  # Stop was accepted; later ones are ignored
     saving_stopped: bool = False  # saving the partial text; never cancel now
+    # The save of the shown text made right after a claimed Stop, before the
+    # cancel; the stop path reuses its result instead of saving again.
+    early_save: asyncio.Task | None = None
 
     @property
     def text(self) -> str:
@@ -263,6 +266,13 @@ class GenerationHub:
             )
             if response.outcome == "already_completed":
                 return
+            # Save what the browser was shown now, before the cancel: once
+            # turns run in this process, waiting for the turn to wind down would
+            # lose the text if the process died in between. First commit wins.
+            if not gen.saving_stopped:  # else the stop path is saving it already
+                gen.early_save = asyncio.ensure_future(_save_stopped_reply(gen, stub))
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(gen.early_save)
         except Exception as exc:
             log.warning("Could not claim the stop: %s", type(exc).__name__)
         self._cancel_task(gen)
@@ -293,6 +303,17 @@ class GenerationHub:
 # One hub for the whole process. (With several worker processes each would
 # have its own hub; run a single uvicorn worker, or move this state to Redis.)
 hub = GenerationHub()
+
+
+async def _stopped_reply_outcome(gen: Generation, stub) -> str | None:
+    """The early save's result if it finished, else save now (the backup)."""
+    early = gen.early_save
+    if early is not None:
+        with contextlib.suppress(Exception):
+            await asyncio.shield(early)
+        if early.done() and not early.cancelled() and early.exception() is None:
+            return early.result()
+    return await _save_stopped_reply(gen, stub)
 
 
 async def _save_stopped_reply(gen: Generation, stub) -> str | None:
@@ -387,7 +408,9 @@ async def _run_generation_with_trace(
             **fields,
         })
 
-    async def emit_text(text: str) -> None:
+    async def emit_text(text: str, *, after_stop: bool = False) -> None:
+        if gen.stopping and not after_stop:
+            return  # Stop was pressed: the saved text is what was shown
         # The browser slices strings in UTF-16 units, where an emoji counts as 2.
         offset = len(gen.text.encode("utf-16-le", "surrogatepass")) // 2
         gen.chunks.append(text)
@@ -436,7 +459,7 @@ async def _run_generation_with_trace(
                         )
                     suffix = full_text[len(gen.text):]
                     if suffix:
-                        await emit_text(suffix)
+                        await emit_text(suffix, after_stop=True)  # it finished first
                     terminal = ("complete", {})
                     saw_terminal = True
                 elif payload == "cancelled":
@@ -484,7 +507,7 @@ async def _run_generation_with_trace(
     except asyncio.CancelledError:
         cancelled = True
         gen.saving_stopped = True
-        draft = await _save_stopped_reply(gen, stub)
+        draft = await _stopped_reply_outcome(gen, stub)
         terminal = ("cancelled", {"draft": draft} if draft else {})
 
     except Exception:
