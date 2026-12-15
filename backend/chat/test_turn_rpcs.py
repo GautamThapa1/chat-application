@@ -74,3 +74,20 @@ def test_checkpoint_rpcs_refuse_another_users_thread(grpc_runtime):
     with pytest.raises(grpc.RpcError) as error:
         stub.GetCheckpoint(chat_pb2.GetCheckpointRequest(thread_id=thread), metadata=metadata)
     assert error.value.code() == grpc.StatusCode.NOT_FOUND
+
+
+def test_reserve_web_search_counts_against_the_callers_limits(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    request = chat_pb2.ReserveWebSearchRequest(daily_limit=2, monthly_limit=100,
+                                               user_monthly_limit=100)
+    answers = [stub.ReserveWebSearch(request, metadata=metadata).allowed for _ in range(3)]
+    assert answers == [True, True, False]
+
+
+def test_reserve_web_search_refuses_non_positive_limits(grpc_runtime):
+    _, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    with pytest.raises(grpc.RpcError) as error:
+        stub.ReserveWebSearch(chat_pb2.ReserveWebSearchRequest(), metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT

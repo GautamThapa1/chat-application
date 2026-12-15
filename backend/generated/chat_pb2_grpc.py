@@ -119,6 +119,11 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.KeepLatestCheckpointRequest.SerializeToString,
                 response_deserializer=chat__pb2.KeepLatestCheckpointResponse.FromString,
                 _registered_method=True)
+        self.ReserveWebSearch = channel.unary_unary(
+                '/chat.ChatService/ReserveWebSearch',
+                request_serializer=chat__pb2.ReserveWebSearchRequest.SerializeToString,
+                response_deserializer=chat__pb2.ReserveWebSearchResponse.FromString,
+                _registered_method=True)
         self.DeleteStoppedDraft = channel.unary_unary(
                 '/chat.ChatService/DeleteStoppedDraft',
                 request_serializer=chat__pb2.DeleteStoppedDraftRequest.SerializeToString,
@@ -386,6 +391,12 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def KeepLatestCheckpoint(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReserveWebSearch(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -677,6 +688,11 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.KeepLatestCheckpoint,
                     request_deserializer=chat__pb2.KeepLatestCheckpointRequest.FromString,
                     response_serializer=chat__pb2.KeepLatestCheckpointResponse.SerializeToString,
+            ),
+            'ReserveWebSearch': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReserveWebSearch,
+                    request_deserializer=chat__pb2.ReserveWebSearchRequest.FromString,
+                    response_serializer=chat__pb2.ReserveWebSearchResponse.SerializeToString,
             ),
             'DeleteStoppedDraft': grpc.unary_unary_rpc_method_handler(
                     servicer.DeleteStoppedDraft,
@@ -1303,6 +1319,33 @@ class ChatService:
             '/chat.ChatService/KeepLatestCheckpoint',
             chat__pb2.KeepLatestCheckpointRequest.SerializeToString,
             chat__pb2.KeepLatestCheckpointResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReserveWebSearch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ReserveWebSearch',
+            chat__pb2.ReserveWebSearchRequest.SerializeToString,
+            chat__pb2.ReserveWebSearchResponse.FromString,
             options,
             channel_credentials,
             insecure,

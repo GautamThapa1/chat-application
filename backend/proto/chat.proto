@@ -712,6 +712,15 @@ message PutCheckpointWritesResponse {}
 message KeepLatestCheckpointRequest { string thread_id = 1; }
 message KeepLatestCheckpointResponse {}
 
+// One web search attempt, counted only if every cap allows it. The caller
+// passes the limits (it reads the WEB_SEARCH_* settings).
+message ReserveWebSearchRequest {
+  int32 daily_limit = 1;
+  int32 monthly_limit = 2;
+  int32 user_monthly_limit = 3;
+}
+message ReserveWebSearchResponse { bool allowed = 1; }
+
 service ChatService {
   rpc SendMessage(ChatMessage) returns (ChatResponse);
   rpc StreamMessage(ChatTurnRequest) returns (stream ChatEvent);
@@ -730,6 +739,7 @@ service ChatService {
   rpc PutCheckpoint(PutCheckpointRequest) returns (PutCheckpointResponse);
   rpc PutCheckpointWrites(PutCheckpointWritesRequest) returns (PutCheckpointWritesResponse);
   rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
+  rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
   rpc ListRecordProposals(ListRecordProposalsRequest) returns (ListRecordProposalsResponse);
   rpc ResolveRecordProposal(ResolveRecordProposalRequest) returns (ResolveRecordProposalResponse);

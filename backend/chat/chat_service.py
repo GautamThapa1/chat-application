@@ -824,6 +824,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await asyncio.to_thread(checkpoint_store.agent_saver().keep_latest, request.thread_id)
         return chat_pb2.KeepLatestCheckpointResponse()
 
+    async def ReserveWebSearch(self, request, context):
+        if min(request.daily_limit, request.monthly_limit, request.user_monthly_limit) < 1:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Limits must be positive.")
+        allowed = await asyncio.to_thread(
+            db.reserve_web_search, current_user_id(), request.daily_limit,
+            request.monthly_limit, None, request.user_monthly_limit,
+        )
+        return chat_pb2.ReserveWebSearchResponse(allowed=allowed)
+
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,
             current_user_id(), request.conversation_id, request.draft_id
