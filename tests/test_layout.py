@@ -123,3 +123,32 @@ def test_chat_has_no_sql_on_record_tables():
         for match in sql.findall(path.read_text())
     ]
     assert found == []
+
+
+# Clients that reach the internet. Only the orchestrator may use them (plan 3);
+# google.genai *types* are plain data and allowed. The shared backend/db_backup.py
+# (S3) is the one exception the services still use: each restores its own
+# database at startup, before the orchestrator runs.
+OUTSIDE_CLIENTS = ("google.genai.Client", "tavily", "httpx", "pywebpush", "boto3", "requests")
+
+
+def test_services_import_no_outside_client():
+    import ast
+
+    found = []
+    for service in ("auth", "chat", "records"):
+        for path in _code_files(f"backend.{service}"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                names = []
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+                    if node.module == "google":
+                        names += [f"google.{a.name}.Client" for a in node.names
+                                  if a.name == "genai"]
+                for name in names:
+                    if name.startswith(OUTSIDE_CLIENTS):
+                        found.append(f"{path.relative_to(ROOT)}: {name}")
+    assert found == []

@@ -7,9 +7,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, tasks
 with Web Push reminders, a journal, number trackers, books read (behind a switch), and
 PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls three
-gRPC services: auth (users and sessions), chat (runs a LangGraph agent on Gemini; owns
-conversations, notes, memories and tasks) and records (journal entries, tracker records and
-books, with the rules for extracting them). Each owns its own SQLCipher file.
+gRPC services: auth (users and sessions), chat (conversations, notes, memories and tasks)
+and records (journal entries, tracker records and
+books, with the rules for extracting them). Each owns its own SQLCipher file. The web app runs
+the LangGraph agent on Gemini and is the only process that calls outside APIs (Gemini, Tavily,
+Web Push); the services' one outside call left is their own S3 backup.
 
 [README.md](README.md) covers features and deployment but is stale in places. When this file
 and the source disagree, trust the source and fix this file.
@@ -56,15 +58,19 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 
 ```text
 React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator" (backend/orchestrator/)
+                         │  runs every turn with backend/llm (TurnRunner) ─► Gemini, Tavily
+                         │  workers: embeddings ─► Gemini; task reminders ─► Web Push
                          │ auth.proto :50053                    │ chat.proto :50051
                          │ sign-in; AuthenticateSession          │ x-internal-token, x-user-id, x-user-tz
                          ▼                                       ▼
           gRPC auth service (backend/auth/)        gRPC chat service (backend/chat/, grpc.aio;
           users, passwords, sessions, timezones     DB work in a 64-thread pool)
-          own SQLCipher file (AUTH_DB_PATH)         ├─ runs the LLM library (backend/llm) ─► Gemini
+          own SQLCipher file (AUTH_DB_PATH)         ├─ serves the turn: GetTurnContext, CallData
+                                                    │  (the library's data port), checkpoints,
+                                                    │  SaveTurn; embedding and reminder job queues
                                                     ├─ SQLite + SQLCipher (DB_PATH: chats, notes,
                                                     │  memories, tasks, vectors; users as ids)
-                                                    ├─ threads: embeddings, reminders, S3 backup
+                                                    ├─ S3 backup (its own file)
                                                     │ records.proto :50052 (internal token + user)
                                                     ▼
                                    gRPC records service (backend/records/): journal entries,
@@ -79,12 +85,20 @@ Two kinds of package. **Services** have a process, a port, a contract and a data
 chat (deployed as `service`) and records. **Libraries** have none of those and are imported: `backend/llm`
 (the agent; data only through `backend/llm/ports.py`, which chat implements in
 `backend/chat/llm_data.py`, and `ports.RecordsPort`, implemented in `backend/chat/llm_records.py`
-over `backend/chat/records_client.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
+over `backend/chat/records_client.py`; the orchestrator reaches both through chat's `CallData`
+RPC, `backend/orchestrator/llm_ports.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
 `backend/db_backup.py`. `tests/test_layout.py` enforces who may import whom.
 
-Despite its name, the orchestrator does **not** run the agent. It handles HTTP, sockets, cookies,
-rate limits and in-flight replies, and asks auth whose session a cookie holds before each service
-call. The agent and all data access live in the services.
+The orchestrator runs the agent (plan 3, `docs/superpowers/plans/2026-12-11-orchestrator-outside-calls.md`):
+`turns.TurnRunner` reads a turn's context from chat (`GetTurnContext`, then each file with
+`GetAttachment`), runs `backend/llm` with the web app's Gemini clients, ports over chat's
+`CallData` (`RemoteData`, `RemoteRecords`, which take the user from the turn's identity and refuse
+any other) and checkpoints over chat's checkpoint RPCs (`RpcCheckpointSaver`), and saves with
+`SaveTurn` (one transaction). `SessionStub.StreamMessage` routes to it, so `websocket.py` reads
+the same `ChatEvent`s chat's old stream sent. The orchestrator keeps no database: all data
+access lives in the services. Card answers (`ListRecordProposals`, `ResolveRecordProposal`, typed
+yes/no via `TypedAnswer`) still resume the graph inside chat, with no model call, under its
+per-thread lock; chat still calls records for the records port.
 
 | Path | Contents |
 |---|---|
@@ -115,8 +129,9 @@ call. The agent and all data access live in the services.
    (`_FAILURE_TTL_SECONDS`), so a page that missed it still shows it. The frame `seen_failure`
    drops it (handled before the rate limit) and a new generation drops it. The browser
    (`showMissedFailures`) shows it through `failGeneration`, dedupes by request id and acks.
-4. **Service:** `StreamMessage` loads history for mode `message`, `edit` or `regenerate` and runs
-   the agent. Text is optional when files are attached (`attachment_ids`, at most 3, new
+4. **Turn:** `TurnRunner.stream` (orchestrator) gets the turn's context from chat's
+   `GetTurnContext` for mode `message`, `edit` or `regenerate` and runs the agent (at most 40 turns
+   at once, `MAX_CONCURRENT_TURNS`). Text is optional when files are attached (`attachment_ids`, at most 3, new
    messages only). The files (images or PDFs) are loaded and validated at the start of the turn and
    sent to Gemini only on that turn. Edit and regenerate re-send the target message's files.
    History replays a blank user message as `[File attached]` (`ATTACHMENT_PLACEHOLDER`).
@@ -451,9 +466,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   and file, then reused as a raw key (`get_connection`).
 - Expired sessions and confirmations, and idempotency records older than 7 days, are purged at
   startup and login. Deleting notes, tasks or memories blanks their text in those records.
-- [embedding_worker.py](backend/chat/embedding_worker.py) and
-  [task_reminder_worker.py](backend/chat/task_reminder_worker.py) use SQLite job tables with
-  leases and retries.
+- The orchestrator's [embeddings_worker.py](backend/orchestrator/embeddings_worker.py) and
+  [reminders_worker.py](backend/orchestrator/reminders_worker.py) work chat's SQLite job tables
+  (leases and retries) through token-only RPCs: `ClaimEmbeddingJobs` / `StoreEmbedding` (as the
+  item's user) / `FailEmbedding`, and `ClaimDueReminders` / `AckReminder`.
 - [db_backup.py](backend/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s),
   in each service for its own file (`app.db.enc`, `auth.db.enc`).
 - Sessions live in the auth service. They end after 15 minutes without activity
@@ -474,6 +490,9 @@ Preserve these when changing code:
 
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
+- Only the web app calls outside APIs (Gemini, Tavily, Web Push). The services import no
+  outside client (`test_services_import_no_outside_client`) and sit on an `internal: true`
+  network in Compose; their own S3 backup (`backend/db_backup.py`) is the one exception.
 - Each service alone touches its own database: auth the users and sessions, records the journal,
   tracker records and books, chat everything else. Records calls no other service and no outside
   API (callers hand in vectors).
@@ -614,7 +633,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 
 ## Configuration
 
-- **Service (required):** `DATABASE_KEY`, `GEMINI_API_KEY`.
+- **Service (required):** `DATABASE_KEY`.
 - **Records service:** `RECORDS_DB_PATH` (`records.db`; `/data/records.db` in Compose and Render),
   `RECORDS_BIND` (`127.0.0.1:50052`), `RECORDS_BOOKS_ENABLED` (`0`; read by records alone: off,
   books are missing from `ListRecordTypes`, the book RPCs answer `FAILED_PRECONDITION` "Books are
@@ -628,9 +647,11 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   backup uses the same `BACKUP_S3_*` settings under its own names (`auth.db.enc`, `auth-owner.json`).
   `AUTH_IMPORT_FROM` (chat's database file): on auth's first start, while it has no users, it copies
   chat's old users and live sessions (read-only on that file; `deploy/start.sh` and Compose set it).
-- **Service:** `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_MAX_INPUT_TOKENS`, `DB_PATH`,
-  `GRPC_BIND`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
-- **Web app:** `GRPC_TARGET`, `AUTH_TARGET` (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (required), `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),
+- **Service:** `GEMINI_EMBEDDING_MODEL` (the name only, to tell which vectors are current),
+  `DB_PATH`, `GRPC_BIND`.
+- **Web app:** `GEMINI_API_KEY` (required), `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`,
+  `GEMINI_MAX_INPUT_TOKENS`, `TAVILY_API_KEY` and `WEB_SEARCH_*`, `VAPID_PRIVATE_KEY`,
+  `VAPID_SUBJECT` (it runs turns, embeddings and reminders), `GRPC_TARGET`, `AUTH_TARGET` (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (required), `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),
   `TRUSTED_CLIENT_IP_HEADER`, `PROXY_SHARED_SECRET` (also set on Vercel).
 - **Attachments:** `MAX_IMAGE_BYTES` (4000000; read by the service **and** the web app),
   `MAX_IMAGES_PER_MESSAGE` (3), `ATTACHMENT_USER_QUOTA_BYTES` (50000000),
@@ -668,6 +689,11 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 
 These are **not** intended behavior. Don't copy these patterns. Re-check an entry before relying
 on it, and remove it once fixed.
+
+- Plan 3 is partly done: the services still back themselves up to S3 (restore at startup runs
+  before the web app exists), chat still calls records for the library's records port, and card
+  answers still resume the graph in chat. Notes, tasks and memories are still in chat ("Plan 2b").
+- The turn has not yet been checked in a browser since it moved to the web app (only tests).
 
 - A rerun that makes fewer items keeps the ones it did not make again (they are not deleted);
   one that rewords a create the user has edited since adds a second item instead. A rerun that

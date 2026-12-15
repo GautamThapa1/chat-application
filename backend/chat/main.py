@@ -31,12 +31,10 @@ def startup_summary() -> str:
     def on(name: str) -> str:
         return "on" if os.getenv(name) else "off"
 
+    # Model calls, web search and push run in the web app (plan 3).
     return (
-        f"model={os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')} "
-        f"embeddings={embedding_model()} "
-        f"max_input_tokens={os.getenv('GEMINI_MAX_INPUT_TOKENS', '24000')} "
-        f"backup={on('BACKUP_S3_BUCKET')} web_search={on('TAVILY_API_KEY')} "
-        f"push={on('VAPID_PRIVATE_KEY')} log_format={os.getenv('LOG_FORMAT', 'text')}"
+        f"embeddings={embedding_model()} backup={on('BACKUP_S3_BUCKET')} "
+        f"log_format={os.getenv('LOG_FORMAT', 'text')}"
     )
 
 

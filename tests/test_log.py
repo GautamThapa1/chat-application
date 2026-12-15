@@ -79,8 +79,9 @@ def test_the_service_startup_line_names_settings_but_never_secrets(monkeypatch):
 
     line = service_main.startup_summary()
 
-    assert "model=gemini-test" in line
-    assert "web_search=on" in line and "backup=on" in line and "push=on" in line
+    assert "backup=on" in line and "embeddings=" in line
+    # Model, web search and push settings belong to the web app now (plan 3).
+    assert "model=" not in line and "web_search" not in line and "push" not in line
     assert not any(value in line for value in secrets.values())
 
 

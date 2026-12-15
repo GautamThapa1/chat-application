@@ -89,6 +89,11 @@ LOG_FORMAT=text
 LOG_TIMEZONE=Asia/Kathmandu
 ```
 
+The web app (`app` in Compose) is the only process that calls Gemini, Tavily and
+Web Push, so it reads `GEMINI_*`, `TAVILY_API_KEY`, `WEB_SEARCH_*` and the VAPID
+keys. The auth, chat and records services sit on an internal network with no
+outside access; chat reads only `GEMINI_EMBEDDING_MODEL`, the model's name.
+
 Web Push requires HTTPS (localhost is allowed for development). Generate a
 VAPID key pair with `uv run vapid --gen`, then set the private PEM as
 `VAPID_PRIVATE_KEY` and the browser application-server key from
