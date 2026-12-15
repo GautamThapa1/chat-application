@@ -182,7 +182,7 @@ def test_raw_results_reach_no_checkpoint_row(user, searches, monkeypatch):
 
 
 def test_missing_key_is_unavailable_without_searching(user, searches, monkeypatch):
-    monkeypatch.delenv("TAVILY_API_KEY")
+    monkeypatch.setenv("TAVILY_API_KEY", "")  # empty: a .env reload does not override it
     text, _ = run(user, Models(to_web()))
     assert text == UNAVAILABLE and searches.calls == []
 
@@ -280,7 +280,8 @@ def test_only_supervisor_mode_offers_web_search():
 def test_every_unavailable_reply_logs_its_reason(user, searches, monkeypatch, caplog, setup, reason):
     models = Models(to_web(), [response(part("not json RAW-ANSWER"))])
     if setup == "no_key":
-        monkeypatch.delenv("TAVILY_API_KEY")
+        # Empty, not removed: a database connection reloads .env without overriding.
+        monkeypatch.setenv("TAVILY_API_KEY", "")
     if setup == "no_results":
         searches.outcome = []
     with caplog.at_level(logging.WARNING):

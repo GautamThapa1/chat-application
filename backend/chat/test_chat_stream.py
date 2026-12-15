@@ -1,3 +1,5 @@
+from tests import records_inprocess as rec
+from tests.records_inprocess import records_stubs
 import asyncio
 import contextlib
 import json
@@ -134,7 +136,8 @@ async def _orchestrated_turn(server, client, request, context):
         runner = turns.TurnRunner(
             chat_aio=chat_pb2_grpc.ChatServiceStub(channel),
             chat_sync=chat_pb2_grpc.ChatServiceStub(server.sync_channel),
-            gemini_client=client, gemini_aio=as_async_client(client), model="test-model")
+            gemini_client=client, gemini_aio=as_async_client(client), model="test-model",
+            **records_stubs())
         try:
             # aclosing: closing this stream at a yield closes the turn too, so
             # its cleanup (a claimed Stop's save) runs now.
@@ -821,7 +824,7 @@ async def aio_chat(chat_setup):
     runner = turns.TurnRunner(
         chat_aio=chat_stub, chat_sync=chat_pb2_grpc.ChatServiceStub(sync_channel),
         gemini_client=SimpleNamespace(models=None), gemini_aio=SimpleNamespace(models=models),
-        model="test-model")
+        model="test-model", **records_stubs())
     try:
         yield SimpleNamespace(
             user_id=user_id,
@@ -882,9 +885,12 @@ async def test_stop_during_tool_keeps_write_and_starts_nothing(aio_chat, monkeyp
     await asyncio.wait_for(tool_started.wait(), 2.0)
 
     call.cancel()
-    await asyncio.sleep(0.6)  # the tool thread finishes its write
+    for _ in range(50):  # the tool thread finishes its write (in records)
+        await asyncio.sleep(0.1)
+        if rec.notes(aio_chat.user_id, "Kept"):
+            break
 
-    assert [note["title"] for note in db.search_notes(aio_chat.user_id, "Kept")] == ["Kept"]
+    assert [note["title"] for note in rec.notes(aio_chat.user_id, "Kept")] == ["Kept"]
     assert aio_chat.models.calls == 2  # the router and the specialist
     assert db.get_conversation_messages(
         aio_chat.user_id, aio_chat.conversation_id) == []

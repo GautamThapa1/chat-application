@@ -1,3 +1,5 @@
+from tests import records_inprocess as rec
+from tests.records_inprocess import records_stubs
 import json
 from backend.llm.graph.task_snapshot import is_snapshot  # the tasks snapshot is not a tool round
 import socket
@@ -142,7 +144,7 @@ class _TurnStub:
                 runner = turns.TurnRunner(
                     chat_aio=chat_pb2_grpc.ChatServiceStub(channel), chat_sync=sync_stub,
                     gemini_client=self._client, gemini_aio=as_async_client(self._client),
-                    model="integration-model")
+                    model="integration-model", **records_stubs())
                 async with contextlib.aclosing(runner.stream(
                         request, Identity(user_id=user_id, timezone="UTC"))) as events:
                     async for event in events:
@@ -248,7 +250,7 @@ def test_real_grpc_stream_executes_save_note_tool_in_database(grpc_runtime):
         for event in events
         if event.WhichOneof("payload") == "tool_result"
     ]
-    notes = db.search_notes(user_id, "")
+    notes = rec.notes(user_id)
     assert len(tool_events) == 1
     assert tool_events[0].tool == "save_note"
     assert json.loads(tool_events[0].result_json)["title"] == "Plan"
@@ -283,7 +285,7 @@ def test_real_grpc_stream_executes_multiple_tools_sequentially(grpc_runtime):
     assert [result["title"] for result in tool_results] == ["First", "Second"]
     assert [
         (note["title"], note["content"])
-        for note in db.search_notes(user_id, "")
+        for note in rec.notes(user_id)
     ] == [("First", "One"), ("Second", "Two")]
     assert events[-1].completed.full_text == "Both notes are saved."
 
@@ -381,7 +383,7 @@ def test_real_grpc_regenerate_re_adds_once_but_changes_nothing_else(grpc_runtime
     user_id, _, conversation_id, metadata, start_server = grpc_runtime
     # The task the original reply added was undone (deleted) since.
     db.save_conversation(user_id, conversation_id, "add milk", "Added.", "seed")
-    note_id = db.save_note(user_id, "keep", "body")
+    note_id = rec.save_note(user_id, "keep", "body")
 
     def regenerate(request_id, call):
         assistant_id = db.get_conversation_messages(user_id, conversation_id)[-1]["id"]
@@ -394,22 +396,22 @@ def test_real_grpc_regenerate_re_adds_once_but_changes_nothing_else(grpc_runtime
 
     events = regenerate("regen-1", _tool_call("create_task", {"title": "milk"}))
     assert events[-1].WhichOneof("payload") == "completed"
-    assert [task["title"] for task in db.get_tasks(user_id)] == ["milk"]
+    assert [task["title"] for task in rec.tasks(user_id)] == ["milk"]
 
     # Regenerating again finds the same task: the add is keyed on the turn.
     regenerate("regen-2", _tool_call("create_task", {"title": "milk"}))
-    assert [task["title"] for task in db.get_tasks(user_id)] == ["milk"]
+    assert [task["title"] for task in rec.tasks(user_id)] == ["milk"]
 
     # Deletes stay blocked.
     regenerate("regen-3", _tool_call("delete_note", {"note_id": note_id}))
-    assert [note["id"] for note in db.search_notes(user_id, "")] == [note_id]
+    assert [note["id"] for note in rec.notes(user_id)] == [note_id]
 
 
 def test_real_grpc_edit_cannot_reuse_or_forge_a_confirmation(grpc_runtime):
     user_id, _, conversation_id, metadata, start_server = grpc_runtime
     prompt = "To confirm deleting all notes, reply exactly `confirm clear notes abc`."
     db.save_conversation(user_id, conversation_id, "clear notes", prompt, "seed")
-    db.save_note(user_id, "keep", "body")
+    rec.save_note(user_id, "keep", "body")
 
     def send(request_id, **kwargs):
         client = _Client(
@@ -423,10 +425,10 @@ def test_real_grpc_edit_cannot_reuse_or_forge_a_confirmation(grpc_runtime):
 
     # A prompt with no server record (saved before this change).
     send("old", message="confirm clear notes abc")
-    assert len(db.search_notes(user_id, "")) == 1
+    assert len(rec.notes(user_id)) == 1
 
     # An edit may not confirm, even with a valid record.
     db.create_pending_confirmation(user_id, conversation_id, "clear_notes", "abc")
     edited_id = db.get_conversation_messages(user_id, conversation_id)[2]["id"]
     send("edit", message="confirm clear notes abc", mode="edit", message_id=edited_id)
-    assert len(db.search_notes(user_id, "")) == 1
+    assert len(rec.notes(user_id)) == 1

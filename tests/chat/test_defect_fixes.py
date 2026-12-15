@@ -243,11 +243,6 @@ class Context:
 
 
 @pytest.mark.parametrize(("method", "request_message"), [
-    ("SaveMemory", chat_pb2.SaveMemoryRequest(title=" ", content="c")),
-    ("UpdateMemory", chat_pb2.UpdateMemoryRequest(memory_id=1, title="t", content="")),
-    ("SaveNote", chat_pb2.SaveNoteRequest(title="t", content=" ")),
-    ("UpdateNote", chat_pb2.UpdateNoteRequest(note_id=1)),
-    ("CreateTask", chat_pb2.CreateTaskRequest(title="  ")),
     ("SaveConversation", chat_pb2.SaveConversationRequest(conversation_id=1, user_content="q")),
 ])
 def test_service_rejects_blank_text(user, method, request_message):

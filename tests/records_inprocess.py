@@ -69,3 +69,52 @@ class InProcessStub:
             return box["value"]
 
         return call
+
+
+class InProcessAioStub:
+    """The same, awaitable: for the web app's async records calls."""
+
+    def __init__(self, sync: InProcessStub | None = None):
+        self._sync = sync or InProcessStub()
+
+    def __getattr__(self, name):
+        call = getattr(self._sync, name)
+
+        async def acall(request, metadata=(), timeout=None):
+            return await asyncio.to_thread(call, request, metadata=metadata, timeout=timeout)
+
+        return acall
+
+
+def records_stubs() -> dict:
+    """TurnRunner's records keywords, served in process (the test's records file)."""
+    sync = InProcessStub()
+    return {"records_sync": sync, "records_aio": InProcessAioStub(sync)}
+
+
+# What a test turn wrote to records (the in-process file), for assertions.
+def _ready() -> None:
+    store.init_db()
+
+
+def notes(user_id: int, keyword: str = "") -> list[dict]:
+    from backend.records import items
+
+    _ready()
+    return items.search("note", user_id, keyword)
+
+
+def save_note(user_id: int, title: str, content: str) -> int:
+    import uuid
+
+    from backend.records import items
+
+    _ready()
+    return items.save("note", user_id, title, content, uuid.uuid4().hex)["id"]
+
+
+def tasks(user_id: int) -> list[dict]:
+    from backend.records import tasks as record_tasks
+
+    _ready()
+    return record_tasks.list_all(user_id)

@@ -345,276 +345,10 @@ message ReplaceConversationMessageResponse {
   bool success = 1;
 }
 
-// =========================================================================== #
-// Shared model types
-// =========================================================================== #
-message Note {
-  int64  id         = 1;
-  string title      = 2;
-  string content    = 3;
-  string created_at = 4;
-}
-
-message Memory {
-  int64  id         = 1;
-  string title      = 2;
-  string content    = 3;
-  string created_at = 4;
-}
-
-message Task {
-  int64  id         = 1;
-  string title      = 2;
-  string due_at_utc = 3;
-  bool   completed  = 4;
-  string created_at = 5;
-  string timezone   = 6;
-  string legacy_due_date = 7;
-}
-
-// =========================================================================== #
-// Notes request/response
-// =========================================================================== #
-message SaveNoteRequest {
-  string title   = 1;
-  string content = 2;
-  string idempotency_key = 3;
-}
-
-message SaveNoteResponse {
-  Note note = 1;
-}
-
-// What an Undo expects the item to hold now (its card's `undo.after`).
-// Sent only by an Undo: the service refuses (FAILED_PRECONDITION) if the
-// item differs, or if a task is done. Without it the last write wins.
-message UndoExpected {
-  string title = 1;
-  string content = 2;          // notes and memories
-  string due_at_utc = 3;       // tasks; "" for none
-  string legacy_due_date = 4;  // tasks; "" for none
-}
-
-message UpdateNoteRequest {
-  int64  note_id = 1;
-  string title   = 2;
-  string content = 3;
-  string idempotency_key = 4;
-  UndoExpected expected = 5;
-}
-
-message UpdateNoteResponse {
-  Note note = 1;
-}
-
-message DeleteNoteRequest {
-  int64 note_id = 1;
-}
-
-message DeleteNoteResponse {
-  bool success = 1;
-}
-
-message SearchNotesRequest {
-  string keyword = 1;
-}
-
-message SearchNotesHybridRequest {
-  string keyword           = 1;
-  repeated float embedding = 2;
-  string embedding_model   = 3;
-  int32  limit             = 4;
-}
-
-message SearchNotesResponse {
-  repeated Note notes = 1;
-}
-
-message UpsertNoteEmbeddingRequest {
-  int64  note_id           = 1;
-  repeated float embedding = 2;
-  string embedding_model   = 3;
-  string content_hash      = 4;
-}
-
-message UpsertNoteEmbeddingResponse {
-  bool indexed = 1;
-}
-
-message ClearNotesRequest {
-  string idempotency_key = 1;
-}
-
-message ClearNotesResponse {
-  int64 deleted_count = 1;
-}
-
-// =========================================================================== #
-// Memories request/response
-// =========================================================================== #
-message SaveMemoryRequest {
-  string title   = 1;
-  string content = 2;
-  string idempotency_key = 3;
-}
-
-message SaveMemoryResponse {
-  Memory memory = 1;
-}
-
-message UpdateMemoryRequest {
-  int64  memory_id = 1;
-  string title   = 2;
-  string content = 3;
-  string idempotency_key = 4;
-  UndoExpected expected = 5;
-}
-
-message UpdateMemoryResponse {
-  Memory memory = 1;
-}
-
-message DeleteMemoryRequest {
-  int64 memory_id = 1;
-}
-
-message DeleteMemoryResponse {
-  bool success = 1;
-}
-
-message ListMemoriesRequest {
-  int32 limit = 1;
-  int32 offset = 2;
-}
-
-message ListMemoriesResponse {
-  repeated Memory memories = 1;
-  int32 total_count = 2;
-}
-
-message SearchMemoriesRequest {
-  string keyword = 1;
-}
-
-message SearchMemoriesHybridRequest {
-  string keyword           = 1;
-  repeated float embedding = 2;
-  string embedding_model   = 3;
-  int32  limit             = 4;
-}
-
-message SearchMemoriesResponse {
-  repeated Memory memories = 1;
-}
-
-message UpsertMemoryEmbeddingRequest {
-  int64  memory_id         = 1;
-  repeated float embedding = 2;
-  string embedding_model   = 3;
-  string content_hash      = 4;
-}
-
-message UpsertMemoryEmbeddingResponse {
-  bool indexed = 1;
-}
-
-// =========================================================================== #
-// Tasks request/response
-// =========================================================================== #
-message CreateTaskRequest {
-  string title        = 1;
-
-  // Local ISO date/datetime or today/tomorrow;
-  // date defaults to 9 AM
-
-  string due_at_local = 2;  
-  string idempotency_key = 3;
-}
-
-message CreateTaskResponse {
-  Task task = 1;
-}
-
-message UpdateTaskRequest {
-  int64 task_id = 1;
-  string due_at_local = 2;  // "" clears the deadline
-  string idempotency_key = 3;
-  string title = 4;         // "" keeps the title
-  bool keep_deadline = 5;   // true ignores due_at_local
-  UndoExpected expected = 6;
-}
-
-message UpdateTaskResponse {
-  Task task = 1;
-}
-
-message ListTasksRequest {}
-
-message ListTasksResponse {
-  repeated Task tasks = 1;
-}
-
-message CompleteTaskRequest {
-  int64 task_id = 1;
-  string idempotency_key = 2;
-}
-
-message CompleteTaskResponse {
-  bool success = 1;
-}
-
-// Undo a completion: the task is open again.
-message ReopenTaskRequest {
-  int64 task_id = 1;
-  string idempotency_key = 2;
-}
-
-message ReopenTaskResponse {
-  bool success = 1;  // false: no such task of this user
-}
-
-message DeleteTaskRequest {
-  int64 task_id = 1;
-  string idempotency_key = 2;
-}
-
-message DeleteTaskResponse {
-  bool success = 1;
-}
-
-message ClearTasksRequest {
-  string idempotency_key = 1;
-}
-
-message ClearTasksResponse {
-  int64 deleted_count = 1;
-}
-
-
-
-message SavePushSubscriptionRequest {
-  string endpoint = 1;
-  string p256dh = 2;
-  string auth = 3;
-}
-
-message SavePushSubscriptionResponse {}
-
-message DeletePushSubscriptionRequest {
-  string endpoint = 1;
-}
-
-message DeletePushSubscriptionResponse {}
 
 // =========================================================================== #
 // Auth request/response
 // =========================================================================== #
-
-
-
-
-
-
 
 
 // =========================================================================== #
@@ -651,19 +385,6 @@ message DeleteAttachmentRequest {
 
 message DeleteAttachmentResponse {
   bool success = 1;
-}
-
-// =========================================================================== #
-// Sidebar library: lists, and journal / tracker edits made by the user
-// =========================================================================== #
-message ListNotesRequest {
-  int32 limit  = 1;
-  int32 offset = 2;
-}
-
-message ListNotesResponse {
-  repeated Note notes = 1;
-  int32 total_count   = 2;
 }
 
 
@@ -716,64 +437,6 @@ message KeepLatestCheckpointRequest { string thread_id = 1; }
 message KeepLatestCheckpointResponse {}
 message DeleteCheckpointThreadRequest { string thread_id = 1; }
 message DeleteCheckpointThreadResponse {}
-// Embedding jobs for the orchestrator's worker (plan 3). Claim and Fail are
-// token-only (jobs span users); Store runs as the job's user.
-message EmbeddingJob {
-  int64 item_id = 1;
-  int64 user_id = 2;
-  string kind = 3;  // note or memory
-  string title = 4;
-  string content = 5;
-}
-message ClaimEmbeddingJobsRequest {
-  int32 limit = 1;
-  string lease_owner = 2;
-}
-message ClaimEmbeddingJobsResponse { repeated EmbeddingJob jobs = 1; }
-message StoreEmbeddingRequest {
-  string kind = 1;
-  int64 item_id = 2;
-  repeated float vector = 3;
-  string model = 4;
-  string content_hash = 5;
-}
-message StoreEmbeddingResponse { bool indexed = 1; }
-message FailEmbeddingRequest {
-  int64 item_id = 1;
-  string error = 2;  // an exception type name, never a message
-}
-message FailEmbeddingResponse {}
-
-// Task reminders for the orchestrator's Web Push worker (plan 3); token-only.
-message PushSubscription {
-  string endpoint = 1;
-  string p256dh = 2;
-  string auth = 3;
-}
-message DueReminder {
-  int64 task_id = 1;
-  int64 user_id = 2;
-  string title = 3;
-  int64 due_at_utc = 4;
-  string timezone = 5;
-  bool sendable = 6;  // still open and leased to this worker
-  repeated PushSubscription subscriptions = 7;
-}
-message ClaimDueRemindersRequest {
-  int32 limit = 1;
-  string lease_owner = 2;
-}
-message ClaimDueRemindersResponse { repeated DueReminder reminders = 1; }
-message AckReminderRequest {
-  int64 task_id = 1;
-  int64 user_id = 2;
-  string lease_owner = 3;
-  bool sent = 4;
-  string error = 5;                     // why it was not sent, never user text
-  repeated string gone_endpoints = 6;   // answered 404 or 410: deleted
-}
-message AckReminderResponse {}
-
 message TypedAnswerRequest {
   int64 conversation_id = 1;
   string message = 2;
@@ -893,11 +556,6 @@ service ChatService {
   rpc DeleteCheckpointThread(DeleteCheckpointThreadRequest) returns (DeleteCheckpointThreadResponse);
   rpc TypedAnswer(TypedAnswerRequest) returns (TypedAnswerResponse);
   rpc EndTurn(EndTurnRequest) returns (EndTurnResponse);
-  rpc ClaimEmbeddingJobs(ClaimEmbeddingJobsRequest) returns (ClaimEmbeddingJobsResponse);
-  rpc StoreEmbedding(StoreEmbeddingRequest) returns (StoreEmbeddingResponse);
-  rpc FailEmbedding(FailEmbeddingRequest) returns (FailEmbeddingResponse);
-  rpc ClaimDueReminders(ClaimDueRemindersRequest) returns (ClaimDueRemindersResponse);
-  rpc AckReminder(AckReminderRequest) returns (AckReminderResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
   rpc SaveTurn(SaveTurnRequest) returns (SaveTurnResponse);
@@ -914,32 +572,8 @@ service ChatService {
   rpc ConfirmClearCard(ClearCardRequest) returns (ConfirmClearCardResponse);
   rpc DismissClearCard(ClearCardRequest) returns (DismissClearCardResponse);
 
-  rpc SaveNote(SaveNoteRequest)         returns (SaveNoteResponse);
-  rpc UpdateNote(UpdateNoteRequest)     returns (UpdateNoteResponse);
-  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse);
-  rpc SearchNotes(SearchNotesRequest)   returns (SearchNotesResponse);
-  rpc SearchNotesHybrid(SearchNotesHybridRequest) returns (SearchNotesResponse);
-  rpc UpsertNoteEmbedding(UpsertNoteEmbeddingRequest) returns (UpsertNoteEmbeddingResponse);
-  rpc ClearNotes(ClearNotesRequest)     returns (ClearNotesResponse);
-  rpc SaveMemory(SaveMemoryRequest) returns (SaveMemoryResponse);
-  rpc UpdateMemory(UpdateMemoryRequest) returns (UpdateMemoryResponse);
-  rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
-  rpc ListMemories(ListMemoriesRequest) returns (ListMemoriesResponse);
-  rpc SearchMemories(SearchMemoriesRequest) returns (SearchMemoriesResponse);
-  rpc SearchMemoriesHybrid(SearchMemoriesHybridRequest) returns (SearchMemoriesResponse);
-  rpc UpsertMemoryEmbedding(UpsertMemoryEmbeddingRequest) returns (UpsertMemoryEmbeddingResponse);
-  rpc CreateTask(CreateTaskRequest)     returns (CreateTaskResponse);
-  rpc UpdateTask(UpdateTaskRequest)     returns (UpdateTaskResponse);
-  rpc ListTasks(ListTasksRequest)       returns (ListTasksResponse);
-  rpc CompleteTask(CompleteTaskRequest) returns (CompleteTaskResponse);
-  rpc ReopenTask(ReopenTaskRequest)     returns (ReopenTaskResponse);
-  rpc DeleteTask(DeleteTaskRequest)     returns (DeleteTaskResponse);
-  rpc ClearTasks(ClearTasksRequest)     returns (ClearTasksResponse);
-  rpc SavePushSubscription(SavePushSubscriptionRequest) returns (SavePushSubscriptionResponse);
-  rpc DeletePushSubscription(DeletePushSubscriptionRequest) returns (DeletePushSubscriptionResponse);
   rpc SaveAttachment(SaveAttachmentRequest) returns (AttachmentInfo);
   rpc GetAttachment(GetAttachmentRequest) returns (AttachmentData);
   rpc DeleteAttachment(DeleteAttachmentRequest) returns (DeleteAttachmentResponse);
-  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse);
   // Update/Delete of an entry or record: FAILED_PRECONDITION if it changed since `version`.
 }

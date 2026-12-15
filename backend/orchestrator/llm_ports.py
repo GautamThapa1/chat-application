@@ -118,17 +118,6 @@ class _Remote:
         return lambda *args, **kwargs: self._call(method, *args, **kwargs)
 
 
-def _records_or_chat(method):
-    """Records when the port has a records stub, else chat's CallData (chat's
-    own stream tests, until chat's item RPCs go in plan 2b's step 5c)."""
-    def call(self, *args, **kwargs):
-        if self._records is None:
-            return self._call(method.__name__, *args, **kwargs)
-        return method(self, *args, **kwargs)
-    call.__name__ = method.__name__
-    return call
-
-
 class RemoteData(_Remote):
     """``ports.ChatData``: notes, memories, tasks and turn creates in records
     (plan 2b); the turn seed, web-search quota, delete cards, timezone and
@@ -182,65 +171,52 @@ class RemoteData(_Remote):
         found = self._rpc("GetItem", records_pb2.ItemRef(kind=kind, id=item_id), missing=None)
         return None if found is None else json.loads(found.item_json)["title"]
 
-    @_records_or_chat
     def save_note_idempotent(self, user_id, title, content, idempotency_key):
         return self._save("note", user_id, title, content, idempotency_key)
 
-    @_records_or_chat
     def update_note_idempotent(self, user_id, note_id, title, content, idempotency_key,
                                expected=None):
         return self._update("note", user_id, note_id, title, content, idempotency_key,
                             expected)
 
-    @_records_or_chat
     def search_notes(self, user_id, keyword):
         return self._search("note", user_id, keyword)
 
-    @_records_or_chat
     def search_notes_hybrid(self, user_id, keyword, query_embedding, model, limit=20):
         return self._search("note", user_id, keyword, query_embedding, model, limit)
 
-    @_records_or_chat
     def note_title(self, user_id, note_id):
         return self._title("note", user_id, note_id)
 
-    @_records_or_chat
     def save_memory_idempotent(self, user_id, title, content, idempotency_key):
         return self._save("memory", user_id, title, content, idempotency_key)
 
-    @_records_or_chat
     def update_memory_idempotent(self, user_id, memory_id, title, content, idempotency_key,
                                  expected=None):
         return self._update("memory", user_id, memory_id, title, content, idempotency_key,
                             expected)
 
-    @_records_or_chat
     def search_memories(self, user_id, keyword):
         return self._search("memory", user_id, keyword)
 
-    @_records_or_chat
     def search_memories_hybrid(self, user_id, keyword, query_embedding, model, limit=20):
         return self._search("memory", user_id, keyword, query_embedding, model, limit)
 
-    @_records_or_chat
     def list_memories(self, user_id, limit=20, offset=0):
         self._own(user_id)
         page = self._rpc("ListItems", records_pb2.ListItemsRequest(
             kind="memory", limit=limit, offset=offset))
         return json.loads(page.items_json), page.total_count
 
-    @_records_or_chat
     def memory_title(self, user_id, memory_id):
         return self._title("memory", user_id, memory_id)
 
     # Tasks
-    @_records_or_chat
     def create_task_idempotent(self, user_id, title, due_at_local, idempotency_key):
         self._own(user_id)
         return json.loads(self._rpc("CreateTask", records_pb2.CreateTaskRequest(
             title=title, due_at_local=due_at_local, key=idempotency_key)).task_json)
 
-    @_records_or_chat
     def update_task_deadline_idempotent(self, user_id, task_id, due_at_local,
                                         idempotency_key):
         self._own(user_id)
@@ -248,13 +224,11 @@ class RemoteData(_Remote):
             id=task_id, due_at_local=due_at_local, deadline_only=True,
             key=idempotency_key)).task_json)
 
-    @_records_or_chat
     def complete_task_idempotent(self, user_id, task_id, idempotency_key):
         self._own(user_id)
         done = self._rpc("CompleteTask", records_pb2.TaskWrite(id=task_id, key=idempotency_key))
         return {"success": done.success}
 
-    @_records_or_chat
     def get_tasks(self, user_id):
         self._own(user_id)
         return json.loads(self._rpc("ListTasks", records_pb2.Empty()).tasks_json)
@@ -264,12 +238,10 @@ class RemoteData(_Remote):
         found = self._rpc("GetTask", records_pb2.TaskRef(id=task_id), missing=None)
         return None if found is None else json.loads(found.task_json)
 
-    @_records_or_chat
     def task_title(self, user_id, task_id):
         task = self._task(user_id, task_id)
         return None if task is None else task["title"]
 
-    @_records_or_chat
     def open_task_title(self, user_id, task_id):
         task = self._task(user_id, task_id)
         return None if task is None or task["completed"] else task["title"]
@@ -288,12 +260,6 @@ class RemoteData(_Remote):
     def run_turn_create(self, user_id: int, key: str, operation: str, payload: dict,
                         execute: Any, claimed: set) -> tuple[str, dict, str]:
         self._own(user_id)
-        if self._records is None:  # chat's own tests until 5c
-            found = self._send("turn_create", {
-                "kind": operation, "key": key, **payload,
-                "claimed": [list(pair) for pair in claimed]})
-            claimed.update(tuple(pair) for pair in found["claimed"])
-            return found["outcome"], found["item"], found["used"]
         found = self._rpc("TurnCreate", records_pb2.TurnCreateRequest(
             kind=operation, key=key, fields_json=json.dumps(payload),
             claimed=[records_pb2.ClaimedItem(operation=op, id=i) for op, i in claimed]))

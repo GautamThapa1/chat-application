@@ -17,6 +17,7 @@ from backend.chat.test_chat_stream_integration import (
 from backend.generated import chat_pb2, chat_pb2_grpc, records_pb2_grpc
 from backend.llm.fake_async import as_async_client
 from backend.orchestrator import turns
+from tests.records_inprocess import records_stubs
 from backend.orchestrator.grpc_session import Identity
 
 
@@ -50,8 +51,8 @@ def run_turn(chat, client, records=None, **fields):
             runner = turns.TurnRunner(
                 chat_aio=chat_pb2_grpc.ChatServiceStub(channel), chat_sync=sync_stub,
                 gemini_client=client, gemini_aio=as_async_client(client), model="test-model",
-                records_aio=records_pb2_grpc.RecordsServiceStub(records_channel)
-                if records else None, records_sync=records)
+                **({"records_aio": records_pb2_grpc.RecordsServiceStub(records_channel),
+                    "records_sync": records} if records else records_stubs()))
             return [event async for event in runner.stream(
                 request, Identity(user_id=user_id, timezone="UTC"))]
 
@@ -70,19 +71,6 @@ def test_a_turn_runs_in_the_orchestrator_and_saves_through_chat(chat):
                                                                        ("there.", 6)]
     assert events[-1].completed.full_text == "Hello there."
     assert _messages(user_id, conversation) == [("user", "Hello"), ("assistant", "Hello there.")]
-
-
-def test_a_tool_call_writes_through_chat_and_streams_its_result(chat):
-    user_id, conversation, _, _ = chat
-    client = _Client([_tool_call("save_note", {"title": "Plan", "content": "Ship chat"})],
-                     generated=[_text_response("I saved the plan.")])
-    events = run_turn(chat, client, request_id="note-req")
-    results = [e.tool_result for e in events if e.WhichOneof("payload") == "tool_result"]
-    assert [r.tool for r in results] == ["save_note"]
-    assert json.loads(results[0].result_json)["title"] == "Plan"
-    assert [(n["title"], n["content"]) for n in db.search_notes(user_id, "")] == [
-        ("Plan", "Ship chat")]
-    assert events[-1].completed.full_text == "I saved the plan."
 
 
 def test_a_missing_conversation_is_rejected_as_not_found(chat):
@@ -172,7 +160,11 @@ def test_a_tool_call_writes_to_records(chat, records_runtime):
     user_id, _, _, _ = chat
     client = _Client([_tool_call("save_note", {"title": "Plan", "content": "Ship chat"})],
                      generated=[_text_response("I saved the plan.")])
-    run_turn(chat, client, records=records_runtime, request_id="note-req")
+    events = run_turn(chat, client, records=records_runtime, request_id="note-req")
+    results = [e.tool_result for e in events if e.WhichOneof("payload") == "tool_result"]
+    assert [r.tool for r in results] == ["save_note"]
+    assert json.loads(results[0].result_json)["title"] == "Plan"
+    assert events[-1].completed.full_text == "I saved the plan."
     assert [n["title"] for n in items.search("note", user_id, "")] == ["Plan"]
     assert db.search_notes(user_id, "") == []
 

@@ -240,14 +240,20 @@ def _stream(chat_setup, monkeypatch, events, failure=None, **request):
 
 
 def test_a_completed_reply_stores_the_turns_update_cards(chat_setup, monkeypatch):
+    # Plan 2b: the web app stores them in records, next to the items.
+    from backend.records import items, store, tasks, turn_creates
+
     user_id, _, conversation_id, _ = chat_setup
-    note_id = db.save_note(user_id, "Milk", "buy oat milk")
+    store.init_db()
+    note_id = items.save("note", user_id, "Milk", "buy oat milk", "n1")["id"]
     card = note_card(note_id)
-    task_id = deadline_task(user_id)
-    task = task_card(user_id, task_id)["result"]
+    task = tasks.create(user_id, "Call Sam", "2030-01-01T09:00", "UTC", "t1")
+    task_id = task["id"]
+    undo = {"before": {"title": "Call Sam", "due_at_utc": "", "legacy_due_date": "",
+                       "timezone": "UTC"},
+            "after": {field: task[field] for field in UNDO_TASK_FIELDS}}
     bulk_entry = {"position": 2, "task_id": task_id, "title": "Call Sam",
-                  "due_at_utc": "2030-01-01T09:00:00Z", "timezone": "UTC",
-                  "undo": task["undo"]}
+                  "due_at_utc": "2030-01-01T09:00:00Z", "timezone": "UTC", "undo": undo}
     events = _stream(chat_setup, monkeypatch, [
         ("tool_result", "update_note", card["result"]),
         ("tool_result", "save_note", {"note_id": 3, "status": "📝 Note added"}),
@@ -262,9 +268,10 @@ def test_a_completed_reply_stores_the_turns_update_cards(chat_setup, monkeypatch
     # A bulk revision is stored as a single update card of that one task.
     bulk_card = {"tool": "update_task", "result": {
         "task_id": task_id, "title": "Call Sam", "due_at_utc": "2030-01-01T09:00:00Z",
-        "timezone": "UTC", "status": "📅 Task deadline updated",
-        "undo": task["undo"]}}
-    assert db.list_reply_changes(user_id, conversation_id) == {reply: [card, bulk_card]}
+        "timezone": "UTC", "status": "📅 Task deadline updated", "undo": undo}}
+    assert turn_creates.list_reply_changes(user_id, conversation_id) == {
+        reply: [card, bulk_card]}
+    assert db.list_reply_changes(user_id, conversation_id) == {}  # chat stores none
     json.dumps(bulk_card)
 
 

@@ -29,8 +29,8 @@ async def chat_stub(tmp_path, monkeypatch):
         await server.stop(None)
 
 
-def _note():
-    return chat_pb2.SaveNoteRequest(title="Boiler", content="Service due")
+def _note():  # any call that needs a user
+    return chat_pb2.CreateConversationRequest(title="Boiler")
 
 
 async def _code(call):
@@ -43,24 +43,24 @@ async def _code(call):
 
 @pytest.mark.asyncio
 async def test_chat_refuses_calls_without_the_internal_token(chat_stub):
-    assert await _code(chat_stub.SaveNote(_note())) == grpc.StatusCode.UNAUTHENTICATED
+    assert await _code(chat_stub.CreateConversation(_note())) == grpc.StatusCode.UNAUTHENTICATED
     wrong = (("x-internal-token", "wrong"), ("x-user-id", "5"))
-    assert await _code(chat_stub.SaveNote(_note(), metadata=wrong)) \
+    assert await _code(chat_stub.CreateConversation(_note(), metadata=wrong)) \
         == grpc.StatusCode.UNAUTHENTICATED
     session_only = (("session-token", "a-real-looking-session"),)
-    assert await _code(chat_stub.SaveNote(_note(), metadata=session_only)) \
+    assert await _code(chat_stub.CreateConversation(_note(), metadata=session_only)) \
         == grpc.StatusCode.UNAUTHENTICATED
-    saved = await chat_stub.SaveNote(_note(), metadata=internal_metadata(5))
-    assert saved.note.id > 0
+    saved = await chat_stub.CreateConversation(_note(), metadata=internal_metadata(5))
+    assert saved.conversation.conversation_id > 0
 
 
 @pytest.mark.asyncio
-async def test_a_new_user_from_auth_can_save_a_note(chat_stub):
+async def test_a_new_user_from_auth_can_start_a_conversation(chat_stub):
     # Chat has never seen user 99: its local row is made on first contact.
-    saved = await chat_stub.SaveNote(_note(), metadata=internal_metadata(99, "Asia/Kathmandu"))
-    assert saved.note.id > 0
+    saved = await chat_stub.CreateConversation(_note(), metadata=internal_metadata(99, "Asia/Kathmandu"))
+    assert saved.conversation.conversation_id > 0
     assert db.get_user_timezone(99) == "Asia/Kathmandu"
-    await chat_stub.SaveNote(_note(), metadata=internal_metadata(99, "Europe/London"))
+    await chat_stub.CreateConversation(_note(), metadata=internal_metadata(99, "Europe/London"))
     assert db.get_user_timezone(99) == "Europe/London"
 
 

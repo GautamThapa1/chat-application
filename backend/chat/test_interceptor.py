@@ -52,20 +52,20 @@ def _token():
 
 
 def _note_request():
-    return chat_pb2.SaveNoteRequest(title="t", content="c")
+    return chat_pb2.CreateConversationRequest(title="t")
 
 
 @pytest.mark.asyncio
 async def test_protected_call_without_token_is_rejected(aio_stub):
     with pytest.raises(grpc.RpcError) as err:
-        (await aio_stub.SaveNote(_note_request()))
+        (await aio_stub.CreateConversation(_note_request()))
     assert err.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
 
 @pytest.mark.asyncio
 async def test_protected_call_with_garbage_token_is_rejected(aio_stub):
     with pytest.raises(grpc.RpcError) as err:
-        (await aio_stub.SaveNote(
+        (await aio_stub.CreateConversation(
             _note_request(), metadata=internal_metadata("garbage")
         ))
     assert err.value.code() == grpc.StatusCode.UNAUTHENTICATED
@@ -73,14 +73,14 @@ async def test_protected_call_with_garbage_token_is_rejected(aio_stub):
 
 @pytest.mark.asyncio
 async def test_protected_call_with_valid_token_succeeds(aio_stub):
-    response = (await aio_stub.SaveNote(
+    response = (await aio_stub.CreateConversation(
         _note_request(), metadata=internal_metadata(_token())
     ))
-    assert response.note.id > 0
+    assert response.conversation.conversation_id > 0
 
 
 @pytest.mark.asyncio
-async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
+async def test_conversations_are_isolated(aio_stub):
     user_alice = make_user("alice")
     user_bob = make_user("bob")
     token_a = user_alice
@@ -112,15 +112,6 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
         ),
         metadata=metadata_a,
     ))
-    note = (await aio_stub.SaveNote(
-        chat_pb2.SaveNoteRequest(title="Alice private", content="secret"),
-        metadata=metadata_a,
-    ))
-    task = (await aio_stub.CreateTask(
-        chat_pb2.CreateTaskRequest(title="Alice task"),
-        metadata=metadata_a,
-    ))
-
     assert not (await aio_stub.ListConversations(
         chat_pb2.ListConversationsRequest(), metadata=metadata_b
     )).conversations
@@ -163,36 +154,6 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
         ),
         metadata=metadata_b,
     ))
-    assert not (await aio_stub.SearchNotes(
-        chat_pb2.SearchNotesRequest(keyword="secret"), metadata=metadata_b
-    )).notes
-    assert (await aio_stub.ClearNotes(
-        chat_pb2.ClearNotesRequest(), metadata=metadata_b
-    )).deleted_count == 0
-    assert not (await aio_stub.ListTasks(
-        chat_pb2.ListTasksRequest(), metadata=metadata_b
-    )).tasks
-    assert not (await aio_stub.CompleteTask(
-        chat_pb2.CompleteTaskRequest(task_id=task.task.id),
-        metadata=metadata_b,
-    )).success
-    assert not (await aio_stub.DeleteTask(
-        chat_pb2.DeleteTaskRequest(task_id=task.task.id),
-        metadata=metadata_b,
-    )).success
-    assert not (await aio_stub.ReopenTask(
-        chat_pb2.ReopenTaskRequest(task_id=task.task.id),
-        metadata=metadata_b,
-    )).success
-    with pytest.raises(grpc.aio.AioRpcError) as bob_edit:
-        await aio_stub.UpdateTask(
-            chat_pb2.UpdateTaskRequest(task_id=task.task.id, title="Bob's", keep_deadline=True),
-            metadata=metadata_b,
-        )
-    assert bob_edit.value.code() == grpc.StatusCode.NOT_FOUND
-    assert (await aio_stub.ClearTasks(
-        chat_pb2.ClearTasksRequest(), metadata=metadata_b
-    )).deleted_count == 0
 
     token_a = user_alice
     metadata_a = internal_metadata(token_a)
@@ -209,215 +170,6 @@ async def test_conversations_notes_and_tasks_are_isolated(aio_stub):
     assert [item.title for item in (await aio_stub.ListConversations(
         chat_pb2.ListConversationsRequest(), metadata=metadata_a
     )).conversations] == ["Alice two", "Alice one"]
-    assert (await aio_stub.SearchNotes(
-        chat_pb2.SearchNotesRequest(keyword="secret"), metadata=metadata_a
-    )).notes[0].id == note.note.id
-    assert (await aio_stub.ClearNotes(
-        chat_pb2.ClearNotesRequest(), metadata=metadata_a
-    )).deleted_count == 1
-    assert not (await aio_stub.SearchNotes(
-        chat_pb2.SearchNotesRequest(keyword="secret"), metadata=metadata_a
-    )).notes
-    assert (await aio_stub.ListTasks(
-        chat_pb2.ListTasksRequest(), metadata=metadata_a
-    )).tasks[0].id == task.task.id
-    # Alice can rename her task without touching its deadline.
-    renamed = (await aio_stub.UpdateTask(
-        chat_pb2.UpdateTaskRequest(task_id=task.task.id, title="Renamed", keep_deadline=True),
-        metadata=metadata_a,
-    )).task
-    assert (renamed.title, renamed.due_at_utc) == ("Renamed", task.task.due_at_utc)
-    with pytest.raises(grpc.aio.AioRpcError) as blank:
-        await aio_stub.UpdateTask(
-            chat_pb2.UpdateTaskRequest(task_id=task.task.id, title="  ", keep_deadline=True),
-            metadata=metadata_a,
-        )
-    assert blank.value.code() == grpc.StatusCode.INVALID_ARGUMENT
-    # Alice can tick her task off and undo it.
-    assert (await aio_stub.CompleteTask(
-        chat_pb2.CompleteTaskRequest(task_id=task.task.id), metadata=metadata_a
-    )).success
-    assert (await aio_stub.ReopenTask(
-        chat_pb2.ReopenTaskRequest(task_id=task.task.id, idempotency_key="undo-1"),
-        metadata=metadata_a,
-    )).success
-    assert not (await aio_stub.ListTasks(
-        chat_pb2.ListTasksRequest(), metadata=metadata_a
-    )).tasks[0].completed
-    # Bob's attempts above did not touch Alice's task; she can delete it herself.
-    assert (await aio_stub.DeleteTask(
-        chat_pb2.DeleteTaskRequest(task_id=task.task.id), metadata=metadata_a
-    )).success
-    assert not (await aio_stub.ListTasks(
-        chat_pb2.ListTasksRequest(), metadata=metadata_a
-    )).tasks
-
-
-@pytest.mark.asyncio
-async def test_note_embedding_rpcs_enforce_owner_and_support_semantic_search(aio_stub):
-    user_alice = make_user("alice")
-    user_bob = make_user("bob")
-    token_a = user_alice
-    token_b = user_bob
-    metadata_a = internal_metadata(token_a)
-    metadata_b = internal_metadata(token_b)
-    note = (await aio_stub.SaveNote(
-        chat_pb2.SaveNoteRequest(title="Garden", content="Grow tomatoes"),
-        metadata=metadata_a,
-    )).note
-
-    with pytest.raises(grpc.RpcError) as update_error:
-        (await aio_stub.UpdateNote(
-            chat_pb2.UpdateNoteRequest(
-                note_id=note.id,
-                title="Stolen",
-                content="Private",
-            ),
-            metadata=metadata_b,
-        ))
-    assert update_error.value.code() == grpc.StatusCode.NOT_FOUND
-
-    request = chat_pb2.UpsertNoteEmbeddingRequest(
-        note_id=note.id,
-        embedding=[1.0, 0.0],
-        embedding_model="test-model",
-        content_hash=note_content_hash("Garden", "Grow tomatoes"),
-    )
-    assert not (await aio_stub.UpsertNoteEmbedding(request, metadata=metadata_b)).indexed
-    assert not (await aio_stub.SearchNotesHybrid(
-        chat_pb2.SearchNotesHybridRequest(
-            embedding=[1.0, 0.0],
-            embedding_model="test-model",
-        ),
-        metadata=metadata_b,
-    )).notes
-    assert (await aio_stub.UpsertNoteEmbedding(request, metadata=metadata_a)).indexed
-    assert (await aio_stub.SearchNotesHybrid(
-        chat_pb2.SearchNotesHybridRequest(
-            embedding=[1.0, 0.0],
-            embedding_model="test-model",
-        ),
-        metadata=metadata_a,
-    )).notes[0].id == note.id
-
-    assert not (await aio_stub.DeleteNote(
-        chat_pb2.DeleteNoteRequest(note_id=note.id),
-        metadata=metadata_b,
-    )).success
-    assert (await aio_stub.SearchNotes(chat_pb2.SearchNotesRequest(), metadata=metadata_a)).notes
-    assert (await aio_stub.DeleteNote(
-        chat_pb2.DeleteNoteRequest(note_id=note.id),
-        metadata=metadata_a,
-    )).success
-    assert not (await aio_stub.SearchNotesHybrid(
-        chat_pb2.SearchNotesHybridRequest(
-            embedding=[1.0, 0.0],
-            embedding_model="test-model",
-        ),
-        metadata=metadata_a,
-    )).notes
-
-
-@pytest.mark.asyncio
-async def test_memory_rpcs_are_separate_owner_scoped_and_editable(aio_stub):
-    user_alice = make_user("alice")
-    user_bob = make_user("bob")
-    token_a = user_alice
-    token_b = user_bob
-    metadata_a = internal_metadata(token_a)
-    metadata_b = internal_metadata(token_b)
-    memory = (await aio_stub.SaveMemory(
-        chat_pb2.SaveMemoryRequest(
-            title="Answer style",
-            content="Prefers concise answers",
-        ),
-        metadata=metadata_a,
-    )).memory
-    note = (await aio_stub.SaveNote(
-        chat_pb2.SaveNoteRequest(
-            title="Answer style",
-            content="Meeting notes about concise writing",
-        ),
-        metadata=metadata_a,
-    )).note
-
-    assert (await aio_stub.ListMemories(
-        chat_pb2.ListMemoriesRequest(), metadata=metadata_a
-    )).memories[0].id == memory.id
-    assert (await aio_stub.SearchMemories(
-        chat_pb2.SearchMemoriesRequest(keyword="concise"),
-        metadata=metadata_a,
-    )).memories[0].id == memory.id
-    assert (await aio_stub.SearchNotes(
-        chat_pb2.SearchNotesRequest(keyword="concise"),
-        metadata=metadata_a,
-    )).notes[0].id == note.id
-    assert not (await aio_stub.SearchMemories(
-        chat_pb2.SearchMemoriesRequest(keyword="meeting"),
-        metadata=metadata_a,
-    )).memories
-
-    embedding = [1.0, 0.0]
-    request = chat_pb2.UpsertMemoryEmbeddingRequest(
-        memory_id=memory.id,
-        embedding=embedding,
-        embedding_model="test-model",
-        content_hash=note_content_hash("Answer style", "Prefers concise answers"),
-    )
-    assert not (await aio_stub.UpsertMemoryEmbedding(
-        request, metadata=metadata_b
-    )).indexed
-    assert (await aio_stub.UpsertMemoryEmbedding(request, metadata=metadata_a)).indexed
-    assert (await aio_stub.SearchMemoriesHybrid(
-        chat_pb2.SearchMemoriesHybridRequest(
-            embedding=embedding,
-            embedding_model="test-model",
-        ),
-        metadata=metadata_a,
-    )).memories[0].id == memory.id
-
-    with pytest.raises(grpc.RpcError) as update_error:
-        (await aio_stub.UpdateMemory(
-            chat_pb2.UpdateMemoryRequest(
-                memory_id=memory.id,
-                title="Stolen",
-                content="Private",
-            ),
-            metadata=metadata_b,
-        ))
-    assert update_error.value.code() == grpc.StatusCode.NOT_FOUND
-    updated = (await aio_stub.UpdateMemory(
-        chat_pb2.UpdateMemoryRequest(
-            memory_id=memory.id,
-            title="Answer style",
-            content="Now prefers detailed answers",
-        ),
-        metadata=metadata_a,
-    )).memory
-    assert updated.content == "Now prefers detailed answers"
-    assert (await aio_stub.UpsertMemoryEmbedding(
-        chat_pb2.UpsertMemoryEmbeddingRequest(
-            memory_id=memory.id,
-            embedding=embedding,
-            embedding_model="test-model",
-            content_hash=note_content_hash(
-                "Answer style", "Now prefers detailed answers"
-            ),
-        ),
-        metadata=metadata_a,
-    )).indexed
-    assert not (await aio_stub.DeleteMemory(
-        chat_pb2.DeleteMemoryRequest(memory_id=memory.id),
-        metadata=metadata_b,
-    )).success
-    assert (await aio_stub.DeleteMemory(
-        chat_pb2.DeleteMemoryRequest(memory_id=memory.id),
-        metadata=metadata_a,
-    )).success
-    assert not (await aio_stub.SearchMemories(
-        chat_pb2.SearchMemoriesRequest(keyword="concise"),
-        metadata=metadata_a,
-    )).memories
 
 
 @pytest.mark.asyncio
@@ -426,25 +178,9 @@ async def test_conversation_endpoints_require_a_valid_session(aio_stub):
         (await aio_stub.ListConversations(chat_pb2.ListConversationsRequest()))
     assert missing.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
-    with pytest.raises(grpc.RpcError) as clear_notes:
-        (await aio_stub.ClearNotes(chat_pb2.ClearNotesRequest()))
-    assert clear_notes.value.code() == grpc.StatusCode.UNAUTHENTICATED
-
-    with pytest.raises(grpc.RpcError) as clear_tasks:
-        (await aio_stub.ClearTasks(chat_pb2.ClearTasksRequest()))
-    assert clear_tasks.value.code() == grpc.StatusCode.UNAUTHENTICATED
-
-    with pytest.raises(grpc.RpcError) as delete_task:
-        (await aio_stub.DeleteTask(chat_pb2.DeleteTaskRequest(task_id=1)))
-    assert delete_task.value.code() == grpc.StatusCode.UNAUTHENTICATED
-
-    with pytest.raises(grpc.RpcError) as delete_note:
-        (await aio_stub.DeleteNote(chat_pb2.DeleteNoteRequest(note_id=1)))
-    assert delete_note.value.code() == grpc.StatusCode.UNAUTHENTICATED
-
-    with pytest.raises(grpc.RpcError) as list_memories:
-        (await aio_stub.ListMemories(chat_pb2.ListMemoriesRequest()))
-    assert list_memories.value.code() == grpc.StatusCode.UNAUTHENTICATED
+    with pytest.raises(grpc.RpcError) as delete:
+        (await aio_stub.DeleteConversation(chat_pb2.DeleteConversationRequest(conversation_id=1)))
+    assert delete.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
     with pytest.raises(grpc.RpcError) as invalid:
         (await aio_stub.GetConversation(
@@ -561,8 +297,8 @@ async def test_slow_db_call_does_not_block_other_rpcs(aio_stub, monkeypatch):
     await asyncio.sleep(0.1)  # the slow RPC is now sleeping in its thread
 
     started = time.monotonic()
-    await aio_stub.ListTasks(  # another call, from another user, meanwhile
-        chat_pb2.ListTasksRequest(), metadata=internal_metadata(make_user("bob"))
+    await aio_stub.CreateConversation(  # another call, from another user, meanwhile
+        chat_pb2.CreateConversationRequest(title="t"), metadata=internal_metadata(make_user("bob"))
     )
     elapsed = time.monotonic() - started
 
@@ -574,15 +310,17 @@ async def test_slow_db_call_does_not_block_other_rpcs(aio_stub, monkeypatch):
 async def test_current_user_visible_inside_thread_work(aio_stub, monkeypatch):
     seen = []
 
-    def recording_get_tasks(user_id):
-        seen.append((user_id, current_user_id()))
-        return []
+    real = db.list_conversations
 
-    monkeypatch.setattr(db, "get_tasks", recording_get_tasks)
+    def recording_list(user_id, *args, **kwargs):
+        seen.append((user_id, current_user_id()))
+        return real(user_id, *args, **kwargs)
+
+    monkeypatch.setattr(db, "list_conversations", recording_list)
     carol = make_user("carol")
 
-    await aio_stub.ListTasks(
-        chat_pb2.ListTasksRequest(), metadata=internal_metadata(carol)
+    await aio_stub.ListConversations(
+        chat_pb2.ListConversationsRequest(), metadata=internal_metadata(carol)
     )
 
     assert seen == [(carol, carol)]
@@ -591,7 +329,7 @@ async def test_current_user_visible_inside_thread_work(aio_stub, monkeypatch):
 @pytest.mark.asyncio
 async def test_client_and_bidi_streaming_rpcs_are_refused():
     async def collect(request_iterator, context):
-        return chat_pb2.ListTasksResponse()
+        return chat_pb2.ListConversationsResponse()
 
     async def echo(request_iterator, context):
         async for request in request_iterator:
@@ -603,13 +341,13 @@ async def test_client_and_bidi_streaming_rpcs_are_refused():
         {
             "Upload": grpc.stream_unary_rpc_method_handler(
                 collect,
-                request_deserializer=chat_pb2.ListTasksRequest.FromString,
-                response_serializer=chat_pb2.ListTasksResponse.SerializeToString,
+                request_deserializer=chat_pb2.ListConversationsRequest.FromString,
+                response_serializer=chat_pb2.ListConversationsResponse.SerializeToString,
             ),
             "Chat": grpc.stream_stream_rpc_method_handler(
                 echo,
-                request_deserializer=chat_pb2.ListTasksRequest.FromString,
-                response_serializer=chat_pb2.ListTasksRequest.SerializeToString,
+                request_deserializer=chat_pb2.ListConversationsRequest.FromString,
+                response_serializer=chat_pb2.ListConversationsRequest.SerializeToString,
             ),
         },
     ),))
@@ -619,20 +357,20 @@ async def test_client_and_bidi_streaming_rpcs_are_refused():
     try:
         upload = channel.stream_unary(
             "/chat.ChatService/Upload",
-            request_serializer=chat_pb2.ListTasksRequest.SerializeToString,
-            response_deserializer=chat_pb2.ListTasksResponse.FromString,
+            request_serializer=chat_pb2.ListConversationsRequest.SerializeToString,
+            response_deserializer=chat_pb2.ListConversationsResponse.FromString,
         )
         with pytest.raises(grpc.RpcError) as refused:
-            await upload(iter([chat_pb2.ListTasksRequest()]))
+            await upload(iter([chat_pb2.ListConversationsRequest()]))
         assert refused.value.code() == grpc.StatusCode.UNIMPLEMENTED
 
         chat = channel.stream_stream(
             "/chat.ChatService/Chat",
-            request_serializer=chat_pb2.ListTasksRequest.SerializeToString,
-            response_deserializer=chat_pb2.ListTasksRequest.FromString,
+            request_serializer=chat_pb2.ListConversationsRequest.SerializeToString,
+            response_deserializer=chat_pb2.ListConversationsRequest.FromString,
         )
         with pytest.raises(grpc.RpcError) as refused_bidi:
-            async for _ in chat(iter([chat_pb2.ListTasksRequest()])):
+            async for _ in chat(iter([chat_pb2.ListConversationsRequest()])):
                 pass
         assert refused_bidi.value.code() == grpc.StatusCode.UNIMPLEMENTED
     finally:
@@ -679,9 +417,9 @@ async def test_trace_id_crosses_grpc_and_resets(monkeypatch):
 async def test_chat_has_no_public_method(aio_stub):
     # Sign-in moved to the auth service: every chat RPC needs the internal identity.
     for call in (
-        lambda: aio_stub.SaveNote(chat_pb2.SaveNoteRequest(title="t", content="c")),
+        lambda: aio_stub.CreateConversation(chat_pb2.CreateConversationRequest(title="t")),
         lambda: aio_stub.SearchConversations(chat_pb2.SearchConversationsRequest(keyword="abcd")),
-        lambda: aio_stub.ListTasks(chat_pb2.ListTasksRequest()),
+        lambda: aio_stub.ListConversations(chat_pb2.ListConversationsRequest()),
     ):
         with pytest.raises(grpc.RpcError) as refused:
             await call()

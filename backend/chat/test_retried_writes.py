@@ -1,5 +1,6 @@
 """Resending or editing a request must not create the same item twice."""
 
+from tests import records_inprocess as rec
 import pytest
 from google.genai import types
 
@@ -126,4 +127,4 @@ def test_resending_after_a_failed_reply_saves_the_note_once(chat_setup):
 
     assert send("first", []) == "error"  # empty reply after the tool
     assert send("second", [_chunk("Saved.")]) == "completed"
-    assert len(db.search_notes(user_id, "")) == 1
+    assert len(rec.notes(user_id)) == 1
