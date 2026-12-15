@@ -136,3 +136,23 @@ def test_journal_question_state_refuses_bad_json(grpc_runtime):
                                                state_json="not json"),
             metadata=metadata)
     assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+def test_delete_checkpoint_thread_drops_it_and_refuses_others(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    thread = thread_id_for(user_id, conversation)
+    _put(stub, metadata, thread, "0001")
+
+    stub.DeleteCheckpointThread(chat_pb2.DeleteCheckpointThreadRequest(thread_id=thread),
+                                metadata=metadata)
+    assert not stub.GetCheckpoint(chat_pb2.GetCheckpointRequest(thread_id=thread),
+                                  metadata=metadata).found
+
+    other = make_user("fourth_user", "correct-horse")
+    theirs = thread_id_for(other, db.create_conversation(other, "T")["id"])
+    with pytest.raises(grpc.RpcError) as error:
+        stub.DeleteCheckpointThread(chat_pb2.DeleteCheckpointThreadRequest(thread_id=theirs),
+                                    metadata=metadata)
+    assert error.value.code() == grpc.StatusCode.NOT_FOUND

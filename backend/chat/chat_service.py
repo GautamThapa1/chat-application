@@ -824,6 +824,12 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await asyncio.to_thread(checkpoint_store.agent_saver().keep_latest, request.thread_id)
         return chat_pb2.KeepLatestCheckpointResponse()
 
+    async def DeleteCheckpointThread(self, request, context):
+        # A failed or stopped turn drops its thread, so it leaves no cards.
+        await self._own_thread(context, request.thread_id)
+        await asyncio.to_thread(checkpoint_store.agent_saver().delete_thread, request.thread_id)
+        return chat_pb2.DeleteCheckpointThreadResponse()
+
     async def ReserveWebSearch(self, request, context):
         if min(request.daily_limit, request.monthly_limit, request.user_monthly_limit) < 1:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Limits must be positive.")

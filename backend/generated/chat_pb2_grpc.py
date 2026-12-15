@@ -119,6 +119,11 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.KeepLatestCheckpointRequest.SerializeToString,
                 response_deserializer=chat__pb2.KeepLatestCheckpointResponse.FromString,
                 _registered_method=True)
+        self.DeleteCheckpointThread = channel.unary_unary(
+                '/chat.ChatService/DeleteCheckpointThread',
+                request_serializer=chat__pb2.DeleteCheckpointThreadRequest.SerializeToString,
+                response_deserializer=chat__pb2.DeleteCheckpointThreadResponse.FromString,
+                _registered_method=True)
         self.ReserveWebSearch = channel.unary_unary(
                 '/chat.ChatService/ReserveWebSearch',
                 request_serializer=chat__pb2.ReserveWebSearchRequest.SerializeToString,
@@ -401,6 +406,12 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def KeepLatestCheckpoint(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteCheckpointThread(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -710,6 +721,11 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.KeepLatestCheckpoint,
                     request_deserializer=chat__pb2.KeepLatestCheckpointRequest.FromString,
                     response_serializer=chat__pb2.KeepLatestCheckpointResponse.SerializeToString,
+            ),
+            'DeleteCheckpointThread': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteCheckpointThread,
+                    request_deserializer=chat__pb2.DeleteCheckpointThreadRequest.FromString,
+                    response_serializer=chat__pb2.DeleteCheckpointThreadResponse.SerializeToString,
             ),
             'ReserveWebSearch': grpc.unary_unary_rpc_method_handler(
                     servicer.ReserveWebSearch,
@@ -1351,6 +1367,33 @@ class ChatService:
             '/chat.ChatService/KeepLatestCheckpoint',
             chat__pb2.KeepLatestCheckpointRequest.SerializeToString,
             chat__pb2.KeepLatestCheckpointResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteCheckpointThread(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/DeleteCheckpointThread',
+            chat__pb2.DeleteCheckpointThreadRequest.SerializeToString,
+            chat__pb2.DeleteCheckpointThreadResponse.FromString,
             options,
             channel_credentials,
             insecure,
