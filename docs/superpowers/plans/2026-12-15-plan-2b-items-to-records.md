@@ -250,6 +250,33 @@ Read it and `git log` first.
   - `FinishClearCard(conversation_id, action, scope)`
   - `ForgetUnparked()`, for the identity's user
 
+**Sub-steps (each a green commit):**
+- **5a: done.** Chat RPCs: `SaveTurn` answers `message_id` and `removed_message_ids`;
+  `ClaimClearCard`, `FinishClearCard` and `ForgetUnparked`.
+- **5b: the web app switches data.**
+  - `RemoteData` item and task methods call records (a sync records stub in `TurnRunner`).
+  - `run_turn_create` calls `TurnCreate`, with the identity's timezone.
+  - `turns.py` stores cards after `SaveTurn`: `StoreReplyChanges(key "cards:<request_id>")`, then
+    `MoveReplyChanges` for an edit or `DropReplyChanges` for a regenerate's
+    `removed_message_ids`. These are moved out of the `change_cards_json` chat stored.
+  - `GET /api/conversations/{id}` takes `change_cards` from records' `ListReplyChanges` (int
+    keys). `DELETE /api/conversations/{id}` also calls `DropReplyChanges(all)`.
+  - The notes, memories, tasks and push routes call records. A missing item (`found: false`)
+    is 404.
+  - The embedding and reminder workers use the records stubs.
+  - Delete cards for `clear_notes|clear_memories|clear_tasks|delete_note|delete_memory|delete_task`:
+    1. `ClaimClearCard` gives the key.
+    2. Records `Clear*`/`Delete*` runs with key `clear:<key>`.
+    3. `FinishClearCard`, then `ForgetUnparked`.
+
+    The journal and tracker actions keep chat's `ConfirmClearCard` until Task 6.
+  - Card listing: `ListClearCards` in chat still counts notes, memories and tasks from chat's
+    tables. In 5b the web app fills `count`/`title` for those actions from records
+    (`ListItems total_count`, `ListTasks`, `GetItem`/`GetTask`) and drops a single-delete card
+    whose item is gone.
+- **5c: delete chat's item RPCs.** Delete `CallData`'s item methods and port the tests listed
+  above.
+
 - [ ] Write the failing tests above. Run, expect FAIL.
 - [ ] Switch the ports and routes. Run the orchestrator and records suites.
 - [ ] Delete chat's item RPCs and port their tests. Run `make test`, `cd frontend && npm test` and

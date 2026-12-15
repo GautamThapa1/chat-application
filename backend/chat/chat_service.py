@@ -565,6 +565,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
         user_id = current_user_id()
+
+        def message_ids() -> list[int]:
+            return [m["id"] for m in db.get_conversation_messages(
+                user_id, request.conversation_id)]
+
+        try:
+            before = await asyncio.to_thread(message_ids)
+        except db.ConversationNotFound:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         try:
             if request.stopped:
                 outcome = await asyncio.to_thread(
@@ -583,7 +592,75 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await _abort_invalid(context, exc)
         logger.info("SaveTurn %s user=%s conversation=%s mode=%s",
                     outcome, user_id, request.conversation_id, mode)
-        return chat_pb2.SaveTurnResponse(outcome=outcome)
+        # One reply runs per chat, so the difference is this save's own.
+        after = await asyncio.to_thread(message_ids)
+        replies = {m["id"] for m in await asyncio.to_thread(
+            db.get_conversation_messages, user_id, request.conversation_id)
+            if m["role"] == "assistant"}
+        reply_id = (request.replace_assistant_id if mode == "regenerate"
+                    else max((i for i in after if i in replies), default=0))
+        return chat_pb2.SaveTurnResponse(
+            outcome=outcome, message_id=reply_id if outcome == "saved" else 0,
+            removed_message_ids=sorted(set(before) - set(after)))
+
+    async def ClaimClearCard(self, request, context):
+        user_id = current_user_id()
+
+        def claim():
+            conn = db.get_connection()
+            try:
+                confirmation = ((request.conversation_id, None, request.scope)
+                                if request.action in clear_cards.SINGLE
+                                else (request.conversation_id, None))
+                key = db.confirmation_key(conn, user_id, request.action, confirmation)
+                row = conn.execute(
+                    """SELECT scope FROM pending_confirmations
+                        WHERE user_id = ? AND token_hash = ?""", (user_id, key)).fetchone()
+                return key, row["scope"] if row else ""
+            finally:
+                conn.close()
+
+        try:
+            key, scope = await asyncio.to_thread(claim)
+        except db.ConfirmationInvalid as exc:
+            await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+        return chat_pb2.ClaimedClearCard(key=key, action=request.action, scope=scope)
+
+    async def FinishClearCard(self, request, context):
+        user_id = current_user_id()
+
+        def finish():
+            conn = db.get_connection()
+            try:
+                with conn:
+                    confirmation = ((request.conversation_id, None, request.scope)
+                                    if request.action in clear_cards.SINGLE
+                                    else (request.conversation_id, None))
+                    db._consume_confirmation(conn, user_id, request.action, confirmation)
+            finally:
+                conn.close()
+
+        try:
+            await asyncio.to_thread(finish)
+        except db.ConfirmationInvalid:
+            pass  # already finished: a retry after the delete
+        return chat_pb2.ConfirmClearCardResponse()
+
+    async def ForgetUnparked(self, request, context):
+        """After a note, memory or task is deleted in records: saved agent state
+        may quote it, so drop the user's threads not parked at a card."""
+        user_id = current_user_id()
+
+        def forget():
+            conn = db.get_connection()
+            try:
+                with conn:
+                    checkpoint_store.forget_unparked(conn, user_id)
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(forget)
+        return chat_pb2.ForgetUnparkedResponse()
 
     async def CallData(self, request, context):
         try:

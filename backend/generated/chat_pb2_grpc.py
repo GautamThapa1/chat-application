@@ -169,6 +169,21 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.SaveTurnRequest.SerializeToString,
                 response_deserializer=chat__pb2.SaveTurnResponse.FromString,
                 _registered_method=True)
+        self.ClaimClearCard = channel.unary_unary(
+                '/chat.ChatService/ClaimClearCard',
+                request_serializer=chat__pb2.ClearCardRequest.SerializeToString,
+                response_deserializer=chat__pb2.ClaimedClearCard.FromString,
+                _registered_method=True)
+        self.FinishClearCard = channel.unary_unary(
+                '/chat.ChatService/FinishClearCard',
+                request_serializer=chat__pb2.ClearCardRequest.SerializeToString,
+                response_deserializer=chat__pb2.ConfirmClearCardResponse.FromString,
+                _registered_method=True)
+        self.ForgetUnparked = channel.unary_unary(
+                '/chat.ChatService/ForgetUnparked',
+                request_serializer=chat__pb2.ForgetUnparkedRequest.SerializeToString,
+                response_deserializer=chat__pb2.ForgetUnparkedResponse.FromString,
+                _registered_method=True)
         self.CallData = channel.unary_unary(
                 '/chat.ChatService/CallData',
                 request_serializer=chat__pb2.DataCallRequest.SerializeToString,
@@ -511,6 +526,24 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def SaveTurn(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClaimClearCard(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FinishClearCard(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ForgetUnparked(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -870,6 +903,21 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.SaveTurn,
                     request_deserializer=chat__pb2.SaveTurnRequest.FromString,
                     response_serializer=chat__pb2.SaveTurnResponse.SerializeToString,
+            ),
+            'ClaimClearCard': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimClearCard,
+                    request_deserializer=chat__pb2.ClearCardRequest.FromString,
+                    response_serializer=chat__pb2.ClaimedClearCard.SerializeToString,
+            ),
+            'FinishClearCard': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishClearCard,
+                    request_deserializer=chat__pb2.ClearCardRequest.FromString,
+                    response_serializer=chat__pb2.ConfirmClearCardResponse.SerializeToString,
+            ),
+            'ForgetUnparked': grpc.unary_unary_rpc_method_handler(
+                    servicer.ForgetUnparked,
+                    request_deserializer=chat__pb2.ForgetUnparkedRequest.FromString,
+                    response_serializer=chat__pb2.ForgetUnparkedResponse.SerializeToString,
             ),
             'CallData': grpc.unary_unary_rpc_method_handler(
                     servicer.CallData,
@@ -1781,6 +1829,87 @@ class ChatService:
             '/chat.ChatService/SaveTurn',
             chat__pb2.SaveTurnRequest.SerializeToString,
             chat__pb2.SaveTurnResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClaimClearCard(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ClaimClearCard',
+            chat__pb2.ClearCardRequest.SerializeToString,
+            chat__pb2.ClaimedClearCard.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FinishClearCard(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/FinishClearCard',
+            chat__pb2.ClearCardRequest.SerializeToString,
+            chat__pb2.ConfirmClearCardResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ForgetUnparked(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ForgetUnparked',
+            chat__pb2.ForgetUnparkedRequest.SerializeToString,
+            chat__pb2.ForgetUnparkedResponse.FromString,
             options,
             channel_credentials,
             insecure,
