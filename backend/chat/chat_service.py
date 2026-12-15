@@ -16,7 +16,7 @@ from google.genai import errors as genai_errors
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.chat import clear_cards, journal, record_proposals
 from backend.chat import attachments, db, memory_store, text_items, trackers
-from backend.chat import checkpoint_store
+from backend.chat import checkpoint_store, data_rpc
 from backend.chat.checkpoint_store import turn_checkpoint
 from backend.chat.llm_data import ChatDataAdapter
 from backend.llm.tracker_units import to_x100
@@ -939,6 +939,21 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         logger.info("SaveTurn %s user=%s conversation=%s mode=%s",
                     outcome, user_id, request.conversation_id, mode)
         return chat_pb2.SaveTurnResponse(outcome=outcome)
+
+    async def CallData(self, request, context):
+        try:
+            args = json.loads(request.args_json or "{}")
+        except ValueError:
+            args = None
+        try:
+            result = await asyncio.to_thread(
+                data_rpc.call, current_user_id(), request.method, args)
+        except data_rpc.UnknownCall:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+        except tuple(error for error, _ in data_rpc.ERROR_KINDS) as exc:
+            kind = next(name for error, name in data_rpc.ERROR_KINDS if isinstance(exc, error))
+            return chat_pb2.DataCallResponse(error_kind=kind, error_message=str(exc))
+        return chat_pb2.DataCallResponse(result_json=json.dumps(result))
 
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,

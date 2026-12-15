@@ -755,6 +755,19 @@ message SaveTurnRequest {
 }
 message SaveTurnResponse { string outcome = 1; }
 
+// One call of the LLM library's data port (backend/chat/data_rpc.py). The
+// user is the caller's identity. An error the model or user should read comes
+// back as error_kind and error_message; anything else fails the call.
+message DataCallRequest {
+  string method = 1;
+  string args_json = 2;  // keyword arguments, without user_id
+}
+message DataCallResponse {
+  string result_json = 1;
+  string error_kind = 2;  // "", invalid_input, idempotency_conflict, ...
+  string error_message = 3;
+}
+
 message TurnAttachment {
   int64 id = 1;
   string mime = 2;
@@ -792,6 +805,7 @@ service ChatService {
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
   rpc SaveTurn(SaveTurnRequest) returns (SaveTurnResponse);
+  rpc CallData(DataCallRequest) returns (DataCallResponse);
   rpc GetJournalQuestion(GetJournalQuestionRequest) returns (GetJournalQuestionResponse);
   rpc PutJournalQuestion(PutJournalQuestionRequest) returns (PutJournalQuestionResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
