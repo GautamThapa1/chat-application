@@ -66,6 +66,11 @@ def conversation_stub():
     app = FastAPI()
     app.state.grpc_stub = stub
     app.state.auth_stub = FakeAuth()
+    stub.records = SimpleNamespace(
+        ListReplyChanges=AsyncMock(return_value=SimpleNamespace(cards_json="{}")),
+        DropReplyChanges=AsyncMock(return_value=SimpleNamespace()),
+    )
+    app.state.records_stub = stub.records
     app.include_router(router)
     return TestClient(app), stub
 
@@ -272,7 +277,7 @@ def test_messages_include_pdf_pages():
     ]
 
 
-def test_messages_include_change_cards(caplog):
+def test_messages_include_change_cards_from_records(caplog):
     import json
     import logging
 
@@ -282,17 +287,12 @@ def test_messages_include_change_cards(caplog):
     client, stub = conversation_stub()
     stub.GetConversation.return_value.messages = [
         chat_pb2.ConversationMessage(message_id=5, role="user", content="Hi"),
-        chat_pb2.ConversationMessage(
-            message_id=6, role="assistant", content="Done.",
-            change_cards_json=[
-                json.dumps(card),
-                "not json {secret}",
-                json.dumps(["no", "dict"]),
-                json.dumps({"tool": 1, "result": {}}),
-                json.dumps({"tool": "update_note", "result": "x"}),
-            ],
-        ),
+        chat_pb2.ConversationMessage(message_id=6, role="assistant", content="Done."),
     ]
+    stub.records.ListReplyChanges.return_value = SimpleNamespace(cards_json=json.dumps({
+        "6": [card, "not json {secret}", ["no", "dict"], {"tool": 1, "result": {}},
+              {"tool": "update_note", "result": "x"}],
+    }))
     client.cookies.set("session", "user-session")
 
     with caplog.at_level(logging.WARNING):
@@ -300,8 +300,36 @@ def test_messages_include_change_cards(caplog):
 
     assert response.status_code == 200
     assert [m["change_cards"] for m in response.json()["messages"]] == [[], [card]]
+    assert stub.records.ListReplyChanges.await_args.args[0].conversation_id == 11
+    assert stub.records.ListReplyChanges.await_args.kwargs["metadata"] == USER_METADATA
     assert "secret" not in caplog.text
     assert "6" in caplog.text
+
+
+def test_records_down_still_loads_the_conversation_without_cards():
+    client, stub = conversation_stub()
+    stub.records.ListReplyChanges.side_effect = _unavailable()
+    client.cookies.set("session", "user-session")
+
+    response = client.get("/api/conversations/11")
+
+    assert response.status_code == 200
+    assert response.json()["messages"][0]["change_cards"] == []
+
+
+def test_deleting_a_conversation_drops_its_cards():
+    client, stub = conversation_stub()
+    client.cookies.set("session", "user-session")
+
+    assert client.delete("/api/conversations/11").json() == {"ok": True}
+
+    dropped = stub.records.DropReplyChanges.await_args.args[0]
+    assert dropped.conversation_id == 11 and dropped.all
+
+
+def _unavailable():
+    return grpc.aio.AioRpcError(grpc.StatusCode.UNAVAILABLE, grpc.aio.Metadata(),
+                                grpc.aio.Metadata())
 
 
 def test_another_users_conversation_lists_no_cards():

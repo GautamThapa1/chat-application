@@ -1,15 +1,15 @@
 """What an Undo expects its item to hold now (its card's `undo.after`).
 
-The PUT routes of notes, memories and tasks take it as `expected`: the
-service then refuses the write (409) if the item changed since, so an Undo
-never writes old values over a later change. A sidebar edit sends none, and
-the last write wins. The values are compared exactly as stored, so they are
-not trimmed here.
+The PUT routes of notes, memories and tasks take it as `expected`: records
+then refuses the write (409) if the item changed since, so an Undo never
+writes old values over a later change. A sidebar edit sends none, and the
+last write wins. The values are compared exactly as stored, so they are not
+trimmed here.
 """
 
-from pydantic import BaseModel, Field
+import json
 
-from backend.generated import chat_pb2
+from pydantic import BaseModel, Field
 
 
 class ExpectedText(BaseModel):
@@ -23,17 +23,15 @@ class ExpectedTask(BaseModel):
     legacy_due_date: str | None = Field(default=None, max_length=100)
 
 
-def text_expected(expected: ExpectedText | None) -> chat_pb2.UndoExpected | None:
+def text_expected(expected: ExpectedText | None) -> str:
+    """`expected_json` for records: empty for a sidebar edit."""
     if expected is None:
-        return None
-    return chat_pb2.UndoExpected(title=expected.title, content=expected.content)
+        return ""
+    return json.dumps({"title": expected.title, "content": expected.content})
 
 
-def task_expected(expected: ExpectedTask | None) -> chat_pb2.UndoExpected | None:
+def task_expected(expected: ExpectedTask | None) -> str:
     if expected is None:
-        return None
-    return chat_pb2.UndoExpected(
-        title=expected.title,
-        due_at_utc=expected.due_at_utc or "",
-        legacy_due_date=expected.legacy_due_date or "",
-    )
+        return ""
+    return json.dumps({"title": expected.title, "due_at_utc": expected.due_at_utc or "",
+                       "legacy_due_date": expected.legacy_due_date or ""})

@@ -88,18 +88,19 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
         raise RuntimeError("Set GEMINI_API_KEY: the web app runs the chat turns.")
     gemini_client = genai.Client(api_key=api_key, http_options=turns.build_http_options())
     ports.set_default_records(RemoteRecords(sync_stub))
-    app.state.turn_runner = turns.TurnRunner(
-        chat_aio=app.state.grpc_stub, chat_sync=sync_stub, gemini_client=gemini_client,
-        gemini_aio=gemini_client.aio,
-        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
-    # Embeddings for search are made here too (the services call no outside API).
+    # Records holds notes, memories and tasks (plan 2b); the ports run in threads.
     records_sync_channel = grpc.insecure_channel(
         os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
-    embeddings = EmbeddingWorker.from_gemini(
-        gemini_client, chat_stub=sync_stub,
-        records_stub=records_pb2_grpc.RecordsServiceStub(records_sync_channel))
+    records_sync = records_pb2_grpc.RecordsServiceStub(records_sync_channel)
+    app.state.turn_runner = turns.TurnRunner(
+        chat_aio=app.state.grpc_stub, chat_sync=sync_stub, gemini_client=gemini_client,
+        gemini_aio=gemini_client.aio, records_aio=app.state.records_stub,
+        records_sync=records_sync,
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    # Embeddings for search are made here too (the services call no outside API).
+    embeddings = EmbeddingWorker.from_gemini(gemini_client, records_stub=records_sync)
     embeddings.start()
-    reminders = ReminderWorker.from_env(sync_stub)  # Web Push goes out from here too
+    reminders = ReminderWorker.from_env(records_sync)  # Web Push goes out from here too
     if reminders is not None:
         reminders.start()
     logging.getLogger(__name__).info("Web app runs turns: %s", turns.startup_summary())

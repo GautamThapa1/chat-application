@@ -256,6 +256,9 @@ message ClearCard {
 
 message ListClearCardsRequest {
   int64 conversation_id = 1;
+  // Plan 2b: notes, memories and tasks live in records. Their cards come back
+  // as stored (count 0, no title, none dropped); the web app fills them in.
+  bool items_unread = 2;
 }
 
 message ListClearCardsResponse {

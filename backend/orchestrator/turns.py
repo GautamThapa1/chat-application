@@ -33,7 +33,7 @@ import grpc
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from backend.generated import chat_pb2
+from backend.generated import chat_pb2, records_pb2
 from backend.llm import runner
 from backend.llm.turn_control import TurnControl, TurnStopped
 from backend.llm.usage import TurnUsage, metered
@@ -173,9 +173,12 @@ class TurnRunner:
     library's ports, which run in worker threads) and the Gemini clients."""
 
     def __init__(self, *, chat_aio, chat_sync, gemini_client, gemini_aio, model: str,
+                 records_aio=None, records_sync=None,
                  max_concurrent_turns: int = MAX_CONCURRENT_TURNS) -> None:
         self.chat_aio = chat_aio
         self.chat_sync = chat_sync
+        self.records_aio = records_aio
+        self.records_sync = records_sync
         self.gemini_client = gemini_client
         self.gemini_aio = gemini_aio
         self.model = model
@@ -191,6 +194,34 @@ class TurnRunner:
         return await getattr(self.chat_aio, method)(
             message, metadata=internal_metadata(who.user_id, who.timezone),
             timeout=_RPC_TIMEOUT_SECONDS)
+
+    async def _store_cards(self, who: Identity, request, mode: str, saved,
+                           changes: list[dict]) -> None:
+        """Keep a saved reply's Undo cards in records, next to the items they
+        undo: an edit moves the removed replies' cards onto the new reply, a
+        regenerate drops them, then this turn's cards are stored (newest wins).
+        The reply is already saved, so a failure loses only the cards."""
+        if self.records_aio is None or not saved.message_id:
+            return
+        metadata = internal_metadata(who.user_id, who.timezone)
+        removed = list(saved.removed_message_ids)
+        try:
+            if removed and mode == "edit":
+                await self.records_aio.MoveReplyChanges(records_pb2.MoveReplyChangesRequest(
+                    conversation_id=request.conversation_id, from_message_ids=removed,
+                    to_message_id=saved.message_id), metadata=metadata,
+                    timeout=_RPC_TIMEOUT_SECONDS)
+            elif removed:
+                await self.records_aio.DropReplyChanges(records_pb2.DropReplyChangesRequest(
+                    conversation_id=request.conversation_id, message_ids=removed),
+                    metadata=metadata, timeout=_RPC_TIMEOUT_SECONDS)
+            if changes:
+                await self.records_aio.StoreReplyChanges(records_pb2.StoreReplyChangesRequest(
+                    conversation_id=request.conversation_id, message_id=saved.message_id,
+                    cards_json=json.dumps(changes), key=f"cards:{request.request_id}"),
+                    metadata=metadata, timeout=_RPC_TIMEOUT_SECONDS)
+        except grpc.aio.AioRpcError as exc:
+            logger.warning("Could not keep the reply's cards: %s", exc.code().name)
 
     async def _context(self, request, who: Identity):
         try:
@@ -289,7 +320,9 @@ class TurnRunner:
                 message_id=request.message_id,
                 assistant_message_id=request.assistant_message_id,
                 replace_assistant_id=context.replace_assistant_id,
-                change_cards_json=json.dumps(changes if not stopped else []),
+                # With records, cards are stored there after the save (plan 2b).
+                change_cards_json=json.dumps(
+                    changes if not stopped and self.records_aio is None else []),
                 keep_clear_cards=list(clear_cards), stopped=stopped, revision=revision)
 
         async def save_stop(text: str) -> None:
@@ -340,7 +373,7 @@ class TurnRunner:
                 turn = _fixed_turn(answered) if answered else runner.run_turn_async(
                     message, self.gemini_client, metered(self.gemini_aio, usage), self.model,
                     history, who.user_id, request.request_id, images=images, control=control,
-                    data=RemoteData(self.chat_sync, who),
+                    data=RemoteData(self.chat_sync, who, records=self.records_sync),
                     checkpointer=RpcCheckpointSaver(self.chat_sync, who),
                     thread_id=f"{int(who.user_id)}:{int(request.conversation_id)}",
                 )
@@ -405,6 +438,7 @@ class TurnRunner:
 
             turn_log["outcome"] = "completed"  # saved: the reply is kept
             ended = True
+            await self._store_cards(who, request, mode, save.result(), changes)
             yield chat_pb2.ChatEvent(request_id=request.request_id,
                                      completed=chat_pb2.Completed(full_text=full_text))
         except grpc.aio.AioRpcError as exc:

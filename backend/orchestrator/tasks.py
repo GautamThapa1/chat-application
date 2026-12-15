@@ -1,13 +1,13 @@
-"""HTTP API for the sidebar's task list: list, mark done or open again, edit and delete."""
+"""HTTP API for the sidebar's task list (kept by records): list, mark done or
+open again, edit and delete."""
 
-import grpc
+import json
+
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from backend.generated import chat_pb2
-from backend.orchestrator.auth import SESSION_COOKIE
-from backend.orchestrator.grpc_session import SessionStub
-from backend.orchestrator.rpc_log import log_rpc_failure
+from backend.generated import records_pb2
+from backend.orchestrator import records
 from backend.orchestrator.undo import ExpectedTask, task_expected
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -28,40 +28,32 @@ class TaskEdit(BaseModel):
     expected: ExpectedTask | None = None
 
 
-async def _call(request: Request, method: str, message):
-    token = request.cookies.get(SESSION_COOKIE)
-    if not token:
-        raise HTTPException(status_code=401, detail="Not logged in.")
-    stub = SessionStub(request.app.state, token)
+async def _call(request: Request, method: str, message, who=None):
     try:
-        return await getattr(stub, method)(message)
-    except grpc.aio.AioRpcError as exc:
-        log_rpc_failure(method, exc)
-        status = {
-            grpc.StatusCode.INVALID_ARGUMENT: 400,
-            grpc.StatusCode.UNAUTHENTICATED: 401,
-            grpc.StatusCode.NOT_FOUND: 404,
-            grpc.StatusCode.ALREADY_EXISTS: 409,
-            grpc.StatusCode.FAILED_PRECONDITION: 409,  # an Undo: changed since
-        }.get(exc.code(), 503)
-        detail = exc.details() if status != 503 else "Service temporarily unavailable."
-        if status == 404:
-            detail = _NOT_FOUND
-        raise HTTPException(status_code=status, detail=detail) from exc
+        return await records.call(request, method, message, who)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail=_NOT_FOUND) from exc
+        raise
 
 
-def _task_json(task) -> dict:
+def _task_json(task: dict) -> dict:
     return {
-        "task_id": task.id, "title": task.title, "due_at_utc": task.due_at_utc,
-        "timezone": task.timezone, "legacy_due_date": task.legacy_due_date,
-        "completed": task.completed, "created_at": task.created_at,
+        "task_id": task["id"], "title": task["title"], "due_at_utc": task["due_at_utc"],
+        "timezone": task["timezone"], "legacy_due_date": task["legacy_due_date"],
+        "completed": task["completed"], "created_at": task["created_at"],
     }
+
+
+def _sidebar_key(key: str) -> str:
+    """The browser's key, kept apart from the model's keys for the same user."""
+    return f"sidebar:{key}"
 
 
 @router.get("")
 async def list_tasks(request: Request):
-    result = await _call(request, "ListTasks", chat_pb2.ListTasksRequest())
-    return {"tasks": [_task_json(task) for task in result.tasks]}
+    found = await _call(request, "ListTasks", records_pb2.Empty())
+    return {"tasks": [_task_json(task) for task in json.loads(found.tasks_json)]}
 
 
 @router.put("/{task_id}")
@@ -72,30 +64,36 @@ async def edit_task(body: TaskEdit, request: Request, task_id: int = Path(gt=0))
     if not title:
         raise HTTPException(status_code=422, detail="Task title cannot be blank.")
     keep = body.due_at_local is None
-    result = await _call(request, "UpdateTask", chat_pb2.UpdateTaskRequest(
-        task_id=task_id, title=title, keep_deadline=keep,
+    found = await _call(request, "UpdateTask", records_pb2.UpdateTaskRequest(
+        id=task_id, title=title, keep_deadline=keep,
         due_at_local="" if keep else body.due_at_local.strip(),
-        idempotency_key=body.idempotency_key, expected=task_expected(body.expected)))
-    return {"task": _task_json(result.task)}
+        key=_sidebar_key(body.idempotency_key), expected_json=task_expected(body.expected)))
+    task = json.loads(found.task_json)
+    if not task.get("found"):
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    return {"task": _task_json(task)}
+
+
+async def _task_write(request: Request, method: str, task_id: int, key: str) -> dict:
+    who = await records.identity(request)
+    done = await _call(request, method, records_pb2.TaskWrite(
+        id=task_id, key=_sidebar_key(key)), who)
+    if not done.success:
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    if method == "DeleteTask":
+        await records.forget_unparked(request, who)
+    return {"ok": True}
 
 
 @router.post("/{task_id}/complete")
 async def complete_task(body: Completion, request: Request, task_id: int = Path(gt=0)):
-    result = await _call(request, "CompleteTask", chat_pb2.CompleteTaskRequest(
-        task_id=task_id, idempotency_key=body.idempotency_key))
-    if not result.success:
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-    return {"ok": True}
+    return await _task_write(request, "CompleteTask", task_id, body.idempotency_key)
 
 
 @router.post("/{task_id}/reopen")
 async def reopen_task(body: Completion, request: Request, task_id: int = Path(gt=0)):
     """Undo a completion. The reminder comes back only if it is still ahead."""
-    result = await _call(request, "ReopenTask", chat_pb2.ReopenTaskRequest(
-        task_id=task_id, idempotency_key=body.idempotency_key))
-    if not result.success:
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-    return {"ok": True}
+    return await _task_write(request, "ReopenTask", task_id, body.idempotency_key)
 
 
 @router.delete("/{task_id}")
@@ -104,8 +102,4 @@ async def delete_task(
     task_id: int = Path(gt=0),
     idempotency_key: str = Query(min_length=1, max_length=100),
 ):
-    result = await _call(request, "DeleteTask", chat_pb2.DeleteTaskRequest(
-        task_id=task_id, idempotency_key=idempotency_key))
-    if not result.success:
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-    return {"ok": True}
+    return await _task_write(request, "DeleteTask", task_id, idempotency_key)

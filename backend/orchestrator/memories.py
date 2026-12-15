@@ -1,13 +1,12 @@
-"""HTTP API for managing the signed-in user's long-term memories."""
+"""HTTP API for managing the signed-in user's long-term memories (kept by records)."""
 
-import grpc
+import json
+
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from backend.generated import chat_pb2
-from backend.orchestrator.auth import SESSION_COOKIE
-from backend.orchestrator.grpc_session import SessionStub
-from backend.orchestrator.rpc_log import log_rpc_failure
+from backend.generated import records_pb2
+from backend.orchestrator import records
 from backend.orchestrator.undo import ExpectedText, text_expected
 
 router = APIRouter(prefix="/api/memories", tags=["memories"])
@@ -23,35 +22,12 @@ class MemoryEdit(MemoryBody):
     expected: ExpectedText | None = None
 
 
-def _session_stub(request: Request) -> SessionStub:
-    token = request.cookies.get(SESSION_COOKIE)
-    if not token:
-        raise HTTPException(status_code=401, detail="Not logged in.")
-    return SessionStub(request.app.state, token)
-
-
-async def _call(request: Request, method: str, message):
-    stub = _session_stub(request)
-    try:
-        return await getattr(stub, method)(message)
-    except grpc.aio.AioRpcError as exc:
-        log_rpc_failure(method, exc)
-        status = {
-            grpc.StatusCode.INVALID_ARGUMENT: 400,
-            grpc.StatusCode.UNAUTHENTICATED: 401,
-            grpc.StatusCode.NOT_FOUND: 404,
-            grpc.StatusCode.FAILED_PRECONDITION: 409,  # an Undo: changed since
-        }.get(exc.code(), 503)
-        detail = exc.details() if status != 503 else "Service temporarily unavailable."
-        raise HTTPException(status_code=status, detail=detail) from exc
-
-
-def _memory_json(memory) -> dict:
+def _memory_json(memory: dict) -> dict:
     return {
-        "memory_id": memory.id,
-        "title": memory.title,
-        "content": memory.content,
-        "created_at": memory.created_at,
+        "memory_id": memory["id"],
+        "title": memory["title"],
+        "content": memory["content"],
+        "created_at": memory.get("created_at", ""),
     }
 
 
@@ -68,18 +44,11 @@ async def list_memories(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    result = await _call(
-        request,
-        "ListMemories",
-        chat_pb2.ListMemoriesRequest(limit=limit, offset=offset),
-    )
+    page = await records.call(request, "ListItems", records_pb2.ListItemsRequest(
+        kind="memory", limit=limit, offset=offset))
     return {
-        "memories": [_memory_json(memory) for memory in result.memories],
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total_count": result.total_count,
-        },
+        "memories": [_memory_json(memory) for memory in json.loads(page.items_json)],
+        "pagination": {"limit": limit, "offset": offset, "total_count": page.total_count},
     }
 
 
@@ -91,23 +60,17 @@ async def search_memories(
     keyword = keyword.strip()
     if not keyword:
         raise HTTPException(status_code=422, detail="Keyword cannot be blank.")
-    result = await _call(
-        request,
-        "SearchMemories",
-        chat_pb2.SearchMemoriesRequest(keyword=keyword),
-    )
-    return {"memories": [_memory_json(memory) for memory in result.memories]}
+    page = await records.call(request, "SearchItems", records_pb2.SearchItemsRequest(
+        kind="memory", keyword=keyword))
+    return {"memories": [_memory_json(memory) for memory in json.loads(page.items_json)]}
 
 
 @router.post("", status_code=201)
 async def create_memory(body: MemoryBody, request: Request):
     title, content = _validated_body(body)
-    result = await _call(
-        request,
-        "SaveMemory",
-        chat_pb2.SaveMemoryRequest(title=title, content=content),
-    )
-    return {"memory": _memory_json(result.memory)}
+    saved = await records.call(request, "SaveItem", records_pb2.SaveItemRequest(
+        kind="memory", title=title, content=content, key=records.write_key()))
+    return {"memory": _memory_json(json.loads(saved.item_json))}
 
 
 @router.put("/{memory_id}")
@@ -117,26 +80,21 @@ async def update_memory(
     memory_id: int = Path(gt=0),
 ):
     title, content = _validated_body(body)
-    result = await _call(
-        request,
-        "UpdateMemory",
-        chat_pb2.UpdateMemoryRequest(
-            memory_id=memory_id,
-            title=title,
-            content=content,
-            expected=text_expected(body.expected),
-        ),
-    )
-    return {"memory": _memory_json(result.memory)}
+    found = await records.call(request, "UpdateItem", records_pb2.UpdateItemRequest(
+        kind="memory", id=memory_id, title=title, content=content, key=records.write_key(),
+        expected_json=text_expected(body.expected)))
+    memory = json.loads(found.item_json)
+    if not memory.get("found"):
+        raise HTTPException(status_code=404, detail="Memory not found.")
+    return {"memory": _memory_json(memory)}
 
 
 @router.delete("/{memory_id}")
 async def delete_memory(request: Request, memory_id: int = Path(gt=0)):
-    result = await _call(
-        request,
-        "DeleteMemory",
-        chat_pb2.DeleteMemoryRequest(memory_id=memory_id),
-    )
-    if not result.success:
+    who = await records.identity(request)
+    done = await records.call(request, "DeleteItem", records_pb2.DeleteItemRequest(
+        kind="memory", id=memory_id, key=records.write_key()), who)
+    if not done.success:
         raise HTTPException(status_code=404, detail="Memory not found.")
+    await records.forget_unparked(request, who)
     return {"ok": True}

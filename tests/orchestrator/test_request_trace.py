@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
-from backend.generated import auth_pb2, chat_pb2
+from backend.generated import auth_pb2, records_pb2
 from backend.orchestrator import main
 
 
@@ -19,8 +19,9 @@ def client():
             return response
         return call
 
-    main.app.state.grpc_stub = SimpleNamespace(
-        ListNotes=recording(chat_pb2.ListNotesResponse(total_count=0)),
+    main.app.state.grpc_stub = SimpleNamespace(ForgetUnparked=recording(SimpleNamespace()))
+    main.app.state.records_stub = SimpleNamespace(
+        ListItems=recording(records_pb2.ItemPage(items_json="[]", total_count=0)),
     )
     main.app.state.auth_stub = SimpleNamespace(
         AuthenticateSession=recording(auth_pb2.AuthenticatedUser(user_id=1, timezone="UTC")),
@@ -63,7 +64,7 @@ def test_each_api_request_is_one_line_with_its_route_template(caplog):
     import logging
     api, _ = client()
     api.cookies.set("session", "tok")
-    main.app.state.grpc_stub.DeleteNote = AsyncMock(return_value=SimpleNamespace(success=True))
+    main.app.state.records_stub.DeleteItem = AsyncMock(return_value=SimpleNamespace(success=True))
     with caplog.at_level(logging.INFO, logger="backend.orchestrator.request_log"):
         api.get("/api/notes?limit=5")
         api.delete("/api/notes/42")
@@ -78,11 +79,11 @@ def test_each_api_request_is_one_line_with_its_route_template(caplog):
 def test_no_user_text_reaches_the_web_apps_logs(caplog):
     import logging
     import grpc
-    from tests.orchestrator.test_notes_api import Failure
+    from tests.orchestrator.fake_auth import rpc_error
     marker = "zebra-umbrella-7731"
     api, _ = client()
     api.cookies.set("session", "tok")
-    main.app.state.grpc_stub.UpdateNote = AsyncMock(side_effect=Failure(
+    main.app.state.records_stub.UpdateItem = AsyncMock(side_effect=rpc_error(
         grpc.StatusCode.INTERNAL, f"Unexpected error saving {marker}"))
     with caplog.at_level(logging.DEBUG):
         assert api.put(f"/api/notes/7?q={marker}",

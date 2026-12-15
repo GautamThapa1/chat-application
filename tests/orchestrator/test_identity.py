@@ -13,9 +13,11 @@ from tests.orchestrator.fake_auth import FakeAuth
 
 
 def _client(fake_auth):
+    # Notes live in records (plan 2b); chat only forgets graph states after a delete.
     stub = SimpleNamespace(DeleteNote=AsyncMock(return_value=SimpleNamespace(success=True)))
     app = FastAPI()
-    app.state.grpc_stub = stub
+    app.state.records_stub = SimpleNamespace(DeleteItem=stub.DeleteNote)
+    app.state.grpc_stub = SimpleNamespace(ForgetUnparked=AsyncMock())
     app.state.auth_stub = fake_auth
     app.include_router(notes_router)
     app.include_router(auth.router)

@@ -4,7 +4,8 @@ import grpc
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from backend.generated import auth_pb2, chat_pb2
+from backend.generated import auth_pb2, records_pb2
+from backend.orchestrator import records
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub, internal_metadata
 from backend.orchestrator.rpc_log import log_rpc_failure
@@ -62,8 +63,8 @@ async def push_config(request: Request):
 
 @router.post("/timezone")
 async def set_timezone(body: TimezoneRequest, request: Request):
-    # The timezone belongs to the user in the auth service; chat learns it with
-    # the next call (x-user-tz) and converts old date-only tasks then.
+    # The timezone belongs to the user in the auth service; the services learn
+    # it with the next call (x-user-tz).
     stub = _session_stub(request)
     try:
         identity = await stub.identity()
@@ -81,17 +82,8 @@ async def save_subscription(
     body: PushSubscriptionRequest,
     request: Request,
 ):
-    stub = _session_stub(request)
-    try:
-        await stub.SavePushSubscription(
-            chat_pb2.SavePushSubscriptionRequest(
-                endpoint=body.endpoint,
-                p256dh=body.keys.p256dh,
-                auth=body.keys.auth,
-            )
-        )
-    except grpc.aio.AioRpcError as exc:
-        _raise_rpc_error(exc, "SavePushSubscription")
+    await records.call(request, "SavePushSubscription", records_pb2.PushSubscriptionRequest(
+        endpoint=body.endpoint, p256dh=body.keys.p256dh, auth=body.keys.auth))
     return {"ok": True}
 
 
@@ -100,11 +92,6 @@ async def delete_subscription(
     body: PushSubscriptionDeleteRequest,
     request: Request,
 ):
-    stub = _session_stub(request)
-    try:
-        await stub.DeletePushSubscription(
-            chat_pb2.DeletePushSubscriptionRequest(endpoint=body.endpoint)
-        )
-    except grpc.aio.AioRpcError as exc:
-        _raise_rpc_error(exc, "DeletePushSubscription")
+    await records.call(request, "DeletePushSubscription",
+                       records_pb2.PushSubscriptionRequest(endpoint=body.endpoint))
     return {"ok": True}

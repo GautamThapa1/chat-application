@@ -7,7 +7,8 @@ import grpc
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from backend.generated import chat_pb2
+from backend.generated import chat_pb2, records_pb2
+from backend.orchestrator import records
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
@@ -61,26 +62,37 @@ def _conversation_json(conversation) -> dict:
 
 
 
-def _change_cards(message) -> list[dict]:
-    """The message's stored cards; an entry that is not a {tool, result} is skipped."""
+def _change_cards(message_id: int, entries: list) -> list[dict]:
+    """A message's stored cards; an entry that is not a {tool, result} is skipped."""
     cards = []
-    for entry in message.change_cards_json:
-        try:
-            card = json.loads(entry)
-            if not (
-                isinstance(card, dict)
-                and isinstance(card.get("tool"), str)
-                and isinstance(card.get("result"), dict)
-            ):
-                raise ValueError
-        except ValueError as exc:  # JSONDecodeError is a ValueError
-            log.warning(
-                "Skipped a change card of message %s: %s",
-                message.message_id, type(exc).__name__,
-            )
+    for card in entries:
+        if not (
+            isinstance(card, dict)
+            and isinstance(card.get("tool"), str)
+            and isinstance(card.get("result"), dict)
+        ):
+            log.warning("Skipped a change card of message %s: %s",
+                        message_id, type(card).__name__)
             continue
         cards.append({"tool": card["tool"], "result": card["result"]})
     return cards
+
+
+async def _reply_changes(request: Request, conversation_id: int) -> dict[int, list]:
+    """The conversation's lasting Undo cards from records, by message id. If
+    records cannot answer, the conversation still loads, without them."""
+    try:
+        found = await records.call(request, "ListReplyChanges",
+                                   records_pb2.ConversationRef(conversation_id=conversation_id))
+        cards = json.loads(found.cards_json or "{}")
+        return {int(message_id): entries for message_id, entries in cards.items()
+                if isinstance(entries, list)}
+    except HTTPException as exc:
+        if exc.status_code < 500:
+            raise
+    except ValueError as exc:
+        log.warning("Could not read the reply cards: %s", type(exc).__name__)
+    return {}
 
 
 @router.get("")
@@ -160,6 +172,7 @@ async def get_conversation(conversation_id: int, request: Request):
         "GetConversation",
         chat_pb2.GetConversationRequest(conversation_id=conversation_id),
     )
+    cards = await _reply_changes(request, conversation_id)
     return {
         "conversation": _conversation_json(result.conversation),
         "messages": [
@@ -179,7 +192,8 @@ async def get_conversation(conversation_id: int, request: Request):
                     }
                     for info in message.attachments
                 ],
-                "change_cards": _change_cards(message),
+                "change_cards": _change_cards(message.message_id,
+                                              cards.get(message.message_id, [])),
             }
             for message in result.messages
         ],
@@ -206,6 +220,11 @@ async def delete_conversation(conversation_id: int, request: Request):
         "DeleteConversation",
         chat_pb2.DeleteConversationRequest(conversation_id=conversation_id),
     )
+    try:  # its lasting cards go too (records keeps them next to the items)
+        await records.call(request, "DropReplyChanges", records_pb2.DropReplyChangesRequest(
+            conversation_id=conversation_id, all=True))
+    except HTTPException as exc:
+        log.warning("Could not drop the deleted conversation's cards: %s", exc.status_code)
     return {"ok": True}
 
 

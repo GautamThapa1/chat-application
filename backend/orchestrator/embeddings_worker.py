@@ -1,11 +1,11 @@
 """Embeddings for search, made by the orchestrator (plan 3): the only process
 that calls Gemini.
 
-Each pass claims note and memory jobs from chat (``ClaimEmbeddingJobs``, leased
+Each pass claims note and memory jobs from records (``ClaimEmbeddingJobs``, leased
 so two workers never embed the same item), embeds them, and stores each vector
 as the item's own user (``StoreEmbedding``, which refuses a vector for changed
-text). A failure goes back to chat's retry schedule (``FailEmbedding``, with the
-exception's type name only). When chat has nothing, journal entries that records
+text). A failure goes back to records' retry schedule (``FailEmbedding``, with the
+exception's type name only). When there are none, journal entries that records
 lists as needing a vector are embedded and stored in records.
 """
 
@@ -16,7 +16,7 @@ import threading
 import uuid
 from typing import Callable
 
-from backend.generated import chat_pb2, records_pb2
+from backend.generated import records_pb2
 from backend.llm.embeddings import (
     DOCUMENT_TASK_TYPE,
     embed_text,
@@ -32,10 +32,9 @@ _RPC_TIMEOUT_SECONDS = 30
 
 
 class EmbeddingWorker:
-    def __init__(self, *, chat_stub, records_stub, embed: Callable[[str], list[float]],
+    def __init__(self, *, records_stub, embed: Callable[[str], list[float]],
                  model: str | None = None, batch_size: int = 20,
                  poll_interval: float = 5) -> None:
-        self._chat = chat_stub
         self._records = records_stub
         self._embed = embed
         self._model = model or embedding_model()
@@ -46,9 +45,9 @@ class EmbeddingWorker:
         self._thread: threading.Thread | None = None
 
     @classmethod
-    def from_gemini(cls, client, *, chat_stub, records_stub) -> "EmbeddingWorker":
+    def from_gemini(cls, client, *, records_stub) -> "EmbeddingWorker":
         model = embedding_model()
-        return cls(chat_stub=chat_stub, records_stub=records_stub, model=model,
+        return cls(records_stub=records_stub, model=model,
                    embed=lambda text: embed_text(client, text, task_type=DOCUMENT_TASK_TYPE,
                                                  model=model))
 
@@ -76,9 +75,9 @@ class EmbeddingWorker:
     def run_once(self) -> bool:
         """One pass; True if any job was found."""
         token_only = internal_metadata()
-        jobs = self._chat.ClaimEmbeddingJobs(
-            chat_pb2.ClaimEmbeddingJobsRequest(limit=self._batch_size,
-                                               lease_owner=self._lease_owner),
+        jobs = self._records.ClaimEmbeddingJobs(
+            records_pb2.ClaimEmbeddingJobsRequest(limit=self._batch_size,
+                                                  lease_owner=self._lease_owner),
             metadata=token_only, timeout=_RPC_TIMEOUT_SECONDS).jobs
         if not jobs:
             return self._index_journal()
@@ -87,21 +86,21 @@ class EmbeddingWorker:
                 break
             try:
                 vector = self._embed(note_embedding_text(job.title, job.content))
-                stored = self._chat.StoreEmbedding(
-                    chat_pb2.StoreEmbeddingRequest(
+                stored = self._records.StoreEmbedding(
+                    records_pb2.StoreEmbeddingRequest(
                         kind=job.kind, item_id=job.item_id, vector=vector, model=self._model,
                         content_hash=note_content_hash(job.title, job.content)),
                     metadata=internal_metadata(job.user_id), timeout=_RPC_TIMEOUT_SECONDS)
-                if not stored.indexed:
+                if not stored.stored:
                     logger.info("Skipped stale embedding result for %s %s.",
                                 job.kind, job.item_id)
             except Exception as exc:
                 logger.warning("Could not index %s %s (%s); it will be retried.",
                                job.kind, job.item_id, type(exc).__name__)
                 try:
-                    self._chat.FailEmbedding(
-                        chat_pb2.FailEmbeddingRequest(item_id=job.item_id,
-                                                      error=type(exc).__name__),
+                    self._records.FailEmbedding(
+                        records_pb2.FailEmbeddingRequest(item_id=job.item_id,
+                                                         error=type(exc).__name__),
                         metadata=token_only, timeout=_RPC_TIMEOUT_SECONDS)
                 except Exception as fail_exc:
                     logger.warning("Could not record the failure: %s",

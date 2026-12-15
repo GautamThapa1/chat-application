@@ -770,7 +770,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def ListClearCards(self, request, context):
         cards = await asyncio.to_thread(
-            clear_cards.list_cards, current_user_id(), request.conversation_id)
+            clear_cards.list_cards, current_user_id(), request.conversation_id,
+            request.items_unread)
         return chat_pb2.ListClearCardsResponse(
             cards=[chat_pb2.ClearCard(**card) for card in cards])
 

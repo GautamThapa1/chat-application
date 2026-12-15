@@ -26,7 +26,7 @@ def client(**overrides):
         ListClearCards=AsyncMock(return_value=chat_pb2.ListClearCardsResponse(cards=[
             chat_pb2.ClearCard(action="clear_trackers", scope="food", count=3)])),
         ConfirmClearCard=AsyncMock(return_value=chat_pb2.ConfirmClearCardResponse(
-            action="clear_tasks", deleted_count=12)),
+            action="clear_trackers", deleted_count=12)),
         DismissClearCard=AsyncMock(return_value=chat_pb2.DismissClearCardResponse(success=True)),
     )
     for name, value in overrides.items():
@@ -50,10 +50,11 @@ def test_list_confirm_and_dismiss():
     api.cookies.set("session", "tok")
     assert api.get("/api/conversations/4/clear-cards").json() == {"cards": [
         {"action": "clear_trackers", "scope": "food", "count": 3}]}
-    assert api.post("/api/conversations/4/clear-cards/clear_tasks/confirm").json() == {
-        "action": "clear_tasks", "scope": "", "deleted_count": 12}
+    assert stub.ListClearCards.await_args.args[0].items_unread
+    assert api.post("/api/conversations/4/clear-cards/clear_trackers/confirm").json() == {
+        "action": "clear_trackers", "scope": "", "deleted_count": 12}
     sent = stub.ConfirmClearCard.await_args.args[0]
-    assert (sent.conversation_id, sent.action) == (4, "clear_tasks")
+    assert (sent.conversation_id, sent.action) == (4, "clear_trackers")
     assert api.delete("/api/conversations/4/clear-cards/clear_notes").json() == {"ok": True}
 
 
@@ -69,32 +70,23 @@ def test_an_expired_card_is_a_404_with_its_reason():
     api, _ = client(ConfirmClearCard=AsyncMock(side_effect=Failure(
         grpc.StatusCode.NOT_FOUND, "This request has expired or was already answered. Ask again.")))
     api.cookies.set("session", "tok")
-    answer = api.post("/api/conversations/4/clear-cards/clear_tasks/confirm")
+    answer = api.post("/api/conversations/4/clear-cards/clear_journal/confirm")
     assert answer.status_code == 404 and "expired" in answer.json()["detail"]
 
 
-def test_memories_and_journal_cards_can_be_confirmed_and_dismissed():
+def test_journal_cards_are_confirmed_by_chat_and_any_card_dismissed():
     api, stub = client()
     api.cookies.set("session", "tok")
+    assert api.post("/api/conversations/4/clear-cards/clear_journal/confirm").status_code == 200
+    assert stub.ConfirmClearCard.await_args.args[0].action == "clear_journal"
     for action in ("clear_memories", "clear_journal"):
-        assert api.post(f"/api/conversations/4/clear-cards/{action}/confirm").status_code == 200
-        assert stub.ConfirmClearCard.await_args.args[0].action == action
         assert api.delete(f"/api/conversations/4/clear-cards/{action}").json() == {"ok": True}
         assert stub.DismissClearCard.await_args.args[0].action == action
 
 
-def test_a_single_delete_card_has_a_title_and_is_picked_by_its_id():
-    api, stub = client(ListClearCards=AsyncMock(return_value=chat_pb2.ListClearCardsResponse(cards=[
-        chat_pb2.ClearCard(action="delete_note", scope="7", count=1, title="Packing list"),
-        chat_pb2.ClearCard(action="clear_tasks", scope="", count=3)])))
+def test_a_single_delete_card_is_dismissed_by_its_id():
+    api, stub = client()
     api.cookies.set("session", "tok")
-    assert api.get("/api/conversations/4/clear-cards").json() == {"cards": [
-        {"action": "delete_note", "scope": "7", "count": 1, "title": "Packing list"},
-        {"action": "clear_tasks", "scope": "", "count": 3}]}
-
-    api.post("/api/conversations/4/clear-cards/delete_note/confirm?scope=7")
-    sent = stub.ConfirmClearCard.await_args.args[0]
-    assert (sent.action, sent.scope) == ("delete_note", "7")
     api.delete("/api/conversations/4/clear-cards/delete_note?scope=7")
     assert stub.DismissClearCard.await_args.args[0].scope == "7"
     # Only an id fits: the scope can never carry anything else.

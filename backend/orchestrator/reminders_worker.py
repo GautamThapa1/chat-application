@@ -1,11 +1,11 @@
 """Task reminders sent by the orchestrator (plan 3): the only process that
 reaches Web Push.
 
-Each pass claims due reminders from chat (``ClaimDueReminders``, leased, with
+Each pass claims due reminders from records (``ClaimDueReminders``, leased, with
 the user's subscriptions), pushes each to every subscription before its
 deadline, and reports back (``AckReminder``): sent, or failed with a short
-reason (chat schedules the retry), plus the subscriptions that answered 404 or
-410, which chat deletes. A reminder that fell due while this process was down
+reason (records schedules the retry), plus the subscriptions that answered 404 or
+410, which records deletes. A reminder that fell due while this process was down
 is claimed on the next pass and sent once.
 """
 
@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from backend.generated import chat_pb2
+from backend.generated import records_pb2
 from backend.orchestrator.grpc_session import internal_metadata
 
 logger = logging.getLogger(__name__)
@@ -58,9 +58,9 @@ def _now() -> int:
 
 
 class ReminderWorker:
-    def __init__(self, *, chat_stub, push: Callable[[dict, str, int], None],
+    def __init__(self, *, records_stub, push: Callable[[dict, str, int], None],
                  batch_size: int = 20, poll_interval: float = 5) -> None:
-        self._chat = chat_stub
+        self._records = records_stub
         self._push = push
         self._batch_size = batch_size
         self._poll_interval = poll_interval
@@ -69,12 +69,12 @@ class ReminderWorker:
         self._thread: threading.Thread | None = None
 
     @classmethod
-    def from_env(cls, chat_stub) -> "ReminderWorker | None":
+    def from_env(cls, records_stub) -> "ReminderWorker | None":
         private_key, subject = os.getenv("VAPID_PRIVATE_KEY"), os.getenv("VAPID_SUBJECT")
         if not private_key or not subject:
             logger.warning("Task reminders are off; set VAPID_PRIVATE_KEY and VAPID_SUBJECT.")
             return None
-        return cls(chat_stub=chat_stub, push=web_push(private_key, subject))
+        return cls(records_stub=records_stub, push=web_push(private_key, subject))
 
     def start(self) -> None:
         if self._thread is None:
@@ -99,8 +99,8 @@ class ReminderWorker:
 
     def run_once(self) -> bool:
         """One pass; True if any reminder was claimed."""
-        reminders = self._chat.ClaimDueReminders(
-            chat_pb2.ClaimDueRemindersRequest(limit=self._batch_size,
+        reminders = self._records.ClaimDueReminders(
+            records_pb2.ClaimDueRemindersRequest(limit=self._batch_size,
                                               lease_owner=self._lease_owner),
             metadata=internal_metadata(), timeout=_RPC_TIMEOUT_SECONDS).reminders
         for reminder in reminders:
@@ -110,8 +110,8 @@ class ReminderWorker:
         return bool(reminders)
 
     def _ack(self, reminder, sent: bool, error: str = "", gone: list[str] = ()) -> None:
-        self._chat.AckReminder(
-            chat_pb2.AckReminderRequest(task_id=reminder.task_id, user_id=reminder.user_id,
+        self._records.AckReminder(
+            records_pb2.AckReminderRequest(task_id=reminder.task_id, user_id=reminder.user_id,
                                         lease_owner=self._lease_owner, sent=sent, error=error,
                                         gone_endpoints=list(gone)),
             metadata=internal_metadata(), timeout=_RPC_TIMEOUT_SECONDS)

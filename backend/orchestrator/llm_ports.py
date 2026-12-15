@@ -35,11 +35,21 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from backend.generated import chat_pb2
+import grpc
+
+from backend.generated import chat_pb2, records_pb2
 from backend.llm import ports
 from backend.orchestrator.grpc_session import Identity, internal_metadata
 
 DATA_TIMEOUT_SECONDS = 30
+
+_RAISE = object()
+
+# Records' status codes for errors the model or user should read.
+_RECORDS_ERRORS = {
+    grpc.StatusCode.ALREADY_EXISTS: ports.IdempotencyConflict,
+    grpc.StatusCode.INVALID_ARGUMENT: ports.InvalidInput,
+}
 
 _ERRORS = {
     "invalid_input": ports.InvalidInput,
@@ -108,14 +118,164 @@ class _Remote:
         return lambda *args, **kwargs: self._call(method, *args, **kwargs)
 
 
+def _records_or_chat(method):
+    """Records when the port has a records stub, else chat's CallData (chat's
+    own stream tests, until chat's item RPCs go in plan 2b's step 5c)."""
+    def call(self, *args, **kwargs):
+        if self._records is None:
+            return self._call(method.__name__, *args, **kwargs)
+        return method(self, *args, **kwargs)
+    call.__name__ = method.__name__
+    return call
+
+
 class RemoteData(_Remote):
-    """``ports.ChatData`` over chat's ``CallData``."""
+    """``ports.ChatData``: notes, memories, tasks and turn creates in records
+    (plan 2b); the turn seed, web-search quota, delete cards, timezone and
+    journal-question state still over chat's ``CallData``."""
 
     protocol = ports.ChatData
 
+    def __init__(self, stub, identity: Identity | None = None, *, records=None) -> None:
+        super().__init__(stub, identity)
+        self._records = records
+
+    def _own(self, user_id: int) -> None:
+        if user_id != self._identity.user_id:
+            raise PermissionError("A port call named another user.")
+
+    def _rpc(self, method: str, message, *, missing: Any = _RAISE) -> Any:
+        try:
+            return getattr(self._records, method)(
+                message, metadata=self._metadata(), timeout=DATA_TIMEOUT_SECONDS)
+        except grpc.RpcError as exc:
+            code = exc.code() if hasattr(exc, "code") else None
+            if code == grpc.StatusCode.NOT_FOUND and missing is not _RAISE:
+                return missing
+            error = _RECORDS_ERRORS.get(code)
+            if error is not None:
+                raise error(exc.details() or "Invalid request.") from None
+            raise
+
+    # Notes and memories
+    def _save(self, kind: str, user_id: int, title: str, content: str, key: str) -> dict:
+        self._own(user_id)
+        return json.loads(self._rpc("SaveItem", records_pb2.SaveItemRequest(
+            kind=kind, title=title, content=content, key=key)).item_json)
+
+    def _update(self, kind: str, user_id: int, item_id: int, title: str, content: str,
+                key: str, expected: dict | None) -> dict:
+        self._own(user_id)
+        return json.loads(self._rpc("UpdateItem", records_pb2.UpdateItemRequest(
+            kind=kind, id=item_id, title=title, content=content, key=key,
+            expected_json=json.dumps(expected) if expected is not None else "")).item_json)
+
+    def _search(self, kind: str, user_id: int, keyword: str, vector=(), model: str = "",
+                limit: int = 20) -> list[dict]:
+        self._own(user_id)
+        return json.loads(self._rpc("SearchItems", records_pb2.SearchItemsRequest(
+            kind=kind, keyword=keyword, query_vector=list(vector), model=model,
+            limit=limit)).items_json)
+
+    def _title(self, kind: str, user_id: int, item_id: int) -> str | None:
+        self._own(user_id)
+        found = self._rpc("GetItem", records_pb2.ItemRef(kind=kind, id=item_id), missing=None)
+        return None if found is None else json.loads(found.item_json)["title"]
+
+    @_records_or_chat
+    def save_note_idempotent(self, user_id, title, content, idempotency_key):
+        return self._save("note", user_id, title, content, idempotency_key)
+
+    @_records_or_chat
+    def update_note_idempotent(self, user_id, note_id, title, content, idempotency_key,
+                               expected=None):
+        return self._update("note", user_id, note_id, title, content, idempotency_key,
+                            expected)
+
+    @_records_or_chat
+    def search_notes(self, user_id, keyword):
+        return self._search("note", user_id, keyword)
+
+    @_records_or_chat
+    def search_notes_hybrid(self, user_id, keyword, query_embedding, model, limit=20):
+        return self._search("note", user_id, keyword, query_embedding, model, limit)
+
+    @_records_or_chat
+    def note_title(self, user_id, note_id):
+        return self._title("note", user_id, note_id)
+
+    @_records_or_chat
+    def save_memory_idempotent(self, user_id, title, content, idempotency_key):
+        return self._save("memory", user_id, title, content, idempotency_key)
+
+    @_records_or_chat
+    def update_memory_idempotent(self, user_id, memory_id, title, content, idempotency_key,
+                                 expected=None):
+        return self._update("memory", user_id, memory_id, title, content, idempotency_key,
+                            expected)
+
+    @_records_or_chat
+    def search_memories(self, user_id, keyword):
+        return self._search("memory", user_id, keyword)
+
+    @_records_or_chat
+    def search_memories_hybrid(self, user_id, keyword, query_embedding, model, limit=20):
+        return self._search("memory", user_id, keyword, query_embedding, model, limit)
+
+    @_records_or_chat
+    def list_memories(self, user_id, limit=20, offset=0):
+        self._own(user_id)
+        page = self._rpc("ListItems", records_pb2.ListItemsRequest(
+            kind="memory", limit=limit, offset=offset))
+        return json.loads(page.items_json), page.total_count
+
+    @_records_or_chat
+    def memory_title(self, user_id, memory_id):
+        return self._title("memory", user_id, memory_id)
+
+    # Tasks
+    @_records_or_chat
+    def create_task_idempotent(self, user_id, title, due_at_local, idempotency_key):
+        self._own(user_id)
+        return json.loads(self._rpc("CreateTask", records_pb2.CreateTaskRequest(
+            title=title, due_at_local=due_at_local, key=idempotency_key)).task_json)
+
+    @_records_or_chat
+    def update_task_deadline_idempotent(self, user_id, task_id, due_at_local,
+                                        idempotency_key):
+        self._own(user_id)
+        return json.loads(self._rpc("UpdateTask", records_pb2.UpdateTaskRequest(
+            id=task_id, due_at_local=due_at_local, deadline_only=True,
+            key=idempotency_key)).task_json)
+
+    @_records_or_chat
+    def complete_task_idempotent(self, user_id, task_id, idempotency_key):
+        self._own(user_id)
+        done = self._rpc("CompleteTask", records_pb2.TaskWrite(id=task_id, key=idempotency_key))
+        return {"success": done.success}
+
+    @_records_or_chat
+    def get_tasks(self, user_id):
+        self._own(user_id)
+        return json.loads(self._rpc("ListTasks", records_pb2.Empty()).tasks_json)
+
+    def _task(self, user_id: int, task_id: int) -> dict | None:
+        self._own(user_id)
+        found = self._rpc("GetTask", records_pb2.TaskRef(id=task_id), missing=None)
+        return None if found is None else json.loads(found.task_json)
+
+    @_records_or_chat
+    def task_title(self, user_id, task_id):
+        task = self._task(user_id, task_id)
+        return None if task is None else task["title"]
+
+    @_records_or_chat
+    def open_task_title(self, user_id, task_id):
+        task = self._task(user_id, task_id)
+        return None if task is None or task["completed"] else task["title"]
+
     # A create keyed on the turn: the *_request methods return what to create,
-    # and run_turn_create sends it as one turn_create call (its execute
-    # callable stays in chat).
+    # and run_turn_create sends it as one TurnCreate (records runs it).
     def note_save_request(self, user_id: int, title: str, content: str) -> tuple:
         return ("note", {"title": title, "content": content}, None)
 
@@ -127,14 +287,18 @@ class RemoteData(_Remote):
 
     def run_turn_create(self, user_id: int, key: str, operation: str, payload: dict,
                         execute: Any, claimed: set) -> tuple[str, dict, str]:
-        if user_id != self._identity.user_id:
-            raise PermissionError("A port call named another user.")
-        found = self._send("turn_create", {
-            "kind": operation, "key": key, **payload,
-            "claimed": [list(pair) for pair in claimed],
-        })
-        claimed.update(tuple(pair) for pair in found["claimed"])
-        return found["outcome"], found["item"], found["used"]
+        self._own(user_id)
+        if self._records is None:  # chat's own tests until 5c
+            found = self._send("turn_create", {
+                "kind": operation, "key": key, **payload,
+                "claimed": [list(pair) for pair in claimed]})
+            claimed.update(tuple(pair) for pair in found["claimed"])
+            return found["outcome"], found["item"], found["used"]
+        found = self._rpc("TurnCreate", records_pb2.TurnCreateRequest(
+            kind=operation, key=key, fields_json=json.dumps(payload),
+            claimed=[records_pb2.ClaimedItem(operation=op, id=i) for op, i in claimed]))
+        claimed.update((c.operation, c.id) for c in found.claimed)
+        return found.outcome, json.loads(found.item_json), found.used_key
 
 
 class RemoteRecords(_Remote):

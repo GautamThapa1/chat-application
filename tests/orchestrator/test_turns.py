@@ -14,7 +14,7 @@ from backend.chat.grpc_test_support import ThreadedServer, make_user
 from backend.chat.test_chat_stream_integration import (
     _chunk, _Client, _text_response, _tool_call,
 )
-from backend.generated import chat_pb2, chat_pb2_grpc
+from backend.generated import chat_pb2, chat_pb2_grpc, records_pb2_grpc
 from backend.llm.fake_async import as_async_client
 from backend.orchestrator import turns
 from backend.orchestrator.grpc_session import Identity
@@ -38,16 +38,20 @@ def chat(tmp_path, monkeypatch):
     server.stop()
 
 
-def run_turn(chat, client, **fields):
+def run_turn(chat, client, records=None, **fields):
     user_id, conversation, port, sync_stub = chat
-    request = chat_pb2.ChatTurnRequest(conversation_id=fields.pop("conversation_id", conversation), message="Hello",
+    request = chat_pb2.ChatTurnRequest(conversation_id=fields.pop("conversation_id", conversation), message=fields.pop("message", "Hello"),
                                        request_id=fields.pop("request_id", "req-1"), **fields)
 
     async def go():
-        async with grpc.aio.insecure_channel(f"127.0.0.1:{port}") as channel:
+        async with grpc.aio.insecure_channel(f"127.0.0.1:{port}") as channel, \
+                grpc.aio.insecure_channel(
+                    f"127.0.0.1:{records.port if records else port}") as records_channel:
             runner = turns.TurnRunner(
                 chat_aio=chat_pb2_grpc.ChatServiceStub(channel), chat_sync=sync_stub,
-                gemini_client=client, gemini_aio=as_async_client(client), model="test-model")
+                gemini_client=client, gemini_aio=as_async_client(client), model="test-model",
+                records_aio=records_pb2_grpc.RecordsServiceStub(records_channel)
+                if records else None, records_sync=records)
             return [event async for event in runner.stream(
                 request, Identity(user_id=user_id, timezone="UTC"))]
 
@@ -132,3 +136,91 @@ def test_a_turn_reaches_records_through_the_web_apps_own_port(chat, monkeypatch)
 
     assert events[-1].WhichOneof("payload") == "completed"
     assert asked == [user_id]
+
+
+# --------------------------------------------------------------------------- #
+# Plan 2b: items live in records, and so do a saved reply's Undo cards.
+# --------------------------------------------------------------------------- #
+def _fixed_events(monkeypatch, events):
+    async def fake_turn(*args, **kwargs):
+        for event in events:
+            yield event
+    monkeypatch.setattr(turns.runner, "run_turn_async", fake_turn)
+
+
+def _note_card(note_id):
+    return {"tool": "update_note", "result": {
+        "note_id": note_id, "status": "📝 Note updated",
+        "undo": {"before": {"title": "Boiler", "content": "May"},
+                 "after": {"title": "Boiler", "content": "June"}}}}
+
+
+def _changed_note(user_id, n=1):
+    from backend.records import items
+    note = items.save("note", user_id, "Boiler", "May", f"s{n}")
+    items.update("note", user_id, note["id"], "Boiler", "June", f"u{n}")
+    return note["id"]
+
+
+def _assistant_ids(user_id, conversation):
+    return [m["id"] for m in db.get_conversation_messages(user_id, conversation)
+            if m["role"] == "assistant"]
+
+
+def test_a_tool_call_writes_to_records(chat, records_runtime):
+    from backend.records import items
+    user_id, _, _, _ = chat
+    client = _Client([_tool_call("save_note", {"title": "Plan", "content": "Ship chat"})],
+                     generated=[_text_response("I saved the plan.")])
+    run_turn(chat, client, records=records_runtime, request_id="note-req")
+    assert [n["title"] for n in items.search("note", user_id, "")] == ["Plan"]
+    assert db.search_notes(user_id, "") == []
+
+
+def test_a_saved_reply_keeps_its_cards_after_reload(chat, records_runtime, monkeypatch):
+    from backend.records import turn_creates
+    user_id, conversation, _, _ = chat
+    note_id = _changed_note(user_id)
+    _fixed_events(monkeypatch, [("tool_result", "update_note", _note_card(note_id)["result"]),
+                                ("chunk", "Changed it.")])
+    events = run_turn(chat, _Client([]), records=records_runtime)
+    assert events[-1].WhichOneof("payload") == "completed"
+    reply = _assistant_ids(user_id, conversation)[-1]
+    assert turn_creates.list_reply_changes(user_id, conversation) == {
+        reply: [_note_card(note_id)]}
+    assert db.list_reply_changes(user_id, conversation) == {}  # chat stores none
+
+
+def test_edit_moves_cards_and_regenerate_drops_removed_replies_cards(
+        chat, records_runtime, monkeypatch):
+    from backend.records import turn_creates
+    user_id, conversation, _, _ = chat
+    note_id = _changed_note(user_id)
+    _fixed_events(monkeypatch, [("tool_result", "update_note", _note_card(note_id)["result"]),
+                                ("chunk", "First.")])
+    run_turn(chat, _Client([]), records=records_runtime, request_id="r1")
+    _fixed_events(monkeypatch, [("chunk", "Second.")])
+    run_turn(chat, _Client([]), records=records_runtime, request_id="r2", message="Again")
+    first_user = [m["id"] for m in db.get_conversation_messages(user_id, conversation)
+                  if m["role"] == "user"][0]
+
+    # Editing the first message removes both replies: its cards move to the new one.
+    _fixed_events(monkeypatch, [("chunk", "Edited.")])
+    run_turn(chat, _Client([]), records=records_runtime, request_id="r3", mode="edit",
+             message="Hello again", message_id=first_user)
+    reply = _assistant_ids(user_id, conversation)[-1]
+    assert turn_creates.list_reply_changes(user_id, conversation) == {
+        reply: [_note_card(note_id)]}
+
+    # A regenerate of an earlier reply drops the cards of the replies it removes.
+    other_id = _changed_note(user_id, 2)
+    _fixed_events(monkeypatch, [("tool_result", "update_note", _note_card(other_id)["result"]),
+                                ("chunk", "Third.")])
+    run_turn(chat, _Client([]), records=records_runtime, request_id="r4", message="More")
+    assert len(turn_creates.list_reply_changes(user_id, conversation)) == 2
+    first_reply = _assistant_ids(user_id, conversation)[0]
+    _fixed_events(monkeypatch, [("chunk", "Regenerated.")])
+    run_turn(chat, _Client([]), records=records_runtime, request_id="r5", mode="regenerate",
+             assistant_message_id=first_reply)
+    assert turn_creates.list_reply_changes(user_id, conversation) == {
+        first_reply: [_note_card(note_id)]}

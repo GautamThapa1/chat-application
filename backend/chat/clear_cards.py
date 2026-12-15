@@ -89,9 +89,14 @@ def _count(conn, user_id: int, action: str, scope: str) -> int:
     return conn.execute(sql, params).fetchone()[0]
 
 
-def list_cards(user_id: int, conversation_id: int) -> list[dict]:
+ITEM_ACTIONS = frozenset({"clear_notes", "clear_tasks", "clear_memories",
+                          "delete_note", "delete_task", "delete_memory"})
+
+
+def list_cards(user_id: int, conversation_id: int, items_unread: bool = False) -> list[dict]:
     """Pending delete cards of this chat: how many each would delete now, and
-    a single delete's item title. A single delete whose item is gone is dropped."""
+    a single delete's item title. A single delete whose item is gone is dropped.
+    With `items_unread`, note, memory and task cards come back as stored."""
     conn = db.get_connection()
     try:
         rows = conn.execute(
@@ -103,7 +108,9 @@ def list_cards(user_id: int, conversation_id: int) -> list[dict]:
         cards = []
         for row in rows:
             action, scope = row["action"], row["scope"]
-            if action in SINGLE:
+            if items_unread and action in ITEM_ACTIONS:
+                cards.append({"action": action, "scope": scope, "count": 0, "title": ""})
+            elif action in SINGLE:
                 title = _title(conn, user_id, action, scope)
                 if title is not None:
                     cards.append({"action": action, "scope": scope, "count": 1, "title": title})

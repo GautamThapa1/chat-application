@@ -1,4 +1,4 @@
-"""Calls to the records service (journal entries and tracker records) as
+"""Calls to the records service (journal, trackers, notes, memories, tasks) as
 the signed-in user: the session is checked with auth, then records gets the
 internal token and the user's id and timezone (grpc_session)."""
 
@@ -35,6 +35,7 @@ def _http_error(method: str, exc: grpc.aio.AioRpcError) -> HTTPException:
         grpc.StatusCode.INVALID_ARGUMENT: 400,
         grpc.StatusCode.UNAUTHENTICATED: 401,
         grpc.StatusCode.NOT_FOUND: 404,
+        grpc.StatusCode.ALREADY_EXISTS: 409,  # a retry key reused with other arguments
         grpc.StatusCode.FAILED_PRECONDITION: 409,  # changed since it was read
     }.get(exc.code(), 503)
     detail = exc.details() if status != 503 else "Service temporarily unavailable."
@@ -49,3 +50,17 @@ async def call(request: Request, method: str, message, who: Identity | None = No
             message, metadata=internal_metadata(who.user_id, who.timezone))
     except grpc.aio.AioRpcError as exc:
         raise _http_error(method, exc) from exc
+
+
+async def forget_unparked(request: Request, who: Identity) -> None:
+    """After a note, memory or task is deleted, chat drops the user's graph
+    states that may quote it (all but those waiting on a card). The delete
+    already happened, so a failure is logged, not shown."""
+    from backend.generated import chat_pb2
+
+    try:
+        await request.app.state.grpc_stub.ForgetUnparked(
+            chat_pb2.ForgetUnparkedRequest(),
+            metadata=internal_metadata(who.user_id, who.timezone))
+    except grpc.aio.AioRpcError as exc:
+        log_rpc_failure("ForgetUnparked", exc)
