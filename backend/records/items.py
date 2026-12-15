@@ -22,6 +22,14 @@ KINDS = ("note", "memory")
 # Retry payloads name the id field as chat did, so imported hashes still match.
 _ID_FIELD = {"note": "note_id", "memory": "memory_id"}
 _WRITE_OPS = {"note": ("save_note", "update_note"), "memory": ("save_memory", "update_memory")}
+_CLEAR_OPS = {"note": "clear_notes", "memory": "clear_memories"}  # chat's names
+# Every operation an item or task write stores (the import copies these rows).
+ITEM_OPERATIONS = (
+    "save_note", "update_note", "delete_note", "clear_notes",
+    "save_memory", "update_memory", "delete_memory", "clear_memories",
+    "create_task", "update_task", "edit_task", "complete_task", "reopen_task",
+    "delete_task", "clear_tasks",
+)
 # Turn-keyed creates (`turn:<hash>:<slot>`) are deleted, not blanked, with their item.
 TURN_KEY_PREFIX = "turn:"
 CHANGED_SINCE = "It was changed since, so it was not undone."
@@ -415,7 +423,7 @@ def clear(kind: str, user_id: int, key: str) -> dict:
         drop_reply_changes(conn, user_id, kind)
         return {"deleted_count": count}
 
-    return run_idempotent(user_id, key, f"clear_{kind}s", {}, execute)
+    return run_idempotent(user_id, key, _CLEAR_OPS[kind], {}, execute)
 
 
 # --------------------------------------------------------------------------- #

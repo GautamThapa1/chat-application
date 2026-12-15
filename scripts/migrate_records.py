@@ -1,11 +1,13 @@
-"""Copy journal entries and tracker records from the chat database into the
-records database, once, keeping their ids (backend/records/legacy_import.py;
+"""Copy journal entries and tracker records, then notes, memories and tasks
+(plan 2b), from the chat database into the records database, each batch once,
+keeping their ids (backend/records/legacy_import.py;
 the records service also does this on start when RECORDS_IMPORT_FROM is set).
 
     DB_PATH=... RECORDS_DB_PATH=... DATABASE_KEY=... \
         uv run python scripts/migrate_records.py [--if-needed]
 
-A second run is refused (exit 1), or with --if-needed does nothing (exit 0).
+When every batch already ran, a run is refused (exit 1), or with --if-needed
+does nothing (exit 0).
 Prints counts only, never content.
 """
 
@@ -19,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.records.legacy_import import AlreadyDone, migrate  # noqa: E402
+from backend.records.legacy_import import AlreadyDone, migrate, migrate_items  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -32,12 +34,17 @@ def main(argv=None) -> int:
     if not os.path.exists(chat_path):
         print("No chat database: nothing to copy.")
         return 0
-    try:
-        counts = migrate(chat_path, records_path)
-    except AlreadyDone:
+    copied = False
+    for batch in (migrate, migrate_items):
+        try:
+            counts = batch(chat_path, records_path)
+        except AlreadyDone:
+            continue
+        copied = True
+        print("Copied " + ", ".join(f"{name}={count}" for name, count in counts.items()))
+    if not copied:
         print("Records were already copied from chat.")
         return 0 if args.if_needed else 1
-    print("Copied " + ", ".join(f"{name}={count}" for name, count in counts.items()))
     return 0
 
 

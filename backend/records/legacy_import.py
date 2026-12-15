@@ -112,14 +112,125 @@ def migrate(chat_path: str, records_path: str) -> dict:
     return counts
 
 
+ITEMS_MARK = "chat_items_v1"
+
+
+def migrate_items(chat_path: str, records_path: str) -> dict:
+    """Copy chat's notes, memories and tasks into records, keeping ids (plan 2b):
+    items with their vectors and embedding jobs, tasks with their reminders,
+    push subscriptions, the retry rows of item and task writes (turn keys
+    included) and the lasting Undo cards. Its own mark: runs once, also after
+    the journal batch. Reminder leases are cleared, so a reminder chat had
+    claimed is sent once by records; a sent one stays sent."""
+    from backend.records import items
+
+    store.DB_PATH = records_path
+    store.init_db()
+    source = sqlcipher.connect(chat_path)
+    target = sqlcipher.connect(records_path)
+    counts = {name: 0 for name in ("items", "vectors", "embedding_jobs", "tasks", "reminders",
+                                   "push_subscriptions", "retry_rows", "reply_changes")}
+
+    def copy(name: str, rows, sql: str, values) -> None:
+        for row in rows:
+            target.execute(sql, values(row))
+            counts[name] += 1
+
+    try:
+        with target:
+            target.execute("BEGIN IMMEDIATE")
+            target.execute("""CREATE TABLE IF NOT EXISTS migrations (
+                                  name TEXT PRIMARY KEY, done_at INTEGER NOT NULL)""")
+            if target.execute("SELECT 1 FROM migrations WHERE name = ?",
+                              (ITEMS_MARK,)).fetchone():
+                raise AlreadyDone
+            if _has_table(source, "items"):
+                copy("items", source.execute(
+                    """SELECT id, user_id, kind, title, content, created_at FROM items
+                        WHERE kind IN ('note', 'memory') ORDER BY id"""),
+                    """INSERT INTO items (id, user_id, kind, title, content, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    lambda r: (r["id"], r["user_id"], r["kind"], r["title"], r["content"],
+                               r["created_at"]))
+            if _has_table(source, "item_vectors"):
+                copy("vectors", source.execute(
+                    """SELECT v.* FROM item_vectors AS v JOIN items AS t ON t.id = v.item_id
+                        WHERE t.kind IN ('note', 'memory')"""),
+                    """INSERT INTO item_vectors (item_id, model, dimensions, content_hash, vector)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    lambda r: (r["item_id"], r["model"], r["dimensions"], r["content_hash"],
+                               r["vector"]))
+            if _has_table(source, "item_embedding_jobs"):
+                copy("embedding_jobs", source.execute(
+                    """SELECT j.* FROM item_embedding_jobs AS j JOIN items AS t ON t.id = j.item_id
+                        WHERE t.kind IN ('note', 'memory')"""),
+                    """INSERT OR REPLACE INTO item_embedding_jobs
+                           (item_id, user_id, attempts, next_attempt_at, last_error,
+                            lease_owner, lease_until)
+                       VALUES (?, ?, ?, ?, ?, NULL, 0)""",
+                    lambda r: (r["item_id"], r["user_id"], r["attempts"], r["next_attempt_at"],
+                               r["last_error"]))
+            if _has_table(source, "tasks"):
+                copy("tasks", source.execute("SELECT * FROM tasks ORDER BY id"),
+                     """INSERT INTO tasks (id, user_id, title, due_at_utc, timezone, due_date,
+                            completed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                     lambda r: (r["id"], r["user_id"], r["title"], r["due_at_utc"],
+                                r["timezone"], r["due_date"], r["completed"], r["created_at"]))
+            if _has_table(source, "task_reminders"):
+                copy("reminders", source.execute("SELECT * FROM task_reminders"),
+                     """INSERT INTO task_reminders (task_id, user_id, scheduled_at, status,
+                            attempts, next_attempt_at, lease_owner, lease_until, last_error,
+                            sent_at) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)""",
+                     lambda r: (r["task_id"], r["user_id"], r["scheduled_at"],
+                                "pending" if r["status"] == "sending" else r["status"],
+                                r["attempts"], r["next_attempt_at"], r["last_error"],
+                                r["sent_at"]))
+            if _has_table(source, "push_subscriptions"):
+                copy("push_subscriptions", source.execute(
+                    "SELECT * FROM push_subscriptions ORDER BY id"),
+                    """INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth,
+                           created_at) VALUES (?, ?, ?, ?, ?, ?)""",
+                    lambda r: (r["id"], r["user_id"], r["endpoint"], r["p256dh"], r["auth"],
+                               r["created_at"]))
+            if _has_table(source, "api_idempotency"):
+                marks = ",".join("?" for _ in items.ITEM_OPERATIONS)
+                copy("retry_rows", source.execute(
+                    f"""SELECT * FROM api_idempotency WHERE status = 'completed'
+                          AND operation IN ({marks})""", items.ITEM_OPERATIONS),
+                    """INSERT INTO api_idempotency (user_id, idempotency_key, operation,
+                           payload_hash, status, response_json, lease_until, created_at,
+                           updated_at) VALUES (?, ?, ?, ?, 'completed', ?, 0, ?, ?)""",
+                    lambda r: (r["user_id"], r["idempotency_key"], r["operation"],
+                               r["payload_hash"], r["response_json"], r["created_at"],
+                               r["updated_at"]))
+            if _has_table(source, "reply_changes"):
+                copy("reply_changes", source.execute(
+                    "SELECT * FROM reply_changes ORDER BY change_id"),
+                    """INSERT INTO reply_changes (change_id, user_id, conversation_id,
+                           message_id, kind, item_id, card_json) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    lambda r: (r["change_id"], r["user_id"], r["conversation_id"],
+                               r["message_id"], r["kind"], r["item_id"], r["card_json"]))
+            for table in ("items", "tasks", "push_subscriptions"):
+                _bump_sequence(target, table)
+            target.execute("INSERT INTO migrations (name, done_at) VALUES (?, ?)",
+                           (ITEMS_MARK, int(time.time())))
+    finally:
+        source.close()
+        target.close()
+    return counts
+
+
 def import_from_chat_db(chat_path: str) -> dict | None:
-    """On start: copy from chat's file once; None if there is nothing to do."""
+    """On start: copy from chat's file, each batch once; None if both were done."""
     if not chat_path or not os.path.exists(chat_path):
         return None
-    try:
-        counts = migrate(chat_path, store.DB_PATH)
-    except AlreadyDone:
-        return None
-    logger.info("Copied records from chat: %s",
-                " ".join(f"{name}={count}" for name, count in counts.items()))
-    return counts
+    done = {}
+    for name, batch in (("journal", migrate), ("items", migrate_items)):
+        try:
+            counts = batch(chat_path, store.DB_PATH)
+        except AlreadyDone:
+            continue
+        logger.info("Copied %s from chat: %s", name,
+                    " ".join(f"{key}={count}" for key, count in counts.items()))
+        done.update(counts)
+    return done or None
