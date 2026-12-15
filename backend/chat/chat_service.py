@@ -458,6 +458,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await record_proposals.forget_thread(user_id, conversation_id)
         return chat_pb2.DeleteCheckpointThreadResponse()
 
+    async def EndTurn(self, request, context):
+        """A turn ended without a saved reply: clear its marker and, if its graph
+        ran (forget), drop the thread so it leaves no cards."""
+        await self._own_conversation(context, request.conversation_id)
+        await _require_text(context, request.request_id)
+        await record_proposals.end_turn(
+            current_user_id(), request.conversation_id, request.request_id, request.forget)
+        return chat_pb2.EndTurnResponse()
+
     async def TypedAnswer(self, request, context):
         """A typed yes or no to the journal card the last reply offered,
         answered here, where card answers hold the thread's lock."""
@@ -469,7 +478,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         if not isinstance(history, list):
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
         reply = await record_proposals.typed_answer(
-            current_user_id(), request.conversation_id, request.message, history)
+            current_user_id(), request.conversation_id, request.message, history,
+            request.request_id)
         return chat_pb2.TypedAnswerResponse(answered=reply is not None, reply=reply or "")
 
     async def ReserveWebSearch(self, request, context):
@@ -527,6 +537,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except ValueError as exc:
             await _abort_invalid(context, exc)
+        # Marks the turn as running: its cards stay hidden until its reply is saved.
+        await record_proposals.begin_turn(user_id, request.conversation_id, request.request_id)
         return chat_pb2.TurnContext(
             revision=revision, message=message, history_json=json.dumps(history),
             replace_assistant_id=replace_assistant_id or 0, anchor=anchor,
@@ -635,8 +647,10 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def AckReminder(self, request, context):
         def ack():
-            for endpoint in request.gone_endpoints:
-                db.delete_push_subscription_by_endpoint(request.user_id, endpoint)
+            # Only the task owner's subscriptions, whatever user_id the caller sent.
+            owner = db.task_owner(request.task_id)
+            for endpoint in request.gone_endpoints if owner is not None else ():
+                db.delete_push_subscription_by_endpoint(owner, endpoint)
             if request.sent:
                 db.mark_task_reminder_sent(request.task_id, request.lease_owner)
             else:

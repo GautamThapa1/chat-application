@@ -59,3 +59,22 @@ def test_a_failed_push_is_retried_later_not_at_once(grpc_runtime):
     worker.run_once()
     assert len(calls) == 1
     assert len(db.get_push_subscriptions(user_id)) == 1
+
+
+def test_ack_deletes_subscriptions_only_of_the_tasks_owner(grpc_runtime):
+    import os
+
+    from backend.chat.grpc_test_support import make_user
+    from backend.generated import chat_pb2
+
+    user_id, _, _, _, start_server = grpc_runtime
+    stub = start_server(_Client())
+    task_id = _due_task(user_id)
+    other = make_user("someone_else", "x")
+    db.save_push_subscription(other, ENDPOINT, "key", "auth")
+    stub.AckReminder(chat_pb2.AckReminderRequest(
+        task_id=task_id, user_id=other, lease_owner="w", sent=False, error="x",
+        gone_endpoints=[ENDPOINT]),
+        metadata=(("x-internal-token", os.environ["INTERNAL_SERVICE_TOKEN"]),))
+    assert len(db.get_push_subscriptions(other)) == 1  # not the task owner's
+    assert db.get_push_subscriptions(user_id) == []

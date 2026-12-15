@@ -182,6 +182,11 @@ class TurnRunner:
         self._background: set = set()
         self._slots = asyncio.Semaphore(max_concurrent_turns)
 
+    async def drain(self, timeout: float = 5) -> None:
+        """Let background EndTurn calls finish (at shutdown, before the channel closes)."""
+        if self._background:
+            await asyncio.wait(set(self._background), timeout=timeout)
+
     async def _rpc(self, who: Identity, method: str, message):
         return await getattr(self.chat_aio, method)(
             message, metadata=internal_metadata(who.user_id, who.timezone),
@@ -202,19 +207,21 @@ class TurnRunner:
             raise
         return context, images
 
-    def _forget_turn_state(self, who: Identity, conversation_id: int) -> None:
-        """Drop the conversation's saved agent state in the background (it may
-        run while the turn is being cancelled, so it is not awaited)."""
-        thread = f"{int(who.user_id)}:{int(conversation_id)}"
+    def _end_turn(self, who: Identity, request, forget: bool) -> None:
+        """Tell chat the turn ended with no saved reply (EndTurn): its marker
+        goes and, if the graph ran, its thread too, so it leaves no cards. In the
+        background, since it may run while the turn is being cancelled; if this
+        process dies first, chat drops the thread once the marker is stale."""
 
-        async def forget():
+        async def end():
             try:
-                await self._rpc(who, "DeleteCheckpointThread",
-                                chat_pb2.DeleteCheckpointThreadRequest(thread_id=thread))
+                await self._rpc(who, "EndTurn", chat_pb2.EndTurnRequest(
+                    conversation_id=request.conversation_id, request_id=request.request_id,
+                    forget=forget))
             except Exception as exc:
-                logger.warning("Could not drop the turn's state: %s", type(exc).__name__)
+                logger.warning("Could not end the turn in chat: %s", type(exc).__name__)
 
-        task = asyncio.ensure_future(forget())
+        task = asyncio.ensure_future(end())
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
@@ -257,9 +264,9 @@ class TurnRunner:
                 async for event in events:
                     yield event
         finally:
-            if turn_log.get("graph_ran") and turn_log["outcome"] != "completed":
+            if turn_log["outcome"] not in ("completed", "rejected"):
                 # A failed or stopped turn leaves no journal or tracker card.
-                self._forget_turn_state(who, request.conversation_id)
+                self._end_turn(who, request, forget=bool(turn_log.get("graph_ran")))
             log_turn(turn_log, usage)
 
     async def _generate(self, request, who, mode, context, images, cancelled, usage,
@@ -314,7 +321,7 @@ class TurnRunner:
             if mode == "message" and not request.attachment_ids:
                 typed = await self._rpc(who, "TypedAnswer", chat_pb2.TypedAnswerRequest(
                     conversation_id=request.conversation_id, message=message,
-                    history_json=context.history_json))
+                    history_json=context.history_json, request_id=request.request_id))
                 answered = typed.reply if typed.answered else None
             control = TurnControl(
                 allow_writes=mode != "regenerate",

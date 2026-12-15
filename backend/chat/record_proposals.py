@@ -92,6 +92,8 @@ def _card(user_id: int, proposal: dict) -> dict:
 
 
 async def list_pending(user_id: int, conversation_id: int) -> list[dict]:
+    if not await _settled(user_id, conversation_id):
+        return []
     parked = await _parked(user_id, conversation_id)
     return [await asyncio.to_thread(_card, user_id, p) for p in parked]
 
@@ -102,10 +104,12 @@ def _refused(proposal_id: str, message: str) -> dict:
 
 
 async def resolve(user_id: int, conversation_id: int, proposal_id: str, decision: str,
-                  edits: dict | None) -> dict:
+                  edits: dict | None, request_id: str = "") -> dict:
     """Save or dismiss one pending proposal: {proposal_id, status, message, record}."""
     if decision not in ("save", "dismiss"):
         raise db.InvalidInput("The decision must be save or dismiss.")
+    if not await _settled(user_id, conversation_id, request_id):
+        return _refused(proposal_id, NOT_PENDING)
     thread = thread_id_for(user_id, conversation_id)
     async with _thread_lock(thread):
         graph, config = _graph(), _config(user_id, conversation_id)
@@ -137,6 +141,46 @@ async def seed_pending(user_id: int, conversation_id: int, pending: list[dict]) 
     await graph.ainvoke(None, config)  # on to the interrupt, as a turn goes
 
 
+# Longer than a turn may run (180 s), so a live turn is never taken for dead.
+TURN_MARKER_STALE_SECONDS = 240
+
+
+async def begin_turn(user_id: int, conversation_id: int, request_id: str) -> None:
+    """A turn starts on this chat (GetTurnContext). A marker left by another
+    request means that turn died without ending (one reply per chat runs at a
+    time): its parked cards were never offered, so its thread is dropped."""
+    previous = await asyncio.to_thread(db.set_turn_marker, user_id, conversation_id, request_id)
+    if previous and previous["request_id"] != request_id:
+        kind = await asyncio.to_thread(
+            db.turn_marker_kind, user_id, conversation_id, previous["request_id"])
+        if kind != "reply":
+            await forget_thread(user_id, conversation_id)
+
+
+async def end_turn(user_id: int, conversation_id: int, request_id: str, forget: bool) -> None:
+    """A turn ended without a saved reply (failed, stopped or refused)."""
+    if forget:
+        await forget_thread(user_id, conversation_id)
+    await asyncio.to_thread(db.clear_turn_marker, user_id, conversation_id, request_id)
+
+
+async def _settled(user_id: int, conversation_id: int, own_request_id: str = "") -> bool:
+    """Whether the chat's parked cards may be shown or answered: no turn is
+    running, the running one is the asker's own, or its reply is saved. A
+    marker past any turn's lifetime is a turn that died: its thread is dropped."""
+    marker = await asyncio.to_thread(db.turn_marker, user_id, conversation_id)
+    if marker is None or marker["request_id"] == own_request_id:
+        return True
+    if marker["kind"] == "reply":
+        await asyncio.to_thread(db.clear_turn_marker, user_id, conversation_id,
+                                marker["request_id"])
+        return True
+    if time.time() - marker["started_at"] > TURN_MARKER_STALE_SECONDS:
+        await end_turn(user_id, conversation_id, marker["request_id"], forget=True)
+        return True
+    return False
+
+
 async def forget_thread(user_id: int, conversation_id: int) -> None:
     """Drop the conversation's saved state (a failed or stopped turn)."""
     thread = thread_id_for(user_id, conversation_id)
@@ -155,11 +199,14 @@ _DONE = {
 
 
 async def typed_answer(
-    user_id: int, conversation_id: int, message: str, history: list[dict[str, str]]
+    user_id: int, conversation_id: int, message: str, history: list[dict[str, str]],
+    request_id: str = "",
 ) -> str | None:
     """Act on a typed answer and return the reply; None leaves it to the model."""
     word = message.strip().rstrip(".!").strip().lower()
     if word not in _YES | _NO or not history or history[-1]["role"] != "assistant":
+        return None
+    if not await _settled(user_id, conversation_id, request_id):
         return None
     offered = [p for p in await _parked(user_id, conversation_id)
                if p["type"] == "journal" and not p.get("opened")
@@ -169,7 +216,7 @@ async def typed_answer(
         return None
     proposal = offered[-1]
     outcome = await resolve(user_id, conversation_id, proposal["proposal_id"],
-                            "dismiss" if word in _NO else "save", None)
+                            "dismiss" if word in _NO else "save", None, request_id)
     if outcome["status"] == "dismissed":
         return ("Dismissed. Nothing was saved." if proposal["action"] == "create"
                 else "Nothing was changed.")

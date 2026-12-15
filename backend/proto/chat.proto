@@ -775,7 +775,14 @@ message TypedAnswerRequest {
   int64 conversation_id = 1;
   string message = 2;
   string history_json = 3;
+  string request_id = 4;  // the asking turn, whose own marker does not hide cards
 }
+message EndTurnRequest {
+  int64 conversation_id = 1;
+  string request_id = 2;
+  bool forget = 3;  // the graph ran: drop the thread
+}
+message EndTurnResponse {}
 message TypedAnswerResponse {
   bool answered = 1;
   string reply = 2;
@@ -869,6 +876,7 @@ service ChatService {
   rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
   rpc DeleteCheckpointThread(DeleteCheckpointThreadRequest) returns (DeleteCheckpointThreadResponse);
   rpc TypedAnswer(TypedAnswerRequest) returns (TypedAnswerResponse);
+  rpc EndTurn(EndTurnRequest) returns (EndTurnResponse);
   rpc ClaimEmbeddingJobs(ClaimEmbeddingJobsRequest) returns (ClaimEmbeddingJobsResponse);
   rpc StoreEmbedding(StoreEmbeddingRequest) returns (StoreEmbeddingResponse);
   rpc FailEmbedding(FailEmbeddingRequest) returns (FailEmbeddingResponse);

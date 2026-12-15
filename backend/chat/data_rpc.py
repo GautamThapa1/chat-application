@@ -34,7 +34,7 @@ METHODS = frozenset({
 # llm_records needs chat's journal, trackers and record_proposals modules.
 RECORD_METHODS = frozenset({
     "normalize", "journal_matching_ids", "journal_get_entries", "journal_get_entry",
-    "apply_record_proposal", "books_enabled", "book_list", "tracker_get_record",
+    "books_enabled", "book_list", "tracker_get_record",
     "tracker_totals", "tracker_records_from_message", "tracker_newest_record_from",
     "tracker_list_records",
 })
@@ -62,7 +62,10 @@ def _turn_create(user_id: int, kind: str, title: str, key: str, claimed: list,
         request = _adapter.memory_save_request(user_id, title, content)
     else:
         raise UnknownCall("Unknown create kind.")
-    seen = {(operation, item_id) for operation, item_id in claimed}
+    try:
+        seen = {(str(operation), int(item_id)) for operation, item_id in claimed}
+    except (TypeError, ValueError) as exc:
+        raise UnknownCall("Invalid arguments.") from exc
     outcome, item, used = _adapter.run_turn_create(user_id, key, *request, seen)
     return {"outcome": outcome, "item": item, "used": used,
             "claimed": sorted([list(pair) for pair in seen], key=repr)}

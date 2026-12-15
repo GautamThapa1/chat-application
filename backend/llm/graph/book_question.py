@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import logging
 import time
 from datetime import date
 from typing import Any
@@ -22,6 +23,8 @@ from backend.llm.graph.nodes import app_context_from
 from backend.llm.graph.state import AgentState
 from backend.llm.journal_dates import describe_range, format_day, period_range
 from backend.llm.journal_tools import today_for
+
+logger = logging.getLogger(__name__)
 
 BAD_PERIOD = "I couldn't tell which dates you mean. Please give a period or dates."
 UNAVAILABLE = "I couldn't read your books right now. Please try again."
@@ -39,7 +42,9 @@ def books_on(user_id: int) -> bool:
         return hit[1]
     try:
         enabled = bool(ports.records().books_enabled(user_id))
-    except Exception:
+    except Exception as exc:
+        # Shown as "books off"; the type tells a missing turn identity apart.
+        logger.info("Could not ask whether books are on: %s", type(exc).__name__)
         enabled = False
     with _lock:
         _cache[user_id] = (now, enabled)

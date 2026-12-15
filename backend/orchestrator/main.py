@@ -1,6 +1,7 @@
 """FastAPI orchestrator: WebSocket bridge to the internal gRPC ChatService."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -51,12 +52,17 @@ GRPC_MESSAGE_OPTIONS = [
     ("grpc.max_send_message_length", 8 * 1024 * 1024),
 ]
 DEFAULT_GRPC_TARGET = "127.0.0.1:50051"
+TURN_THREADS = 64
 DEFAULT_AUTH_TARGET = "127.0.0.1:50053"
 
 
 @asynccontextmanager # before yield setup and yield cleanup
 async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channel
     setup_logging("orchestrator")
+    # Turns' blocking work (data port calls, checkpoints, tools) runs in threads:
+    # as many as chat had for it, so a few slow turns cannot starve the rest.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=TURN_THREADS))
     grpc_target = os.getenv("GRPC_TARGET", DEFAULT_GRPC_TARGET)
     # Plaintext on purpose: the service is on loopback (Render, local) or on the
     # private Compose network, with its port unpublished. The internal token and
@@ -100,6 +106,7 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     try:
         yield # pasue point to give handle to FastAPI
     finally:
+        await app.state.turn_runner.drain()
         await asyncio.to_thread(embeddings.stop)
         if reminders is not None:
             await asyncio.to_thread(reminders.stop)

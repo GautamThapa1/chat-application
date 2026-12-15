@@ -157,8 +157,11 @@ per-thread lock; chat still calls records for the records port.
      `ReplyStopped`, which keeps the whole reply), through `_save_claimed_stop` with
      `require_claim=True`, which writes nothing without a `stopping` claim (a plain disconnect saves
      nothing); and the orchestrator as a backup, `SaveConversation` or `SaveStoppedDraft`, 2
-     attempts. The first to commit wins; the other gets `saved`. So a crash of the orchestrator
-     after its claim loses nothing. A failed backup on a new message is reported (`draft:
+     attempts. The first to commit wins; the other gets `saved`. Since turns run in the
+     orchestrator, its save of the shown text runs right after a successful claim and before the
+     cancel (`Generation.early_save`; the stop path reuses its result), and chunks that arrive
+     after Stop are not shown, so the saved text is what the browser showed. A crash between the
+     claim and that save (one RPC) still loses the text. A failed backup on a new message is reported (`draft:
      "failed"`); the browser adds that to the stop notice. The prompt is saved as sent, not
      stripped: the browser compares it. The auth interceptor closes the handler with its stream
      (`aclosing`), so a close at a yield runs the save in the request's own context.
@@ -203,7 +206,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   remain. Any new run on the chat starts the graph afresh, which ends the pending cards; a new
   message's run first carries them into `TurnControl.proposals` (`runner._carry_proposals`), so it
   can correct or repeat one, and only those it touches stay. A failed or stopped turn drops the
-  thread (`record_proposals.forget_thread`), so it leaves no cards. Dismissed journal events are
+  thread (`record_proposals.forget_thread`, through `EndTurn`), so it leaves no cards. Because the
+  web app may die mid-turn, `GetTurnContext` writes a turn marker (`turn_markers`,
+  `record_proposals.begin_turn`): parked cards stay hidden from listing, typed answers and
+  Save/Dismiss while an unsaved turn other than the asker's own is running; a marker whose request
+  saved a reply is cleared; one older than `TURN_MARKER_STALE_SECONDS` (240), or replaced by the
+  next turn, is a turn that died, and its thread is dropped. Dismissed journal events are
   kept as hashes (`dismissed`, `proposals.event_key`) so they are not offered again.
 - **Journal** (English only): `transfer_to_journal` is a tool specialist that only reads or
   proposes; entries change only through a saved proposal (card, or a typed `yes`/`no` right
@@ -712,8 +720,6 @@ on it, and remove it once fixed.
   sync.
 - If the `ClaimStop` RPC fails, the service does not save the stopped text (no claim): only the
   orchestrator's save is left, and its failure loses the text (reported to the browser).
-- After a claimed Stop the saved reply may be a few words longer than what was shown: the service
-  saves what it had generated, some of which had not reached the browser.
 - Stop waits for the `ClaimStop` round trip (up to 2 s, `_CLAIM_STOP_TIMEOUT_SECONDS`) before
   cancelling; meanwhile the model may keep streaming or start a tool.
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in

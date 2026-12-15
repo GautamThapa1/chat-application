@@ -497,6 +497,19 @@ def init_db():
             attachments.create_tables(conn)
             journal.create_tables(conn)
             trackers.create_tables(conn)
+            # The turn running on a chat (plan 3: turns run in the web app, which
+            # may die mid-turn). Cards a turn parks stay hidden until its reply
+            # is saved, and a turn that never ends has its thread dropped.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS turn_markers (
+                    conversation_id INTEGER PRIMARY KEY,
+                    user_id    INTEGER NOT NULL,
+                    request_id TEXT NOT NULL,
+                    started_at INTEGER NOT NULL,
+                    FOREIGN KEY (conversation_id, user_id)
+                        REFERENCES conversations(conversation_id, user_id) ON DELETE CASCADE
+                )
+            """)
             # One row per web search attempt, for the daily and monthly caps.
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS web_searches (
@@ -910,6 +923,64 @@ def _request_kind(conn, user_id, conversation_id, request_id) -> str | None:
         (conversation_id, user_id, request_id),
     ).fetchone()
     return None if row is None else row["kind"]
+
+
+def set_turn_marker(user_id: int, conversation_id: int, request_id: str,
+                    now: int | None = None) -> dict | None:
+    """Mark a turn as running on a chat; returns the marker it replaced."""
+    now = int(time.time()) if now is None else now
+    conn = get_connection()
+    try:
+        with conn:
+            previous = conn.execute(
+                "SELECT request_id, started_at FROM turn_markers"
+                " WHERE conversation_id = ? AND user_id = ?",
+                (conversation_id, user_id)).fetchone()
+            conn.execute(
+                """INSERT INTO turn_markers (conversation_id, user_id, request_id, started_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(conversation_id) DO UPDATE SET
+                       request_id = excluded.request_id, started_at = excluded.started_at
+                    WHERE user_id = excluded.user_id""",
+                (conversation_id, user_id, request_id, now))
+            return dict(previous) if previous else None
+    finally:
+        conn.close()
+
+
+def turn_marker(user_id: int, conversation_id: int) -> dict | None:
+    """The running turn's marker, with `saved` true if its request saved a reply."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT request_id, started_at FROM turn_markers"
+            " WHERE conversation_id = ? AND user_id = ?",
+            (conversation_id, user_id)).fetchone()
+        if row is None:
+            return None
+        kind = _request_kind(conn, user_id, conversation_id, row["request_id"])
+        return {**dict(row), "kind": kind}
+    finally:
+        conn.close()
+
+
+def turn_marker_kind(user_id: int, conversation_id: int, request_id: str) -> str | None:
+    conn = get_connection()
+    try:
+        return _request_kind(conn, user_id, conversation_id, request_id)
+    finally:
+        conn.close()
+
+
+def clear_turn_marker(user_id: int, conversation_id: int, request_id: str) -> None:
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute(
+                "DELETE FROM turn_markers WHERE conversation_id = ? AND user_id = ?"
+                " AND request_id = ?", (conversation_id, user_id, request_id))
+    finally:
+        conn.close()
 
 
 def _claim_draft_request(conn, user_id, conversation_id, request_id) -> None:
@@ -2865,6 +2936,15 @@ def save_push_subscription(
                        auth = excluded.auth""",
                 (user_id, endpoint, p256dh, auth),
             )
+    finally:
+        conn.close()
+
+
+def task_owner(task_id: int) -> int | None:
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT user_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        return None if row is None else row["user_id"]
     finally:
         conn.close()
 

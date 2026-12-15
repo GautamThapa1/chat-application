@@ -89,3 +89,22 @@ def test_records_port_methods_without_a_user_take_none():
 
     assert data_rpc.call(7, "tracker_version", {"record": {"version": "v3"}}) == \
         data_rpc._records.tracker_version({"version": "v3"})
+
+
+def test_call_data_does_not_serve_applying_a_proposal(grpc_runtime):
+    # Cards are applied by a Save inside chat (the proposal must be pending there).
+    _, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    with pytest.raises(grpc.RpcError) as error:
+        _call(stub, metadata, "apply_record_proposal", conversation_id=1, proposal={},
+              edits=None)
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+def test_turn_create_refuses_a_malformed_claim_list(grpc_runtime):
+    _, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    with pytest.raises(grpc.RpcError) as error:
+        _call(stub, metadata, "turn_create", kind="note", title="t", content="c",
+              key="turn:x:1", claimed=[1, 2])
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT

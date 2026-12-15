@@ -274,7 +274,7 @@ def test_typed_answer_uses_record_proposals(grpc_runtime, monkeypatch):
 
     seen = {}
 
-    async def fake(user_id, conversation_id, message, history):
+    async def fake(user_id, conversation_id, message, history, request_id=""):
         seen.update(user_id=user_id, message=message, history=history)
         return "Dismissed. Nothing was saved."
 
@@ -303,3 +303,87 @@ def test_delete_checkpoint_thread_takes_the_proposal_lock(grpc_runtime, monkeypa
     stub.DeleteCheckpointThread(chat_pb2.DeleteCheckpointThreadRequest(
         thread_id=thread_id_for(user_id, conversation)), metadata=metadata)
     assert calls == [(user_id, conversation)]
+
+
+# --- A turn that never finished leaves no cards (the web app may die mid-turn).
+
+def _park_card(user_id, conversation):
+    from backend.chat import proposal_testing
+
+    return proposal_testing.tracker(user_id, conversation, "create", {
+        "category": "food", "event_date": "2026-12-10", "note": "",
+        "amounts": [{"unit": "money", "amount_x100": 45000}]})
+
+
+def _cards(stub, metadata, conversation):
+    return list(stub.ListRecordProposals(
+        chat_pb2.ListRecordProposalsRequest(conversation_id=conversation),
+        metadata=metadata).proposals)
+
+
+def _begin(stub, metadata, conversation, request_id):
+    return stub.GetTurnContext(chat_pb2.ChatTurnRequest(
+        conversation_id=conversation, message="spent 450 on food", request_id=request_id),
+        metadata=metadata)
+
+
+def test_restart_mid_turn_leaves_no_half_saved_turn(grpc_runtime, monkeypatch):
+    from backend.chat import record_proposals
+
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    _begin(stub, metadata, conversation, "dies")
+    _park_card(user_id, conversation)  # the turn parked a card, then the web app died
+
+    assert _cards(stub, metadata, conversation) == []  # never shown while unsaved
+    assert _replies(user_id, conversation) == []
+    later = record_proposals.time.time() + record_proposals.TURN_MARKER_STALE_SECONDS + 1
+    with monkeypatch.context() as patched:  # the marker outlived any turn
+        patched.setattr(record_proposals.time, "time", lambda: later)
+        assert _cards(stub, metadata, conversation) == []
+    from backend.chat import proposal_testing
+    assert proposal_testing.pending(user_id, conversation) == []  # the thread was dropped
+
+
+def test_the_next_turn_drops_the_cards_of_a_turn_that_died(grpc_runtime):
+    from backend.chat import proposal_testing
+
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    _begin(stub, metadata, conversation, "dies")
+    _park_card(user_id, conversation)
+    _begin(stub, metadata, conversation, "next")
+    assert proposal_testing.pending(user_id, conversation) == []
+
+
+def test_cards_of_a_saved_turn_show(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    _begin(stub, metadata, conversation, "ok")
+    _park_card(user_id, conversation)
+    stub.SaveTurn(chat_pb2.SaveTurnRequest(conversation_id=conversation, mode="message",
+                                           request_id="ok", message="spent 450 on food",
+                                           reply="Draft ready."), metadata=metadata)
+    assert len(_cards(stub, metadata, conversation)) == 1
+
+
+def test_end_turn_clears_the_marker_and_may_drop_the_thread(grpc_runtime):
+    from backend.chat import proposal_testing
+
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    _park_card(user_id, conversation)  # an earlier, saved turn's card
+    _begin(stub, metadata, conversation, "fails-early")
+    stub.EndTurn(chat_pb2.EndTurnRequest(conversation_id=conversation,
+                                         request_id="fails-early", forget=False),
+                 metadata=metadata)
+    assert len(_cards(stub, metadata, conversation)) == 1  # kept: the graph never ran
+    _begin(stub, metadata, conversation, "fails-late")
+    stub.EndTurn(chat_pb2.EndTurnRequest(conversation_id=conversation,
+                                         request_id="fails-late", forget=True),
+                 metadata=metadata)
+    assert proposal_testing.pending(user_id, conversation) == []
