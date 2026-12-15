@@ -28,6 +28,7 @@ from backend.llm import ports
 from backend.orchestrator import turns
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator.llm_ports import RemoteRecords
+from backend.orchestrator.reminders_worker import ReminderWorker
 from backend.generated import auth_pb2_grpc, chat_pb2_grpc, records_pb2_grpc
 from backend.orchestrator import (
     clear_cards,
@@ -91,10 +92,15 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
         gemini_client, chat_stub=sync_stub,
         records_stub=records_pb2_grpc.RecordsServiceStub(records_sync_channel))
     embeddings.start()
+    reminders = ReminderWorker.from_env(sync_stub)  # Web Push goes out from here too
+    if reminders is not None:
+        reminders.start()
     try:
         yield # pasue point to give handle to FastAPI
     finally:
         await asyncio.to_thread(embeddings.stop)
+        if reminders is not None:
+            await asyncio.to_thread(reminders.stop)
         records_sync_channel.close()
         sync_channel.close()
         gemini_client.close()

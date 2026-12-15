@@ -741,6 +741,36 @@ message FailEmbeddingRequest {
 }
 message FailEmbeddingResponse {}
 
+// Task reminders for the orchestrator's Web Push worker (plan 3); token-only.
+message PushSubscription {
+  string endpoint = 1;
+  string p256dh = 2;
+  string auth = 3;
+}
+message DueReminder {
+  int64 task_id = 1;
+  int64 user_id = 2;
+  string title = 3;
+  int64 due_at_utc = 4;
+  string timezone = 5;
+  bool sendable = 6;  // still open and leased to this worker
+  repeated PushSubscription subscriptions = 7;
+}
+message ClaimDueRemindersRequest {
+  int32 limit = 1;
+  string lease_owner = 2;
+}
+message ClaimDueRemindersResponse { repeated DueReminder reminders = 1; }
+message AckReminderRequest {
+  int64 task_id = 1;
+  int64 user_id = 2;
+  string lease_owner = 3;
+  bool sent = 4;
+  string error = 5;                     // why it was not sent, never user text
+  repeated string gone_endpoints = 6;   // answered 404 or 410: deleted
+}
+message AckReminderResponse {}
+
 message TypedAnswerRequest {
   int64 conversation_id = 1;
   string message = 2;
@@ -842,6 +872,8 @@ service ChatService {
   rpc ClaimEmbeddingJobs(ClaimEmbeddingJobsRequest) returns (ClaimEmbeddingJobsResponse);
   rpc StoreEmbedding(StoreEmbeddingRequest) returns (StoreEmbeddingResponse);
   rpc FailEmbedding(FailEmbeddingRequest) returns (FailEmbeddingResponse);
+  rpc ClaimDueReminders(ClaimDueRemindersRequest) returns (ClaimDueRemindersResponse);
+  rpc AckReminder(AckReminderRequest) returns (AckReminderResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
   rpc SaveTurn(SaveTurnRequest) returns (SaveTurnResponse);

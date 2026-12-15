@@ -139,6 +139,16 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.FailEmbeddingRequest.SerializeToString,
                 response_deserializer=chat__pb2.FailEmbeddingResponse.FromString,
                 _registered_method=True)
+        self.ClaimDueReminders = channel.unary_unary(
+                '/chat.ChatService/ClaimDueReminders',
+                request_serializer=chat__pb2.ClaimDueRemindersRequest.SerializeToString,
+                response_deserializer=chat__pb2.ClaimDueRemindersResponse.FromString,
+                _registered_method=True)
+        self.AckReminder = channel.unary_unary(
+                '/chat.ChatService/AckReminder',
+                request_serializer=chat__pb2.AckReminderRequest.SerializeToString,
+                response_deserializer=chat__pb2.AckReminderResponse.FromString,
+                _registered_method=True)
         self.ReserveWebSearch = channel.unary_unary(
                 '/chat.ChatService/ReserveWebSearch',
                 request_serializer=chat__pb2.ReserveWebSearchRequest.SerializeToString,
@@ -460,6 +470,18 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def FailEmbedding(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClaimDueReminders(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AckReminder(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -807,6 +829,16 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.FailEmbedding,
                     request_deserializer=chat__pb2.FailEmbeddingRequest.FromString,
                     response_serializer=chat__pb2.FailEmbeddingResponse.SerializeToString,
+            ),
+            'ClaimDueReminders': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimDueReminders,
+                    request_deserializer=chat__pb2.ClaimDueRemindersRequest.FromString,
+                    response_serializer=chat__pb2.ClaimDueRemindersResponse.SerializeToString,
+            ),
+            'AckReminder': grpc.unary_unary_rpc_method_handler(
+                    servicer.AckReminder,
+                    request_deserializer=chat__pb2.AckReminderRequest.FromString,
+                    response_serializer=chat__pb2.AckReminderResponse.SerializeToString,
             ),
             'ReserveWebSearch': grpc.unary_unary_rpc_method_handler(
                     servicer.ReserveWebSearch,
@@ -1571,6 +1603,60 @@ class ChatService:
             '/chat.ChatService/FailEmbedding',
             chat__pb2.FailEmbeddingRequest.SerializeToString,
             chat__pb2.FailEmbeddingResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClaimDueReminders(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ClaimDueReminders',
+            chat__pb2.ClaimDueRemindersRequest.SerializeToString,
+            chat__pb2.ClaimDueRemindersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AckReminder(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/AckReminder',
+            chat__pb2.AckReminderRequest.SerializeToString,
+            chat__pb2.AckReminderResponse.FromString,
             options,
             channel_credentials,
             insecure,

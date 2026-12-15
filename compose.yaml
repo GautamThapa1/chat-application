@@ -86,8 +86,6 @@ services:
       LOG_TIMEZONE: ${LOG_TIMEZONE:-Asia/Kathmandu}   # log times, e.g. ...+05:45; UTC for Z
       ATTACHMENT_RETENTION_DAYS: ${ATTACHMENT_RETENTION_DAYS:-90}
       ORPHAN_TTL_SECONDS: ${ORPHAN_TTL_SECONDS:-3600}
-      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
-      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
       GRPC_BIND: 0.0.0.0   # reachable from the "app" container only (no ports: published)
       RECORDS_TARGET: records:50052
       DB_PATH: /data/app.db
@@ -125,6 +123,8 @@ services:
       PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}   # reminders are pushed from the app
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
       MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-4000000}   # the app also checks upload size
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-text}

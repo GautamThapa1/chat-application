@@ -614,6 +614,38 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                                 request.error[:100] or "error")
         return chat_pb2.FailEmbeddingResponse()
 
+    async def ClaimDueReminders(self, request, context):
+        if not 1 <= request.limit <= 100 or not request.lease_owner:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
+
+        def claim():
+            found = []
+            for job in db.claim_due_task_reminders(request.limit,
+                                                   lease_owner=request.lease_owner):
+                found.append(chat_pb2.DueReminder(
+                    task_id=job["task_id"], user_id=job["user_id"], title=job["title"],
+                    due_at_utc=job["due_at_utc"], timezone=job["timezone"] or "UTC",
+                    sendable=db.task_reminder_is_sendable(job["task_id"],
+                                                          request.lease_owner),
+                    subscriptions=[chat_pb2.PushSubscription(**sub) for sub in
+                                   db.get_push_subscriptions(job["user_id"])]))
+            return found
+
+        return chat_pb2.ClaimDueRemindersResponse(reminders=await asyncio.to_thread(claim))
+
+    async def AckReminder(self, request, context):
+        def ack():
+            for endpoint in request.gone_endpoints:
+                db.delete_push_subscription_by_endpoint(request.user_id, endpoint)
+            if request.sent:
+                db.mark_task_reminder_sent(request.task_id, request.lease_owner)
+            else:
+                db.record_task_reminder_failure(
+                    request.task_id, request.lease_owner, request.error[:500] or "Not sent.")
+
+        await asyncio.to_thread(ack)
+        return chat_pb2.AckReminderResponse()
+
     async def DeleteStoppedDraft(self, request, context):
         if not await asyncio.to_thread(db.delete_stopped_draft,
             current_user_id(), request.conversation_id, request.draft_id
@@ -1347,6 +1379,8 @@ GRPC_MESSAGE_OPTIONS = [
 TOKEN_ONLY_METHODS = frozenset({
     "/chat.ChatService/ClaimEmbeddingJobs",
     "/chat.ChatService/FailEmbedding",
+    "/chat.ChatService/ClaimDueReminders",
+    "/chat.ChatService/AckReminder",
 })
 
 
