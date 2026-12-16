@@ -55,6 +55,8 @@ export default function SectionTabs() {
             onKeyDown={move}
           >
             <Icon name={ICONS[name]} />
+            {/* Shown on touch screens only, which have no hover title. */}
+            <span className="library-tab-label" aria-hidden="true">{SECTION_LABELS[name]}</span>
           </button>
         );
       })}

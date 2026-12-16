@@ -4584,6 +4584,13 @@ test("a closed book row shows its author and rating, like a journal row its text
   assert.match(toggle.textContent, /★★★★☆/);
 });
 
+test("each sidebar tab carries its name as text, for screens with no hover", async () => {
+  const page = await boot();
+  await tick(20);
+  const labels = page.$$(".library-tab").map((t) => t.querySelector(".library-tab-label")?.textContent);
+  assert.deepEqual(labels, ["Chats", "Notes", "Tasks", "Journal", "Trackers", "Memories"]);
+});
+
 test("a book card shows the book and saves once", async () => {
   const page = await boot();
   page.db.bookDrafts = { 1: [bookDraft()] };
