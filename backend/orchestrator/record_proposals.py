@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from backend.llm import ports
 from backend.llm.tracker_units import to_x100
-from backend.orchestrator import journal, proposals, records, trackers
+from backend.orchestrator import books, journal, proposals, records, trackers
 
 router = APIRouter(prefix="/api", tags=["record-proposals"])
 
@@ -24,6 +24,7 @@ class Answer(BaseModel):
     decision: Literal["save", "dismiss"]
     journal_edits: journal.Fields | None = None
     tracker_edits: trackers.Fields | None = None
+    book_edits: books.BookFields | None = None
 
 
 def _journal_values(values: dict) -> dict:
@@ -87,6 +88,8 @@ async def answer(
                      "note": fields.note,
                      "amounts": [{"unit": a.unit, "amount_x100": to_x100(a.amount)}
                                  for a in fields.amounts]}
+        elif body.book_edits is not None:
+            edits = body.book_edits.model_dump()
         done = await proposals.resolve(who, conversation_id, proposal_id, body.decision, edits)
     except ports.InvalidInput as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None

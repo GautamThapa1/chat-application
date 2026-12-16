@@ -101,3 +101,21 @@ def test_the_books_agent_drafts_a_card(user, on):
     [card] = pending(user, chat)
     assert card["type"] == "book" and card["fields"] == DUNE
     assert client().book_list(user) == ([], 0)
+
+
+def test_book_card_saves_the_edited_fields(user, on):
+    chat = db.create_conversation(user, "A")["id"]
+    card = park(user, chat, proposals.new("book", "create", DUNE, summary="Dune"))
+    saved = save(user, chat, card, {"title": "  Dune  Messiah ", "author": "Frank Herbert",
+                                    "finished_on": "2026-12-10", "rating": 3})
+    assert (saved["title"], saved["rating"]) == ("Dune Messiah", 3)
+    books, total = client().book_list(user)
+    assert total == 1 and (books[0]["title"], books[0]["rating"]) == ("Dune Messiah", 3)
+
+
+def test_book_card_edit_with_a_future_date_is_refused(user, on):
+    chat = db.create_conversation(user, "A")["id"]
+    card = park(user, chat, proposals.new("book", "create", DUNE, summary="Dune"))
+    with pytest.raises(db.InvalidInput, match="future"):
+        save(user, chat, card, {**DUNE, "finished_on": "2999-01-01"})
+    assert [p["proposal_id"] for p in pending(user, chat)] == [card["proposal_id"]]

@@ -177,11 +177,15 @@ def _tracker_before(user_id: int, proposal: dict) -> dict | None:
 def _apply_book(user_id: int, conversation_id: int, proposal: dict,
                 edits: dict | None) -> dict:
     try:
-        book = client().book_create(user_id, proposal["fields"],
+        # The card's edits go through records' rules (CreateBook takes only
+        # normalised fields); Normalize refuses a future date or a bad rating.
+        fields = (client().normalize(user_id, "book", "create", edits, "") if edits
+                  else proposal["fields"])
+        book = client().book_create(user_id, fields,
                                     f"proposal:{proposal['proposal_id']}", conversation_id)
     except StaleVersion as exc:  # FAILED_PRECONDITION: books are turned off
         raise InvalidInput(str(exc)) from None
-    return {"action": "create", "record_id": book["id"], **proposal["fields"]}
+    return {"action": "create", "record_id": book["id"], **fields}
 
 
 # ---- Any proposal --------------------------------------------------------

@@ -106,3 +106,19 @@ def test_bad_answers_are_rejected(setup):
                        ("bad id!", {"decision": "save"})):
         assert _post(api, chat, path, body).status_code in (404, 422)
     assert len(pending(user_id, chat)) == 1
+
+
+def test_book_card_save_sends_the_edits(setup, monkeypatch):
+    from backend.llm import proposals
+    from backend.orchestrator.records_client import client
+    from tests.proposal_testing import park
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "1")
+    api, user_id, chat = setup
+    card = park(user_id, chat, proposals.new("book", "create", {
+        "title": "Dune", "author": "", "finished_on": "2026-12-10", "rating": 0}, summary="Dune"))
+    edits = {"title": "Dune Messiah", "author": "Frank Herbert", "finished_on": "2026-12-10",
+             "rating": 4}
+    done = _post(api, chat, card["proposal_id"], {"decision": "save", "book_edits": edits})
+    assert done.json()["status"] == "saved"
+    [book] = client().book_list(user_id)[0]
+    assert (book["title"], book["author"], book["rating"]) == ("Dune Messiah", "Frank Herbert", 4)
