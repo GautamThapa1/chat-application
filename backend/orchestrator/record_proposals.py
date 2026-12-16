@@ -43,8 +43,10 @@ def _card(card: dict) -> dict:
     if card["type"] == "book":
         fields = card["fields"]
         return {"proposal_id": card["proposal_id"], "action": card["action"],
+                "record_id": card["record_id"] or 0,
                 "title": fields["title"], "author": fields["author"],
-                "finished_on": fields["finished_on"], "rating": fields["rating"]}
+                "finished_on": fields["finished_on"], "rating": fields["rating"],
+                "before": card.get("before")}
     journal_type = card["type"] == "journal"
     values = _journal_values if journal_type else _tracker_values
     return {

@@ -174,21 +174,41 @@ def _tracker_before(user_id: int, proposal: dict) -> dict | None:
 
 
 # ---- Books ---------------------------------------------------------------
+BOOKS_OFF = "Books are turned off."
+_BOOK_FIELDS = ("title", "author", "finished_on", "rating")
+
+
 def _apply_book(user_id: int, conversation_id: int, proposal: dict,
                 edits: dict | None) -> dict:
+    record_id, key = proposal["record_id"], f"proposal:{proposal['proposal_id']}"
     try:
+        if proposal["action"] == "delete":
+            client().book_delete(user_id, record_id, proposal["base_version"], key)
+            return {"action": "delete", "record_id": record_id, **proposal["fields"]}
         # The card's edits go through records' rules (CreateBook takes only
         # normalised fields); Normalize refuses a future date or a bad rating.
         fields = (client().normalize(user_id, "book", "create", edits, "") if edits
                   else proposal["fields"])
-        book = client().book_create(user_id, fields,
-                                    f"proposal:{proposal['proposal_id']}", conversation_id)
-    except StaleVersion as exc:  # FAILED_PRECONDITION: books are turned off
-        raise InvalidInput(str(exc)) from None
+        if proposal["action"] == "edit":
+            book = client().book_update(user_id, record_id, fields,
+                                        proposal["base_version"], key)
+        else:
+            book = client().book_create(user_id, fields, key, conversation_id)
+    except StaleVersion as exc:  # FAILED_PRECONDITION: changed since, or books off
+        raise InvalidInput(BOOKS_OFF if str(exc) == BOOKS_OFF else RECORD_CHANGED) from None
+    except RecordNotFound:
+        raise InvalidInput(RECORD_CHANGED) from None
     # Report what records saved: a retried key answers with the first Save's
     # fields, which may differ from this request's edits.
-    return {"action": "create", "record_id": book["id"],
-            **{name: book[name] for name in ("title", "author", "finished_on", "rating")}}
+    return {"action": proposal["action"], "record_id": book["id"],
+            **{name: book[name] for name in _BOOK_FIELDS}}
+
+
+def _book_before(user_id: int, proposal: dict) -> dict | None:
+    if proposal["action"] != "edit":
+        return None
+    book = client().book_get(user_id, proposal["record_id"])
+    return book and {name: book[name] for name in _BOOK_FIELDS}
 
 
 # ---- Any proposal --------------------------------------------------------
@@ -206,5 +226,5 @@ def card_before(user_id: int, proposal: dict) -> dict | None:
     if proposal["type"] == "journal":
         return _journal_before(user_id, proposal)
     if proposal["type"] == "book":
-        return None
+        return _book_before(user_id, proposal)
     return _tracker_before(user_id, proposal)

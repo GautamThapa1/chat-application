@@ -75,7 +75,7 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
     "books": (
         COMMON + ("Using tools",) + CARE,
-        ("propose_book_record",),
+        ("propose_book_record", "list_books", "update_book", "delete_book"),
     ),
     # Not a tool loop (see journal_question.py).
     "journal_question": (("Formatting",) + CARE, ()),

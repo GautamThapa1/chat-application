@@ -494,7 +494,43 @@ FUNCTION_DECLARATIONS += [
         }, required=["title"]),
     ),
 ]
-BOOK_TOOLS = frozenset({"propose_book_record"})
+_BOOK_ID = _schema("INTEGER", description="The book's numeric ID from list_books.",
+                   minimum=1)
+FUNCTION_DECLARATIONS += [
+    types.FunctionDeclaration(
+        name="list_books",
+        description=(
+            "List the user's saved books, newest first (at most 50), with their IDs. "
+            "Call it before update_book or delete_book."
+        ),
+        parameters=_object_schema({}),
+    ),
+    types.FunctionDeclaration(
+        name="update_book",
+        description=(
+            "Ask to change one saved book. Give only what changes. It is changed "
+            "only after the user confirms its card."
+        ),
+        parameters=_object_schema({
+            "book_id": _BOOK_ID,
+            "title": _schema("STRING", description="The new title."),
+            "author": _schema("STRING", description="The new author."),
+            "date": _schema("STRING", description=(
+                "The new day they finished it: today, yesterday, 'last <weekday>' or "
+                "YYYY-MM-DD.")),
+            "rating": _schema("INTEGER", description="The new rating, 1 to 5."),
+        }, required=["book_id"]),
+    ),
+    types.FunctionDeclaration(
+        name="delete_book",
+        description=(
+            "Ask to delete one saved book. It is deleted only after the user "
+            "confirms its card. Use list_books first to find the ID."
+        ),
+        parameters=_object_schema({"book_id": _BOOK_ID}, required=["book_id"]),
+    ),
+]
+BOOK_TOOLS = frozenset({"propose_book_record", "list_books", "update_book", "delete_book"})
 TRACKER_TOOLS = frozenset({
     "propose_tracker_record", "correct_tracker_record", "list_tracker_records",
     "delete_tracker_record",
@@ -560,6 +596,9 @@ _TOOL_FIELDS = {
     "delete_tracker_record": ({"record_id"}, {"record_id"}),
     "clear_tracker_records": (set(), {"category"}),
     "propose_book_record": ({"title"}, {"title", "author", "date", "rating"}),
+    "list_books": (set(), set()),
+    "update_book": ({"book_id"}, {"book_id", "title", "author", "date", "rating"}),
+    "delete_book": ({"book_id"}, {"book_id"}),
 }
 
 
@@ -574,7 +613,8 @@ WRITE_TOOLS = frozenset({
     "delete_task", "clear_tasks", "propose_journal_entry",
     "update_journal_entry", "delete_journal_entry", "propose_tracker_record",
     "correct_tracker_record", "delete_tracker_record", "clear_tracker_records",
-    "clear_memories", "clear_journal", "propose_book_record",
+    "clear_memories", "clear_journal", "propose_book_record", "update_book",
+    "delete_book",
 })
 # Adds a regenerated reply may make. They are keyed on the turn (_create_key),
 # which a regeneration shares with the original, so an item still there is
@@ -835,9 +875,10 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
             ):
                 raise ValueError("The task_id must be a positive 64-bit integer.")
     elif name in {"complete_task", "delete_task", "delete_memory", "delete_note",
-                  "delete_tracker_record"}:
+                  "delete_tracker_record", "update_book", "delete_book"}:
         id_field = {"delete_memory": "memory_id", "delete_note": "note_id",
-                    "delete_tracker_record": "record_id"}.get(name, "task_id")
+                    "delete_tracker_record": "record_id", "update_book": "book_id",
+                    "delete_book": "book_id"}.get(name, "task_id")
         entity_id = arguments.get(id_field)
         if (
             isinstance(entity_id, bool)
@@ -1109,16 +1150,18 @@ _ID_SOURCES = {
     "list_memories": "memory_id", "search_memories": "memory_id",
     "save_memory": "memory_id", "update_memory": "memory_id",
     "list_tracker_records": "record_id",
+    "list_books": "book_id",
 }
 _CHANGES_BY_ID = {
     "update_task": "task_id", "complete_task": "task_id", "delete_task": "task_id",
     "update_note": "note_id", "delete_note": "note_id",
     "update_memory": "memory_id", "delete_memory": "memory_id",
     "delete_tracker_record": "record_id",
+    "update_book": "book_id", "delete_book": "book_id",
 }
 _LISTING = {"task_id": "list_tasks", "note_id": "list_notes or search_notes",
             "memory_id": "list_memories or search_memories",
-            "record_id": "list_tracker_records"}
+            "record_id": "list_tracker_records", "book_id": "list_books"}
 
 
 def _ids_in(value, field: str) -> set[int]:
