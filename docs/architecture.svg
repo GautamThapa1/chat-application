@@ -1,1 +1,118 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1270" viewBox="0 0 1600 1270" font-family="DejaVu Sans, Arial, sans-serif"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#334155"/></marker></defs><rect width="100%" height="100%" fill="#f8fafc"/><text x="40" y="45" font-size="28" font-weight="bold" fill="#0f172a">Luma: system architecture</text><rect x="40" y="75" width="600" height="125" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.8"/><text x="54" y="100" font-size="17" font-weight="bold" fill="#0f172a">Browser</text><text x="54" y="123" font-size="13.5" fill="#334155">React + Vite app: components/ render, chatStore.js holds logic</text><text x="54" y="142" font-size="13.5" fill="#334155">Service worker: receives Web Push reminders</text><text x="54" y="161" font-size="13.5" fill="#334155">Session in an HttpOnly cookie (JavaScript cannot read it)</text><rect x="860" y="75" width="400" height="125" rx="10" fill="#f1f5f9" stroke="#475569" stroke-width="1.8"/><text x="874" y="100" font-size="17" font-weight="bold" fill="#0f172a">Vercel (Hobby)</text><text x="874" y="123" font-size="13.5" fill="#334155">Serves the static frontend</text><text x="874" y="142" font-size="13.5" fill="#334155">Rewrites /api/* to Render</text><text x="874" y="161" font-size="13.5" fill="#334155">Cannot proxy WebSockets</text><polyline points="640,120 860,120" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><rect x="40" y="265" width="1260" height="800" rx="10" fill="#f8fafc" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="7 5"/><text x="54" y="290" font-size="17" font-weight="bold" fill="#0f172a">Render Free: one Docker container (deploy/start.sh runs both processes)</text><polyline points="1060,200 1060,320" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><polyline points="300,200 300,320" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><rect x="70" y="320" width="1200" height="170" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.8"/><text x="84" y="345" font-size="17" font-weight="bold" fill="#0f172a">Orchestrator: FastAPI + uvicorn, port $PORT, exactly ONE process</text><rect x="90" y="360" width="275" height="115" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="104" y="385" font-size="15" font-weight="bold" fill="#0f172a">HTTP routers</text><text x="104" y="408" font-size="13.5" fill="#334155">auth, conversations,</text><text x="104" y="427" font-size="13.5" fill="#334155">notes, memories,</text><text x="104" y="446" font-size="13.5" fill="#334155">reminders, /api/health</text><rect x="385" y="360" width="275" height="115" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="399" y="385" font-size="15" font-weight="bold" fill="#0f172a">websocket.py</text><text x="399" y="408" font-size="13.5" fill="#334155">ping, sync, cancel, message</text><text x="399" y="427" font-size="13.5" fill="#334155">revalidates session per frame</text><text x="399" y="446" font-size="13.5" fill="#334155">10 messages/min per user</text><rect x="680" y="360" width="275" height="115" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="694" y="385" font-size="15" font-weight="bold" fill="#0f172a">GenerationHub</text><text x="694" y="408" font-size="13.5" fill="#334155">replies run as asyncio tasks</text><text x="694" y="427" font-size="13.5" fill="#334155">survive disconnects</text><text x="694" y="446" font-size="13.5" fill="#334155">held in memory</text><rect x="975" y="360" width="275" height="115" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="989" y="385" font-size="15" font-weight="bold" fill="#0f172a">Guards</text><text x="989" y="408" font-size="13.5" fill="#334155">Origin check, CORS</text><text x="989" y="427" font-size="13.5" fill="#334155">rate limits</text><text x="989" y="446" font-size="13.5" fill="#334155">ticket: 30 s, single use</text><polyline points="670,490 670,560" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><rect x="70" y="560" width="1200" height="480" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.8"/><text x="84" y="585" font-size="17" font-weight="bold" fill="#0f172a">Service: gRPC ChatService (only process that touches the database)</text><rect x="90" y="600" width="330" height="120" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="104" y="625" font-size="15" font-weight="bold" fill="#0f172a">Auth interceptor + servicer</text><text x="104" y="648" font-size="13.5" fill="#334155">default-deny RPC auth</text><text x="104" y="667" font-size="13.5" fill="#334155">chat_service.py: StreamMessage</text><text x="104" y="686" font-size="13.5" fill="#334155">modes: message / edit / regenerate</text><rect x="450" y="600" width="800" height="250" rx="10" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.8"/><text x="464" y="625" font-size="15" font-weight="bold" fill="#0f172a">Agent (LangGraph)</text><rect x="470" y="640" width="230" height="100" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="484" y="665" font-size="14" font-weight="bold" fill="#0f172a">runner.py</text><text x="484" y="688" font-size="13.5" fill="#334155">trims history to</text><text x="484" y="707" font-size="13.5" fill="#334155">token budget</text><text x="484" y="726" font-size="13.5" fill="#334155">180 s turn limit</text><rect x="745" y="640" width="210" height="100" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="759" y="665" font-size="14" font-weight="bold" fill="#0f172a">gemini node</text><text x="759" y="688" font-size="13.5" fill="#334155">calls Google GenAI</text><text x="759" y="707" font-size="13.5" fill="#334155">first reply streams</text><rect x="1015" y="640" width="215" height="100" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="1029" y="665" font-size="14" font-weight="bold" fill="#0f172a">tools node</text><text x="1029" y="688" font-size="13.5" fill="#334155">ToolNode, one at</text><text x="1029" y="707" font-size="13.5" fill="#334155">a time; max 5 rounds</text><rect x="745" y="765" width="440" height="68" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="759" y="790" font-size="14" font-weight="bold" fill="#0f172a">adapter.py</text><text x="759" y="813" font-size="13.5" fill="#334155">Gemini function calls ⇄ LangChain tool messages</text><polyline points="420,665 470,665" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><polyline points="700,690 745,690" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><polyline points="955,675 1015,675" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><polyline points="1015,710 955,710" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><rect x="450" y="875" width="800" height="70" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="464" y="900" font-size="15" font-weight="bold" fill="#0f172a">16 tools: wrappers.py → dispatch_tool_call (validates, scoped by user_id)</text><text x="464" y="923" font-size="13.5" fill="#334155">Notes (5)   ·   Memories (5)   ·   Tasks (6)</text><polyline points="1210,740 1210,875" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><rect x="90" y="745" width="330" height="200" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="104" y="770" font-size="15" font-weight="bold" fill="#0f172a">Background threads</text><text x="104" y="793" font-size="13.5" fill="#334155">Embedding worker</text><text x="104" y="812" font-size="13.5" fill="#334155">  indexes notes, memories, chats</text><text x="104" y="831" font-size="13.5" fill="#334155">Reminder worker</text><text x="104" y="850" font-size="13.5" fill="#334155">  sends due task reminders</text><text x="104" y="869" font-size="13.5" fill="#334155">Backup worker (if bucket set)</text><text x="104" y="888" font-size="13.5" fill="#334155">  snapshot every 60 s + shutdown</text><text x="104" y="907" font-size="13.5" fill="#334155">Job tables with leases and retries</text><rect x="90" y="968" width="1160" height="58" rx="10" fill="#fff" stroke="#475569" stroke-width="1.8"/><text x="104" y="993" font-size="15" font-weight="bold" fill="#0f172a">db.py + memory_store.py: transactions, idempotency keys, confirmations</text><polyline points="850,945 850,968" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><polyline points="255,945 255,968" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><polyline points="435,690 435,968" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><rect x="70" y="1100" width="520" height="105" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.8"/><text x="84" y="1125" font-size="17" font-weight="bold" fill="#0f172a">SQLite + SQLCipher: /data/app.db</text><text x="84" y="1148" font-size="13.5" fill="#334155">File inside the container. Source of truth: users,</text><text x="84" y="1167" font-size="13.5" fill="#334155">sessions, chats, notes, memories, tasks, jobs</text><text x="84" y="1186" font-size="13.5" fill="#334155">Disk is wiped on restart (Render Free)</text><polyline points="330,1026 330,1100" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><rect x="700" y="1100" width="520" height="105" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.8"/><text x="714" y="1125" font-size="17" font-weight="bold" fill="#0f172a">Backblaze B2</text><text x="714" y="1148" font-size="13.5" fill="#334155">Encrypted database snapshots</text><text x="714" y="1167" font-size="13.5" fill="#334155">Restored at startup</text><polyline points="590,1152 700,1152" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><rect x="1340" y="600" width="225" height="120" rx="10" fill="#fce7f3" stroke="#db2777" stroke-width="1.8"/><text x="1354" y="625" font-size="17" font-weight="bold" fill="#0f172a">Gemini API</text><text x="1354" y="648" font-size="13.5" fill="#334155">chat generation</text><text x="1354" y="667" font-size="13.5" fill="#334155">token counting</text><text x="1354" y="686" font-size="13.5" fill="#334155">embeddings</text><rect x="1340" y="760" width="225" height="100" rx="10" fill="#fce7f3" stroke="#db2777" stroke-width="1.8"/><text x="1354" y="785" font-size="17" font-weight="bold" fill="#0f172a">Qdrant Cloud</text><text x="1354" y="808" font-size="13.5" fill="#334155">vectors for search</text><text x="1354" y="827" font-size="13.5" fill="#334155">filtered by user</text><rect x="1340" y="900" width="225" height="100" rx="10" fill="#fce7f3" stroke="#db2777" stroke-width="1.8"/><text x="1354" y="925" font-size="17" font-weight="bold" fill="#0f172a">Browser push</text><text x="1354" y="948" font-size="13.5" fill="#334155">push service of the</text><text x="1354" y="967" font-size="13.5" fill="#334155">user&#x27;s browser</text><rect x="1340" y="345" width="225" height="110" rx="10" fill="#f1f5f9" stroke="#475569" stroke-width="1.8"/><text x="1354" y="370" font-size="17" font-weight="bold" fill="#0f172a">Pinger</text><text x="1354" y="393" font-size="13.5" fill="#334155">cron-job.org or</text><text x="1354" y="412" font-size="13.5" fill="#334155">GitHub Actions</text><text x="1354" y="431" font-size="13.5" fill="#334155">keeps Render awake</text><polyline points="1340,400 1270,400" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" stroke-dasharray="6 5"/><polyline points="1250,625 1340,625" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><polyline points="1250,810 1340,810" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/><polyline points="420,930 435,930 435,955 1320,955 1320,945 1340,945" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/><polyline points="1565,950 1585,950 1585,55 520,55 520,75" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" stroke-dasharray="6 5"/><text x="40" y="1245" font-size="13.5" fill="#475569">Arrows to Gemini and Qdrant also stand for calls from the background workers and memory/note search. Solid = request or data path, dashed = periodic or push.</text><text x="750" y="110" font-size="12.5" text-anchor="middle" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">page load, HTTPS /api/*</text><text x="750" y="110" font-size="12.5" text-anchor="middle" fill="#0f172a">page load, HTTPS /api/*</text><text x="1070" y="235" font-size="12.5" text-anchor="start" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">/api/* proxied</text><text x="1070" y="235" font-size="12.5" text-anchor="start" fill="#0f172a">/api/* proxied</text><text x="310" y="235" font-size="12.5" text-anchor="start" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">WebSocket /ws (direct, single-use ticket)</text><text x="310" y="235" font-size="12.5" text-anchor="start" fill="#0f172a">WebSocket /ws (direct, single-use ticket)</text><text x="685" y="530" font-size="12.5" text-anchor="start" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">gRPC :50051 (loopback, unencrypted) + session token + trace id</text><text x="685" y="530" font-size="12.5" text-anchor="start" fill="#0f172a">gRPC :50051 (loopback, unencrypted) + session token + trace id</text><text x="442" y="860" font-size="12.5" text-anchor="start" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">save</text><text x="442" y="860" font-size="12.5" text-anchor="start" fill="#0f172a">save</text><text x="340" y="1085" font-size="12.5" text-anchor="start" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">encrypted read/write</text><text x="340" y="1085" font-size="12.5" text-anchor="start" fill="#0f172a">encrypted read/write</text><text x="645" y="1141" font-size="12.5" text-anchor="middle" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">backup / restore</text><text x="645" y="1141" font-size="12.5" text-anchor="middle" fill="#0f172a">backup / restore</text><text x="1275" y="945" font-size="12.5" text-anchor="middle" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">Web Push</text><text x="1275" y="945" font-size="12.5" text-anchor="middle" fill="#0f172a">Web Push</text><text x="1180" y="47" font-size="12.5" text-anchor="middle" fill="#f8fafc" stroke="#f8fafc" stroke-width="5">reminder notification</text><text x="1180" y="47" font-size="12.5" text-anchor="middle" fill="#0f172a">reminder notification</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="830" viewBox="0 0 1200 830" role="img" aria-label="The browser talks to one FastAPI web app, which calls Gemini, Tavily and Web Push outside and the auth, chat and records gRPC services on an internal network; each service has its own SQLCipher database and optional S3 backup."><style>svg{color:#e6f5c8;font-family:Inter,system-ui,sans-serif}text{fill:currentColor}.t{font-weight:600;font-size:14px}.s{font-size:12px;opacity:.85}.hi{color:#e6f5c8}</style><rect width="100%" height="100%" fill="#00463c"/>
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor">
+<rect x="420" y="20" width="360" height="64" rx="8" fill="currentColor" fill-opacity=".08"/>
+<rect x="40" y="140" width="860" height="340" rx="12" stroke-width="2"/>
+<rect x="60" y="182" width="260" height="130" rx="8" fill="currentColor" fill-opacity=".06" stroke-opacity=".6"/>
+<rect x="340" y="182" width="260" height="130" rx="8" fill="currentColor" fill-opacity=".06" stroke-opacity=".6"/>
+<rect x="620" y="182" width="260" height="130" rx="8" fill="currentColor" fill-opacity=".06" stroke-opacity=".6"/>
+<rect x="60" y="330" width="260" height="130" rx="8" fill="currentColor" fill-opacity=".06" stroke-opacity=".6"/>
+<rect x="340" y="330" width="260" height="130" rx="8" fill="currentColor" fill-opacity=".06" stroke-opacity=".6"/>
+<rect x="620" y="330" width="260" height="130" rx="8" fill="currentColor" fill-opacity=".06" stroke-opacity=".6"/>
+<rect x="940" y="170" width="230" height="70" rx="8" stroke="#ff6f59" stroke-width="1.5"/>
+<rect x="940" y="280" width="230" height="70" rx="8" stroke="#ff6f59" stroke-width="1.5"/>
+<rect x="940" y="390" width="230" height="70" rx="8" stroke="#ff6f59" stroke-width="1.5"/>
+<rect x="20" y="520" width="1160" height="220" rx="14" stroke-dasharray="6 5" stroke-opacity=".7"/>
+<rect x="60" y="560" width="340" height="160" rx="8" fill="currentColor" fill-opacity=".08"/>
+<rect x="430" y="560" width="340" height="160" rx="8" fill="currentColor" fill-opacity=".08"/>
+<rect x="800" y="560" width="340" height="160" rx="8" fill="currentColor" fill-opacity=".08"/>
+<rect x="72" y="680" width="316" height="28" rx="14" fill="currentColor" fill-opacity=".16" stroke="none"/>
+<rect x="442" y="680" width="316" height="28" rx="14" fill="currentColor" fill-opacity=".16" stroke="none"/>
+<rect x="812" y="680" width="316" height="28" rx="14" fill="currentColor" fill-opacity=".16" stroke="none"/>
+<rect x="370" y="775" width="460" height="44" rx="8" stroke-dasharray="4 4"/>
+<path d="M600 86V138" marker-start="url(#a1)" marker-end="url(#a1)" stroke-width="1.5"/>
+<path d="M900 205H938" marker-end="url(#a1)" stroke="#ff6f59" stroke-width="1.5"/>
+<path d="M900 315H938" marker-end="url(#a1)" stroke="#ff6f59" stroke-width="1.5"/>
+<path d="M900 425H938" marker-end="url(#a1)" stroke="#ff6f59" stroke-width="1.5"/>
+<path d="M230 482V558" marker-end="url(#a1)" stroke-width="1.5"/>
+<path d="M600 482V558" marker-end="url(#a1)" stroke-width="1.5"/>
+<path d="M880 482L968 558" marker-end="url(#a1)" stroke-width="1.5"/>
+<path d="M230 722L480 773" marker-end="url(#a1)" stroke-dasharray="4 4" stroke-opacity=".7"/>
+<path d="M600 722V773" marker-end="url(#a1)" stroke-dasharray="4 4" stroke-opacity=".7"/>
+<path d="M970 722L720 773" marker-end="url(#a1)" stroke-dasharray="4 4" stroke-opacity=".7"/>
+</g>
+<text x="600" y="47" text-anchor="middle" class="t">Browser · React/Vite</text>
+<text x="600" y="69" text-anchor="middle" class="s">chatStore.js holds all logic; components render</text>
+<text x="614" y="117" class="s">HTTP /api/* · one WebSocket /ws · session cookie or 30 s ticket</text>
+<text x="60" y="167" class="t" style="font-size:15px">Web app · FastAPI orchestrator · :8000 · exactly one process, no database</text>
+
+<text x="74" y="206" class="t">HTTP routers (/api/*)</text>
+<text x="74" y="228" class="s">notes · tasks · memories · journal</text>
+<text x="74" y="246" class="s">trackers · books · attachments</text>
+<text x="74" y="264" class="s">clear-cards · record-proposals</text>
+<text x="74" y="282" class="s">Pydantic in, gRPC codes → HTTP</text>
+<text x="74" y="300" class="s">rate limits via client_address</text>
+
+<text x="354" y="206" class="t">websocket.py · GenerationHub</text>
+<text x="354" y="228" class="s">ping, sync, seen_failure, cancel,</text>
+<text x="354" y="246" class="s">message; session checked per frame</text>
+<text x="354" y="264" class="s">1 reply per chat, 10 msgs/min</text>
+<text x="354" y="282" class="s">replies survive disconnects</text>
+<text x="354" y="300" class="s">failures kept 900 s for sync</text>
+
+<text x="634" y="206" class="t">TurnRunner · backend/llm</text>
+<text x="634" y="228" class="s">router → up to 3 specialists</text>
+<text x="634" y="246" class="s">≤ 40 turns at once, 180 s limit</text>
+<text x="634" y="264" class="s">5 tool rounds × 8 calls</text>
+<text x="634" y="282" class="s">history fits 24,000 tokens</text>
+<text x="634" y="300" class="s">Stop: ClaimStop, save, cancel</text>
+
+<text x="74" y="354" class="t">Card answers</text>
+<text x="74" y="376" class="s">proposals.py · record_logic.py</text>
+<text x="74" y="394" class="s">Save, Dismiss, typed yes/no</text>
+<text x="74" y="412" class="s">resume graph, no model call</text>
+<text x="74" y="430" class="s">one lock per thread</text>
+<text x="74" y="448" class="s">delete cards: claim → delete → finish</text>
+
+<text x="354" y="354" class="t">Ports to the services</text>
+<text x="354" y="376" class="s">SessionStub → auth</text>
+<text x="354" y="394" class="s">RemoteData, checkpoints → chat</text>
+<text x="354" y="412" class="s">RecordsAdapter → records</text>
+<text x="354" y="430" class="s">user only from turn_identity</text>
+<text x="354" y="448" class="s">x-internal-token on every call</text>
+
+<text x="634" y="354" class="t">Background workers</text>
+<text x="634" y="376" class="s">embeddings_worker → Gemini</text>
+<text x="634" y="394" class="s">reminders_worker → Web Push</text>
+<text x="634" y="412" class="s">claim jobs from records</text>
+<text x="634" y="430" class="s">leases and retries</text>
+<text x="634" y="448" class="s">content hashes reject stale vectors</text>
+
+<text x="940" y="156" class="t">Outside APIs · web app only</text>
+<text x="954" y="198" class="t">Gemini</text>
+<text x="954" y="222" class="s">chat model, embeddings · 60 s, 2 tries</text>
+<text x="954" y="308" class="t">Tavily</text>
+<text x="954" y="332" class="s">web search · quota kept in chat</text>
+<text x="954" y="418" class="t">Web Push</text>
+<text x="954" y="442" class="s">task reminders (VAPID)</text>
+
+<text x="242" y="507" class="s">auth.proto :50053</text>
+<text x="612" y="507" class="s">chat.proto :50051</text>
+<text x="918" y="507" class="s">records.proto :50052</text>
+<text x="250" y="545" class="s">Internal network · plaintext gRPC</text>
+<text x="615" y="545" class="s">default-deny: x-internal-token, x-user-id, x-user-tz</text>
+<text x="1160" y="545" text-anchor="end" class="s">no service calls another</text>
+
+<text x="76" y="586" class="t">Auth service</text>
+<text x="76" y="608" class="s">users, passwords, sessions, timezones</text>
+<text x="76" y="626" class="s">public: Register, Login, Logout,</text>
+<text x="76" y="644" class="s">ValidateSession; the rest need the token</text>
+<text x="76" y="662" class="s">sessions: 15 min idle, 7 days max</text>
+<text x="230" y="699" text-anchor="middle" class="s">auth.db · SQLCipher</text>
+
+<text x="446" y="586" class="t">Chat service (deployed as "service")</text>
+<text x="446" y="608" class="s">conversations, drafts, attachments</text>
+<text x="446" y="626" class="s">checkpoints, turn markers</text>
+<text x="446" y="644" class="s">delete cards, web-search quota</text>
+<text x="446" y="662" class="s">GetTurnContext · CallData · SaveTurn</text>
+<text x="600" y="699" text-anchor="middle" class="s">app.db · SQLCipher</text>
+
+<text x="816" y="586" class="t">Records service</text>
+<text x="816" y="608" class="s">notes, memories and vectors, tasks</text>
+<text x="816" y="626" class="s">reminders, push subscriptions</text>
+<text x="816" y="644" class="s">journal, trackers, books, Undo cards</text>
+<text x="816" y="662" class="s">Normalize · ListRecordTypes</text>
+<text x="970" y="699" text-anchor="middle" class="s">records.db · SQLCipher</text>
+
+<text x="600" y="802" text-anchor="middle" class="s">S3 backup · each service its own file · only with BACKUP_S3_BUCKET</text>
+</svg>
