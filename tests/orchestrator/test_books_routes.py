@@ -8,10 +8,13 @@ from fastapi.testclient import TestClient
 
 from backend.generated import records_pb2
 from backend.orchestrator import books
-from tests.orchestrator.fake_auth import FakeAuth
+import grpc
+
+from tests.orchestrator.fake_auth import FakeAuth, rpc_error
 
 BOOK = records_pb2.Book(id=4, fields=records_pb2.BookFields(
-    title="Dune", author="Frank Herbert", finished_on="2026-12-10", rating=5))
+    title="Dune", author="Frank Herbert", finished_on="2026-12-10", rating=5),
+    version="v4")
 
 
 def client(types=("journal", "tracker", "book")):
@@ -20,6 +23,7 @@ def client(types=("journal", "tracker", "book")):
             types=[records_pb2.RecordType(name=name) for name in types])),
         ListBooks=AsyncMock(return_value=records_pb2.Books(books=[BOOK], total=1)),
         DeleteBook=AsyncMock(return_value=records_pb2.Deleted(count=1)),
+        UpdateBook=AsyncMock(return_value=BOOK),
     )
     app = FastAPI()
     app.state.records_stub = stub
@@ -34,7 +38,7 @@ def test_books_are_listed_for_the_user():
     api, stub = client()
     assert api.get("/api/books").json() == {"enabled": True, "total": 1, "books": [
         {"id": 4, "title": "Dune", "author": "Frank Herbert", "finished_on": "2026-12-10",
-         "rating": 5}]}
+         "rating": 5, "version": "v4"}]}
     assert dict(stub.ListBooks.await_args.kwargs["metadata"])["x-user-id"] == "7"
 
 
@@ -46,6 +50,33 @@ def test_switched_off_books_say_so_without_listing():
 
 def test_delete_book():
     api, stub = client()
-    assert api.delete("/api/books/4").json() == {"deleted": 4}
+    assert api.delete("/api/books/4").status_code == 422  # the version is required
+    assert api.delete("/api/books/4?version=v4").json() == {"deleted": 4}
     request = stub.DeleteBook.await_args.args[0]
-    assert request.id == 4 and request.key.startswith("sidebar:")
+    assert (request.id, request.version) == (4, "v4") and request.key.startswith("sidebar:")
+
+
+EDIT = {"fields": {"title": "Dune", "author": "", "finished_on": "2026-12-10", "rating": 0},
+        "version": "v4"}
+
+
+def test_edit_book_sends_the_version():
+    api, stub = client()
+    assert api.put("/api/books/4", json=EDIT).json()["version"] == "v4"
+    request = stub.UpdateBook.await_args.args[0]
+    assert (request.id, request.version, request.fields.rating) == (4, "v4", 0)
+    assert request.fields.author == "" and request.key.startswith("sidebar:")
+
+
+def test_stale_book_edit_is_409():
+    api, stub = client()
+    stub.UpdateBook.side_effect = rpc_error(grpc.StatusCode.FAILED_PRECONDITION, "changed")
+    answer = api.put("/api/books/4", json=EDIT)
+    assert answer.status_code == 409 and answer.json()["detail"] == "changed"
+
+
+def test_book_edit_is_checked_at_the_edge():
+    api, stub = client()
+    bad = {**EDIT, "fields": {**EDIT["fields"], "rating": 6}}
+    assert api.put("/api/books/4", json=bad).status_code == 422
+    stub.UpdateBook.assert_not_awaited()
