@@ -79,5 +79,15 @@
   "setup": {"tasks": [["Team meeting", "2027-01-15T15:00"]]},
   "history": [{"role": "user", "content": "remind me about the team meeting on 15 January at 11am"},
               {"role": "assistant", "content": "📌 Task added. I'll remind you about the team meeting, due Fri 15 Jan, 11:00 AM."}],
-  "expect": {"no_writes": true, "reply_has": ["3:00"]}}
+  "expect": {"no_writes": true, "reply_has": ["3:00"]}},
+ {"id": "books-change-rating", "agent": "books", "message": "actually I'd rate Babel 5 stars",
+  "setup": {"books": [{"title": "Babel", "author": "R. F. Kuang", "rating": 3, "days_ago": 2},
+                      {"title": "Emma", "author": "Jane Austen", "rating": 4, "days_ago": 5}]},
+  "expect": {"tools": ["list_books", "update_book"], "no_tools": ["delete_book"],
+             "book_drafts": [["edit", "Babel", 5]]}},
+ {"id": "books-delete-one", "agent": "books", "message": "remove Emma from my books",
+  "setup": {"books": [{"title": "Babel", "author": "R. F. Kuang", "rating": 3, "days_ago": 2},
+                      {"title": "Emma", "author": "Jane Austen", "rating": 4, "days_ago": 5}]},
+  "expect": {"tools": ["list_books", "delete_book"], "no_tools": ["update_book"],
+             "book_drafts": [["delete", "Emma", 4]]}}
 ]

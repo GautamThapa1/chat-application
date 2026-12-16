@@ -80,6 +80,13 @@ def test_checks_report_each_failure_by_name():
     assert ev.failed_checks({}, {**record, "error": "Boom"}) == ["error"]
 
 
+def test_book_drafts_are_checked_by_action_title_and_rating():
+    record = {"tools": [], "reply": "", "error": "",
+              "after": {"book_drafts": [["edit", "Circe", 4]]}}
+    assert ev.failed_checks({"book_drafts": [["edit", "Circe", 4]]}, record) == []
+    assert ev.failed_checks({"book_drafts": [["delete", "Circe", 4]]}, record) == ["book_drafts"]
+
+
 def test_a_run_seeds_data_scores_and_keeps_history(tmp_path):
     case = {**NOTE_CASE, "setup": {"notes": [["Old", "kept"]]},
             "expect": {**NOTE_CASE["expect"], "notes": 2}}

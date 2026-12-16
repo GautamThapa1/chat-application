@@ -152,6 +152,7 @@ CHECKS = (
     "notes", "tasks", "memories",  # how many exist after the turn
     "journal_drafts",  # how many journal drafts are pending after the turn
     "tracker_drafts",  # pending tracker drafts: [[category, [[unit, amount], ...]], ...]
+    "book_drafts",     # pending book cards: [[action, title, rating], ...]
     "reply_has",       # words the reply contains (case ignored)
     "reply_lacks",     # words it must not contain (case ignored)
     "asks",            # the reply asks a question
@@ -204,6 +205,9 @@ def failed_checks(expect: dict, record: dict) -> list[str]:
     if "tracker_drafts" in expect and (
             _drafts_key(after["tracker_drafts"]) != _drafts_key(expect["tracker_drafts"])):
         failed.append("tracker_drafts")
+    if "book_drafts" in expect and (
+            sorted(map(tuple, after["book_drafts"])) != sorted(map(tuple, expect["book_drafts"]))):
+        failed.append("book_drafts")
     failed += [f"reply_has:{w}" for w in expect.get("reply_has", []) if w.casefold() not in reply]
     failed += [f"reply_lacks:{w}" for w in expect.get("reply_lacks", []) if w.casefold() in reply]
     if expect.get("asks") and "?" not in reply:
@@ -253,6 +257,11 @@ def _seed(user_id: int, chat: int, setup: dict) -> None:
             "event_date": _day(user_id, item.get("days_ago", 0)),
             "category": item.get("category", "personal"), "tags": []}),
             f"seed:{secrets.token_hex(8)}")
+    for item in setup.get("books", []):
+        records_client.client().book_create(user_id, {
+            "title": item["title"], "author": item.get("author", ""),
+            "finished_on": _day(user_id, item.get("days_ago", 0)),
+            "rating": item.get("rating", 0)}, seed())
     for item in setup.get("tracker_records", []):
         record_logic.apply(user_id, chat, proposals.new(
             "tracker", "create", _tracker_fields(user_id, item)), None)
@@ -278,6 +287,8 @@ def _after(user_id: int, chat: int) -> dict:
         "tracker_drafts": [[c["fields"]["category"],
                             [[a["unit"], a["amount_x100"] / 100] for a in c["fields"]["amounts"]]]
                            for c in cards if c["type"] == "tracker"],
+        "book_drafts": [[c["action"], c["fields"]["title"], c["fields"]["rating"]]
+                        for c in cards if c["type"] == "book"],
     }
 
 

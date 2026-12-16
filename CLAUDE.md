@@ -264,9 +264,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **Books** (only while records lists the type: `RECORDS_BOOKS_ENABLED`; the library asks
   `books_enabled` at most once a minute per user, `book_question.books_on`, and picks
   `ROUTER_CONFIG_WITH_BOOKS`, which adds `BOOK_ROUTER_LINES`): `transfer_to_books` is a tool
-  specialist with only `propose_book_record` (a card with Save, Edit and Dismiss; the card's
-  edits, `book_edits`, go through `Normalize` before `CreateBook`;
-  [book_tools.py](backend/llm/book_tools.py)); the model cannot edit or delete books; `transfer_to_book_question`
+  specialist ([book_tools.py](backend/llm/book_tools.py)) whose tools only make cards:
+  `propose_book_record` (Save, Edit and Dismiss; the card's edits, `book_edits`, go through
+  `Normalize` before `CreateBook`), `list_books` (ids, newest 50), `update_book` (an edit card,
+  "Change book": Apply, Edit, Keep as is, old values struck out from `GetBook`) and
+  `delete_book` (a delete card: Delete book, Keep). Edit and delete cards carry the book's
+  version and save with `UpdateBook` / `DeleteBook`: a book changed or deleted since is refused
+  (`RECORD_CHANGED`) and the card stays. Both need a listed `book_id` (`_CHANGES_BY_ID`) and are
+  write tools, so Regenerate cannot make them; a regenerated `propose_book_record` of a title
+  this chat already saved (among the newest 100 books) answers "Already saved" with no card,
+  while a new message may draft it again (a reread). `transfer_to_book_question`
   ([book_question.py](backend/llm/graph/book_question.py)) has no model call and replies in fixed
   text (`📚 N book(s) finished in <range>:` and one `- *Title* by Author (day)` line each, or
   `No books finished in <range>.`). A book transfer while books are off counts as unknown. A Save
@@ -769,7 +776,10 @@ on it, and remove it once fixed.
   a second run was refused and new ids came after the old ones. Not yet run against the live
   host's database. Live evaluations of
   2026-12-14 passed (routing core 44/44 with books on; agent core with the snapshot fix). The
-  routing cases `books-*` need a records service with `RECORDS_BOOKS_ENABLED=1`.
+  routing and agent cases `books-*` need a records service with `RECORDS_BOOKS_ENABLED=1`
+  (the routing ones are not core: run them with `--only books-`). Give each agent evaluation a
+  fresh `RECORDS_DB_PATH`: its fresh users' ids start again, so a reused records file hands them
+  an earlier run's notes and memories (seen 2026-12-16: 11/14, 14/14 on a fresh file).
 - Records keeps its own copies of the unit tables, field cleaning, keyword scoring and the record
   tool schemas (layout forbids sharing). Tests keep the tables, cleaners and schemas equal
   (`tests/records/test_normalize.py`); keyword scoring is not compared.

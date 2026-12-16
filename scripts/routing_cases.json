@@ -70,5 +70,7 @@
  {"id": "tracker-clear", "message": "remove all my tracker records", "expect": ["trackers"]},
  {"id": "tracker-clear-category", "message": "clear all my food records", "expect": ["trackers"]},
  {"id": "books-finished", "core": true, "message": "I finished reading The Hobbit yesterday", "expect": ["books"]},
- {"id": "books-question", "core": true, "message": "Which books did I finish this year?", "expect": ["book_question"]}
+ {"id": "books-question", "core": true, "message": "Which books did I finish this year?", "expect": ["book_question"]},
+ {"id": "books-change", "message": "Change my rating for The Hobbit to 5 stars", "expect": ["books"]},
+ {"id": "books-delete", "message": "Delete The Hobbit from my books", "expect": ["books"]}
 ]

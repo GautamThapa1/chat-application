@@ -242,6 +242,8 @@ BOOK_TRANSFERS = [
 BOOK_ROUTER_LINES = """# Books
 - A book the user says they finished: transfer_to_books (it drafts a card), not
   the journal or trackers.
+- Changing or deleting a saved book (its title, author, day or rating):
+  transfer_to_books, not the journal or trackers.
 - Which books they finished, or how many: transfer_to_book_question with the
   period."""
 
