@@ -20,7 +20,10 @@ function formOf(item) {
 /** What the card shows: a note or memory's text, or a task's deadline. */
 function Saved({ item }) {
   const { title, content } = item.result;
-  const due = isTask(item) ? dueText(item.result) : "";
+  // A day with no time was set for 9 am by the server, which says so.
+  const noTime = /\(no time given\)$/.test(item.result.due_at_local_display || "");
+  const day = isTask(item) ? dueText(item.result) : "";
+  const due = day && noTime ? `${day} (no time given)` : day;
   return (
     <div className="pending-body">
       {title && <h3 className="pending-title">{title}</h3>}

@@ -3525,6 +3525,17 @@ test("a task the assistant added can be edited on its card", async () => {
   assert.match(page.$(".task-card").textContent, /Due .*8 Jan 2099/);
 });
 
+test("a task whose deadline had no time says the time was a default", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "pay rent by friday");
+  page.socket.serverSend(updateEvent(request_id, "create_task", {
+    ...TASK_ADDED, due_at_utc: "2099-01-08T09:00:00Z",
+    due_at_local_display: "Jan 8, 2099 at 9:00 AM (no time given)",
+  }));
+  await tick(20);
+  assert.match(page.$(".task-card").textContent, /Due .*8 Jan 2099, 9 am \(no time given\)/);
+});
+
 test("a task added before Stop keeps its card, since the task was saved", async () => {
   const page = await boot({ db: libraryDb() });
   const request_id = await sendInChatA(page);

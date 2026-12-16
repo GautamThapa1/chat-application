@@ -1086,14 +1086,14 @@ def _create_tasks(
             if outcome == "revised":
                 # A rerun of this turn revised the task it had added: an
                 # update, which the card can undo by writing `before` back.
-                fields = {"position": position, **_task_fields(task)}
+                fields = {"position": position, **_task_fields(task, args["due_at_local"])}
                 updated.append(fields)
                 shown_updated.append({**fields, **(_undo(task, _TASK_UNDO_FIELDS) or {})})
             else:
                 changed = bool(task.pop("changed_since", False))
                 # As for a single create_task: a ticked task is reported done.
                 done = {"completed": True} if changed and task.get("completed") else {}
-                added.append({**_task_fields(task), **done})
+                added.append({**_task_fields(task, args["due_at_local"]), **done})
                 # The user changed or ticked a task this turn had added: the
                 # card must not offer to delete it.
                 shown_added.append({**added[-1], "changed_since": True} if changed
@@ -1128,14 +1128,28 @@ def _create_tasks(
     return ToolExecutionResult(response, browser=browser)
 
 
-def _task_fields(task: dict) -> dict:
-    """What a tool result says about a task that was just written."""
+# A deadline given as a day only ("2026-12-18", "friday") is set for 9:00 AM
+# (records' tasks.py), which the user did not choose: say so where it shows.
+NO_TIME_GIVEN = " (no time given)"
+
+
+def _no_time_given(due_at_local: str | None) -> bool:
+    value = (due_at_local or "").strip()
+    return bool(value) and not re.search(r"\bat\b|\d:\d|T\d", value, re.IGNORECASE)
+
+
+def _task_fields(task: dict, due_at_local: str | None = None) -> dict:
+    """What a tool result says about a task that was just written, with the
+    deadline as the user gave it (`due_at_local`)."""
     due_at_utc = task["due_at_utc"] or task.get("legacy_due_date", "")
+    deadline = _deadline_fields(due_at_utc, task["timezone"])
+    if deadline["due_at_local_display"] and _no_time_given(due_at_local):
+        deadline["due_at_local_display"] += NO_TIME_GIVEN
     return {
         "task_id": task["id"],
         "title": task["title"],
         "due_at_utc": due_at_utc,
-        **_deadline_fields(due_at_utc, task["timezone"]),
+        **deadline,
         **_past_warning(due_at_utc),
         "timezone": task["timezone"],
     }
@@ -1448,11 +1462,13 @@ def _dispatch_tool_call(
         if outcome in ("created", "repeated"):
             done = {"completed": True} if changed and task.get("completed") else {}
             return ToolExecutionResult(
-                {**_task_fields(task), **done, "status": "📌 Task added"},
+                {**_task_fields(task, args.get("due_at_local")), **done,
+                 "status": "📌 Task added"},
                 browser={"changed_since": True} if changed else None)
         extra = {"message": _revised_message("task")} if outcome == "revised" else {}
         return ToolExecutionResult({
-            **_task_fields(task), "status": "📅 Task deadline updated", **extra,
+            **_task_fields(task, args.get("due_at_local")),
+            "status": "📅 Task deadline updated", **extra,
         }, browser=_undo(task, _TASK_UNDO_FIELDS))
 
     if name == "list_tasks":

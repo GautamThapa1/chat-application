@@ -102,6 +102,32 @@ def test_unparseable_deadline_is_returned_to_the_model(user, name):
     assert [t["title"] for t in records_data.get_tasks(user)] == ["existing"]
 
 
+DEFAULT_TIME = " (no time given)"
+
+
+def test_a_deadline_without_a_time_says_its_time_was_a_default(user):
+    # Seen live: "pay rent by friday" showed "at 9:00 AM" as if the user said so.
+    created = dispatch(user, "create_task", {"title": "rent", "due_at_local": "2099-12-01"})
+    worded = dispatch(user, "create_task", {"title": "call", "due_at_local": "tomorrow"})
+    moved = dispatch(user, "update_task",
+                     {"task_id": created["task_id"], "due_at_local": "2099-12-02"})
+    bulk = dispatch(user, "create_tasks", {"tasks": [
+        {"title": "a", "due_at_local": "2099-12-03"},
+        {"title": "b", "due_at_local": "2099-12-03T15:00"}]})
+
+    assert created["due_at_local_display"] == "Dec 1, 2099 at 9:00 AM" + DEFAULT_TIME
+    assert worded["due_at_local_display"].endswith("at 9:00 AM" + DEFAULT_TIME)
+    assert moved["due_at_local_display"] == "Dec 2, 2099 at 9:00 AM" + DEFAULT_TIME
+    assert [t["due_at_local_display"] for t in bulk["added"]] == [
+        "Dec 3, 2099 at 9:00 AM" + DEFAULT_TIME, "Dec 3, 2099 at 3:00 PM"]
+
+
+def test_a_deadline_with_a_time_has_no_default_note(user):
+    for value in ("2099-12-01T09:00", "tomorrow at 9 AM", "2099-12-01 15:00"):
+        result = dispatch(user, "create_task", {"title": value, "due_at_local": value})
+        assert DEFAULT_TIME not in result["due_at_local_display"], value
+
+
 def test_every_task_result_has_a_local_deadline_and_flags_the_past(user):
     created = dispatch(user, "create_task", {"title": "t", "due_at_local": "2099-12-01T09:00"})
     updated = dispatch(user, "update_task",
