@@ -189,6 +189,16 @@ def create_message(content, request_id="request-1", conversation_id=3, **fields)
     })
 
 
+TERMINALS = {"complete", "cancelled", "error"}
+
+
+def ended(websocket) -> bool:
+    """A final event was sent. The hub frees a conversation before sending it
+    (so a resend is not told "still answering"), so an empty hub alone does not
+    mean the event went out: seen on CI, where a test read only "start"."""
+    return any(m.get("type") in TERMINALS for m in websocket.sent_messages)
+
+
 async def wait_until(condition, timeout=1):
     async with asyncio.timeout(timeout):
         while not condition():
@@ -221,7 +231,7 @@ async def test_websocket_maps_stream_events_and_completed_suffix():
     websocket = FakeWebSocket([create_message("Hello")])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     assert websocket.accepted
     assert [event["type"] for event in websocket.sent_messages] == [
@@ -255,7 +265,7 @@ async def test_in_band_stream_error_is_redacted_after_partial_text(caplog):
     websocket = FakeWebSocket([create_message("Hello")])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     assert [event["type"] for event in websocket.sent_messages] == [
         "start", "chunk", "error",
@@ -288,7 +298,7 @@ async def test_failed_regeneration_shows_only_the_generic_error(failure):
     )])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     assert stub.requests[0].mode == "regenerate"
     error = websocket.sent_messages[-1]
@@ -314,7 +324,7 @@ async def test_grpc_stream_error_redacts_rpc_details(caplog):
     websocket = FakeWebSocket([create_message("Hello")])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     assert [event["type"] for event in websocket.sent_messages] == [
         "start", "error",
@@ -331,7 +341,7 @@ async def test_stream_without_terminal_event_reports_error():
     websocket = FakeWebSocket([create_message("Hello")])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     assert websocket.sent_messages[-1]["type"] == "error"
     assert websocket.sent_messages[-1]["error"] == (
@@ -375,7 +385,7 @@ async def test_websocket_passes_edit_and_regenerate_fields(mode, message, fields
     ])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     request = stub.requests[0]
     assert request.mode == mode
@@ -671,7 +681,7 @@ async def test_session_is_revalidated_for_each_message():
         user_id=1,
         revalidate_session=revalidate,
     )
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     assert revalidations == 1
 
@@ -869,7 +879,7 @@ async def test_websocket_forwards_attachment_ids(content, ids):
     websocket = FakeWebSocket([create_message(content, attachment_ids=ids)])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     request = stub.requests[0]
     assert (request.message, list(request.attachment_ids)) == (content, ids)
@@ -904,7 +914,7 @@ async def test_blank_edit_is_left_to_the_service():
     websocket = FakeWebSocket([create_message(" ", mode="edit", message_id=8)])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     stub.StreamMessage.assert_called_once()
 
@@ -926,7 +936,7 @@ async def test_only_attachment_errors_reach_the_browser(code, shown):
     websocket = FakeWebSocket([create_message("Hi", attachment_ids=[4])])
 
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
 
     assert websocket.sent_messages[-1]["type"] == "error"
     assert websocket.sent_messages[-1]["error"] == shown
@@ -1068,7 +1078,7 @@ async def fail_unseen(stub=None, **fields):
     stub = stub or FakeStub(lambda request: stream(request))
     websocket = FakeWebSocket([create_message("my prompt", **fields)])
     await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
-    await wait_until(lambda: hub.get(1, 3) is None)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
     return stub
 
 
