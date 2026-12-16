@@ -3464,6 +3464,66 @@ test("a note the assistant added shows a card that can undo it", async () => {
   assert.equal(page.$$(".note-card button").length, 0);
 });
 
+/** Save a user message and its reply in the fake database, then end the reply. */
+async function finishReply(page, request_id, prompt, reply, ids) {
+  page.db.messages[1].push(
+    { message_id: ids[0], conversation_id: 1, role: "user", content: prompt },
+    { message_id: ids[1], conversation_id: 1, role: "assistant", content: reply },
+  );
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+}
+
+const follows = (earlier, later) =>
+  Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+test("a saved card stays under its own reply after the next message", async () => {
+  // Seen live: the next message made the cards of earlier replies vanish.
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "note my groceries");
+  page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
+  await finishReply(page, request_id, "note my groceries", "📝 Note added.", [31, 32]);
+
+  await page.send("hello");
+  const card = page.$(".saved-card.note-card");
+  assert.ok(card, "the card is still shown");
+  const reply = page.$$("#thread .message").find((m) => m.textContent.includes("📝 Note added."));
+  const next = page.$$("#thread .message").find((m) => m.textContent.includes("hello"));
+  assert.ok(follows(reply, card) && follows(card, next), "between its reply and the next message");
+
+  page.click(savedButton(page, "Undo")); // still works
+  await tick(20);
+  assert.deepEqual(page.db.library.sent.filter((x) => x.method === "DELETE").map((x) => x.id), [7]);
+  assert.match(page.$(".note-card .pending-label").textContent, /Note removed/);
+});
+
+test("a saved book card stays through a quiet reload and the next message", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  page.click(page.$$(".book-card button").find((b) => b.textContent === "Save"));
+  await tick(20);
+  assert.match(page.$(".book-card").textContent, /Saved/);
+
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await tick(30);
+  assert.match(page.$(".book-card")?.textContent || "", /Saved/, "a reload keeps it");
+
+  await page.send("hello");
+  assert.match(page.$(".book-card")?.textContent || "", /Saved/, "the next message keeps it");
+});
+
+test("a card still waiting goes when the next message is sent", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  page.db.bookDrafts = {}; // the server ends it with the new run
+  await page.send("hello");
+  assert.equal(page.$(".book-card"), null);
+});
+
 test("a repeated item the user changed shows no Undo", async () => {
   const page = await boot({ db: libraryDb() });
   const request_id = await sendInChatA(page);

@@ -517,6 +517,8 @@ export function createChatStore() {
         // A message whose reply failed after its tools ran: its cards show under
         // the error, naming it, since no saved reply is there to hold them.
         failedPrompt: "",
+        // Finished cards of earlier replies, each kept under its reply (pastCards).
+        pastCards: [],
         loaded: false,
         notice: "",
         noticeIsError: false,
@@ -1920,7 +1922,44 @@ export function createChatStore() {
     return Math.max(0, ...chat.messages.map((m) => m.message_id ?? 0));
   }
 
+  // A new turn moves on from the cards under the newest reply. Finished ones
+  // (saved, applied, deleted, undone) stay under that reply for this page's
+  // life; ones still waiting go, as the server ends them with the new run.
+  // Each frame is a small chat-like holder, so the cards' buttons keep working.
+  function keepFinishedCards(chat) {
+    const done = (items) => items.filter((item) => item.done);
+    const frame = {
+      conversationId: chat.conversationId,
+      messageId: lastAssistantId(chat), // null: shown before the first message
+      toolResults: chat.toolResults,
+      journalDrafts: done(chat.journalDrafts),
+      trackerDrafts: done(chat.trackerDrafts),
+      bookDrafts: done(chat.bookDrafts || []),
+      clearCards: done(chat.clearCards),
+      notice: "",
+      bulkUndoing: false,
+      journalSeq: 0,
+      clearSeq: 0,
+    };
+    chat.toolResults = [];
+    chat.journalDrafts = chat.journalDrafts.filter((item) => !item.done);
+    chat.trackerDrafts = chat.trackerDrafts.filter((item) => !item.done);
+    chat.bookDrafts = (chat.bookDrafts || []).filter((item) => !item.done);
+    chat.clearCards = chat.clearCards.filter((item) => !item.done);
+    const shown = frame.toolResults.some(isCardResult) || summarizeBulkTasks(frame.toolResults)
+      || frame.journalDrafts.length || frame.trackerDrafts.length || frame.bookDrafts.length
+      || frame.clearCards.length;
+    // A failed turn's cards go: the message is sent again and makes its own.
+    if (shown && !chat.failedPrompt) chat.pastCards.push(frame);
+  }
+
+  function lastAssistantId(chat) {
+    const replies = chat.messages.filter((m) => m.role === "assistant" && m.message_id != null);
+    return replies.length ? replies[replies.length - 1].message_id : null;
+  }
+
   function startGeneration(chat, fields) {
+    keepFinishedCards(chat);
     chat.generation = {
       assistantMessageId: null, prompt: "", text: "", finishing: false,
       afterId: lastMessageId(chat), ...fields,
@@ -1984,6 +2023,7 @@ export function createChatStore() {
     // (a correction's card, or all of them after a failure).
     // A typed "yes" or "no" may answer a journal card without any tool call.
     const journalPending = chat.journalDrafts.some((draft) => !draft.done);
+    keepFinishedCards(chat);
     chat.journalDrafts = [];
     chat.trackerDrafts = [];
     chat.bookDrafts = [];
@@ -2602,9 +2642,15 @@ export function createChatStore() {
     try {
       const response = await api(`/api/conversations/${conversationId}/record-proposals`);
       if (generation !== userStateGeneration || seq !== chat.journalSeq || !response.ok) return;
-      chat.journalDrafts = response.data.journal;
-      chat.trackerDrafts = response.data.trackers;
-      chat.bookDrafts = response.data.books || [];
+      // The server lists only cards still waiting: finished ones stay shown.
+      const withFinished = (shown, listed) => [
+        ...shown.filter((item) => item.done
+          && !listed.some((other) => other.proposal_id === item.proposal_id)),
+        ...listed,
+      ];
+      chat.journalDrafts = withFinished(chat.journalDrafts, response.data.journal);
+      chat.trackerDrafts = withFinished(chat.trackerDrafts, response.data.trackers);
+      chat.bookDrafts = withFinished(chat.bookDrafts || [], response.data.books || []);
       emit();
     } catch {
       // The cards come back with the next load.
@@ -2657,7 +2703,12 @@ export function createChatStore() {
     try {
       const response = await api(`/api/conversations/${conversationId}/clear-cards`);
       if (generation !== userStateGeneration || seq !== chat.clearSeq || !response.ok) return;
-      chat.clearCards = response.data.cards;
+      const key = (card) => `${card.action}:${card.scope}`;
+      chat.clearCards = [
+        ...chat.clearCards.filter((card) => card.done
+          && !response.data.cards.some((other) => key(other) === key(card))),
+        ...response.data.cards,
+      ];
       emit();
     } catch {
       // The cards come back with the next load.

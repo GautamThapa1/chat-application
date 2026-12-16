@@ -224,6 +224,41 @@ function ChangeCards({ chat, message }) {
   );
 }
 
+// The finished cards of an earlier reply (pastCards in chatStore.js). `frame`
+// stands in for the chat, so each card's buttons act on the frame's own lists.
+function PastCards({ chat, messageId }) {
+  const frames = chat.pastCards.filter((frame) => frame.messageId === messageId);
+  return frames.map((frame, index) => {
+    const bulk = summarizeBulkTasks(frame.toolResults);
+    return (
+      <Fragment key={index}>
+        {frame.toolResults.some(isCardResult) && <ToolResults chat={frame} />}
+        {bulk && <TaskSummary chat={frame} summary={bulk} />}
+        {frame.journalDrafts.length > 0 && (
+          <div className="tool-results" aria-label="Journal drafts">
+            {frame.journalDrafts.map((d) => <JournalCard key={d.proposal_id} chat={frame} draft={d} />)}
+          </div>
+        )}
+        {frame.trackerDrafts.length > 0 && (
+          <div className="tool-results record-grid" aria-label="Record drafts">
+            {frame.trackerDrafts.map((d) => <TrackerCard key={d.proposal_id} chat={frame} draft={d} />)}
+          </div>
+        )}
+        {frame.bookDrafts.length > 0 && (
+          <div className="tool-results" aria-label="Book drafts">
+            {frame.bookDrafts.map((d) => <BookCard key={d.proposal_id} chat={frame} draft={d} />)}
+          </div>
+        )}
+        {frame.clearCards.length > 0 && (
+          <div className="tool-results" aria-label="Delete requests">
+            {frame.clearCards.map((c) => <ClearCard key={`${c.action}:${c.scope}`} chat={frame} card={c} />)}
+          </div>
+        )}
+      </Fragment>
+    );
+  });
+}
+
 function ToolResults({ chat }) {
   return (
     <div className="tool-results" aria-label="Tool results">
@@ -382,6 +417,7 @@ function ThreadContent() {
   return (
     <>
       {!visible.length && !gen && <EmptyState />}
+      <PastCards chat={chat} messageId={null} />
       {visible.map((message, index) => (
         <Fragment key={message.message_id ?? `pending-${index}`}>
           <Message
@@ -395,6 +431,8 @@ function ThreadContent() {
             .filter((draft) => draft.target_message_id === message.message_id
               && message.message_id !== (gen?.editMessageId ?? gen?.assistantMessageId))
             .map((draft) => <Draft key={draft.draft_id} chat={chat} draft={draft} />)}
+          {message.role === "assistant" && message.message_id != null
+            && <PastCards chat={chat} messageId={message.message_id} />}
         </Fragment>
       ))}
       {/* Normal messages are saved only when the reply ends, so the question is
