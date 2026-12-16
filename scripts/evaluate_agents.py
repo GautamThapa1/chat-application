@@ -24,6 +24,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import re
 import secrets
 import sys
@@ -35,11 +36,44 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.chat import (  # noqa: E402
-    db, journal, memory_store, record_proposals, records_client, text_items,
-)
+from backend.chat import db, memory_store, text_items  # noqa: E402
+from backend.chat.checkpoint_store import agent_saver  # noqa: E402
+from backend.orchestrator import proposals as card_answers  # noqa: E402
+from backend.orchestrator import record_logic, records_client  # noqa: E402
+from backend.orchestrator.grpc_session import Identity  # noqa: E402
+from backend.orchestrator.llm_ports import RecordsAdapter, turn_identity  # noqa: E402
 from backend.chat import db as _chat_db  # noqa: E402
 from backend.orchestrator.turns import time_context as _zone_time_context  # noqa: E402
+
+
+class _LocalCards:
+    """Card answers over this process's chat database (graph state, markers)."""
+
+    def saver(self, who):
+        return agent_saver()
+
+    def marker(self, who, conversation_id):
+        return _chat_db.turn_marker(who.user_id, conversation_id)
+
+    def clear_marker(self, who, conversation_id, request_id):
+        _chat_db.clear_turn_marker(who.user_id, conversation_id, request_id)
+
+
+def _wire_records() -> None:
+    """Records as the web app reaches it: a local records service (RECORDS_TARGET)."""
+    import grpc
+
+    from backend.generated import records_pb2_grpc
+    from backend.llm import ports
+
+    channel = grpc.insecure_channel(os.getenv("RECORDS_TARGET", records_client.DEFAULT_TARGET))
+    records_client.use(records_client.RecordsClient(records_pb2_grpc.RecordsServiceStub(channel)))
+    ports.set_default_records(RecordsAdapter())
+    card_answers.use(_LocalCards())
+
+
+def _who(user_id: int) -> Identity:
+    return Identity(user_id=user_id, timezone=_chat_db.get_user_timezone(user_id))
 
 
 def _time_context(user_id: int) -> str:
@@ -171,24 +205,24 @@ def _seed(user_id: int, chat: int, setup: dict) -> None:
     for title, due in setup.get("tasks", []):
         db.create_task(user_id, title, due)
     for item in setup.get("journal", []):
-        records_client.client().journal_create(user_id, journal.validate_fields({
+        records_client.client().journal_create(user_id, record_logic.validate_journal({
             "title": item["title"], "content": item["content"],
             "event_date": _day(user_id, item.get("days_ago", 0)),
             "category": item.get("category", "personal"), "tags": []}),
             f"seed:{secrets.token_hex(8)}")
     for item in setup.get("tracker_records", []):
-        record_proposals.apply(user_id, chat, proposals.new(
+        record_logic.apply(user_id, chat, proposals.new(
             "tracker", "create", _tracker_fields(user_id, item)), None)
     pending = [proposals.new("tracker", "create", _tracker_fields(user_id, item),
                              source_hash=_source_hash(item.get("message", "")))
                for item in setup.get("tracker_drafts", [])]
     if pending:
-        asyncio.run(record_proposals.seed_pending(user_id, chat, pending))
+        asyncio.run(card_answers.seed_pending(_who(user_id), chat, pending))
 
 
 def _after(user_id: int, chat: int) -> dict:
     count = lambda kind: text_items.list_items(kind, user_id, 100, 0)[1]  # noqa: E731
-    cards = asyncio.run(record_proposals.list_pending(user_id, chat))
+    cards = asyncio.run(card_answers.list_pending(_who(user_id), chat))
     return {
         "notes": count(text_items.NOTE), "memories": count(text_items.MEMORY),
         "tasks": len(db.get_tasks(user_id)),
@@ -200,7 +234,12 @@ def _after(user_id: int, chat: int) -> dict:
 
 
 async def run_case(case: dict, client, aio, model: str, user_id: int) -> dict:
-    """One whole turn of a case, on a fresh user's data."""
+    """One whole turn of a case, on a fresh user's data, as that user."""
+    with turn_identity(await asyncio.to_thread(_who, user_id)):
+        return await _run_case(case, client, aio, model, user_id)
+
+
+async def _run_case(case: dict, client, aio, model: str, user_id: int) -> dict:
     record = {"id": case["id"], "tools": [], "reply": "", "error": "", "calls": 0,
               "seconds": 0.0, "after": {}}
     chat = (await asyncio.to_thread(db.create_conversation, user_id, case["id"]))["id"]
@@ -260,6 +299,7 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
     (run_dir / "cases.json").write_text(json.dumps(cases, indent=1, ensure_ascii=False))
 
     budget = Budget(max_calls)
+    _wire_records()
 
     async def run_all():
         total, done = len(cases) * repeats, 0

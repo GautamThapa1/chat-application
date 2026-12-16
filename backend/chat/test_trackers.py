@@ -5,11 +5,13 @@ from decimal import Decimal
 
 import pytest
 
-from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, record_proposals, trackers
-from backend.chat.proposal_testing import dismiss, pending, save, tracker
+from backend.chat import db
+from backend.orchestrator import record_logic
+from tests import user_proposals as record_proposals
+from tests.proposal_testing import dismiss, pending, save, tracker
 from backend.llm import proposals
 from backend.llm.tracker_units import format_amount
 
@@ -37,7 +39,7 @@ def chat(user):
 
 def saved(user_id, conversation_id, source_hash="", **changes):
     return record_proposals.apply(user_id, conversation_id, proposals.new(
-        "tracker", "create", trackers.validate({**LUNCH, **changes}),
+        "tracker", "create", record_logic.validate_tracker({**LUNCH, **changes}),
         source_hash=source_hash), None)
 
 
@@ -66,14 +68,14 @@ def test_one_record_holds_amounts_in_different_units(user, chat):
         "by_unit": {"km": 500, "min": 2800}, "count": 1, "records": [],
         "by_category": {"workout": {"count": 1, "by_unit": {"km": 500, "min": 2800}}}}
     with pytest.raises(db.InvalidInput):
-        trackers.validate({**run, "amounts": run["amounts"][:1] * 2})
+        record_logic.validate_tracker({**run, "amounts": run["amounts"][:1] * 2})
 
 
 def test_bad_fields_are_refused(user, chat):
     for change in ({"category": "snacks"}, {"amounts": []}, {"note": "x" * 201},
                    {"amounts": [{"unit": "parsec", "amount_x100": 1}]}):
         with pytest.raises(db.InvalidInput):
-            trackers.validate({**LUNCH, **change})
+            record_logic.validate_tracker({**LUNCH, **change})
 
 
 def test_totals_filter_by_period_category_and_user(user, other_user, chat):
@@ -136,7 +138,7 @@ def test_deleting_the_chat_drops_its_proposals_but_keeps_records(user, chat):
 
 def test_records_from_the_same_message_are_found(user, chat):
     saved(user, chat, source_hash="abc")
-    from backend.chat.records_client import client
+    from backend.orchestrator.records_client import client
 
     [found] = client().tracker_recent(user, chat, "abc", since=0)
     assert found["category"] == "food"

@@ -38,7 +38,7 @@ def test_chat_data_adapter_implements_every_port_method():
 
 
 def test_records_adapter_implements_every_records_port_method():
-    from backend.chat.llm_records import RecordsAdapter
+    from backend.orchestrator.llm_ports import RecordsAdapter
 
     adapter, methods = RecordsAdapter(), _port_methods(ports.RecordsPort)
     assert len(methods) > 10

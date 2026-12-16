@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat.proposal_testing import journal_entry, save, saved_record
+from tests.proposal_testing import journal_entry, save, saved_record
 from backend.chat import db, trackers
 from backend.llm.journal_tools import today_for
 from tests.chat.test_supervisor import Models, call, response, turn

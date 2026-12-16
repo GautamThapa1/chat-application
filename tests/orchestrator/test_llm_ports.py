@@ -11,7 +11,11 @@ from backend.chat.grpc_test_support import make_user
 from backend.chat.test_chat_stream_integration import _Client, grpc_runtime  # noqa: F401
 from backend.llm import ports
 from backend.orchestrator.grpc_session import Identity
-from backend.orchestrator.llm_ports import RemoteData, RemoteRecords, RpcCheckpointSaver
+from backend.orchestrator import records_client as _records_client
+from backend.orchestrator.llm_ports import RecordsAdapter, RemoteData, RpcCheckpointSaver
+
+# Captured at import, before the test setup lets helpers call records freely.
+_REAL_METADATA = _records_client._metadata
 
 
 @pytest.fixture
@@ -75,19 +79,6 @@ def test_remote_turn_create_goes_through_the_request_tuple(data):
     assert len(data.search_notes(user_id, "Plan")) == 1
 
 
-def test_remote_records_sends_dates_as_iso(remote, monkeypatch):
-    from backend.chat import data_rpc
-
-    seen = {}
-    monkeypatch.setattr(data_rpc._records, "tracker_totals",
-                        lambda user_id, start, end, category="", unit="":
-                        seen.update(start=start) or {"rows": []})
-    user_id, _, stub, who = remote
-    assert RemoteRecords(stub, who).tracker_totals(user_id, date(2026, 12, 1), None) == \
-        {"rows": []}
-    assert seen == {"start": date(2026, 12, 1)}
-
-
 def test_rpc_checkpoint_saver_round_trips_through_chat(remote):
     user_id, conversation, stub, who = remote
     saver = RpcCheckpointSaver(stub, who)
@@ -103,13 +94,18 @@ def test_rpc_checkpoint_saver_round_trips_through_chat(remote):
     assert saver.get_tuple(config) is None
 
 
-def test_remote_records_without_an_identity_uses_the_turns(remote):
+def test_records_adapter_takes_the_user_from_the_turn(remote, monkeypatch):
+    """The records port is process-wide: each call carries the identity of the
+    turn or card answer running in its context, and names no other user."""
+    from backend.orchestrator import records_client
     from backend.orchestrator.llm_ports import turn_identity
 
-    user_id, _, stub, who = remote
-    shared = RemoteRecords(stub)
-    with pytest.raises(RuntimeError):
-        shared.books_enabled(user_id)
+    monkeypatch.setattr(records_client, "_metadata", _REAL_METADATA)
+    user_id, _, _, who = remote
+    adapter = RecordsAdapter()
+    with pytest.raises(PermissionError):
+        adapter.books_enabled(user_id)  # no turn running
     with turn_identity(who):
+        assert adapter.books_enabled(user_id) is False
         with pytest.raises(PermissionError):
-            shared.books_enabled(user_id + 1)
+            adapter.books_enabled(user_id + 1)

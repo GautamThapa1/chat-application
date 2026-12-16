@@ -6,11 +6,13 @@ import time
 import grpc
 import pytest
 
-from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
 from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
-from backend.chat import db, journal, record_proposals
+from backend.chat import db
+from backend.orchestrator import record_logic
+from tests import user_proposals as record_proposals
 from backend.llm import proposals
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, chat_setup,
@@ -45,15 +47,15 @@ def _park(user_id, conversation, proposal):
 
 
 def create(user_id, conversation, **changes):
-    fields = journal.validate_fields({**FIELDS, **changes})
+    fields = record_logic.validate_journal({**FIELDS, **changes})
     return _park(user_id, conversation, proposals.new(
         "journal", "create", fields, summary=fields["title"]))
 
 
 def change(user_id, conversation, entry, action, **changes):
     return _park(user_id, conversation, proposals.new(
-        "journal", action, journal.validate_fields({**entry, **changes}),
-        record_id=entry["id"], base_version=journal.entry_version(entry)))
+        "journal", action, record_logic.validate_journal({**entry, **changes}),
+        record_id=entry["id"], base_version=record_logic.entry_version(entry)))
 
 
 def confirm(user_id, conversation, proposal, edits=None):
@@ -211,36 +213,6 @@ def test_editing_a_message_to_yes_confirms_nothing(chat_setup):
     last = db.get_conversation_messages(user_id, chat)[-2]["id"]
     send(chat_setup, "yes", mode="edit", message_id=last)
     assert entries(user_id) == []
-
-
-# ---- RPCs ----------------------------------------------------------------- #
-def test_rpcs_list_save_and_dismiss(grpc_runtime):
-    user_id, _, chat, metadata, start_server = grpc_runtime
-    stub = start_server(_Client())
-    first = create(user_id, chat)
-    second = create(user_id, chat, title="Other")
-    listed = stub.ListRecordProposals(
-        chat_pb2.ListRecordProposalsRequest(conversation_id=chat), metadata=metadata)
-    assert [p.journal.title for p in listed.proposals] == ["Proposal", "Other"]
-    done = stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
-        conversation_id=chat, proposal_id=first["proposal_id"], decision="save"),
-        metadata=metadata)
-    assert (done.status, done.action) == ("saved", "create") and len(entries(user_id)) == 1
-    assert done.record_id == entries(user_id)[0]["id"]
-    stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
-        conversation_id=chat, proposal_id=second["proposal_id"], decision="dismiss"),
-        metadata=metadata)
-    again = stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
-        conversation_id=chat, proposal_id=second["proposal_id"], decision="save"),
-        metadata=metadata)
-    assert (again.status, again.message) == ("refused", "This draft is no longer pending.")
-    with pytest.raises(grpc.RpcError) as error:
-        stub.ResolveRecordProposal(chat_pb2.ResolveRecordProposalRequest(
-            conversation_id=chat, proposal_id="x", decision="maybe"), metadata=metadata)
-    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
-    with pytest.raises(grpc.RpcError) as error:
-        stub.ListRecordProposals(chat_pb2.ListRecordProposalsRequest(conversation_id=chat))
-    assert error.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
 
 def test_card_edits_cannot_set_a_future_date(user, chat):

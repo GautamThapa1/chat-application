@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, trackers
-from backend.chat.proposal_testing import pending, save, saved_record, tracker
+from tests.proposal_testing import pending, save, saved_record, tracker
 from backend.llm import gemini_chat
 from backend.llm.turn_control import TurnControl
 

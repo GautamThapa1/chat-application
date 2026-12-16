@@ -259,35 +259,6 @@ def test_save_turn_refuses_bad_change_cards(grpc_runtime):
     assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
 
 
-def test_typed_answer_leaves_ordinary_messages_to_the_model(grpc_runtime):
-    user_id, _, _, metadata, start_server = grpc_runtime
-    stub = start_server(_Client())
-    conversation = db.create_conversation(user_id, "Chat")["id"]
-    got = stub.TypedAnswer(chat_pb2.TypedAnswerRequest(
-        conversation_id=conversation, message="yes",
-        history_json='[{"role": "assistant", "content": "Hi"}]'), metadata=metadata)
-    assert not got.answered
-
-
-def test_typed_answer_uses_record_proposals(grpc_runtime, monkeypatch):
-    from backend.chat import record_proposals
-
-    seen = {}
-
-    async def fake(user_id, conversation_id, message, history, request_id=""):
-        seen.update(user_id=user_id, message=message, history=history)
-        return "Dismissed. Nothing was saved."
-
-    monkeypatch.setattr(record_proposals, "typed_answer", fake)
-    user_id, _, _, metadata, start_server = grpc_runtime
-    stub = start_server(_Client())
-    conversation = db.create_conversation(user_id, "Chat")["id"]
-    got = stub.TypedAnswer(chat_pb2.TypedAnswerRequest(
-        conversation_id=conversation, message="no", history_json="[]"), metadata=metadata)
-    assert got.answered and got.reply == "Dismissed. Nothing was saved."
-    assert seen == {"user_id": user_id, "message": "no", "history": []}
-
-
 def test_delete_checkpoint_thread_takes_the_proposal_lock(grpc_runtime, monkeypatch):
     from backend.chat import record_proposals
 
@@ -308,7 +279,7 @@ def test_delete_checkpoint_thread_takes_the_proposal_lock(grpc_runtime, monkeypa
 # --- A turn that never finished leaves no cards (the web app may die mid-turn).
 
 def _park_card(user_id, conversation):
-    from backend.chat import proposal_testing
+    from tests import proposal_testing
 
     return proposal_testing.tracker(user_id, conversation, "create", {
         "category": "food", "event_date": "2026-12-10", "note": "",
@@ -316,9 +287,20 @@ def _park_card(user_id, conversation):
 
 
 def _cards(stub, metadata, conversation):
-    return list(stub.ListRecordProposals(
-        chat_pb2.ListRecordProposalsRequest(conversation_id=conversation),
-        metadata=metadata).proposals)
+    """The cards the web app would list, reading markers and graph state over
+    chat's RPCs (GetTurnMarker, the checkpoint RPCs)."""
+    import asyncio
+
+    from backend.orchestrator import proposals
+    from backend.orchestrator.grpc_session import Identity
+
+    user_id = int(dict(metadata)["x-user-id"])
+    proposals.use(proposals.ChatBackend(stub))
+    try:
+        return asyncio.run(proposals.list_pending(Identity(user_id, "UTC"), conversation))
+    finally:
+        from tests.proposals_local import LocalBackend
+        proposals.use(LocalBackend())
 
 
 def _begin(stub, metadata, conversation, request_id):
@@ -328,7 +310,7 @@ def _begin(stub, metadata, conversation, request_id):
 
 
 def test_restart_mid_turn_leaves_no_half_saved_turn(grpc_runtime, monkeypatch):
-    from backend.chat import record_proposals
+    from backend.orchestrator import proposals as record_proposals
 
     user_id, _, _, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
@@ -342,12 +324,12 @@ def test_restart_mid_turn_leaves_no_half_saved_turn(grpc_runtime, monkeypatch):
     with monkeypatch.context() as patched:  # the marker outlived any turn
         patched.setattr(record_proposals.time, "time", lambda: later)
         assert _cards(stub, metadata, conversation) == []
-    from backend.chat import proposal_testing
+    from tests import proposal_testing
     assert proposal_testing.pending(user_id, conversation) == []  # the thread was dropped
 
 
 def test_the_next_turn_drops_the_cards_of_a_turn_that_died(grpc_runtime):
-    from backend.chat import proposal_testing
+    from tests import proposal_testing
 
     user_id, _, _, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
@@ -371,7 +353,7 @@ def test_cards_of_a_saved_turn_show(grpc_runtime):
 
 
 def test_end_turn_clears_the_marker_and_may_drop_the_thread(grpc_runtime):
-    from backend.chat import proposal_testing
+    from tests import proposal_testing
 
     user_id, _, _, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
@@ -387,3 +369,16 @@ def test_end_turn_clears_the_marker_and_may_drop_the_thread(grpc_runtime):
                                          request_id="fails-late", forget=True),
                  metadata=metadata)
     assert proposal_testing.pending(user_id, conversation) == []
+
+
+def test_get_turn_marker_reports_the_running_turn(grpc_runtime):
+    user_id, _, _, metadata, start_server = grpc_runtime
+    stub = start_server(_Client())
+    conversation = db.create_conversation(user_id, "Chat")["id"]
+    empty = stub.GetTurnMarker(chat_pb2.GetTurnMarkerRequest(conversation_id=conversation),
+                               metadata=metadata)
+    assert empty.request_id == ""
+    _begin(stub, metadata, conversation, "running")
+    found = stub.GetTurnMarker(chat_pb2.GetTurnMarkerRequest(conversation_id=conversation),
+                               metadata=metadata)
+    assert found.request_id == "running" and found.started_at > 0 and found.kind == ""

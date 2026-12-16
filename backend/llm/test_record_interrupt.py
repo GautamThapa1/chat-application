@@ -9,9 +9,10 @@ import json
 
 import pytest
 
-from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
-from backend.chat import db, journal, record_proposals, trackers
+from backend.chat import db
+from tests import user_proposals as record_proposals
 from backend.chat.checkpoint_store import agent_saver, thread_id_for
 from backend.chat.grpc_test_support import make_user
 from backend.llm import ports

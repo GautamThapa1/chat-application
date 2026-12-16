@@ -20,6 +20,11 @@ from backend.orchestrator import turns
 from tests.records_inprocess import records_stubs
 from backend.orchestrator.grpc_session import Identity
 
+from backend.orchestrator import records_client as _records_client
+
+# Captured at import, before the test setup lets helpers call records freely.
+_REAL_RECORDS_METADATA = _records_client._metadata
+
 
 @pytest.fixture
 def chat(tmp_path, monkeypatch):
@@ -106,18 +111,19 @@ def test_turns_beyond_the_limit_are_refused_as_resource_exhausted(chat):
 
 
 def test_a_turn_reaches_records_through_the_web_apps_own_port(chat, monkeypatch):
-    """In production the library's records port is RemoteRecords, which takes
+    """In production the library's records port is RecordsAdapter, which takes
     the user from the running turn; it must work inside a real turn."""
-    from backend.chat import data_rpc
     from backend.llm import ports
     from backend.llm.graph import book_question
-    from backend.orchestrator.llm_ports import RemoteRecords
+    from backend.orchestrator import records_client
+    from backend.orchestrator.llm_ports import RecordsAdapter
 
-    user_id, _, _, sync_stub = chat
+    user_id, _, _, _ = chat
     asked = []
-    monkeypatch.setattr(data_rpc._records, "books_enabled",
-                        lambda user: asked.append(user) or False)
-    monkeypatch.setattr(ports, "_records", RemoteRecords(sync_stub))
+    real = _REAL_RECORDS_METADATA  # enforces the turn's identity
+    monkeypatch.setattr(records_client.RecordsClient, "books_enabled",
+                        lambda self, user: (real(user), asked.append(user))[1] or False)
+    monkeypatch.setattr(ports, "_records", RecordsAdapter())
     book_question._cache.clear()
 
     events = run_turn(chat, _Client([_chunk("Hi.")]), request_id="records-req")

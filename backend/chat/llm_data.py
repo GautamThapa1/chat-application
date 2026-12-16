@@ -131,5 +131,3 @@ class ChatDataAdapter:
 
 ports.set_default(ChatDataAdapter())
 ports.set_default_checkpoints(checkpoint_store.turn_checkpoint)
-
-from backend.chat import llm_records  # noqa: E402,F401 - registers records access

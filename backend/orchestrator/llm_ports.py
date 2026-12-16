@@ -1,7 +1,8 @@
-"""The LLM library's ports for a turn the orchestrator runs (plan 3).
+"""The LLM library's ports for a turn the orchestrator runs (plans 3 and 2b).
 
-``RemoteData`` (``ports.ChatData``) and ``RemoteRecords`` (``ports.RecordsPort``)
-call chat's ``CallData`` RPC; ``RpcCheckpointSaver`` keeps LangGraph state in
+``RemoteData`` (``ports.ChatData``) calls records for notes, memories and tasks
+and chat's ``CallData`` for the rest; ``RecordsAdapter`` (``ports.RecordsPort``)
+calls records; ``RpcCheckpointSaver`` keeps LangGraph state in
 chat through the checkpoint RPCs. Every call carries the turn's identity, and
 chat takes the user from it: a ``user_id`` the library passes that is not the
 identity's user is refused here, before anything is sent.
@@ -39,6 +40,7 @@ import grpc
 
 from backend.generated import chat_pb2, records_pb2
 from backend.llm import ports
+from backend.orchestrator import record_logic, records_client
 from backend.orchestrator.grpc_session import Identity, internal_metadata
 
 DATA_TIMEOUT_SECONDS = 30
@@ -59,9 +61,14 @@ _ERRORS = {
 
 
 # The identity of the turn running in this context (worker threads started with
-# asyncio.to_thread inherit it). RemoteRecords is the library's one process-wide
+# asyncio.to_thread inherit it). RecordsAdapter is the library's one process-wide
 # records port, so it takes the user from here.
 _turn_identity: ContextVar[Identity | None] = ContextVar("turn_identity", default=None)
+
+
+def current_identity() -> Identity | None:
+    """The identity of the turn or card answer running in this context."""
+    return _turn_identity.get()
 
 
 @contextlib.contextmanager
@@ -267,11 +274,71 @@ class RemoteData(_Remote):
         return found.outcome, json.loads(found.item_json), found.used_key
 
 
-class RemoteRecords(_Remote):
-    """``ports.RecordsPort`` over chat's ``CallData`` (chat calls records)."""
+class RecordsAdapter:
+    """``ports.RecordsPort`` straight to records (plan 2b): the user's calls
+    carry the identity of the turn or card answer running in this context."""
 
-    protocol = ports.RecordsPort
-    _pure = frozenset({"journal_validate_fields", "journal_entry_version", "tracker_version"})
+    def normalize(self, user_id: int, type_name: str, action: str, fields: dict,
+                  source_text: str = "") -> dict:
+        return records_client.client().normalize(user_id, type_name, action, fields,
+                                                 source_text)
+
+    # Journal
+    def journal_validate_fields(self, raw: dict) -> dict:
+        return record_logic.validate_journal(raw)
+
+    def journal_matching_ids(self, user_id: int, start: date | None, end: date | None,
+                             category: str = "", topic: str = "",
+                             query_vector: list[float] | None = None,
+                             model: str = "") -> list[int]:
+        return records_client.client().journal_search(user_id, start, end, category, topic,
+                                                      query_vector, model)
+
+    def journal_get_entries(self, user_id: int, ids: list[int]) -> list[dict]:
+        return records_client.client().journal_get(user_id, ids)
+
+    def journal_get_entry(self, user_id: int, entry_id: int) -> dict | None:
+        return record_logic.get_entry(user_id, entry_id)
+
+    def journal_entry_version(self, entry: dict) -> str:
+        return entry.get("version") or record_logic.entry_version(entry)
+
+    def apply_record_proposal(self, user_id: int, conversation_id: int, proposal: dict,
+                              edits: dict | None) -> dict:
+        return record_logic.apply(user_id, conversation_id, proposal, edits)
+
+    # Books
+    def books_enabled(self, user_id: int) -> bool:
+        return records_client.client().books_enabled(user_id)
+
+    def book_list(self, user_id: int, start: date | None, end: date | None) -> list[dict]:
+        return records_client.client().book_list(user_id, start, end)[0]
+
+    # Trackers
+    def tracker_get_record(self, user_id: int, record_id: int) -> dict | None:
+        return records_client.client().tracker_get(user_id, record_id)
+
+    def tracker_version(self, record: dict) -> str:
+        return record_logic.tracker_version(record)
+
+    def tracker_totals(self, user_id: int, start: date | None, end: date | None,
+                       category: str = "", unit: str = "") -> dict:
+        return records_client.client().tracker_totals(user_id, start, end, category, unit)
+
+    def tracker_records_from_message(self, user_id: int, conversation_id: int,
+                                     source_hash: str, since: int) -> list[dict]:
+        return records_client.client().tracker_recent(user_id, conversation_id, source_hash,
+                                                      since)
+
+    def tracker_newest_record_from(self, user_id: int, conversation_id: int) -> dict | None:
+        return records_client.client().tracker_newest(user_id, conversation_id)
+
+    def tracker_list_records(self, user_id: int, start: date | None = None,
+                             end: date | None = None, category: str = "") -> list[dict]:
+        hidden = ("source_hash", "version", "conversation_id")
+        return [{k: v for k, v in record.items() if k not in hidden}
+                for record in records_client.client().tracker_list(
+                    user_id, start, end, category)[0]]
 
 
 # --------------------------------------------------------------------------- #

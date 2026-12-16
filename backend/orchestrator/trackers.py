@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from backend.generated import chat_pb2, records_pb2
+from backend.generated import records_pb2
 from backend.orchestrator import records
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
@@ -61,12 +61,6 @@ def _fields(fields) -> dict:
         "category": fields.category, "event_date": fields.event_date, "note": fields.note,
         "amounts": [{"unit": a.unit, "amount": a.amount} for a in fields.amounts],
     }
-
-
-def _message_fields(fields: Fields) -> chat_pb2.TrackerFields:
-    return chat_pb2.TrackerFields(
-        category=fields.category, event_date=fields.event_date, note=fields.note,
-        amounts=[chat_pb2.TrackerAmount(unit=a.unit, amount=a.amount) for a in fields.amounts])
 
 
 def _record(record) -> dict:

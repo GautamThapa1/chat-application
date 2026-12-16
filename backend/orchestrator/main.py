@@ -29,7 +29,8 @@ setup_logging("orchestrator")
 from backend.llm import ports
 from backend.orchestrator import turns
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
-from backend.orchestrator.llm_ports import RemoteRecords
+from backend.orchestrator import proposals, records_client
+from backend.orchestrator.llm_ports import RecordsAdapter
 from backend.orchestrator.reminders_worker import ReminderWorker
 from backend.generated import auth_pb2_grpc, chat_pb2_grpc, records_pb2_grpc
 from backend.orchestrator import (
@@ -87,11 +88,15 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     if not api_key:
         raise RuntimeError("Set GEMINI_API_KEY: the web app runs the chat turns.")
     gemini_client = genai.Client(api_key=api_key, http_options=turns.build_http_options())
-    ports.set_default_records(RemoteRecords(sync_stub))
-    # Records holds notes, memories and tasks (plan 2b); the ports run in threads.
+    # Records holds notes, memories, tasks, journal entries, tracker records and
+    # books (plan 2b); the library's ports and card answers run in threads.
     records_sync_channel = grpc.insecure_channel(
         os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
     records_sync = records_pb2_grpc.RecordsServiceStub(records_sync_channel)
+    records_client.use(records_client.RecordsClient(records_sync))
+    ports.set_default_records(RecordsAdapter())
+    # Card answers resume graph state kept in chat (its checkpoint RPCs).
+    proposals.use(proposals.ChatBackend(sync_stub))
     app.state.turn_runner = turns.TurnRunner(
         chat_aio=app.state.grpc_stub, chat_sync=sync_stub, gemini_client=gemini_client,
         gemini_aio=gemini_client.aio, records_aio=app.state.records_stub,

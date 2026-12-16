@@ -5,8 +5,8 @@ from datetime import date
 import pytest
 
 from backend.chat import db
-from backend.chat.proposal_testing import park, pending, save
-from backend.chat.records_client import client
+from tests.proposal_testing import park, pending, save
+from backend.orchestrator.records_client import client
 from backend.llm import proposals
 from backend.llm.graph import book_question
 from tests.chat.test_supervisor import Models, call, response, text, tool_names, turn, user  # noqa: F401
@@ -65,8 +65,8 @@ def test_saving_a_book_card_twice_saves_one_book(user, on):
     first = save(user, chat, card)
     assert first["title"] == "Dune"
     assert save(user, chat, card) is None  # no longer pending
-    from backend.chat import books
-    assert books.apply_proposal(user, chat, card, None) == first  # the key's answer
+    from backend.orchestrator import record_logic
+    assert record_logic.apply(user, chat, card, None) == first  # the key's answer
     assert client().book_list(user)[1] == 1
 
 

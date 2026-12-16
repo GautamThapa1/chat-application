@@ -164,50 +164,6 @@ def _save_claimed_stop(request, user_id: int, mode: str, text: str,
     )
 
 
-def _journal_fields(values: dict) -> chat_pb2.JournalFields:
-    return chat_pb2.JournalFields(**{name: values[name] for name in journal.EDITABLE})
-
-
-def _tracker_fields(values: dict) -> chat_pb2.TrackerFields:
-    return chat_pb2.TrackerFields(
-        category=values["category"], event_date=values["event_date"], note=values["note"],
-        amounts=[chat_pb2.TrackerAmount(unit=a["unit"], amount=a["amount_x100"] / 100)
-                 for a in values["amounts"]])
-
-
-def _record_proposal(card: dict) -> chat_pb2.RecordProposal:
-    if card["type"] == "book":
-        return chat_pb2.RecordProposal(
-            proposal_id=card["proposal_id"], type="book", action=card["action"],
-            record_id=card["record_id"] or 0, unchanged=card["unchanged"],
-            created_at=card["created_at"], book=chat_pb2.BookFields(**card["fields"]))
-    journal_type = card["type"] == "journal"
-    fields, before = card["fields"], card.get("before")
-    convert = _journal_fields if journal_type else _tracker_fields
-    name = "journal" if journal_type else "tracker"
-    return chat_pb2.RecordProposal(
-        proposal_id=card["proposal_id"], type=card["type"], action=card["action"],
-        record_id=card["record_id"] or 0, unchanged=card["unchanged"],
-        created_at=card["created_at"],
-        **{name: convert(fields)}, **({f"{name}_before": convert(before)} if before else {}),
-    )
-
-
-def _tracker_edits(fields: chat_pb2.TrackerFields) -> dict:
-    """Card edits as stored values; to_x100 refuses a bad amount (InvalidInput)."""
-    return {
-        "category": fields.category, "event_date": fields.event_date, "note": fields.note,
-        "amounts": [{"unit": a.unit, "amount_x100": to_x100(a.amount)}
-                    for a in fields.amounts],
-    }
-
-
-
-
-
-
-
-
 _NO_CLEAR_CARD = "This request has expired or was already answered. Ask again."
 _EMPTY_MESSAGE = "Message content must not be empty."
 
@@ -458,6 +414,23 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await record_proposals.forget_thread(user_id, conversation_id)
         return chat_pb2.DeleteCheckpointThreadResponse()
 
+    async def GetTurnMarker(self, request, context):
+        """The chat's running-turn marker, for the web app's card answers."""
+        await self._own_conversation(context, request.conversation_id)
+        marker = await asyncio.to_thread(
+            db.turn_marker, current_user_id(), request.conversation_id)
+        if marker is None:
+            return chat_pb2.TurnMarker()
+        return chat_pb2.TurnMarker(request_id=marker["request_id"],
+                                   started_at=int(marker["started_at"]),
+                                   kind=marker["kind"] or "")
+
+    async def ClearJournalQuestions(self, request, context):
+        """The journal was deleted (its card, in the web app): drop the saved
+        journal questions, which name its entries."""
+        await asyncio.to_thread(journal.clear_questions, current_user_id())
+        return chat_pb2.ClearJournalQuestionsResponse()
+
     async def EndTurn(self, request, context):
         """A turn ended without a saved reply: clear its marker and, if its graph
         ran (forget), drop the thread so it leaves no cards."""
@@ -466,21 +439,6 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await record_proposals.end_turn(
             current_user_id(), request.conversation_id, request.request_id, request.forget)
         return chat_pb2.EndTurnResponse()
-
-    async def TypedAnswer(self, request, context):
-        """A typed yes or no to the journal card the last reply offered,
-        answered here, where card answers hold the thread's lock."""
-        await self._own_conversation(context, request.conversation_id)
-        try:
-            history = json.loads(request.history_json or "[]")
-        except ValueError:
-            history = None
-        if not isinstance(history, list):
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
-        reply = await record_proposals.typed_answer(
-            current_user_id(), request.conversation_id, request.message, history,
-            request.request_id)
-        return chat_pb2.TypedAnswerResponse(answered=reply is not None, reply=reply or "")
 
     async def ReserveWebSearch(self, request, context):
         if min(request.daily_limit, request.monthly_limit, request.user_monthly_limit) < 1:
@@ -604,6 +562,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             removed_message_ids=sorted(set(before) - set(after)))
 
     async def ClaimClearCard(self, request, context):
+        if request.action not in clear_cards.ACTIONS:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown delete card.")
         user_id = current_user_id()
 
         def claim():
@@ -644,7 +604,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await asyncio.to_thread(finish)
         except db.ConfirmationInvalid:
             pass  # already finished: a retry after the delete
-        return chat_pb2.ConfirmClearCardResponse()
+        return chat_pb2.FinishClearCardResponse()
 
     async def ForgetUnparked(self, request, context):
         """After a note, memory or task is deleted in records: saved agent state
@@ -684,49 +644,11 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await context.abort(grpc.StatusCode.NOT_FOUND, "Draft not found.")
         return chat_pb2.DeleteStoppedDraftResponse(success=True)
 
-    async def ListRecordProposals(self, request, context):
-        cards = await record_proposals.list_pending(current_user_id(), request.conversation_id)
-        return chat_pb2.ListRecordProposalsResponse(
-            proposals=[_record_proposal(card) for card in cards])
-
-    async def ResolveRecordProposal(self, request, context):
-        edits = None
-        try:
-            if request.HasField("journal_edits"):
-                edits = {name: getattr(request.journal_edits, name) for name in journal.EDITABLE}
-                edits["tags"] = list(edits["tags"])
-            elif request.HasField("tracker_edits"):
-                edits = _tracker_edits(request.tracker_edits)
-            outcome = await record_proposals.resolve(
-                current_user_id(), request.conversation_id, request.proposal_id,
-                request.decision, edits)
-        except ValueError as exc:
-            await _abort_invalid(context, exc)
-        record = outcome["record"] or {}
-        return chat_pb2.ResolveRecordProposalResponse(
-            status=outcome["status"], message=outcome["message"],
-            action=record.get("action", ""),
-            record_id=record.get("entry_id") or record.get("record_id") or 0)
-
     async def ListClearCards(self, request, context):
         cards = await asyncio.to_thread(
-            clear_cards.list_cards, current_user_id(), request.conversation_id,
-            request.items_unread)
+            clear_cards.list_cards, current_user_id(), request.conversation_id)
         return chat_pb2.ListClearCardsResponse(
             cards=[chat_pb2.ClearCard(**card) for card in cards])
-
-    async def ConfirmClearCard(self, request, context):
-        if request.action not in clear_cards.ACTIONS:
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown delete card.")
-        try:
-            done = await asyncio.to_thread(
-                clear_cards.confirm, current_user_id(), request.conversation_id, request.action,
-                request.scope)
-        except db.ConfirmationInvalid:
-            await context.abort(grpc.StatusCode.NOT_FOUND, _NO_CLEAR_CARD)
-        logger.info("Delete card confirmed action=%s deleted=%d user_id=%d",
-                    done["action"], done["deleted_count"], current_user_id())
-        return chat_pb2.ConfirmClearCardResponse(**done)
 
     async def DismissClearCard(self, request, context):
         if not await asyncio.to_thread(

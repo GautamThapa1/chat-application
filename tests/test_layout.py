@@ -152,3 +152,13 @@ def test_services_import_no_outside_client():
                     if name.startswith(OUTSIDE_CLIENTS):
                         found.append(f"{path.relative_to(ROOT)}: {name}")
     assert found == []
+
+
+def test_chat_does_not_call_records():
+    """Plan 2b: the web app answers cards and serves the library's records
+    port itself, so chat holds no records client."""
+    callers = [str(path.relative_to(ROOT)) for path in _code_files("backend.chat")
+               if any(m.startswith("backend.generated.records_pb2")
+                      or m == "backend.generated" and "records_pb2" in path.read_text()
+                      for m in _imported_modules(path))]
+    assert callers == []

@@ -176,19 +176,19 @@ def test_records_and_the_library_read_units_and_categories_alike():
      "tags": ["Hills", "hills", " x ", ""]},
     {"title": "T", "content": "C", "event_date": "2026-12-01", "category": "work", "tags": None},
 ])
-def test_chat_cleans_journal_card_edits_as_records_does(fields):
-    """Chat cleans a card's edits before the save; records refuses fields it
-    would clean differently, so the two cleaners must agree."""
-    from backend.chat import journal as chat_journal
+def test_web_app_cleans_journal_card_edits_as_records_does(fields):
+    """The web app cleans a card's edits before the save; records refuses fields
+    it would clean differently, so the two cleaners must agree."""
+    from backend.orchestrator import record_logic
 
-    assert chat_journal.validate_fields(fields) == journal.validate_fields(fields)
+    assert record_logic.validate_journal(fields) == journal.validate_fields(fields)
 
 
 @pytest.mark.parametrize("fields", [
     {"category": " Food ", "event_date": "2026-12-01", "note": "  hot   lunch ",
      "amounts": [{"unit": "min", "amount_x100": 100}, {"unit": "money", "amount_x100": 5}]},
 ])
-def test_chat_cleans_tracker_card_edits_as_records_does(fields):
-    from backend.chat import trackers as chat_trackers
+def test_web_app_cleans_tracker_card_edits_as_records_does(fields):
+    from backend.orchestrator import record_logic
 
-    assert chat_trackers.validate(fields) == trackers.validate(fields)
+    assert record_logic.validate_tracker(fields) == trackers.validate(fields)

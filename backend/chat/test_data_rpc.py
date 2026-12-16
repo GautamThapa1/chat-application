@@ -44,35 +44,17 @@ def test_call_data_refuses_unknown_methods(grpc_runtime):
         assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
 
 
-def test_call_data_serves_the_records_port_with_iso_dates(grpc_runtime, monkeypatch):
-    from backend.chat import data_rpc
-
-    seen = {}
-
-    def fake_totals(user_id, start, end, category="", unit=""):
-        seen.update(user_id=user_id, start=start, end=end, category=category)
-        return {"rows": []}
-
-    monkeypatch.setattr(data_rpc._records, "tracker_totals", fake_totals)
-    user_id, _, _, metadata, start_server = grpc_runtime
+def test_call_data_does_not_serve_the_records_port(grpc_runtime):
+    # The web app reaches records itself (plan 2b): chat calls no records method.
+    _, _, _, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
-    kind, _, result = _call(stub, metadata, "tracker_totals",
-                            start="2026-12-01", end=None, category="food")
-    from datetime import date
-    assert kind == "" and result == {"rows": []}
-    assert seen == {"user_id": user_id, "start": date(2026, 12, 1), "end": None,
-                    "category": "food"}
-
-
-def test_records_port_methods_without_a_user_take_none():
-    from backend.chat import data_rpc
-
-    assert data_rpc.call(7, "tracker_version", {"record": {"version": "v3"}}) == \
-        data_rpc._records.tracker_version({"version": "v3"})
+    with pytest.raises(grpc.RpcError) as error:
+        _call(stub, metadata, "tracker_totals", start="2026-12-01", end=None)
+    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
 
 
 def test_call_data_does_not_serve_applying_a_proposal(grpc_runtime):
-    # Cards are applied by a Save inside chat (the proposal must be pending there).
+    # Cards are applied by a Save in the web app, never through chat.
     _, _, _, metadata, start_server = grpc_runtime
     stub = start_server(_Client())
     with pytest.raises(grpc.RpcError) as error:

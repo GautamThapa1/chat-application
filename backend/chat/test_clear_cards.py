@@ -3,10 +3,10 @@
 import grpc
 import pytest
 
-from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat.proposal_testing import journal_entry, save, saved_record
+from tests.proposal_testing import journal_entry, save, saved_record
 from backend.generated import chat_pb2
 from backend.chat import clear_cards, db, trackers
 from backend.llm import gemini_chat
@@ -56,36 +56,15 @@ def test_asking_shows_a_card_and_deletes_nothing(user, chat):
     assert result["status"] == "🗑️ Delete-all card ready" and "card" in result["message"]
     assert "confirm clear" not in str(result)
     assert control.clear_cards == ["clear_tasks"]
-    assert clear_cards.list_cards(user, chat) == [
-        {"action": "clear_tasks", "scope": "", "count": 2}]
+    assert clear_cards.list_cards(user, chat) == [{"action": "clear_tasks", "scope": ""}]
     assert len(db.get_tasks(user)) == 2
-
-
-def test_pressing_delete_all_deletes_once(user, chat):
-    tasks(user, "Pay rent", "Gym")
-    ask(user, chat, "clear_tasks")
-    assert clear_cards.confirm(user, chat, "clear_tasks") == {
-        "action": "clear_tasks", "scope": "", "deleted_count": 2}
-    assert db.get_tasks(user) == [] and clear_cards.list_cards(user, chat) == []
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(user, chat, "clear_tasks")
-
-
-def test_notes_have_a_card_too(user, chat):
-    db.save_note(user, "Wifi", "4471")
-    ask(user, chat, "clear_notes")
-    assert clear_cards.list_cards(user, chat)[0]["count"] == 1
-    assert clear_cards.confirm(user, chat, "clear_notes")["deleted_count"] == 1
-    assert db.search_notes(user, "") == []
 
 
 def test_a_tracker_category_card_deletes_only_that_category(user, chat):
     record(user, chat, LUNCH), record(user, chat, WALK)
     ask(user, chat, "clear_tracker_records", {"category": "food"})
-    assert clear_cards.list_cards(user, chat) == [
-        {"action": "clear_trackers", "scope": "food", "count": 1}]
-    assert clear_cards.confirm(user, chat, "clear_trackers")["deleted_count"] == 1
-    assert [r["category"] for r in tracker_records(user)] == ["workout"]
+    assert clear_cards.list_cards(user, chat) == [{"action": "clear_trackers", "scope": "food"}]
+    assert len(tracker_records(user)) == 2, "nothing deleted before the press"
 
 
 def test_keep_dismisses_the_card(user, chat):
@@ -100,17 +79,14 @@ def test_another_user_cannot_confirm_or_see_the_card(user, chat):
     ask(user, chat, "clear_tasks")
     other = make_user("clear_other", "correct-horse")
     assert clear_cards.list_cards(other, chat) == []
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(other, chat, "clear_tasks")
-    assert len(db.get_tasks(user)) == 1
+    assert clear_cards.dismiss(other, chat, "clear_tasks") is False
+    assert len(clear_cards.list_cards(user, chat)) == 1
 
 
 def test_an_expired_card_cannot_be_confirmed(user, chat):
     tasks(user, "Gym")
     clear_cards.request(user, chat, "clear_tasks", ttl_seconds=-1)
     assert clear_cards.list_cards(user, chat) == []
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(user, chat, "clear_tasks")
 
 
 def test_a_regenerated_reply_cannot_ask(user, chat):
@@ -147,36 +123,6 @@ def test_a_new_message_drops_earlier_cards(user, chat):
     assert [c["action"] for c in clear_cards.list_cards(user, chat)] == ["clear_notes"]
 
 
-def test_rpcs_list_confirm_and_dismiss(grpc_runtime):
-    user_id, _, chat, metadata, start_server = grpc_runtime
-    stub = start_server(_Client())
-    db.create_task(user_id, "Gym")
-    clear_cards.request(user_id, chat, "clear_tasks")
-    clear_cards.request(user_id, chat, "clear_notes")
-
-    listed = stub.ListClearCards(
-        chat_pb2.ListClearCardsRequest(conversation_id=chat), metadata=metadata)
-    assert {(c.action, c.count) for c in listed.cards} == {
-        ("clear_tasks", 1), ("clear_notes", 0)}
-
-    done = stub.ConfirmClearCard(chat_pb2.ClearCardRequest(
-        conversation_id=chat, action="clear_tasks"), metadata=metadata)
-    assert done.deleted_count == 1 and db.get_tasks(user_id) == []
-    with pytest.raises(grpc.RpcError) as gone:
-        stub.ConfirmClearCard(chat_pb2.ClearCardRequest(
-            conversation_id=chat, action="clear_tasks"), metadata=metadata)
-    assert gone.value.code() == grpc.StatusCode.NOT_FOUND
-
-    stub.DismissClearCard(chat_pb2.ClearCardRequest(
-        conversation_id=chat, action="clear_notes"), metadata=metadata)
-    assert stub.ListClearCards(chat_pb2.ListClearCardsRequest(
-        conversation_id=chat), metadata=metadata).cards == []
-    with pytest.raises(grpc.RpcError) as bad:
-        stub.ConfirmClearCard(chat_pb2.ClearCardRequest(
-            conversation_id=chat, action="clear_everything"), metadata=metadata)
-    assert bad.value.code() == grpc.StatusCode.INVALID_ARGUMENT
-
-
 # ---------- Memories and journal ----------
 from backend.chat import journal, memory_store  # noqa: E402
 
@@ -186,46 +132,6 @@ ENTRY = {"title": "River walk", "content": "Cold and bright.", "event_date": "20
 
 def entry(user, chat, **fields):
     return save(user, chat, journal_entry(user, chat, "create", {**ENTRY, **fields}))
-
-
-def test_memories_have_a_card_and_go_with_their_vectors(user, chat):
-    other = make_user("someone_else", "correct-horse")
-    memory_store.save_memory(user, "Diet", "Vegetarian")
-    memory_store.save_memory(user, "Style", "Short answers")
-    kept = memory_store.save_memory(other, "Theirs", "kept")
-    result, control = ask(user, chat, "clear_memories")
-    assert result["status"] == "🗑️ Delete-all card ready" and "memories" in result["message"]
-    assert control.clear_cards == ["clear_memories"]
-    assert clear_cards.list_cards(user, chat) == [
-        {"action": "clear_memories", "scope": "", "count": 2}]
-    assert memory_store.list_memories(user)[1] == 2, "nothing deleted before the press"
-
-    assert clear_cards.confirm(user, chat, "clear_memories")["deleted_count"] == 2
-    assert memory_store.list_memories(user)[0] == []
-    assert [m["id"] for m in memory_store.list_memories(other)[0]] == [kept]
-    conn = db.get_connection()
-    left = conn.execute("""SELECT COUNT(*) FROM item_vectors v JOIN items i ON i.id = v.item_id
-                            WHERE i.user_id = ?""", (user,)).fetchone()[0]
-    conn.close()
-    assert left == 0
-
-
-def test_the_journal_has_a_card_and_its_edit_cards_cannot_bring_it_back(user, chat):
-    first = entry(user, chat)
-    entry(user, chat, title="Planning day", event_date="2026-12-04")
-    edit = journal_entry(user, chat, "edit", {**ENTRY, "title": "Edited"},
-                         journal.get_entry(user, first["entry_id"]))
-    result, control = ask(user, chat, "clear_journal")
-    assert "journal entries" in result["message"]
-    assert clear_cards.list_cards(user, chat) == [
-        {"action": "clear_journal", "scope": "", "count": 2}]
-
-    assert clear_cards.confirm(user, chat, "clear_journal")["deleted_count"] == 2
-    assert journal_entries(user) == []
-    with pytest.raises(db.InvalidInput, match="changed after the card"):
-        save(user, chat, edit)
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(user, chat, "clear_journal")
 
 
 def test_an_older_confirmations_table_is_rebuilt_for_the_new_cards(tmp_path, monkeypatch):
@@ -254,7 +160,7 @@ def test_an_older_confirmations_table_is_rebuilt_for_the_new_cards(tmp_path, mon
     db.init_db()
 
     assert clear_cards.list_cards(user_id, chat_id) == [
-        {"action": "clear_trackers", "scope": "food", "count": 0}], "rows and scope kept"
+        {"action": "clear_trackers", "scope": "food"}], "rows and scope kept"
     clear_cards.request(user_id, chat_id, "clear_journal")
     clear_cards.request(user_id, chat_id, "clear_memories")
     assert {c["action"] for c in clear_cards.list_cards(user_id, chat_id)} == {
@@ -298,14 +204,7 @@ def test_deleting_a_note_asks_with_a_card_and_deletes_on_the_press(user, chat):
     assert result["status"] == "🗑️ Delete card ready" and "Packing list" in result["message"]
     assert len(db.search_notes(user, "")) == 1, "nothing deleted yet"
     assert control.clear_cards == [f"delete_note:{note}"]
-    assert clear_cards.list_cards(user, chat) == [
-        {"action": "delete_note", "scope": str(note), "count": 1, "title": "Packing list"}]
-
-    done = clear_cards.confirm(user, chat, "delete_note", str(note))
-    assert done == {"action": "delete_note", "scope": str(note), "deleted_count": 1}
-    assert db.search_notes(user, "") == []
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(user, chat, "delete_note", str(note))
+    assert clear_cards.list_cards(user, chat) == [{"action": "delete_note", "scope": str(note)}]
 
 
 def test_two_deletes_in_one_reply_make_two_cards(user, chat):
@@ -314,56 +213,13 @@ def test_two_deletes_in_one_reply_make_two_cards(user, chat):
     call(user, control, "list_notes", {})
     call(user, control, "delete_note", {"note_id": first})
     call(user, control, "delete_note", {"note_id": second})
-    assert [c["title"] for c in clear_cards.list_cards(user, chat)] == ["A", "B"]
-    clear_cards.confirm(user, chat, "delete_note", str(first))
-    assert [n["title"] for n in db.search_notes(user, "")] == ["B"]
+    assert [c["scope"] for c in clear_cards.list_cards(user, chat)] == [str(first), str(second)]
     assert clear_cards.dismiss(user, chat, "delete_note", str(second))
-    assert [n["title"] for n in db.search_notes(user, "")] == ["B"], "Keep deletes nothing"
-    assert clear_cards.list_cards(user, chat) == []
+    assert len(db.search_notes(user, "")) == 2, "Keep deletes nothing"
+    assert [c["scope"] for c in clear_cards.list_cards(user, chat)] == [str(first)]
 
 
-def test_task_and_memory_deletes_wait_for_the_press(user, chat):
-    task = db.create_task(user, "Call mum", due_at_local="2099-01-01T09:00")
-    memory = memory_store.save_memory(user, "Diet", "Vegetarian")
-    control = turn(chat)
-    call(user, control, "list_tasks", {})
-    call(user, control, "list_memories", {})
-    call(user, control, "delete_task", {"task_id": task})
-    call(user, control, "delete_memory", {"memory_id": memory})
-    assert len(db.get_tasks(user)) == 1 and memory_store.list_memories(user)[1] == 1
-    assert {(c["action"], c["title"]) for c in clear_cards.list_cards(user, chat)} == {
-        ("delete_task", "Call mum"), ("delete_memory", "Diet")}
-
-    clear_cards.confirm(user, chat, "delete_task", str(task))
-    clear_cards.confirm(user, chat, "delete_memory", str(memory))
-    assert db.get_tasks(user) == [] and memory_store.list_memories(user)[1] == 0
-    conn = db.get_connection()
-    assert conn.execute("SELECT COUNT(*) FROM task_reminders WHERE task_id = ?",
-                        (task,)).fetchone()[0] == 0
-    conn.close()
-
-
-def test_a_delete_card_cannot_be_widened_or_used_by_someone_else(user, chat):
-    mine, other_note = db.save_note(user, "Mine", "x"), db.save_note(user, "Other", "y")
-    control = turn(chat)
-    call(user, control, "list_notes", {})
-    call(user, control, "delete_note", {"note_id": mine})
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(user, chat, "delete_note", str(other_note))
-    stranger = make_user("stranger", "correct-horse")
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(stranger, chat, "delete_note", str(mine))
-    assert len(db.search_notes(user, "")) == 2
-
-
-def test_a_missing_item_gets_no_card_and_a_card_for_a_gone_item_disappears(user, chat):
-    note = db.save_note(user, "Gone soon", "x")
-    control = turn(chat)
-    call(user, control, "list_notes", {})
-    call(user, control, "delete_note", {"note_id": note})
-    db.delete_note(user, note)  # deleted from the sidebar meanwhile
-    assert clear_cards.list_cards(user, chat) == []
-
+def test_a_missing_item_gets_no_card(user, chat):
     control = turn(chat)
     control.seen_ids["note_id"] = {999}
     result = call(user, control, "delete_note", {"note_id": 999})
@@ -379,7 +235,7 @@ def test_a_new_message_keeps_only_the_delete_cards_it_made(user, chat):
     call(user, control, "list_notes", {})
     call(user, control, "delete_note", {"note_id": new})
     db.save_conversation(user, chat, "delete New", "Card ready.", "r1", keep_clear_cards=control.clear_cards)
-    assert [c["title"] for c in clear_cards.list_cards(user, chat)] == ["New"]
+    assert [c["scope"] for c in clear_cards.list_cards(user, chat)] == [str(new)]
 
 
 def test_a_regenerated_reply_cannot_ask_to_delete(user, chat):
@@ -437,19 +293,3 @@ def test_card_messages_say_the_card_is_already_shown_and_give_the_reply(user, ch
     assert "Press Delete all on the card to delete all tasks." in every
 
 
-def test_the_users_decisions_are_logged_with_names_and_counts_only(grpc_runtime, caplog):
-    import logging
-    user_id, _, chat, metadata, start_server = grpc_runtime
-    stub = start_server(_Client())
-    db.create_task(user_id, "Secret errand")
-    clear_cards.request(user_id, chat, "clear_tasks")
-    clear_cards.request(user_id, chat, "clear_notes")
-    with caplog.at_level(logging.INFO, logger="backend.chat"):
-        stub.ConfirmClearCard(chat_pb2.ClearCardRequest(
-            conversation_id=chat, action="clear_tasks"), metadata=metadata)
-        stub.DismissClearCard(chat_pb2.ClearCardRequest(
-            conversation_id=chat, action="clear_notes"), metadata=metadata)
-    lines = [r.getMessage() for r in caplog.records if r.name.startswith("backend.chat.chat_service")]
-    assert f"Delete card confirmed action=clear_tasks deleted=1 user_id={user_id}" in lines
-    assert f"Delete card kept action=clear_notes user_id={user_id}" in lines
-    assert not any("Secret errand" in line for line in caplog.text.splitlines())

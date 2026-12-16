@@ -119,11 +119,6 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.DeleteCheckpointThreadRequest.SerializeToString,
                 response_deserializer=chat__pb2.DeleteCheckpointThreadResponse.FromString,
                 _registered_method=True)
-        self.TypedAnswer = channel.unary_unary(
-                '/chat.ChatService/TypedAnswer',
-                request_serializer=chat__pb2.TypedAnswerRequest.SerializeToString,
-                response_deserializer=chat__pb2.TypedAnswerResponse.FromString,
-                _registered_method=True)
         self.EndTurn = channel.unary_unary(
                 '/chat.ChatService/EndTurn',
                 request_serializer=chat__pb2.EndTurnRequest.SerializeToString,
@@ -152,7 +147,17 @@ class ChatServiceStub:
         self.FinishClearCard = channel.unary_unary(
                 '/chat.ChatService/FinishClearCard',
                 request_serializer=chat__pb2.ClearCardRequest.SerializeToString,
-                response_deserializer=chat__pb2.ConfirmClearCardResponse.FromString,
+                response_deserializer=chat__pb2.FinishClearCardResponse.FromString,
+                _registered_method=True)
+        self.GetTurnMarker = channel.unary_unary(
+                '/chat.ChatService/GetTurnMarker',
+                request_serializer=chat__pb2.GetTurnMarkerRequest.SerializeToString,
+                response_deserializer=chat__pb2.TurnMarker.FromString,
+                _registered_method=True)
+        self.ClearJournalQuestions = channel.unary_unary(
+                '/chat.ChatService/ClearJournalQuestions',
+                request_serializer=chat__pb2.ClearJournalQuestionsRequest.SerializeToString,
+                response_deserializer=chat__pb2.ClearJournalQuestionsResponse.FromString,
                 _registered_method=True)
         self.ForgetUnparked = channel.unary_unary(
                 '/chat.ChatService/ForgetUnparked',
@@ -179,25 +184,10 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.DeleteStoppedDraftRequest.SerializeToString,
                 response_deserializer=chat__pb2.DeleteStoppedDraftResponse.FromString,
                 _registered_method=True)
-        self.ListRecordProposals = channel.unary_unary(
-                '/chat.ChatService/ListRecordProposals',
-                request_serializer=chat__pb2.ListRecordProposalsRequest.SerializeToString,
-                response_deserializer=chat__pb2.ListRecordProposalsResponse.FromString,
-                _registered_method=True)
-        self.ResolveRecordProposal = channel.unary_unary(
-                '/chat.ChatService/ResolveRecordProposal',
-                request_serializer=chat__pb2.ResolveRecordProposalRequest.SerializeToString,
-                response_deserializer=chat__pb2.ResolveRecordProposalResponse.FromString,
-                _registered_method=True)
         self.ListClearCards = channel.unary_unary(
                 '/chat.ChatService/ListClearCards',
                 request_serializer=chat__pb2.ListClearCardsRequest.SerializeToString,
                 response_deserializer=chat__pb2.ListClearCardsResponse.FromString,
-                _registered_method=True)
-        self.ConfirmClearCard = channel.unary_unary(
-                '/chat.ChatService/ConfirmClearCard',
-                request_serializer=chat__pb2.ClearCardRequest.SerializeToString,
-                response_deserializer=chat__pb2.ConfirmClearCardResponse.FromString,
                 _registered_method=True)
         self.DismissClearCard = channel.unary_unary(
                 '/chat.ChatService/DismissClearCard',
@@ -326,12 +316,6 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def TypedAnswer(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
     def EndTurn(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -368,6 +352,18 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetTurnMarker(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClearJournalQuestions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ForgetUnparked(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -398,25 +394,7 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ListRecordProposals(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def ResolveRecordProposal(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
     def ListClearCards(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def ConfirmClearCard(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -535,11 +513,6 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     request_deserializer=chat__pb2.DeleteCheckpointThreadRequest.FromString,
                     response_serializer=chat__pb2.DeleteCheckpointThreadResponse.SerializeToString,
             ),
-            'TypedAnswer': grpc.unary_unary_rpc_method_handler(
-                    servicer.TypedAnswer,
-                    request_deserializer=chat__pb2.TypedAnswerRequest.FromString,
-                    response_serializer=chat__pb2.TypedAnswerResponse.SerializeToString,
-            ),
             'EndTurn': grpc.unary_unary_rpc_method_handler(
                     servicer.EndTurn,
                     request_deserializer=chat__pb2.EndTurnRequest.FromString,
@@ -568,7 +541,17 @@ def add_ChatServiceServicer_to_server(servicer, server):
             'FinishClearCard': grpc.unary_unary_rpc_method_handler(
                     servicer.FinishClearCard,
                     request_deserializer=chat__pb2.ClearCardRequest.FromString,
-                    response_serializer=chat__pb2.ConfirmClearCardResponse.SerializeToString,
+                    response_serializer=chat__pb2.FinishClearCardResponse.SerializeToString,
+            ),
+            'GetTurnMarker': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTurnMarker,
+                    request_deserializer=chat__pb2.GetTurnMarkerRequest.FromString,
+                    response_serializer=chat__pb2.TurnMarker.SerializeToString,
+            ),
+            'ClearJournalQuestions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClearJournalQuestions,
+                    request_deserializer=chat__pb2.ClearJournalQuestionsRequest.FromString,
+                    response_serializer=chat__pb2.ClearJournalQuestionsResponse.SerializeToString,
             ),
             'ForgetUnparked': grpc.unary_unary_rpc_method_handler(
                     servicer.ForgetUnparked,
@@ -595,25 +578,10 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     request_deserializer=chat__pb2.DeleteStoppedDraftRequest.FromString,
                     response_serializer=chat__pb2.DeleteStoppedDraftResponse.SerializeToString,
             ),
-            'ListRecordProposals': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListRecordProposals,
-                    request_deserializer=chat__pb2.ListRecordProposalsRequest.FromString,
-                    response_serializer=chat__pb2.ListRecordProposalsResponse.SerializeToString,
-            ),
-            'ResolveRecordProposal': grpc.unary_unary_rpc_method_handler(
-                    servicer.ResolveRecordProposal,
-                    request_deserializer=chat__pb2.ResolveRecordProposalRequest.FromString,
-                    response_serializer=chat__pb2.ResolveRecordProposalResponse.SerializeToString,
-            ),
             'ListClearCards': grpc.unary_unary_rpc_method_handler(
                     servicer.ListClearCards,
                     request_deserializer=chat__pb2.ListClearCardsRequest.FromString,
                     response_serializer=chat__pb2.ListClearCardsResponse.SerializeToString,
-            ),
-            'ConfirmClearCard': grpc.unary_unary_rpc_method_handler(
-                    servicer.ConfirmClearCard,
-                    request_deserializer=chat__pb2.ClearCardRequest.FromString,
-                    response_serializer=chat__pb2.ConfirmClearCardResponse.SerializeToString,
             ),
             'DismissClearCard': grpc.unary_unary_rpc_method_handler(
                     servicer.DismissClearCard,
@@ -1106,33 +1074,6 @@ class ChatService:
             _registered_method=True)
 
     @staticmethod
-    def TypedAnswer(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/TypedAnswer',
-            chat__pb2.TypedAnswerRequest.SerializeToString,
-            chat__pb2.TypedAnswerResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
     def EndTurn(request,
             target,
             options=(),
@@ -1283,7 +1224,61 @@ class ChatService:
             target,
             '/chat.ChatService/FinishClearCard',
             chat__pb2.ClearCardRequest.SerializeToString,
-            chat__pb2.ConfirmClearCardResponse.FromString,
+            chat__pb2.FinishClearCardResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTurnMarker(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/GetTurnMarker',
+            chat__pb2.GetTurnMarkerRequest.SerializeToString,
+            chat__pb2.TurnMarker.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClearJournalQuestions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ClearJournalQuestions',
+            chat__pb2.ClearJournalQuestionsRequest.SerializeToString,
+            chat__pb2.ClearJournalQuestionsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1430,60 +1425,6 @@ class ChatService:
             _registered_method=True)
 
     @staticmethod
-    def ListRecordProposals(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/ListRecordProposals',
-            chat__pb2.ListRecordProposalsRequest.SerializeToString,
-            chat__pb2.ListRecordProposalsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ResolveRecordProposal(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/ResolveRecordProposal',
-            chat__pb2.ResolveRecordProposalRequest.SerializeToString,
-            chat__pb2.ResolveRecordProposalResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
     def ListClearCards(request,
             target,
             options=(),
@@ -1500,33 +1441,6 @@ class ChatService:
             '/chat.ChatService/ListClearCards',
             chat__pb2.ListClearCardsRequest.SerializeToString,
             chat__pb2.ListClearCardsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ConfirmClearCard(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/chat.ChatService/ConfirmClearCard',
-            chat__pb2.ClearCardRequest.SerializeToString,
-            chat__pb2.ConfirmClearCardResponse.FromString,
             options,
             channel_credentials,
             insecure,

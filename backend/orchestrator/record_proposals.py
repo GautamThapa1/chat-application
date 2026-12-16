@@ -1,19 +1,23 @@
-"""HTTP API for the journal and tracker cards under replies.
+"""HTTP API for the journal, tracker and book cards under replies.
 
 A card is a record proposal waiting in the conversation's parked agent state.
 Save and Dismiss are the user's own action over an authenticated route the
 model cannot reach; a refused answer (409) leaves the card pending unless its
-message says it is no longer pending or expired."""
+message says it is no longer pending or expired. Answered here, in the web app
+(plan 2b): ``proposals`` resumes the graph under the thread's lock."""
 
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Path, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from backend.generated import chat_pb2
-from backend.orchestrator import journal, trackers
+from backend.llm import ports
+from backend.llm.tracker_units import to_x100
+from backend.orchestrator import journal, proposals, records, trackers
 
 router = APIRouter(prefix="/api", tags=["record-proposals"])
+
+_UNAVAILABLE = "Service temporarily unavailable."
 
 
 class Answer(BaseModel):
@@ -22,37 +26,46 @@ class Answer(BaseModel):
     tracker_edits: trackers.Fields | None = None
 
 
-def _book_card(proposal) -> dict:
-    book = proposal.book
-    return {"proposal_id": proposal.proposal_id, "action": proposal.action,
-            "title": book.title, "author": book.author, "finished_on": book.finished_on,
-            "rating": book.rating}
+def _journal_values(values: dict) -> dict:
+    return {name: (list(values[name]) if name == "tags" else values[name])
+            for name in ("title", "content", "event_date", "category", "tags")}
 
 
-def _card(proposal) -> dict:
-    if proposal.type == "journal":
-        fields, before, id_name = journal._fields, "journal_before", "entry_id"
-        values = proposal.journal
-    else:
-        fields, before, id_name = trackers._fields, "tracker_before", "record_id"
-        values = proposal.tracker
+def _tracker_values(values: dict) -> dict:
+    return {"category": values["category"], "event_date": values["event_date"],
+            "note": values["note"],
+            "amounts": [{"unit": a["unit"], "amount": a["amount_x100"] / 100}
+                        for a in values["amounts"]]}
+
+
+def _card(card: dict) -> dict:
+    if card["type"] == "book":
+        fields = card["fields"]
+        return {"proposal_id": card["proposal_id"], "action": card["action"],
+                "title": fields["title"], "author": fields["author"],
+                "finished_on": fields["finished_on"], "rating": fields["rating"]}
+    journal_type = card["type"] == "journal"
+    values = _journal_values if journal_type else _tracker_values
     return {
-        "proposal_id": proposal.proposal_id, "action": proposal.action,
-        id_name: proposal.record_id, **fields(values),
-        "before": fields(getattr(proposal, before)) if proposal.HasField(before) else None,
-        "unchanged": proposal.unchanged,
+        "proposal_id": card["proposal_id"], "action": card["action"],
+        "entry_id" if journal_type else "record_id": card["record_id"] or 0,
+        **values(card["fields"]),
+        "before": values(card["before"]) if card.get("before") else None,
+        "unchanged": card["unchanged"],
     }
 
 
 @router.get("/conversations/{conversation_id}/record-proposals")
 async def list_proposals(request: Request, conversation_id: int = Path(gt=0)):
-    result = await journal._call(
-        request, "ListRecordProposals",
-        chat_pb2.ListRecordProposalsRequest(conversation_id=conversation_id))
+    who = await records.identity(request)
+    try:
+        cards = await proposals.list_pending(who, conversation_id)
+    except ports.RecordsUnavailable:
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE) from None
     return {
-        "journal": [_card(p) for p in result.proposals if p.type == "journal"],
-        "trackers": [_card(p) for p in result.proposals if p.type == "tracker"],
-        "books": [_book_card(p) for p in result.proposals if p.type == "book"],
+        "journal": [_card(c) for c in cards if c["type"] == "journal"],
+        "trackers": [_card(c) for c in cards if c["type"] == "tracker"],
+        "books": [_card(c) for c in cards if c["type"] == "book"],
     }
 
 
@@ -63,13 +76,22 @@ async def answer(
     conversation_id: int = Path(gt=0),
     proposal_id: str = Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
 ):
-    message = chat_pb2.ResolveRecordProposalRequest(
-        conversation_id=conversation_id, proposal_id=proposal_id, decision=body.decision)
-    if body.journal_edits is not None:
-        message.journal_edits.CopyFrom(chat_pb2.JournalFields(**body.journal_edits.model_dump()))
-    elif body.tracker_edits is not None:
-        message.tracker_edits.CopyFrom(trackers._message_fields(body.tracker_edits))
-    done = await journal._call(request, "ResolveRecordProposal", message)
-    if done.status == "refused":
-        raise HTTPException(status_code=409, detail=done.message)
-    return {"status": done.status, "action": done.action, "record_id": done.record_id}
+    who = await records.identity(request)
+    edits = None
+    try:
+        if body.journal_edits is not None:
+            edits = body.journal_edits.model_dump()
+        elif body.tracker_edits is not None:
+            fields = body.tracker_edits
+            edits = {"category": fields.category, "event_date": fields.event_date,
+                     "note": fields.note,
+                     "amounts": [{"unit": a.unit, "amount_x100": to_x100(a.amount)}
+                                 for a in fields.amounts]}
+        done = await proposals.resolve(who, conversation_id, proposal_id, body.decision, edits)
+    except ports.InvalidInput as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if done["status"] == "refused":
+        raise HTTPException(status_code=409, detail=done["message"])
+    record = done["record"] or {}
+    return {"status": done["status"], "action": record.get("action", ""),
+            "record_id": record.get("entry_id") or record.get("record_id") or 0}

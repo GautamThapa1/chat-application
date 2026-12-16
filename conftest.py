@@ -24,13 +24,40 @@ def _default_agent_settings(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _records_in_process(tmp_path, monkeypatch):
-    """Chat's records client talks to an in-process records service with its
+    """The web app's records client talks to an in-process records service with its
     own temporary database (the records tests point it elsewhere)."""
-    from backend.chat import records_client
+    from backend.llm import ports
+    from backend.orchestrator import proposals, records_client
+    from backend.orchestrator.llm_ports import RecordsAdapter
     from backend.records import store as records_store
+    from tests.proposals_local import LocalBackend
     from tests.records_inprocess import InProcessStub
 
     monkeypatch.setattr(records_store, "DB_PATH", str(tmp_path / "records-in-process.db"))
     records_client.use(records_client.RecordsClient(InProcessStub()))
+    # In production every records call runs inside a turn or card answer that
+    # set its identity (llm_ports.turn_identity). Tests drive tools and helpers
+    # directly, so with none set the named user is taken in their chat
+    # timezone, as chat's old client did; a set identity is still enforced.
+    real_metadata = records_client._metadata
+
+    def metadata(user_id):
+        from backend.orchestrator.grpc_session import Identity, internal_metadata
+        from backend.orchestrator.llm_ports import current_identity
+
+        if user_id is None or current_identity() is not None:
+            return real_metadata(user_id)
+        from backend.chat import db
+
+        try:
+            timezone = db.get_user_timezone(user_id)
+        except Exception:
+            timezone = "UTC"
+        return internal_metadata(Identity(int(user_id), timezone).user_id, timezone)
+
+    monkeypatch.setattr(records_client, "_metadata", metadata)
+    ports.set_default_records(RecordsAdapter())
+    proposals.use(LocalBackend())
     yield
+    proposals.use(None)
     records_client.use(None)

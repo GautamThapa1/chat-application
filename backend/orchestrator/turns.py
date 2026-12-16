@@ -37,6 +37,7 @@ from backend.generated import chat_pb2, records_pb2
 from backend.llm import runner
 from backend.llm.turn_control import TurnControl, TurnStopped
 from backend.llm.usage import TurnUsage, metered
+from backend.orchestrator import proposals
 from backend.orchestrator.grpc_session import Identity, internal_metadata
 from backend.orchestrator.llm_ports import RemoteData, RpcCheckpointSaver, turn_identity
 
@@ -239,16 +240,15 @@ class TurnRunner:
         return context, images
 
     def _end_turn(self, who: Identity, request, forget: bool) -> None:
-        """Tell chat the turn ended with no saved reply (EndTurn): its marker
-        goes and, if the graph ran, its thread too, so it leaves no cards. In the
-        background, since it may run while the turn is being cancelled; if this
+        """The turn ended with no saved reply: its marker goes (chat's EndTurn)
+        and, if the graph ran, its thread too, under the card lock, so it leaves
+        no cards. In the background, since it may run while the turn is being cancelled; if this
         process dies first, chat drops the thread once the marker is stale."""
 
         async def end():
             try:
-                await self._rpc(who, "EndTurn", chat_pb2.EndTurnRequest(
-                    conversation_id=request.conversation_id, request_id=request.request_id,
-                    forget=forget))
+                await proposals.end_turn(who, request.conversation_id, request.request_id,
+                                         forget)
             except Exception as exc:
                 logger.warning("Could not end the turn in chat: %s", type(exc).__name__)
 
@@ -352,10 +352,8 @@ class TurnRunner:
                 return  # Stop: end quietly, no text to keep
             answered = None
             if mode == "message" and not request.attachment_ids:
-                typed = await self._rpc(who, "TypedAnswer", chat_pb2.TypedAnswerRequest(
-                    conversation_id=request.conversation_id, message=message,
-                    history_json=context.history_json, request_id=request.request_id))
-                answered = typed.reply if typed.answered else None
+                answered = await proposals.typed_answer(
+                    who, request.conversation_id, message, history, request.request_id)
             control = TurnControl(
                 allow_writes=mode != "regenerate",
                 can_confirm=mode == "message",

@@ -175,90 +175,18 @@ message DeleteStoppedDraftResponse {
   bool success = 1;
 }
 
-// A journal entry's editable fields.
-message JournalFields {
-  string title            = 1;
-  string content          = 2;
-  string event_date       = 3;  // YYYY-MM-DD
-  string category         = 4;  // "work" or "personal"
-  repeated string tags    = 5;
-}
-
-// A tracker record's fields. Amounts are display
-// values (450.5); the service stores them as exact hundredths.
-message TrackerAmount {
-  string unit   = 1;  // "money", "km", "min", "pages" or "count"
-  double amount = 2;
-}
-
-message TrackerFields {
-  string category                = 1;
-  string event_date              = 2;  // YYYY-MM-DD
-  string note                    = 3;
-  repeated TrackerAmount amounts = 4;
-}
-
-// A journal or tracker change waiting for the user's Save on its card. It
-// lives in the conversation's parked agent state, not in a table.
-message RecordProposal {
-  string proposal_id            = 1;
-  string type                   = 2;  // "journal", "tracker" or "book"
-  string action                 = 3;  // "create", "edit" or "delete"
-  int64 record_id               = 4;  // the entry or record; 0 for "create"
-  JournalFields journal         = 5;  // type "journal"
-  JournalFields journal_before  = 6;  // "edit" only
-  TrackerFields tracker         = 7;  // type "tracker"
-  TrackerFields tracker_before  = 8;  // "edit" only
-  bool unchanged                = 9;  // opened for the user to edit by hand
-  int64 created_at              = 10;
-  BookFields book               = 11;  // type "book" (create only)
-}
-
-message BookFields {
-  string title       = 1;
-  string author      = 2;
-  string finished_on = 3;  // YYYY-MM-DD
-  int32  rating      = 4;  // 0 for none
-}
-
-message ListRecordProposalsRequest {
-  int64 conversation_id = 1;
-}
-
-message ListRecordProposalsResponse {
-  repeated RecordProposal proposals = 1;
-}
-
-message ResolveRecordProposalRequest {
-  int64 conversation_id                = 1;
-  string proposal_id                   = 2;
-  string decision                      = 3;  // "save" or "dismiss"
-  optional JournalFields journal_edits = 4;
-  optional TrackerFields tracker_edits = 5;
-}
-
-// status "saved", "dismissed" or "refused" (message says why; still pending
-// unless it is no longer pending or expired).
-message ResolveRecordProposalResponse {
-  string status   = 1;
-  string message  = 2;
-  string action   = 3;
-  int64 record_id = 4;
-}
-
 // A delete-all waiting for the user's "Delete all" on its card.
+// A pending delete card, as stored. What it would delete lives in records, so
+// the web app counts it and names a single delete's item (plan 2b).
 message ClearCard {
   string action = 1;  // "clear_*" (delete all) or "delete_note" / "delete_task" / "delete_memory"
   string scope  = 2;  // a tracker category or "" (delete all); the item's id (single delete)
-  int64 count   = 3;  // how many would be deleted now
-  string title  = 4;  // a single delete's item title
+  reserved 3, 4;
 }
 
 message ListClearCardsRequest {
   int64 conversation_id = 1;
-  // Plan 2b: notes, memories and tasks live in records. Their cards come back
-  // as stored (count 0, no title, none dropped); the web app fills them in.
-  bool items_unread = 2;
+  reserved 2;
 }
 
 message ListClearCardsResponse {
@@ -271,12 +199,7 @@ message ClearCardRequest {
   string scope          = 3;  // picks a single delete's card; ignored for delete-alls
 }
 
-message ConfirmClearCardResponse {
-  string action        = 1;
-  string scope         = 2;
-  int64 deleted_count  = 3;
-}
-
+message FinishClearCardResponse {}
 message DismissClearCardResponse {
   bool success = 1;
 }
@@ -437,23 +360,12 @@ message KeepLatestCheckpointRequest { string thread_id = 1; }
 message KeepLatestCheckpointResponse {}
 message DeleteCheckpointThreadRequest { string thread_id = 1; }
 message DeleteCheckpointThreadResponse {}
-message TypedAnswerRequest {
-  int64 conversation_id = 1;
-  string message = 2;
-  string history_json = 3;
-  string request_id = 4;  // the asking turn, whose own marker does not hide cards
-}
 message EndTurnRequest {
   int64 conversation_id = 1;
   string request_id = 2;
   bool forget = 3;  // the graph ran: drop the thread
 }
 message EndTurnResponse {}
-message TypedAnswerResponse {
-  bool answered = 1;
-  string reply = 2;
-}
-
 // One web search attempt, counted only if every cap allows it. The caller
 // passes the limits (it reads the WEB_SEARCH_* settings).
 message ReserveWebSearchRequest {
@@ -505,6 +417,16 @@ message ClaimedClearCard {
   string action = 2;
   string scope = 3;  // the stored scope: an item id, or a tracker category
 }
+// The chat's running turn (GetTurnContext marks it), for the web app's card
+// answers; empty request_id when none.
+message GetTurnMarkerRequest { int64 conversation_id = 1; }
+message TurnMarker {
+  string request_id = 1;
+  int64 started_at = 2;
+  string kind = 3;  // "reply" once its request saved one
+}
+message ClearJournalQuestionsRequest {}
+message ClearJournalQuestionsResponse {}
 message ForgetUnparkedRequest {}
 message ForgetUnparkedResponse {}
 
@@ -554,22 +476,20 @@ service ChatService {
   rpc PutCheckpointWrites(PutCheckpointWritesRequest) returns (PutCheckpointWritesResponse);
   rpc KeepLatestCheckpoint(KeepLatestCheckpointRequest) returns (KeepLatestCheckpointResponse);
   rpc DeleteCheckpointThread(DeleteCheckpointThreadRequest) returns (DeleteCheckpointThreadResponse);
-  rpc TypedAnswer(TypedAnswerRequest) returns (TypedAnswerResponse);
   rpc EndTurn(EndTurnRequest) returns (EndTurnResponse);
   rpc ReserveWebSearch(ReserveWebSearchRequest) returns (ReserveWebSearchResponse);
   rpc GetTurnContext(ChatTurnRequest) returns (TurnContext);
   rpc SaveTurn(SaveTurnRequest) returns (SaveTurnResponse);
   rpc ClaimClearCard(ClearCardRequest) returns (ClaimedClearCard);
-  rpc FinishClearCard(ClearCardRequest) returns (ConfirmClearCardResponse);
+  rpc FinishClearCard(ClearCardRequest) returns (FinishClearCardResponse);
+  rpc GetTurnMarker(GetTurnMarkerRequest) returns (TurnMarker);
+  rpc ClearJournalQuestions(ClearJournalQuestionsRequest) returns (ClearJournalQuestionsResponse);
   rpc ForgetUnparked(ForgetUnparkedRequest) returns (ForgetUnparkedResponse);
   rpc CallData(DataCallRequest) returns (DataCallResponse);
   rpc GetJournalQuestion(GetJournalQuestionRequest) returns (GetJournalQuestionResponse);
   rpc PutJournalQuestion(PutJournalQuestionRequest) returns (PutJournalQuestionResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);
-  rpc ListRecordProposals(ListRecordProposalsRequest) returns (ListRecordProposalsResponse);
-  rpc ResolveRecordProposal(ResolveRecordProposalRequest) returns (ResolveRecordProposalResponse);
   rpc ListClearCards(ListClearCardsRequest) returns (ListClearCardsResponse);
-  rpc ConfirmClearCard(ClearCardRequest) returns (ConfirmClearCardResponse);
   rpc DismissClearCard(ClearCardRequest) returns (DismissClearCardResponse);
 
   rpc SaveAttachment(SaveAttachmentRequest) returns (AttachmentInfo);

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from datetime import datetime, timezone
 
-from backend.generated import chat_pb2, records_pb2
+from backend.generated import records_pb2
 from backend.orchestrator import records
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub

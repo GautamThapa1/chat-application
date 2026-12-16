@@ -125,3 +125,53 @@ def test_tasks_and_memories_cards(api):
     assert record_tasks.get(user_id, task["id"]) is None
     assert client.post(f"{base}/clear_memories/confirm").json()["deleted_count"] == 1
     assert items.list_page("memory", user_id)[1] == 0
+
+
+def test_a_gone_items_card_disappears_and_cannot_be_confirmed_by_another(api):
+    client, user_id, conversation = api
+    mine = items.save("note", user_id, "Mine", "x", "k1")
+    other = items.save("note", user_id, "Other", "y", "k2")
+    clear_cards.request(user_id, conversation, "delete_note", str(mine["id"]))
+    url = f"/api/conversations/{conversation}/clear-cards/delete_note/confirm"
+    # Confirming cannot widen the card to another item.
+    assert client.post(url, params={"scope": str(other["id"])}).status_code == 404
+    items.delete("note", user_id, mine["id"], "sidebar")  # gone meanwhile
+    assert client.get(f"/api/conversations/{conversation}/clear-cards").json()["cards"] == []
+    assert [n["id"] for n in items.list_page("note", user_id)[0]] == [other["id"]]
+
+
+def test_journal_and_tracker_category_cards(api, caplog):
+    import logging
+
+    from backend.records import journal as record_journal
+    from backend.records import trackers as record_trackers
+
+    client, user_id, conversation = api
+    entry = {"title": "Secret walk", "content": "x", "event_date": "2026-12-05",
+             "category": "personal", "tags": []}
+    record_journal.create(user_id, entry, "j1")
+    record_journal.create(user_id, {**entry, "title": "Other"}, "j2")
+    for key, category in (("t1", "food"), ("t2", "workout")):
+        record_trackers.create(user_id, {"category": category, "event_date": "2026-12-06",
+                                         "note": "", "amounts": [{"unit": "money",
+                                                                  "amount_x100": 100}]}, key)
+    clear_cards.request(user_id, conversation, "clear_journal")
+    clear_cards.request(user_id, conversation, "clear_trackers", "food")
+    clear_cards.request(user_id, conversation, "clear_notes")
+    base = f"/api/conversations/{conversation}/clear-cards"
+    cards = client.get(base).json()["cards"]
+    assert {(c["action"], c["scope"], c["count"]) for c in cards} == {
+        ("clear_journal", "", 2), ("clear_trackers", "food", 1), ("clear_notes", "", 0)}
+
+    with caplog.at_level(logging.INFO, logger="backend.orchestrator"):
+        assert client.post(f"{base}/clear_trackers/confirm").json() == {
+            "action": "clear_trackers", "scope": "food", "deleted_count": 1}
+        assert client.post(f"{base}/clear_journal/confirm").json()["deleted_count"] == 2
+        assert client.delete(f"{base}/clear_notes").json() == {"ok": True}
+    assert [r["category"] for r in record_trackers.list_records(user_id)[0]] == ["workout"]
+    assert record_journal.list_page(user_id)[1] == 0
+    assert client.get(base).json()["cards"] == []
+    assert client.post(f"{base}/clear_journal/confirm").status_code == 404
+    assert (f"Delete card confirmed action=clear_journal deleted=2 user_id={user_id}"
+            in caplog.text)
+    assert "Secret walk" not in caplog.text

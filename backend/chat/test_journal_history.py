@@ -4,7 +4,7 @@ pending ones, except those a new message's turn corrects or repeats."""
 import pytest
 
 from backend.chat import db
-from backend.chat.proposal_testing import pending
+from tests.proposal_testing import pending
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, _tool_call_chunk, chat_setup,
 )

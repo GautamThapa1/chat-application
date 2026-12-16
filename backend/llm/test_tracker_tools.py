@@ -3,10 +3,11 @@ without the card, nothing is guessed, and repeats make nothing new."""
 
 import pytest
 
-from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, record_proposals, trackers
+from backend.chat import db
+from tests import user_proposals as record_proposals
 from backend.llm.graph.supervisor import AGENTS, agent_prompt
 from backend.llm.gemini_chat import dispatch_tool_call
 from backend.llm.turn_control import TurnControl

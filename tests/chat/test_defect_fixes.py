@@ -127,34 +127,6 @@ def stored_responses():
     return json.dumps(stored)
 
 
-def test_a_memory_deleted_by_card_goes_once_and_leaves_no_copy(user):
-    chat, control = chat_turn(user)
-    saved = dispatch(user, "save_memory", {"title": "Pet", "content": "Dog Miso"},
-                     control=control, idempotency_key="save")
-    card = dispatch(user, "delete_memory", {"memory_id": saved["memory_id"]},
-                    control=control, idempotency_key="delete")
-    assert card["status"] == "🗑️ Delete card ready" and card["title"] == "Pet"
-
-    assert clear_cards.confirm(user, chat, "delete_memory", str(saved["memory_id"]))["deleted_count"] == 1
-    with pytest.raises(db.ConfirmationInvalid):
-        clear_cards.confirm(user, chat, "delete_memory", str(saved["memory_id"]))
-    assert "Miso" not in stored_responses()
-
-
-def test_a_note_deleted_by_card_removes_only_that_note_and_leaves_no_copy(user):
-    chat, control = chat_turn(user)
-    gone = dispatch(user, "save_note", {"title": "Pet", "content": "Dog Miso"},
-                    control=control, idempotency_key="save-1")["note_id"]
-    kept = dispatch(user, "save_note", {"title": "Food", "content": "Rice"},
-                    control=control, idempotency_key="save-2")["note_id"]
-
-    dispatch(user, "delete_note", {"note_id": gone}, control=control, idempotency_key="delete")
-    assert len(db.search_notes(user, "")) == 2, "nothing deleted before the press"
-    clear_cards.confirm(user, chat, "delete_note", str(gone))
-    assert [row["id"] for row in db.search_notes(user, "")] == [kept]
-    assert "Miso" not in stored_responses()
-
-
 def test_delete_note_cannot_touch_another_user_or_a_memory(user):
     other = make_user("someone_else", "correct-horse")
     theirs = db.save_note(other, "Theirs", "private")
@@ -426,18 +398,6 @@ def test_expired_confirmations_are_purged(user):
 def test_older_timezone_names_reported_by_browsers_are_accepted(user, name):
     assert db.set_user_timezone(user, name) is True
     assert db.get_user_timezone(user) == name
-
-
-def test_a_task_deleted_by_card_is_named_and_leaves_no_copy(user):
-    chat, control = chat_turn(user)
-    task = dispatch(user, "create_task", {"title": "Call the bank"}, control=control,
-                    idempotency_key="make")
-    card = dispatch(user, "delete_task", {"task_id": task["task_id"]}, control=control,
-                    idempotency_key="del")
-    assert card["title"] == "Call the bank" and "Call the bank" in card["message"]
-    clear_cards.confirm(user, chat, "delete_task", str(task["task_id"]))
-    assert db.get_tasks(user) == []
-    assert "Call the bank" not in stored_responses()
 
 
 def test_deleting_a_missing_item_names_nothing(user):

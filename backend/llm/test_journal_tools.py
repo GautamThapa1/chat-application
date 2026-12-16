@@ -2,11 +2,12 @@
 
 import pytest
 
-from backend.chat.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
+from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal, memory_store
-from backend.chat.proposal_testing import pending
+from backend.orchestrator import record_logic
+from tests.proposal_testing import pending
 from backend.llm.journal_tools import today_for
 from backend.llm import gemini_chat, proposals
 from backend.llm.graph.supervisor import agent_prompt
@@ -113,14 +114,14 @@ def test_edit_makes_a_draft_and_changes_nothing(user, chat):
                   TurnControl(conversation_id=chat))
     assert result["action"] == "edit" and result["content"] == "New"
     assert result["before"]["content"] == "Felt good."
-    assert journal.get_entry(user, entry)["content"] == "Felt good."
+    assert record_logic.get_entry(user, entry)["content"] == "Felt good."
 
 
 def test_delete_makes_a_draft_and_keeps_the_entry(user, chat):
     entry = add(user)
     control = TurnControl(conversation_id=chat)
     result = call(user, "delete_journal_entry", {"entry_id": entry}, control)
-    assert result["action"] == "delete" and journal.get_entry(user, entry)
+    assert result["action"] == "delete" and record_logic.get_entry(user, entry)
     assert "delete the entry" in control.closing_text()
 
 

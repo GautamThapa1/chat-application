@@ -1,25 +1,24 @@
-"""Chat's calls to the records service, which holds journal entries and
-tracker records (records.proto).
+"""The web app's calls to records for journal entries, tracker records and
+books (records.proto): the LLM library's records port and card answers (plan
+2b, moved from chat's records_client).
 
 Synchronous: tools, question nodes and saves call it from worker threads.
-Each call carries the internal token and the user (id and timezone), like
-the orchestrator's calls to a service. Answers are plain dicts in the shapes
-chat used before; errors become chat's own exceptions:
-INVALID_ARGUMENT -> db.InvalidInput, FAILED_PRECONDITION -> db.StaleVersion,
+Each call carries the internal token and the user, whose timezone comes from
+the turn or card answer running in this context (llm_ports.turn_identity); a
+call for any other user is refused. Answers are plain dicts; errors:
+INVALID_ARGUMENT -> ports.InvalidInput, FAILED_PRECONDITION -> StaleVersion,
 NOT_FOUND -> RecordNotFound, anything else -> ports.RecordsUnavailable.
 """
 
 from __future__ import annotations
 
-import os
-import threading
 from datetime import date
 
 import grpc
 
-from backend.chat import db
-from backend.generated import records_pb2, records_pb2_grpc
+from backend.generated import records_pb2
 from backend.llm import ports
+from backend.orchestrator.grpc_session import internal_metadata
 
 DEFAULT_TARGET = "127.0.0.1:50052"
 TIMEOUT_SECONDS = 10
@@ -30,14 +29,19 @@ class RecordNotFound(LookupError):
     """No such entry or record for this user."""
 
 
+class StaleVersion(Exception):
+    """It changed since it was read (FAILED_PRECONDITION)."""
+
+
 def _metadata(user_id: int | None) -> tuple:
-    token = os.getenv("INTERNAL_SERVICE_TOKEN", "")
-    if not token:
-        raise RuntimeError("Set INTERNAL_SERVICE_TOKEN: services trust only that token.")
+    from backend.orchestrator.llm_ports import current_identity
+
     if user_id is None:
-        return (("x-internal-token", token),)
-    return (("x-internal-token", token), ("x-user-id", str(int(user_id))),
-            ("x-user-tz", db.get_user_timezone(user_id)))
+        return internal_metadata()
+    who = current_identity()
+    if who is None or who.user_id != int(user_id):
+        raise PermissionError("A records call named another user.")
+    return internal_metadata(who.user_id, who.timezone)
 
 
 def _day(value: date | None) -> str:
@@ -96,9 +100,9 @@ class RecordsClient:
             code = exc.code() if callable(getattr(exc, "code", None)) else None
             details = exc.details() if callable(getattr(exc, "details", None)) else ""
             if code == grpc.StatusCode.INVALID_ARGUMENT:
-                raise db.InvalidInput(details) from None
+                raise ports.InvalidInput(details) from None
             if code == grpc.StatusCode.FAILED_PRECONDITION:
-                raise db.StaleVersion(details) from None
+                raise StaleVersion(details) from None
             if code == grpc.StatusCode.NOT_FOUND:
                 raise RecordNotFound(details) from None
             raise ports.RecordsUnavailable from None
@@ -245,21 +249,15 @@ class RecordsClient:
 
 
 _client: RecordsClient | None = None
-_lock = threading.Lock()
 
 
 def client() -> RecordsClient:
-    """The process's client (RECORDS_TARGET), made on first use."""
-    global _client
-    with _lock:
-        if _client is None:
-            channel = grpc.insecure_channel(os.getenv("RECORDS_TARGET", DEFAULT_TARGET))
-            _client = RecordsClient(records_pb2_grpc.RecordsServiceStub(channel))
-        return _client
+    """The process's client: set at startup (main.py) or by tests."""
+    if _client is None:
+        raise RuntimeError("The records client is not set up.")
+    return _client
 
 
 def use(replacement: RecordsClient | None) -> None:
-    """Replace the process's client (tests use an in-process records)."""
     global _client
-    with _lock:
-        _client = replacement
+    _client = replacement

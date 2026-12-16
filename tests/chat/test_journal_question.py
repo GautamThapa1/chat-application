@@ -5,7 +5,7 @@ import json
 import pytest
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat.proposal_testing import add_journal_entry, delete_journal_entry
+from tests.proposal_testing import add_journal_entry, delete_journal_entry
 from backend.chat import db, journal, memory_store
 from backend.llm import journal_tools, web_search
 from backend.llm.graph import supervisor
