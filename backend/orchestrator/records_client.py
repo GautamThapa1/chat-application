@@ -132,8 +132,9 @@ class RecordsClient:
             start=_day(start), end=_day(end), limit=limit, offset=offset), user_id)
         return [_book(b) for b in found.books], found.total
 
-    def book_delete(self, user_id: int, book_id: int, key: str) -> None:
-        self._call("DeleteBook", records_pb2.DeleteBookRequest(id=book_id, key=key), user_id)
+    def book_delete(self, user_id: int, book_id: int, version: str, key: str) -> None:
+        self._call("DeleteBook", records_pb2.DeleteBookRequest(
+            id=book_id, version=version, key=key), user_id)
 
     # ---- Journal ----------------------------------------------------------
     def journal_create(self, user_id: int, fields: dict, key: str,

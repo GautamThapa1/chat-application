@@ -3,6 +3,8 @@ nobody else). When it is off every book call answers TurnedOff."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from datetime import date
 
@@ -60,9 +62,29 @@ def validate(fields: dict, timezone: str | None = None) -> dict:
     return {"title": title, "author": author, "finished_on": day.isoformat(), "rating": rating}
 
 
+STALE_BOOK = "This book changed since you opened it. The list now shows the latest version."
+_FIELDS = ("title", "author", "finished_on", "rating")
+
+
+def version_of(book: dict) -> str:
+    """An opaque version: a hash of the editable fields, as trackers do."""
+    text = json.dumps({name: book[name] for name in _FIELDS}, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 def _book(row) -> dict:
-    return {name: row[name] for name in (
+    book = {name: row[name] for name in (
         "id", "title", "author", "finished_on", "rating", "conversation_id", "created_at")}
+    book["version"] = version_of(book)
+    return book
+
+
+def _row(conn, user_id: int, book_id: int):
+    row = conn.execute("SELECT * FROM books WHERE id = ? AND user_id = ?",
+                       (book_id, user_id)).fetchone()
+    if row is None:
+        raise store.NotFound("Book not found.")
+    return _book(row)
 
 
 def create(user_id: int, fields: dict, key: str, conversation_id: int | None = None,
@@ -107,13 +129,36 @@ def list_books(user_id: int, start: date | None = None, end: date | None = None,
     return store.read(work)
 
 
-def delete(user_id: int, book_id: int, key: str) -> dict:
+def update(user_id: int, book_id: int, fields: dict, version: str, key: str,
+           timezone: str | None = None) -> dict:
+    """The user's own edit, refused if the book changed since `version` was read;
+    an edit already applied succeeds as it is."""
+    _on()
+    clean = validate(fields, timezone)
+
+    def work(conn):
+        book = _row(conn, user_id, book_id)
+        if {name: book[name] for name in _FIELDS} == clean:
+            return book
+        if book["version"] != version:
+            raise store.StaleVersion(STALE_BOOK)
+        conn.execute(
+            """UPDATE books SET title = ?, author = ?, finished_on = ?, rating = ?
+                WHERE id = ? AND user_id = ?""",
+            (clean["title"], clean["author"], clean["finished_on"], clean["rating"],
+             book_id, user_id))
+        return _row(conn, user_id, book_id)
+
+    return store.write(user_id, key, work)
+
+
+def delete(user_id: int, book_id: int, version: str, key: str) -> dict:
     _on()
 
     def work(conn):
-        if not conn.execute("DELETE FROM books WHERE id = ? AND user_id = ?",
-                            (book_id, user_id)).rowcount:
-            raise store.NotFound("Book not found.")
+        if _row(conn, user_id, book_id)["version"] != version:
+            raise store.StaleVersion(STALE_BOOK)
+        conn.execute("DELETE FROM books WHERE id = ? AND user_id = ?", (book_id, user_id))
         return {"deleted": book_id}
 
     return store.write(user_id, key, work)

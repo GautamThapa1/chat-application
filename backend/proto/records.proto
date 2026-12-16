@@ -18,6 +18,7 @@ service RecordsService {
   rpc CreateBook(CreateBookRequest) returns (Book);
   rpc ListBooks(ListBooksRequest) returns (Books);
   rpc DeleteBook(DeleteBookRequest) returns (Deleted);
+  rpc UpdateBook(UpdateBookRequest) returns (Book);
   // A consistent copy of the whole database, for backups (token only, no user).
   rpc Snapshot(Empty) returns (stream SnapshotChunk);
 
@@ -273,6 +274,7 @@ message Book {
   BookFields fields          = 2;
   int64      conversation_id = 3;
   int64      created_at      = 4;
+  string     version         = 5;  // a hash of the fields: a stale edit is refused
 }
 message Books {
   repeated Book books = 1;
@@ -290,8 +292,15 @@ message ListBooksRequest {
   int32  offset = 4;
 }
 message DeleteBookRequest {
-  int64  id  = 1;
-  string key = 2;
+  int64  id      = 1;
+  string key     = 2;
+  string version = 3;  // as listed: refused if the book changed since
+}
+message UpdateBookRequest {
+  int64      id      = 1;
+  BookFields fields  = 2;
+  string     version = 3;
+  string     key     = 4;
 }
 message RecordTypes {
   repeated RecordType types = 1;

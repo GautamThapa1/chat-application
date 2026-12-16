@@ -63,6 +63,11 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.DeleteBookRequest.SerializeToString,
                 response_deserializer=records__pb2.Deleted.FromString,
                 _registered_method=True)
+        self.UpdateBook = channel.unary_unary(
+                '/records.RecordsService/UpdateBook',
+                request_serializer=records__pb2.UpdateBookRequest.SerializeToString,
+                response_deserializer=records__pb2.Book.FromString,
+                _registered_method=True)
         self.Snapshot = channel.unary_stream(
                 '/records.RecordsService/Snapshot',
                 request_serializer=records__pb2.Empty.SerializeToString,
@@ -332,6 +337,12 @@ class RecordsServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def DeleteBook(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateBook(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -656,6 +667,11 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     servicer.DeleteBook,
                     request_deserializer=records__pb2.DeleteBookRequest.FromString,
                     response_serializer=records__pb2.Deleted.SerializeToString,
+            ),
+            'UpdateBook': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateBook,
+                    request_deserializer=records__pb2.UpdateBookRequest.FromString,
+                    response_serializer=records__pb2.Book.SerializeToString,
             ),
             'Snapshot': grpc.unary_stream_rpc_method_handler(
                     servicer.Snapshot,
@@ -1027,6 +1043,33 @@ class RecordsService:
             '/records.RecordsService/DeleteBook',
             records__pb2.DeleteBookRequest.SerializeToString,
             records__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateBook(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpdateBook',
+            records__pb2.UpdateBookRequest.SerializeToString,
+            records__pb2.Book.FromString,
             options,
             channel_credentials,
             insecure,

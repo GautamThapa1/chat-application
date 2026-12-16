@@ -33,6 +33,8 @@ def test_books_refused_when_switched_off(records_db, run_records, monkeypatch):
     async def scenario(stub, meta):
         for call in (stub.ListBooks(records_pb2.ListBooksRequest(), metadata=meta(7)),
                      stub.DeleteBook(records_pb2.DeleteBookRequest(id=1, key="k"),
+                                     metadata=meta(7)),
+                     stub.UpdateBook(records_pb2.UpdateBookRequest(id=1, key="k"),
                                      metadata=meta(7))):
             with pytest.raises(grpc.aio.AioRpcError) as refused:
                 await call
@@ -62,6 +64,57 @@ def test_normalize_book(on, monkeypatch):
 def test_delete_book(records_db, on):
     book = books.create(7, DUNE, "k1")
     with pytest.raises(store.NotFound):
-        books.delete(8, book["id"], "k2")
-    books.delete(7, book["id"], "k3")
+        books.delete(8, book["id"], book["version"], "k2")
+    books.delete(7, book["id"], book["version"], "k3")
     assert books.list_books(7) == ([], 0)
+
+
+def test_update_book_checks_the_version(records_db, on):
+    book = books.create(7, DUNE, "k1")
+    edited = books.update(7, book["id"], {**DUNE, "rating": 5}, book["version"], "k2")
+    assert edited["rating"] == 5 and edited["version"] != book["version"]
+    # The same edit again (a retry from a stale tab) succeeds as it is.
+    assert books.update(7, book["id"], {**DUNE, "rating": 5}, book["version"], "k3") == edited
+    with pytest.raises(store.StaleVersion):
+        books.update(7, book["id"], {**DUNE, "rating": 0}, book["version"], "k4")
+    back = books.update(7, book["id"], {**DUNE, "rating": 0}, edited["version"], "k5")
+    assert back["rating"] == 0
+    with pytest.raises(store.NotFound):
+        books.update(8, book["id"], DUNE, back["version"], "k6")  # another user's
+
+
+def test_update_book_refuses_a_future_date(records_db, on):
+    book = books.create(7, DUNE, "k1")
+    with pytest.raises(store.InvalidInput):
+        books.update(7, book["id"], {**DUNE, "finished_on": "2999-01-01"}, book["version"],
+                     "k2", "UTC")
+
+
+def test_delete_book_checks_the_version(records_db, on):
+    book = books.create(7, DUNE, "k1")
+    edited = books.update(7, book["id"], {**DUNE, "title": "Dune Messiah"}, book["version"],
+                          "k2")
+    with pytest.raises(store.StaleVersion):
+        books.delete(7, book["id"], book["version"], "k3")
+    assert books.delete(7, book["id"], edited["version"], "k4") == {"deleted": book["id"]}
+
+
+def test_update_book_over_rpc(records_db, run_records, on):
+    book = books.create(7, DUNE, "k1")
+
+    async def scenario(stub, meta):
+        listed = (await stub.ListBooks(records_pb2.ListBooksRequest(), metadata=meta(7))).books
+        assert listed[0].version == book["version"]
+        saved = await stub.UpdateBook(records_pb2.UpdateBookRequest(
+            id=book["id"], version=book["version"], key="k2",
+            fields=records_pb2.BookFields(title="Dune", author="", finished_on="2026-12-10",
+                                          rating=3)), metadata=meta(7))
+        assert saved.fields.rating == 3 and saved.version != book["version"]
+        with pytest.raises(grpc.aio.AioRpcError) as stale:
+            await stub.DeleteBook(records_pb2.DeleteBookRequest(
+                id=book["id"], version=book["version"], key="k3"), metadata=meta(7))
+        assert stale.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+        await stub.DeleteBook(records_pb2.DeleteBookRequest(
+            id=book["id"], version=saved.version, key="k4"), metadata=meta(7))
+
+    run_records(scenario)

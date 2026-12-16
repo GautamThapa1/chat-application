@@ -124,7 +124,7 @@ def _book(book: dict) -> records_pb2.Book:
         id=book["id"], conversation_id=book["conversation_id"] or 0,
         created_at=book["created_at"], fields=records_pb2.BookFields(
             title=book["title"], author=book["author"], finished_on=book["finished_on"],
-            rating=book["rating"]))
+            rating=book["rating"]), version=book["version"])
 
 
 class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
@@ -162,8 +162,17 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
         return records_pb2.Books(books=[_book(b) for b in found], total=total)
 
     async def DeleteBook(self, request, context):
-        await _call(context, books.delete, current_user_id(), request.id, request.key)
+        await _call(context, books.delete, current_user_id(), request.id, request.version,
+                    request.key)
         return records_pb2.Deleted(count=1)
+
+    async def UpdateBook(self, request, context):
+        f = request.fields
+        book = await _call(context, books.update, current_user_id(), request.id,
+                           {"title": f.title, "author": f.author,
+                            "finished_on": f.finished_on, "rating": f.rating},
+                           request.version, request.key, current_timezone())
+        return _book(book)
 
     # ---- Journal ----------------------------------------------------------
     async def CreateJournalEntry(self, request, context):
