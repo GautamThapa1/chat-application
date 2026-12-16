@@ -23,9 +23,11 @@ def _default_agent_settings(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _records_in_process(tmp_path, monkeypatch):
+def _records_in_process(tmp_path_factory, monkeypatch):
     """The web app's records client talks to an in-process records service with its
-    own temporary database (the records tests point it elsewhere)."""
+    own temporary database (the records tests point it elsewhere). The file sits
+    outside the test's tmp_path, so a test that reads every file there reads only
+    its own (seen on CI: the encrypted file broke a text read)."""
     from backend.llm import ports
     from backend.orchestrator import proposals, records_client
     from backend.orchestrator.llm_ports import RecordsAdapter
@@ -33,7 +35,8 @@ def _records_in_process(tmp_path, monkeypatch):
     from tests.proposals_local import LocalBackend
     from tests.records_inprocess import InProcessStub
 
-    monkeypatch.setattr(records_store, "DB_PATH", str(tmp_path / "records-in-process.db"))
+    folder = tmp_path_factory.mktemp("records")
+    monkeypatch.setattr(records_store, "DB_PATH", str(folder / "records-in-process.db"))
     records_client.use(records_client.RecordsClient(InProcessStub()))
     # In production every records call runs inside a turn or card answer that
     # set its identity (llm_ports.turn_identity). Tests drive tools and helpers
