@@ -383,7 +383,54 @@ export function createChatStore() {
   let version = 0;
   function emit() {
     version += 1;
+    syncAddress();
     for (const listener of listeners) listener();
+  }
+
+  // The address names the open chat (?chat=<id>), so a reload, a bookmark or
+  // Back returns to it. Only the user's own move to another chat adds a
+  // history entry; anything else (a chat created by the first message, a
+  // deleted one) replaces the current one.
+  let pushAddress = false;
+  // The chat the address asked for before sign-in; startSession opens it.
+  let addressChat = readAddressChat();
+
+  function readAddressChat() {
+    if (typeof window === "undefined") return null;
+    const id = Number(new URLSearchParams(window.location.search).get("chat"));
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
+  function syncAddress() {
+    if (typeof window === "undefined" || state.view !== "chat" || addressChat !== null) return;
+    const push = pushAddress;
+    pushAddress = false;
+    const url = new URL(window.location.href);
+    const id = state.activeConversationId;
+    const wanted = id === null ? null : String(id);
+    if (url.searchParams.get("chat") === wanted) return;
+    if (wanted === null) url.searchParams.delete("chat");
+    else url.searchParams.set("chat", wanted);
+    window.history[push ? "pushState" : "replaceState"](null, "", url);
+  }
+
+  // Back or Forward: show the chat the address now names.
+  function followAddress() {
+    if (state.view !== "chat") return;
+    const id = readAddressChat();
+    if (id === state.activeConversationId) return;
+    closeSidebar();
+    resetSearch();
+    saveDraft();
+    navigation += 1;
+    if (id !== null) {
+      showConversation(id);
+      return;
+    }
+    state.activeConversationId = null;
+    state.blankError = "";
+    restoreDraft();
+    emit();
   }
 
   // Everything the UI renders. Mutated in place; `version` signals changes.
@@ -928,6 +975,7 @@ export function createChatStore() {
 
   function showAuth(message = "") {
     clearUserState();
+    addressChat = readAddressChat(); // signing in again returns to that chat
     state.loadingFailed = false;
     state.view = "auth";
     state.authError = message;
@@ -945,6 +993,13 @@ export function createChatStore() {
   // Independent of each other, so none waits for another: reminder setup can be
   // slow and must not hold back the chats or the live connection.
   function startSession() {
+    if (addressChat !== null) {
+      // A chat that is gone answers 404, which drops it and leaves the blank screen.
+      const id = addressChat;
+      addressChat = null;
+      navigation += 1;
+      showConversation(id);
+    }
     void connectWebSocket();
     void loadConversations();
     void syncTaskReminderSettings();
@@ -1248,6 +1303,7 @@ export function createChatStore() {
     resumeEvents.push([document, "visibilitychange"], [window, "pageshow"], [window, "online"]);
     for (const [target, name] of resumeEvents) target.addEventListener(name, resume);
     window.addEventListener("focus", refreshOnFocus);
+    window.addEventListener("popstate", followAddress);
   }
 
   function forgetNotConnected() {
@@ -1714,6 +1770,7 @@ export function createChatStore() {
     }
     saveDraft();
     navigation += 1;
+    pushAddress = true;
     showConversation(conversationId);
   }
 
@@ -1740,6 +1797,7 @@ export function createChatStore() {
     }
     saveDraft();
     navigation += 1;
+    pushAddress = true;
     state.activeConversationId = null;
     state.blankError = "";
     restoreDraft();
@@ -2920,7 +2978,10 @@ export function createChatStore() {
       clearTimeout(sessionTimer);
       clearTimeout(searchTimer);
       for (const [target, name] of resumeEvents) target.removeEventListener(name, resume);
-      if (typeof window !== "undefined") window.removeEventListener("focus", refreshOnFocus);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", refreshOnFocus);
+        window.removeEventListener("popstate", followAddress);
+      }
       closeSocket();
     },
   };

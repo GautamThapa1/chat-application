@@ -19,6 +19,7 @@ afterEach(() => {
   for (const store of stores) store.dispose();
   stores.length = 0;
   try { localStorage.clear(); } catch { /* storage unavailable */ }
+  window.history.replaceState(null, "", "/"); // the next test starts at the plain address
   delete navigator.serviceWorker;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -359,6 +360,65 @@ test("switching conversations does not close the socket or cancel anything", asy
   assert.equal(page.sockets.length, 1, "no new socket was created");
   assert.equal(socket.closed, false, "the socket was not closed");
   assert.equal(socket.sentOfType("cancel").length, 0, "no cancel was sent");
+});
+
+const chatInAddress = () => new URLSearchParams(window.location.search).get("chat");
+
+test("the address names the open chat, and New chat clears it", async () => {
+  const page = await boot();
+  await page.open("Chat B");
+  assert.equal(chatInAddress(), "2");
+  await page.open("Chat A");
+  assert.equal(chatInAddress(), "1");
+
+  await act(async () => { document.querySelector("#new-chat").click(); });
+  assert.equal(chatInAddress(), null);
+  assert.match(page.threadText(), /Hello, Gautam/);
+});
+
+test("a reload opens the chat the address names", async () => {
+  window.history.replaceState(null, "", "/?chat=2");
+  const page = await boot();
+  await tick(20);
+  assert.match(page.threadText(), /answer B/);
+  assert.equal(chatInAddress(), "2");
+});
+
+test("Back and Forward move between the chats opened", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await page.open("Chat B");
+
+  await act(async () => {
+    window.history.back();
+    await new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+  });
+  await tick(20);
+  assert.equal(chatInAddress(), "1");
+  assert.match(page.threadText(), /answer A/);
+  assert.doesNotMatch(page.threadText(), /answer B/);
+});
+
+test("the first message of a new chat puts the new chat in the address", async () => {
+  const page = await boot();
+  await page.send("hello");
+  await tick(20);
+  assert.equal(chatInAddress(), "3");
+});
+
+test("an address naming a missing chat falls back to a chat that exists", async () => {
+  window.history.replaceState(null, "", "/?chat=99");
+  const now = new Date().toISOString();
+  const db = {
+    conversations: [{ conversation_id: 1, title: "Chat A", created_at: now, updated_at: now }],
+    messages: { 1: [{ message_id: 11, conversation_id: 1, role: "user", content: "question A" }] },
+    missing: [99],
+  };
+  const page = await boot({ db });
+  await tick(20);
+  assert.notEqual(chatInAddress(), "99");
+  assert.ok(!db.conversations.some((c) => c.conversation_id === 99));
+  assert.doesNotMatch(page.threadText(), /Could not/);
 });
 
 test("a reply keeps streaming into its own conversation while another is open", async () => {
