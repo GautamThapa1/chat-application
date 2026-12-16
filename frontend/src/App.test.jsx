@@ -348,6 +348,14 @@ test("each starter does what its label says", async () => {
   assert.doesNotMatch(save, /remember/);
 });
 
+test("the page names its icon, so the browser does not ask for a missing favicon.ico", () => {
+  // Seen live: every page load logged a 404 for /favicon.ico.
+  const html = readFileSync(`${process.cwd()}/index.html`, "utf8");
+  const href = html.match(/<link rel="icon"[^>]*href="\/([^"]+)"/)?.[1];
+  assert.ok(href, "an icon link");
+  assert.match(readFileSync(`${process.cwd()}/public/${href}`, "utf8"), /<svg/);
+});
+
 test("shows the signed-in user's real name", async () => {
   const page = await boot({ username: "Gautam" });
   assert.equal(page.$("#user-name").textContent, "Gautam");
