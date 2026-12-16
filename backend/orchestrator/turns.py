@@ -46,7 +46,8 @@ logger = logging.getLogger(__name__)
 TURN_TIMEOUT_SECONDS = 180
 MAX_CONCURRENT_TURNS = 40  # as chat capped its streams
 CHAT_STREAM_ERROR_MESSAGE = "Something went wrong. Please try again."
-_GEMINI_RATE_LIMITED = 429
+# A rate limit (429) or an overload that outlived the SDK retry (503): waiting helps.
+_GEMINI_BUSY = (429, 503)
 _RPC_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_MS = 60_000  # per attempt; the SDK retries only 503, stream_model_call a timeout
 REQUEST_ATTEMPTS = 2
@@ -464,11 +465,11 @@ class TurnRunner:
             await save_stop("".join(chunks))
             return
         except Exception as exc:
-            if isinstance(exc, genai_errors.APIError) and exc.code == _GEMINI_RATE_LIMITED:
+            if isinstance(exc, genai_errors.APIError) and exc.code in _GEMINI_BUSY:
                 # Shown as "busy": waiting helps, unlike after other failures.
-                turn_log["outcome"] = "rate_limited"
+                turn_log["outcome"] = "rate_limited" if exc.code == 429 else "overloaded"
                 raise TurnRejected(grpc.StatusCode.RESOURCE_EXHAUSTED,
-                                   "The model's rate limit was reached.") from None
+                                   "The model is busy.") from None
             turn_log["outcome"] = "timeout" if isinstance(exc, TimeoutError) else "error"
             logger.exception("Generation failed")
             yield chat_pb2.ChatEvent(request_id=request.request_id,

@@ -346,6 +346,22 @@ def test_a_gemini_rate_limit_ends_the_stream_as_resource_exhausted(chat_setup):
     assert db.get_conversation_messages(user_id, conversation_id) == []
 
 
+def test_a_gemini_overload_ends_the_stream_as_busy_too(chat_setup):
+    # Seen live: "This model is currently experiencing high demand" (503)
+    # after the SDK's own retry. Waiting helps, as after a rate limit.
+    from google.genai import errors
+
+    user_id, token, conversation_id, handler_for = chat_setup
+    busy = {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}}
+    handler = handler_for(_GeminiClient([], failure=errors.ServerError(503, busy)))
+
+    with pytest.raises(_Abort) as aborted:
+        list(handler.unary_stream(_request(conversation_id, mode="message"), _Context(token)))
+
+    assert aborted.value.code == grpc.StatusCode.RESOURCE_EXHAUSTED
+    assert db.get_conversation_messages(user_id, conversation_id) == []
+
+
 def test_stream_message_serializes_tool_results_with_sequential_indexes(
     chat_setup, monkeypatch
 ):
