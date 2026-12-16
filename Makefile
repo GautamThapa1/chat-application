@@ -25,4 +25,4 @@ records:
 	uv run python -m backend.records.main
 
 test:
-	uv run pytest
+	uv run pytest -n auto

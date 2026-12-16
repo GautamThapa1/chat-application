@@ -28,7 +28,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Full stack on :8000 | `docker compose up --build` |
 | Local backend | `make service`, `make auth`, `make records` and `make back` in separate terminals (`.env` needs `INTERNAL_SERVICE_TOKEN`) |
 | Frontend dev server on :5173 | `cd frontend && npm run dev` (proxies to `BACKEND_URL`, default :8000) |
-| Backend tests | `DATABASE_KEY=test-key make test` |
+| Backend tests | `DATABASE_KEY=test-key make test` (runs in parallel with pytest-xdist, `-n auto`: about 40 s instead of 13 min; add `-n 0` to run serially if a failure looks like two tests sharing state) |
 | One backend test | `DATABASE_KEY=test-key uv run pytest tests/orchestrator/test_websocket.py -k cancel` |
 | Frontend tests | `cd frontend && npm test` |
 | One frontend test | `cd frontend && npx vitest run -t "memory card"` |
