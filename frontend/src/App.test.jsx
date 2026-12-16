@@ -4576,6 +4576,14 @@ test("the books tab shows only while books are switched on", async () => {
   assert.deepEqual(on.store.state.library.books.items.map((b) => b.title), ["Dune"]);
 });
 
+test("a closed book row shows its author and rating, like a journal row its text", async () => {
+  const page = await booksPage();
+  const row = page.$("#library-panel .library-item");
+  const toggle = row.querySelector(".library-item-toggle");
+  assert.match(toggle.textContent, /Frank Herbert/);
+  assert.match(toggle.textContent, /★★★★☆/);
+});
+
 test("a book card shows the book and saves once", async () => {
   const page = await boot();
   page.db.bookDrafts = { 1: [bookDraft()] };

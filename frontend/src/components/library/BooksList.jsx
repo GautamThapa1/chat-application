@@ -24,7 +24,14 @@ function Book({ book }) {
       item={book}
       title={book.title}
       onDelete={() => void actions.deleteLibraryItem("books", book.id)}
-      meta={<span className="library-date">{formatDay(book.finished_on)}</span>}
+      meta={
+        <>
+          <span className="library-preview">
+            {[book.author, book.rating > 0 ? stars(book.rating) : ""].filter(Boolean).join(" · ")}
+          </span>
+          <span className="library-date">{formatDay(book.finished_on)}</span>
+        </>
+      }
     >
       {editing ? <Editing book={book} /> : (
         <>
