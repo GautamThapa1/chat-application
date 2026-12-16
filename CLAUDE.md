@@ -233,7 +233,13 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   Asked to edit or delete without naming an entry, the agent writes the entries as a numbered list
   in its reply (tool results are never shown) and asks which one.
   Hand-offs past 3 are named in a fixed closing line.
-  A regenerated reply may re-offer a draft (even a dismissed one), never edit or delete.
+  A regenerated reply may re-offer a draft (even a dismissed one), never edit or delete, and
+  never one its message already saved, however it is worded now: a saved journal entry or book
+  keeps a hash of the message it came from (`source_hash`, `proposals.message_source`: the
+  chat, the turn's anchor and seed, and the message's words, so an edit of the message is a new
+  source), and Regenerate asks records (`SavedFromMessage`); a deleted entry may be offered
+  again. Entries saved before the column existed fall back to the old check (same title, same
+  day).
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
 - **Trackers** (records with numbers): `transfer_to_trackers` is a tool specialist that only
   proposes. `propose_tracker_record` (one per record; "5 km in 28 min" is one record with two
@@ -271,9 +277,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `delete_book` (a delete card: Delete book, Keep). Edit and delete cards carry the book's
   version and save with `UpdateBook` / `DeleteBook`: a book changed or deleted since is refused
   (`RECORD_CHANGED`) and the card stays. Both need a listed `book_id` (`_CHANGES_BY_ID`) and are
-  write tools, so Regenerate cannot make them; a regenerated `propose_book_record` of a title
-  this chat already saved (among the newest 100 books) answers "Already saved" with no card,
-  while a new message may draft it again (a reread). `transfer_to_book_question`
+  write tools, so Regenerate cannot make them; a regenerated `propose_book_record` of a book
+  its message already saved (the journal's `source_hash` check; without an anchor, the same
+  title in this chat among the newest 100) answers "Already saved" with no card, while a new
+  message may draft it again (a reread). `transfer_to_book_question`
   ([book_question.py](backend/llm/graph/book_question.py)) has no model call and replies in fixed
   text (`📚 N book(s) finished in <range>:` and one `- *Title* by Author (day)` line each, or
   `No books finished in <range>.`). A book transfer while books are off counts as unknown. A Save

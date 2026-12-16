@@ -317,6 +317,11 @@ class RecordsAdapter:
     def book_get(self, user_id: int, book_id: int) -> dict | None:
         return records_client.client().book_get(user_id, book_id)
 
+    def saved_from_message(self, user_id: int, type_name: str, conversation_id: int,
+                           source_hash: str) -> list[int]:
+        return records_client.client().saved_from_message(user_id, type_name,
+                                                          conversation_id, source_hash)
+
     # Trackers
     def tracker_get_record(self, user_id: int, record_id: int) -> dict | None:
         return records_client.client().tracker_get(user_id, record_id)

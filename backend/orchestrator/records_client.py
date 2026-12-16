@@ -122,10 +122,10 @@ class RecordsClient:
         return any(t.name == "book" for t in found.types)
 
     def book_create(self, user_id: int, fields: dict, key: str,
-                    conversation_id: int | None = None) -> dict:
+                    conversation_id: int | None = None, source_hash: str = "") -> dict:
         return _book(self._call("CreateBook", records_pb2.CreateBookRequest(
             fields=records_pb2.BookFields(**fields), key=key,
-            conversation_id=conversation_id or 0), user_id))
+            conversation_id=conversation_id or 0, source_hash=source_hash), user_id))
 
     def book_list(self, user_id: int, start: date | None = None, end: date | None = None,
                   limit: int = 100, offset: int = 0) -> tuple[list[dict], int]:
@@ -151,10 +151,16 @@ class RecordsClient:
 
     # ---- Journal ----------------------------------------------------------
     def journal_create(self, user_id: int, fields: dict, key: str,
-                       conversation_id: int | None = None) -> dict:
+                       conversation_id: int | None = None, source_hash: str = "") -> dict:
         return _entry(self._call("CreateJournalEntry", records_pb2.CreateJournalEntryRequest(
-            fields=_journal_fields(fields), key=key, conversation_id=conversation_id or 0),
-            user_id))
+            fields=_journal_fields(fields), key=key, conversation_id=conversation_id or 0,
+            source_hash=source_hash), user_id))
+
+    def saved_from_message(self, user_id: int, type_name: str, conversation_id: int,
+                           source_hash: str) -> list[int]:
+        return list(self._call("SavedFromMessage", records_pb2.SavedFromMessageRequest(
+            type=type_name, conversation_id=conversation_id, source_hash=source_hash),
+            user_id).ids)
 
     def journal_get(self, user_id: int, ids: list[int]) -> list[dict]:
         if not ids:

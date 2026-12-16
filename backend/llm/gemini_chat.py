@@ -1267,10 +1267,10 @@ def _dispatch_tool_call(
 
     if name in JOURNAL_TOOLS:
         return ToolExecutionResult(
-            journal_tools.run(name, args, user_id, control, gemini_client))
+            journal_tools.run(name, args, user_id, control, gemini_client, user_message))
 
     if name in BOOK_TOOLS:
-        return ToolExecutionResult(book_tools.run(name, args, user_id, control))
+        return ToolExecutionResult(book_tools.run(name, args, user_id, control, user_message))
 
     if name in TRACKER_TOOLS:
         return ToolExecutionResult(

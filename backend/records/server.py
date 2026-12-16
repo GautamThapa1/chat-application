@@ -153,7 +153,8 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
         book = await _call(context, books.create, current_user_id(),
                            {"title": f.title, "author": f.author,
                             "finished_on": f.finished_on, "rating": f.rating},
-                           request.key, request.conversation_id or None, current_timezone())
+                           request.key, request.conversation_id or None, current_timezone(),
+                           source_hash=request.source_hash)
         return _book(book)
 
     async def ListBooks(self, request, context):
@@ -183,8 +184,17 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
     async def CreateJournalEntry(self, request, context):
         entry = await _call(context, journal.create, current_user_id(),
                             _journal_fields(request.fields), request.key,
-                            request.conversation_id or None, current_timezone())
+                            request.conversation_id or None, current_timezone(),
+                            source_hash=request.source_hash)
         return _journal_entry(entry)
+
+    async def SavedFromMessage(self, request, context):
+        def work():
+            find = {"journal": journal.saved_from, "book": books.saved_from}.get(request.type)
+            if find is None:
+                raise store.InvalidInput("The type must be journal or book.")
+            return find(current_user_id(), request.conversation_id, request.source_hash)
+        return records_pb2.SavedIds(ids=await _call(context, work))
 
     async def GetJournalEntries(self, request, context):
         entries = await _call(context, journal.get_entries, current_user_id(), list(request.ids))

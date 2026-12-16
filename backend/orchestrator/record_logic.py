@@ -72,7 +72,8 @@ def _apply_journal(user_id: int, conversation_id: int, proposal: dict,
     fields = validate_journal(
         {**proposal["fields"], **((edits or {}) if action != "delete" else {})})
     if action == "create":
-        entry = client().journal_create(user_id, fields, key, conversation_id)
+        entry = client().journal_create(user_id, fields, key, conversation_id,
+                                        proposal.get("source_hash", ""))
         return {"action": action, "entry_id": entry["id"], "title": entry["title"],
                 "event_date": entry["event_date"]}
     entry = get_entry(user_id, entry_id)
@@ -193,7 +194,8 @@ def _apply_book(user_id: int, conversation_id: int, proposal: dict,
             book = client().book_update(user_id, record_id, fields,
                                         proposal["base_version"], key)
         else:
-            book = client().book_create(user_id, fields, key, conversation_id)
+            book = client().book_create(user_id, fields, key, conversation_id,
+                                        proposal.get("source_hash", ""))
     except StaleVersion as exc:  # FAILED_PRECONDITION: changed since, or books off
         raise InvalidInput(BOOKS_OFF if str(exc) == BOOKS_OFF else RECORD_CHANGED) from None
     except RecordNotFound:

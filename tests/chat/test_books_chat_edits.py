@@ -168,3 +168,28 @@ def test_cards_still_list_while_books_are_off(user, chat, book, monkeypatch):
     monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
     [listed_card] = pending(user, chat)
     assert listed_card["proposal_id"] == card["proposal_id"] and listed_card["before"] is None
+
+
+def turn_of(chat, *, regenerate=False, anchor=10, seed="s1"):
+    return TurnControl(conversation_id=chat, allow_writes=not regenerate,
+                       turn_anchor=anchor, create_seed=seed)
+
+
+def test_regenerate_makes_no_copy_of_a_book_saved_under_another_title(user, chat, on):
+    first = turn_of(chat)
+    call(user, "propose_book_record", {"title": "The Hobbit"}, first, "finished the hobbit")
+    [card] = first.touched_proposals("book")
+    record_logic.apply(user, chat, card, None)
+    again = turn_of(chat, regenerate=True)
+    result = call(user, "propose_book_record", {"title": "Hobbit"}, again, "finished the hobbit")
+    assert result["status"] == "Already saved" and again.touched_proposals("book") == []
+    assert client().book_list(user)[1] == 1
+
+
+def test_regenerating_a_later_reread_still_offers_the_book(user, chat, on):
+    first = turn_of(chat)
+    call(user, "propose_book_record", {"title": "Dune"}, first, "finished dune")
+    record_logic.apply(user, chat, first.touched_proposals("book")[0], None)
+    reread = turn_of(chat, regenerate=True, anchor=12, seed="s2")
+    result = call(user, "propose_book_record", {"title": "Dune"}, reread, "reread dune")
+    assert result["status"] == "📚 Book draft ready"

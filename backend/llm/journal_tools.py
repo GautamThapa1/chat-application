@@ -76,7 +76,7 @@ def _journal_result(proposal: dict, before: dict | None) -> dict:
     return result
 
 
-def _draft(user_id: int, name: str, args: dict, control) -> dict:
+def _draft(user_id: int, name: str, args: dict, control, message: str = "") -> dict:
     if control is None or control.conversation_id is None:
         raise ports.InvalidInput("Journal changes need a saved chat.")
     if len(control.touched_proposals("journal")) >= MAX_DRAFTS_PER_REPLY:
@@ -113,7 +113,10 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
     regenerating = not control.allow_writes
     if action == "create":
         key = proposals.event_key(fields["event_date"], fields["title"])
-        if regenerating and any(
+        # A rerun may word the same entry differently: what this message saved
+        # counts, not only an exact title on the same day.
+        if proposals.saved_from_this_message(
+                user_id, "journal", control, message) or regenerating and any(
                 saved["title"].casefold() == fields["title"].casefold()
                 for saved in ports.records().journal_get_entries(user_id, ports.records().journal_matching_ids(
                     user_id, date.fromisoformat(fields["event_date"]),
@@ -135,7 +138,8 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
             control.dismissed.remove(key)
     proposal = control.touch(proposals.new(
         "journal", action, fields, record_id=entry_id, base_version=version,
-        summary=fields["title"], opened=opened))
+        summary=fields["title"], opened=opened,
+        source_hash=proposals.message_source(control, message) if action == "create" else ""))
     result = _journal_result(proposal, before if action == "edit" else None)
     if opened:
         result["note"] = ("Nothing is changed yet: tell the user the entry is open on "
@@ -143,10 +147,11 @@ def _draft(user_id: int, name: str, args: dict, control) -> dict:
     return {**result, "status": "📔 Journal draft ready"}
 
 
-def run(name: str, args: dict, user_id: int, control, gemini_client) -> dict:
+def run(name: str, args: dict, user_id: int, control, gemini_client,
+        message: str = "") -> dict:
     try:
         if name == "list_journal_entries":
             return _list(user_id, args, gemini_client)
-        return _draft(user_id, name, args, control)
+        return _draft(user_id, name, args, control, message)
     except ports.InvalidInput as exc:
         return {"error": str(exc)}

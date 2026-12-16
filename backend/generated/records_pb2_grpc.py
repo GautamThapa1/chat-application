@@ -83,6 +83,11 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.CreateJournalEntryRequest.SerializeToString,
                 response_deserializer=records__pb2.JournalEntry.FromString,
                 _registered_method=True)
+        self.SavedFromMessage = channel.unary_unary(
+                '/records.RecordsService/SavedFromMessage',
+                request_serializer=records__pb2.SavedFromMessageRequest.SerializeToString,
+                response_deserializer=records__pb2.SavedIds.FromString,
+                _registered_method=True)
         self.GetJournalEntries = channel.unary_unary(
                 '/records.RecordsService/GetJournalEntries',
                 request_serializer=records__pb2.GetJournalEntriesRequest.SerializeToString,
@@ -371,6 +376,12 @@ class RecordsServiceServicer:
         """Journal. Writes take an idempotency key; a stale version answers
         FAILED_PRECONDITION, a missing entry NOT_FOUND.
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SavedFromMessage(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -699,6 +710,11 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     servicer.CreateJournalEntry,
                     request_deserializer=records__pb2.CreateJournalEntryRequest.FromString,
                     response_serializer=records__pb2.JournalEntry.SerializeToString,
+            ),
+            'SavedFromMessage': grpc.unary_unary_rpc_method_handler(
+                    servicer.SavedFromMessage,
+                    request_deserializer=records__pb2.SavedFromMessageRequest.FromString,
+                    response_serializer=records__pb2.SavedIds.SerializeToString,
             ),
             'GetJournalEntries': grpc.unary_unary_rpc_method_handler(
                     servicer.GetJournalEntries,
@@ -1168,6 +1184,33 @@ class RecordsService:
             '/records.RecordsService/CreateJournalEntry',
             records__pb2.CreateJournalEntryRequest.SerializeToString,
             records__pb2.JournalEntry.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SavedFromMessage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/SavedFromMessage',
+            records__pb2.SavedFromMessageRequest.SerializeToString,
+            records__pb2.SavedIds.FromString,
             options,
             channel_credentials,
             insecure,

@@ -42,6 +42,7 @@ def create_tables(conn) -> None:
     """)
     conn.execute("""CREATE INDEX IF NOT EXISTS journal_by_date
                     ON journal_entries(user_id, event_date)""")
+    store.add_source_column(conn, "journal_entries")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS journal_vectors (
             entry_id     INTEGER PRIMARY KEY
@@ -111,19 +112,25 @@ def _get(conn, user_id: int, entry_id: int) -> dict | None:
 
 
 def create(user_id: int, fields: dict, key: str, conversation_id: int | None = None,
-           timezone: str | None = None) -> dict:
+           timezone: str | None = None, *, source_hash: str = "") -> dict:
     clean = store.normalised(validate_fields(fields, timezone), fields)
 
     def work(conn):
         entry_id = conn.execute(
             """INSERT INTO journal_entries (user_id, title, content, event_date, category,
-                   tags, conversation_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   tags, conversation_id, source_hash, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (user_id, clean["title"], clean["content"], clean["event_date"],
-             clean["category"], json.dumps(clean["tags"]), conversation_id,
+             clean["category"], json.dumps(clean["tags"]), conversation_id, source_hash,
              int(time.time()))).lastrowid
         return _get(conn, user_id, entry_id)
 
     return store.write(user_id, key, work)
+
+
+def saved_from(user_id: int, conversation_id: int, source_hash: str) -> list[int]:
+    """Entries still saved from one message of a chat (its source hash)."""
+    return store.saved_from(user_id, "journal_entries", conversation_id, source_hash)
 
 
 def get_entries(user_id: int, ids: list[int]) -> list[dict]:

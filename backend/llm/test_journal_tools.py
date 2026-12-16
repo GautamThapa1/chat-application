@@ -8,6 +8,7 @@ from tests.proposal_testing import add_journal_entry, journal_entries, tracker_r
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db, journal
 from backend.orchestrator import record_logic
+from backend.orchestrator.records_client import client
 from tests.proposal_testing import pending
 from backend.llm.journal_tools import today_for
 from backend.llm import gemini_chat, proposals
@@ -207,6 +208,71 @@ def test_regenerating_after_save_offers_no_second_copy(user, chat):
     control = regenerating(chat)
     again = call(user, "propose_journal_entry", {**ENTRY, "date": ""}, control)
     assert "already saved" in again["error"] and control.proposals == []
+
+
+DREAM = {"title": "Dream about Gandhi", "content": "I dreamed about Gandhi.",
+         "category": "personal", "tags": []}
+
+
+def turn_of(chat, *, regenerate=False, anchor=10, seed="s1"):
+    """A turn on one message: Regenerate shares its anchor and seed."""
+    return TurnControl(conversation_id=chat, allow_writes=not regenerate,
+                       turn_anchor=anchor, create_seed=seed)
+
+
+def save_card(user, chat, control):
+    [card] = control.touched_proposals("journal")
+    record_logic.apply(user, chat, card, None)
+
+
+def test_regenerate_after_save_offers_no_copy_even_when_reworded(user, chat):
+    # Seen live: "I dreamed about Gandhi", saved, then Regenerate drafted it
+    # again under another title, and its Save made a second entry.
+    first = turn_of(chat)
+    call(user, "propose_journal_entry", DREAM, first)
+    save_card(user, chat, first)
+    again = turn_of(chat, regenerate=True)
+    result = call(user, "propose_journal_entry", {**DREAM, "title": "Dreamed of Gandhi"}, again)
+    assert "already saved" in result["error"] and again.proposals == []
+    assert len(entries(user)) == 1
+
+
+def test_regenerate_offers_the_draft_again_after_its_entry_was_deleted(user, chat):
+    first = turn_of(chat)
+    call(user, "propose_journal_entry", DREAM, first)
+    save_card(user, chat, first)
+    [entry] = entries(user)
+    client().journal_delete(user, entry["id"], record_logic.entry_version(entry), "sidebar")
+    again = turn_of(chat, regenerate=True)
+    result = call(user, "propose_journal_entry", {**DREAM, "title": "Dreamed of Gandhi"}, again)
+    assert "error" not in result
+
+
+def test_another_message_may_journal_the_same_thing(user, chat):
+    first = turn_of(chat)
+    call(user, "propose_journal_entry", DREAM, first)
+    save_card(user, chat, first)
+    # A new message has its own anchor and seed; only Regenerate is checked.
+    later = turn_of(chat, regenerate=True, anchor=12, seed="s2")
+    result = call(user, "propose_journal_entry", {**DREAM, "title": "Dreamed of Gandhi"}, later)
+    assert "error" not in result
+
+
+def test_regenerating_an_edited_message_is_not_blocked_by_the_old_words(user, chat):
+    # An edit keeps the turn's anchor and seed but says something else.
+    first = turn_of(chat)
+    say(user, "propose_journal_entry", DREAM, first, "I dreamed about Gandhi")
+    save_card(user, chat, first)
+    hike = {**DREAM, "title": "Hike", "content": "Went hiking."}
+    say(user, "propose_journal_entry", hike, turn_of(chat), "I went hiking")
+    again = turn_of(chat, regenerate=True)
+    result = say(user, "propose_journal_entry", hike, again, "I went hiking")
+    assert "error" not in result
+
+
+def say(user_id, name, args, control, message):
+    return dispatch_tool_call(name, args, user_id, user_message=message, history=[],
+                              confirmation_token="t", control=control).response
 
 
 def test_router_keeps_questions_about_others_out_of_the_journal():

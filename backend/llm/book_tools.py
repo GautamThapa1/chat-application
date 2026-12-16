@@ -67,7 +67,7 @@ def _change(name: str, args: dict, user_id: int, control) -> dict:
     return result
 
 
-def run(name: str, args: dict, user_id: int, control) -> dict:
+def run(name: str, args: dict, user_id: int, control, message: str = "") -> dict:
     try:
         if name == "list_books":
             return _list(user_id)
@@ -81,11 +81,15 @@ def run(name: str, args: dict, user_id: int, control) -> dict:
             return _change(name, args, user_id, control)
         fields = ports.records().normalize(user_id, "book", "create", {
             name: args[name] for name in ("title", "author", "rating", "date") if name in args})
-        # A regenerated reply re-answers a message whose card may be saved by now.
-        saved = not control.allow_writes and _saved_here(user_id, control, fields["title"])
-        if saved:
-            return {"book_id": saved["id"], **_fields(saved), "status": "Already saved",
-                    "note_for_you": "This book is already saved from this chat. "
+        # A regenerated reply re-answers a message whose card may be saved by
+        # now, perhaps under another wording: what the message saved counts.
+        # Without a message hash (no anchor), fall back to the title in this chat.
+        if not control.allow_writes and (
+                proposals.saved_from_this_message(user_id, "book", control, message)
+                if proposals.message_source(control, message)
+                else _saved_here(user_id, control, fields["title"])):
+            return {**fields, "status": "Already saved",
+                    "note_for_you": "This book is already saved from this message. "
                                     "Make nothing new; say it is already saved."}
     except (ports.InvalidInput, ports.RecordsUnavailable) as exc:
         message = str(exc) or "Books cannot be drafted right now."
@@ -96,5 +100,6 @@ def run(name: str, args: dict, user_id: int, control) -> dict:
             earlier["fields"], earlier["summary"] = fields, fields["title"]
             control.touch(earlier)
             return {"proposal_id": earlier["proposal_id"], **fields, "status": DRAFT_READY}
-    proposal = control.touch(proposals.new("book", "create", fields, summary=fields["title"]))
+    proposal = control.touch(proposals.new("book", "create", fields, summary=fields["title"],
+                                           source_hash=proposals.message_source(control, message)))
     return {"proposal_id": proposal["proposal_id"], **fields, "status": DRAFT_READY}

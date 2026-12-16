@@ -69,6 +69,24 @@ def write(user_id: int, key: str, work) -> dict:
         conn.close()
 
 
+def add_source_column(conn, table: str) -> None:
+    """A hash of the message a record was saved from (Regenerate asks for it):
+    older files gain the column, empty for rows saved before."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if "source_hash" not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN source_hash TEXT NOT NULL DEFAULT ''")
+
+
+def saved_from(user_id: int, table: str, conversation_id: int, source_hash: str) -> list[int]:
+    """Ids in `table` (journal_entries or books) saved from one message of a chat."""
+    if not source_hash:
+        return []
+    return read(lambda conn: [row[0] for row in conn.execute(
+        f"""SELECT id FROM {table} WHERE user_id = ? AND conversation_id = ?
+               AND source_hash = ? ORDER BY id""",
+        (user_id, conversation_id, source_hash))])
+
+
 def init_db() -> None:
     from backend.records import books, items, journal, tasks, trackers, turn_creates
 

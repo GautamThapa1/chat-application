@@ -26,6 +26,7 @@ service RecordsService {
   // Journal. Writes take an idempotency key; a stale version answers
   // FAILED_PRECONDITION, a missing entry NOT_FOUND.
   rpc CreateJournalEntry(CreateJournalEntryRequest) returns (JournalEntry);
+  rpc SavedFromMessage(SavedFromMessageRequest) returns (SavedIds);
   rpc GetJournalEntries(GetJournalEntriesRequest) returns (JournalEntries);
   rpc SearchJournal(SearchJournalRequest) returns (EntryIds);
   rpc ListJournalEntries(Page) returns (JournalEntries);
@@ -285,6 +286,7 @@ message CreateBookRequest {
   BookFields fields          = 1;
   string     key             = 2;
   int64      conversation_id = 3;
+  string     source_hash     = 4;  // the message it was saved from (Regenerate asks)
 }
 message ListBooksRequest {
   string start  = 1;  // YYYY-MM-DD or empty
@@ -361,6 +363,16 @@ message CreateJournalEntryRequest {
   JournalFields fields  = 1;
   string key            = 2;
   int64 conversation_id = 3;
+  string source_hash    = 4;  // the message it was saved from (Regenerate asks)
+}
+// Journal entries or books still saved from one message of a chat.
+message SavedFromMessageRequest {
+  string type            = 1;  // "journal" or "book"
+  int64  conversation_id = 2;
+  string source_hash     = 3;
+}
+message SavedIds {
+  repeated int64 ids = 1;
 }
 
 message GetJournalEntriesRequest {

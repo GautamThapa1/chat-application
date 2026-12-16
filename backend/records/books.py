@@ -34,6 +34,7 @@ def create_tables(conn) -> None:
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS books_by_day ON books(user_id, finished_on)")
+    store.add_source_column(conn, "books")
 
 
 def _on() -> None:
@@ -87,6 +88,12 @@ def _row(conn, user_id: int, book_id: int):
     return _book(row)
 
 
+def saved_from(user_id: int, conversation_id: int, source_hash: str) -> list[int]:
+    """Books still saved from one message of a chat (its source hash)."""
+    _on()
+    return store.saved_from(user_id, "books", conversation_id, source_hash)
+
+
 def get(user_id: int, book_id: int) -> dict:
     """One of the user's books, with its version; NotFound if missing."""
     _on()
@@ -94,16 +101,16 @@ def get(user_id: int, book_id: int) -> dict:
 
 
 def create(user_id: int, fields: dict, key: str, conversation_id: int | None = None,
-           timezone: str | None = None) -> dict:
+           timezone: str | None = None, *, source_hash: str = "") -> dict:
     _on()
     clean = store.normalised(validate(fields, timezone), fields)
 
     def work(conn):
         book_id = conn.execute(
             """INSERT INTO books (user_id, title, author, finished_on, rating,
-                   conversation_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   conversation_id, source_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (user_id, clean["title"], clean["author"], clean["finished_on"], clean["rating"],
-             conversation_id, int(time.time()))).lastrowid
+             conversation_id, source_hash, int(time.time()))).lastrowid
         return _book(conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
 
     return store.write(user_id, key, work)
