@@ -36,32 +36,55 @@ export function BookEditor({ form, setForm }) {
   );
 }
 
-/** A book the user finished, saved only when they press Save. */
+const HEADINGS = { create: "Book read", edit: "Change book", delete: "Delete book" };
+const YES = { create: "Save", edit: "Apply", delete: "Delete book" };
+const NO = { create: "Dismiss", edit: "Keep as is", delete: "Keep" };
+
+/** The book; an edit card strikes out the old value of each field it changes. */
+function Book({ book, before }) {
+  const changed = (name) => before && String(before[name] ?? "") !== String(book[name] ?? "");
+  return (
+    <>
+      <h3 className="pending-title">
+        {changed("title") && <><s className="pending-was">{before.title}</s> </>}
+        {book.title}
+      </h3>
+      <div className="pending-meta">
+        {changed("author") && before.author && <s className="pending-was">{before.author}</s>}
+        {book.author && <span>{book.author}</span>}
+        <span>
+          finished {changed("finished_on") && <s className="pending-was"><Day iso={before.finished_on} /></s>}
+          <Day iso={book.finished_on} />
+        </span>
+        {changed("rating") && <s className="pending-was">{stars(before.rating) || "No rating"}</s>}
+        {book.rating > 0 && <span aria-label={`${book.rating} out of 5`}>{stars(book.rating)}</span>}
+      </div>
+    </>
+  );
+}
+
+/** A book to save, change or delete from the chat: nothing happens until the
+ * user presses the card's button. */
 export default function BookCard({ chat, draft }) {
   const { actions } = useStore();
   const [form, setForm] = useState(null); // set while editing
+  const action = draft.action || "create";
+  const removing = action === "delete";
+  const before = action === "edit" ? draft.before : null;
   return (
-    <article className={`pending-card book-card${draft.done ? " is-done" : ""}`}>
-      <CardLabel done={Boolean(draft.done)}>{draft.done || "Book read"}</CardLabel>
-      {form && !draft.done ? <BookEditor form={form} setForm={setForm} /> : (
-        <>
-          <h3 className="pending-title">{draft.title}</h3>
-          <div className="pending-meta">
-            {draft.author && <span>{draft.author}</span>}
-            <span>finished <Day iso={draft.finished_on} /></span>
-            {draft.rating > 0 && <span aria-label={`${draft.rating} out of 5`}>{stars(draft.rating)}</span>}
-          </div>
-        </>
-      )}
+    <article className={`pending-card book-card${draft.done ? " is-done" : ""}${removing ? " is-removal" : ""}`}>
+      <CardLabel done={Boolean(draft.done)}>{draft.done || HEADINGS[action]}</CardLabel>
+      {form && !draft.done ? <BookEditor form={form} setForm={setForm} /> : <Book book={draft} before={before} />}
       {draft.error && <p className="pending-error" role="alert">{draft.error}</p>}
       {!draft.done && (
         <CardActions
           busy={draft.busy}
-          yes="Save"
+          yes={YES[action]}
+          yesKind={removing ? "danger" : "primary"}
           onYes={() => void actions.answerBookDraft(chat, draft, true, form && bookFieldsOf(form))}
           edit="Edit"
-          onEdit={!form ? () => setForm(bookFormOf(draft)) : null}
-          no="Dismiss"
+          onEdit={!form && !removing ? () => setForm(bookFormOf(draft)) : null}
+          no={NO[action]}
           onNo={() => void actions.answerBookDraft(chat, draft, false)}
         />
       )}

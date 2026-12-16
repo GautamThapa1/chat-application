@@ -168,7 +168,7 @@ const WRITE_TOOLS = new Set([
   "delete_task", "clear_tasks", "propose_journal_entry", "update_journal_entry",
   "delete_journal_entry", "propose_tracker_record", "correct_tracker_record",
   "delete_tracker_record", "clear_tracker_records", "clear_memories", "clear_journal",
-  "propose_book_record",
+  "propose_book_record", "update_book", "delete_book",
 ]);
 
 // ---------- The sidebar library ----------
@@ -187,7 +187,7 @@ export const SECTION_FOR_TOOL = {
   clear_journal: "journal",
   propose_tracker_record: "trackers", correct_tracker_record: "trackers",
   delete_tracker_record: "trackers", clear_tracker_records: "trackers",
-  propose_book_record: "books",
+  propose_book_record: "books", update_book: "books", delete_book: "books",
 };
 
 // The library section each delete-all card empties (its `action`, not a tool name).
@@ -2689,7 +2689,7 @@ export function createChatStore() {
       if (confirm) {
         markLibraryStale(["books"]);
         if (edits) Object.assign(draft, edits); // show the book as saved, not as drafted
-        draft.done = "Saved";
+        draft.done = { create: "Saved", edit: "Book updated", delete: "Book deleted" }[draft.action || "create"];
       } else {
         chat.bookDrafts = chat.bookDrafts.filter((item) => item.proposal_id !== draft.proposal_id);
       }

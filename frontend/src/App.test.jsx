@@ -4611,6 +4611,50 @@ test("deleting a book that is already gone drops its row", async () => {
   assert.equal(page.$("#library-panel [aria-label='Delete Dune']"), null);
 });
 
+const bookButton = (page, text) => page.$$(".book-card button").find((b) => b.textContent === text);
+
+test("a book edit card shows what changes and applies it", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft({
+    action: "edit", record_id: 4, rating: 5,
+    before: { title: "Dune", author: "Frank Herbert", finished_on: "2026-12-10", rating: 4 },
+  })] };
+  await page.open("Chat A");
+  await tick(20);
+  const card = page.$(".book-card");
+  assert.match(card.querySelector(".pending-label").textContent, /Change book/);
+  assert.equal(card.querySelector(".pending-was").textContent, "★★★★☆");
+  assert.ok(bookButton(page, "Keep as is"));
+  assert.ok(bookButton(page, "Edit"));
+  page.click(bookButton(page, "Apply"));
+  await tick(20);
+  assert.deepEqual(page.db.bookSent[0], { id: "b1", body: { decision: "save" } });
+  assert.match(page.$(".book-card").textContent, /Book updated/);
+});
+
+test("a book delete card deletes only on its red button", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft({ action: "delete", record_id: 4 })] };
+  await page.open("Chat A");
+  await tick(20);
+  const card = page.$(".book-card");
+  assert.ok(card.classList.contains("is-removal"));
+  assert.match(card.textContent, /Delete book/);
+  assert.equal(bookButton(page, "Edit"), undefined);
+  assert.ok(bookButton(page, "Keep"));
+  const remove = bookButton(page, "Delete book");
+  assert.ok(remove.className.includes("danger"));
+  page.click(remove);
+  await tick(20);
+  assert.match(page.$(".book-card").textContent, /Book deleted/);
+});
+
+test("book changes from the chat reload the books list", () => {
+  for (const tool of ["propose_book_record", "update_book", "delete_book"]) {
+    assert.equal(SECTION_FOR_TOOL[tool], "books", tool);
+  }
+});
+
 test("a refused book save shows why on the card", async () => {
   const page = await boot();
   page.db.bookDrafts = { 1: [bookDraft()] };
