@@ -169,6 +169,9 @@ read the turn marker with chat's `GetTurnMarker`.
      re-raises `CancelledError`, saving only a claimed Stop's text. At most 40 streams run at once.
    - Tool writes (notes, tasks, memories) happen during the turn and stay even if the reply fails.
 7. **Browser:** routes events by conversation and request ID, then reloads the saved messages.
+   The address names the open chat (`?chat=<id>`, `syncAddress` in `chatStore.js`): choosing a
+   chat or New chat adds a history entry, so Back and Forward move between chats; a reload or
+   sign-in opens the chat it names, and a missing one (404) falls back like a deleted chat.
 
 ### Agent
 
@@ -338,6 +341,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   in [runner.py](backend/llm/runner.py). Text after tool rounds is separated from earlier
   text by a blank line.
 - A reply the model did not finish gets a visible "cut off" or "stopped early" note.
+- A reply that points at a card ("on the card", "… ready") when the turn made none (no touched
+  proposal, no delete card) ends with a fixed note (`closing_text`: `NO_CARD_NOTE`, or
+  `NO_CARD_ON_REGENERATE`, since Regenerate cannot change or delete). Seen live on a
+  regenerated book change. The claim itself has already streamed, so it stays.
 - A router or agent call that brings no text and no tool call is made once more
   (`stream_model_call` in `nodes.py`; not for a blocked prompt, not after Stop). If it is still
   empty, that part answers with the fixed `EMPTY_REPLY`, which is saved like any reply, instead of
@@ -583,7 +590,7 @@ Preserve these when changing code:
   generic messages. Routers pass `INVALID_ARGUMENT` and `NOT_FOUND` details to the browser, so
   service handlers reject input with `_abort_invalid`: only `db.InvalidInput` messages are sent,
   and any other `ValueError` becomes "Invalid request.". Raise `InvalidInput` for errors the user
-  should read. Chat stream errors reach the browser as a fixed generic message, except the fixed attachment messages (`AttachmentUnavailable`, sent as `FAILED_PRECONDITION`) and a Gemini rate limit (HTTP 429, sent as `RESOURCE_EXHAUSTED`, shown as "The assistant is busy right now"). The free tier allows 15 model calls a minute, and a journal edit uses about 5.
+  should read. Chat stream errors reach the browser as a fixed generic message, except the fixed attachment messages (`AttachmentUnavailable`, sent as `FAILED_PRECONDITION`) and a busy Gemini (a rate limit, HTTP 429, or an overload, HTTP 503 after the SDK's retry; sent as `RESOURCE_EXHAUSTED`, shown as "The assistant is busy right now"). The free tier allows 15 model calls a minute, and a journal edit uses about 5.
 - **Never block the event loop:** wrap sync work (database, tools) in `asyncio.to_thread`.
 - **Database writes** use `*_idempotent` / `*_in_transaction` pairs. Job claims use `BEGIN IMMEDIATE`.
 - **Frontend store** mutates state, then calls `emit()`. `userStateGeneration` drops late responses.
