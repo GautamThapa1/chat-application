@@ -35,7 +35,8 @@ def test_books_refused_when_switched_off(records_db, run_records, monkeypatch):
                      stub.DeleteBook(records_pb2.DeleteBookRequest(id=1, key="k"),
                                      metadata=meta(7)),
                      stub.UpdateBook(records_pb2.UpdateBookRequest(id=1, key="k"),
-                                     metadata=meta(7))):
+                                     metadata=meta(7)),
+                     stub.GetBook(records_pb2.GetBookRequest(id=1), metadata=meta(7))):
             with pytest.raises(grpc.aio.AioRpcError) as refused:
                 await call
             assert refused.value.code() == grpc.StatusCode.FAILED_PRECONDITION
@@ -124,3 +125,17 @@ def test_a_book_answer_stored_before_versions_still_reads():
     # Retry answers last 7 days; ones stored before books had a version lack it.
     old = {"id": 1, "conversation_id": None, "created_at": 1765756800, **DUNE}
     assert server._book(old).version == books.version_of(old)
+
+
+def test_get_book_over_rpc(records_db, run_records, on):
+    book = books.create(7, DUNE, "k1")
+
+    async def scenario(stub, meta):
+        found = await stub.GetBook(records_pb2.GetBookRequest(id=book["id"]), metadata=meta(7))
+        assert (found.fields.title, found.version) == ("Dune", book["version"])
+        with pytest.raises(grpc.aio.AioRpcError) as other:
+            await stub.GetBook(records_pb2.GetBookRequest(id=book["id"]), metadata=meta(8))
+        assert other.value.code() == grpc.StatusCode.NOT_FOUND
+
+    run_records(scenario)
+

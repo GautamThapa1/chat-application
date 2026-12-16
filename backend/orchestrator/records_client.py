@@ -85,7 +85,8 @@ def _book(book) -> dict:
     fields = book.fields
     return {"id": book.id, "title": fields.title, "author": fields.author,
             "finished_on": fields.finished_on, "rating": fields.rating,
-            "conversation_id": book.conversation_id or None, "created_at": book.created_at}
+            "conversation_id": book.conversation_id or None, "created_at": book.created_at,
+            "version": book.version}
 
 
 class RecordsClient:
@@ -131,6 +132,18 @@ class RecordsClient:
         found = self._call("ListBooks", records_pb2.ListBooksRequest(
             start=_day(start), end=_day(end), limit=limit, offset=offset), user_id)
         return [_book(b) for b in found.books], found.total
+
+    def book_get(self, user_id: int, book_id: int) -> dict | None:
+        try:
+            return _book(self._call("GetBook", records_pb2.GetBookRequest(id=book_id), user_id))
+        except RecordNotFound:
+            return None
+
+    def book_update(self, user_id: int, book_id: int, fields: dict, version: str,
+                    key: str) -> dict:
+        return _book(self._call("UpdateBook", records_pb2.UpdateBookRequest(
+            id=book_id, fields=records_pb2.BookFields(**fields), version=version, key=key),
+            user_id))
 
     def book_delete(self, user_id: int, book_id: int, version: str, key: str) -> None:
         self._call("DeleteBook", records_pb2.DeleteBookRequest(

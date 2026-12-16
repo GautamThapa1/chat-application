@@ -314,6 +314,9 @@ class RecordsAdapter:
     def book_list(self, user_id: int, start: date | None, end: date | None) -> list[dict]:
         return records_client.client().book_list(user_id, start, end)[0]
 
+    def book_get(self, user_id: int, book_id: int) -> dict | None:
+        return records_client.client().book_get(user_id, book_id)
+
     # Trackers
     def tracker_get_record(self, user_id: int, record_id: int) -> dict | None:
         return records_client.client().tracker_get(user_id, record_id)

@@ -87,6 +87,12 @@ def _row(conn, user_id: int, book_id: int):
     return _book(row)
 
 
+def get(user_id: int, book_id: int) -> dict:
+    """One of the user's books, with its version; NotFound if missing."""
+    _on()
+    return store.read(lambda conn: _row(conn, user_id, book_id))
+
+
 def create(user_id: int, fields: dict, key: str, conversation_id: int | None = None,
            timezone: str | None = None) -> dict:
     _on()

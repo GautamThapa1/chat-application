@@ -168,6 +168,9 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
                     request.key)
         return records_pb2.Deleted(count=1)
 
+    async def GetBook(self, request, context):
+        return _book(await _call(context, books.get, current_user_id(), request.id))
+
     async def UpdateBook(self, request, context):
         f = request.fields
         book = await _call(context, books.update, current_user_id(), request.id,

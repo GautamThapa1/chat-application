@@ -19,6 +19,7 @@ service RecordsService {
   rpc ListBooks(ListBooksRequest) returns (Books);
   rpc DeleteBook(DeleteBookRequest) returns (Deleted);
   rpc UpdateBook(UpdateBookRequest) returns (Book);
+  rpc GetBook(GetBookRequest) returns (Book);  // NOT_FOUND if missing
   // A consistent copy of the whole database, for backups (token only, no user).
   rpc Snapshot(Empty) returns (stream SnapshotChunk);
 
@@ -295,6 +296,9 @@ message DeleteBookRequest {
   int64  id      = 1;
   string key     = 2;
   string version = 3;  // as listed: refused if the book changed since
+}
+message GetBookRequest {
+  int64 id = 1;
 }
 message UpdateBookRequest {
   int64      id      = 1;
