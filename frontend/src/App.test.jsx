@@ -4659,6 +4659,13 @@ test("each sidebar tab carries its name as text, for screens with no hover", asy
   assert.deepEqual(labels, ["Chats", "Notes", "Tasks", "Journal", "Trackers", "Memories"]);
 });
 
+test("on touch screens the tabs wrap into a grid, so every name fits", () => {
+  // Seen on a phone: one row clipped "Journal", "Trackers" and "Memories".
+  const css = readFileSync(`${process.cwd()}/src/index.css`, "utf8");
+  const touch = css.slice(css.indexOf("@media (hover: none)", css.indexOf(".library-tab-label")));
+  assert.match(touch.slice(0, touch.indexOf("\n}")), /\.library-tabs\s*{[^}]*grid-template-columns:\s*repeat\(4/);
+});
+
 test("a book card shows the book and saves once", async () => {
   const page = await boot();
   page.db.bookDrafts = { 1: [bookDraft()] };

@@ -1496,18 +1496,19 @@ a.attachment-file:hover { border-color: var(--muted); }
 .library-tab:hover { color: var(--text); }
 .library-tab-label { display: none; }
 
-/* Touch screens show no hover title, so each tab names itself. */
+/* Touch screens show no hover title, so each tab names itself; four to a
+   row, since seven names do not fit in one. */
 @media (hover: none) {
-  .library-tab { height: 44px; gap: 1px; align-content: center; }
+  .library-tabs { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .library-tab { height: 44px; gap: 2px; align-content: center; }
   .library-tab-label {
     display: block;
     max-width: 100%;
     overflow: hidden;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 500;
-    letter-spacing: -0.01em;
     line-height: 1;
-    text-overflow: clip;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 }
