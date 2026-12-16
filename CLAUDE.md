@@ -452,6 +452,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
   missing item is 404. These routes are
   the user's own action; the model still cannot reach them.
+- Chat titles come from the first message (`conversation_title_from_message`): a long one is cut
+  where a phrase ends (a comma or a joining word) or else at a word, with "…".
+- A task deadline given as a day only is set for 9:00 AM, and its `due_at_local_display` ends
+  with "(no time given)" (`NO_TIME_GIVEN` in `gemini_chat.py`), so the reply and card say so.
 - Sidebar conversation search matches **titles only** (`search_conversation_titles`, case-insensitive
   substring, at least 4 characters). The browser searches as the user types, after a 300 ms pause,
   and keeps the 5 most recent searches per user in `localStorage`.
@@ -744,7 +748,10 @@ on it, and remove it once fixed.
 - A rerun that makes fewer items keeps the ones it did not make again (they are not deleted);
   one that rewords a create the user has edited since adds a second item instead. A rerun that
   writes the same text with different attachments after a Stop reseeds the stopped turn.
-- Saved, done and bulk-add cards are still live-only (lost on reload); only update cards last.
+- Saved, done and bulk-add cards, and finished record and delete cards, last only for the page's
+  life: a new turn moves them under their reply (`keepFinishedCards`, `pastCards`, drawn by
+  `PastCards` in `Thread.jsx`), but a page reload loses them; only update cards last on the server.
+  A failed turn's cards still go when the message is sent again.
 - A stopped reply stores no lasting cards (neither a stopped new message's partial save nor a
   stopped draft).
 - Regenerating a reply removes the later replies and their lasting cards, even when those changes
