@@ -22,7 +22,7 @@ export function BookEditor({ form, setForm }) {
   return (
     <div className="journal-form">
       <label>Title<input name="title" maxLength={200} value={form.title} onChange={set("title")} /></label>
-      <label>Author<input name="author" maxLength={200} value={form.author} onChange={set("author")} /></label>
+      <label>Author<input name="author" maxLength={120} value={form.author} onChange={set("author")} /></label>
       <label>Finished
         <input name="finished_on" type="date" value={form.finished_on} onChange={set("finished_on")} />
       </label>

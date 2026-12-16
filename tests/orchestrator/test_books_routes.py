@@ -80,3 +80,19 @@ def test_book_edit_is_checked_at_the_edge():
     bad = {**EDIT, "fields": {**EDIT["fields"], "rating": 6}}
     assert api.put("/api/books/4", json=bad).status_code == 422
     stub.UpdateBook.assert_not_awaited()
+
+
+def test_book_author_limit_matches_records():
+    api, stub = client()
+    long = {**EDIT, "fields": {**EDIT["fields"], "author": "a" * 121}}
+    assert api.put("/api/books/4", json=long).status_code == 422
+    stub.UpdateBook.assert_not_awaited()
+
+
+def test_book_writes_while_off_are_409():
+    api, stub = client()
+    off = rpc_error(grpc.StatusCode.FAILED_PRECONDITION, "Books are turned off.")
+    stub.UpdateBook.side_effect = off
+    stub.DeleteBook.side_effect = off
+    for answer in (api.put("/api/books/4", json=EDIT), api.delete("/api/books/4?version=v4")):
+        assert answer.status_code == 409 and answer.json()["detail"] == "Books are turned off."

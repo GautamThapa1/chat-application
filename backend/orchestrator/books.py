@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api", tags=["books"])
 class BookFields(BaseModel):
     """A book as the user edits it; records checks it again (no future date)."""
     title: str = Field(min_length=1, max_length=200)
-    author: str = Field(default="", max_length=200)
+    author: str = Field(default="", max_length=120)  # records' MAX_AUTHOR_CHARS
     finished_on: str = Field(min_length=10, max_length=10)
     rating: int = Field(default=0, ge=0, le=5)
 

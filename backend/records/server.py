@@ -124,7 +124,9 @@ def _book(book: dict) -> records_pb2.Book:
         id=book["id"], conversation_id=book["conversation_id"] or 0,
         created_at=book["created_at"], fields=records_pb2.BookFields(
             title=book["title"], author=book["author"], finished_on=book["finished_on"],
-            rating=book["rating"]), version=book["version"])
+            rating=book["rating"]),
+        # Retry answers stored before books had a version lack it (kept 7 days).
+        version=book.get("version") or books.version_of(book))
 
 
 class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):

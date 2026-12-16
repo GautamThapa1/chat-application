@@ -185,7 +185,10 @@ def _apply_book(user_id: int, conversation_id: int, proposal: dict,
                                     f"proposal:{proposal['proposal_id']}", conversation_id)
     except StaleVersion as exc:  # FAILED_PRECONDITION: books are turned off
         raise InvalidInput(str(exc)) from None
-    return {"action": "create", "record_id": book["id"], **fields}
+    # Report what records saved: a retried key answers with the first Save's
+    # fields, which may differ from this request's edits.
+    return {"action": "create", "record_id": book["id"],
+            **{name: book[name] for name in ("title", "author", "finished_on", "rating")}}
 
 
 # ---- Any proposal --------------------------------------------------------

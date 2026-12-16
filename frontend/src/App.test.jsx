@@ -4573,6 +4573,44 @@ test("a book card can be edited before saving", async () => {
   });
 });
 
+test("a saved book card shows the edited book", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  page.click(page.$$(".book-card button").find((b) => b.textContent === "Edit"));
+  assert.equal(page.$(".book-card input[name=author]").maxLength, 120, "records' author limit");
+  fireEvent.change(page.$(".book-card input[name=title]"), { target: { value: "Dune Messiah" } });
+  page.click(page.$$(".book-card button").find((b) => b.textContent === "Save"));
+  await tick(20);
+  assert.match(page.$(".book-card").textContent, /Saved/);
+  assert.equal(page.$(".book-card .pending-title").textContent, "Dune Messiah");
+});
+
+test("a stale book edit reloads the books and says why", async () => {
+  const page = await booksPage();
+  page.db.bookWriteError = [{ detail: "This book changed since you opened it. The list now shows the latest version." }, 409];
+  page.click(page.$("#library-panel .library-item-toggle"));
+  page.click(libraryButton(page, "Edit"));
+  page.db.books[0] = { ...page.db.books[0], title: "Changed elsewhere", version: "v5" };
+  page.click(libraryButton(page, "Save changes"));
+  await tick(20);
+  const books = page.store.state.library.books;
+  assert.equal(books.editing, null);
+  assert.match(books.notice, /latest version/);
+  assert.deepEqual([books.items[0].title, books.items[0].version], ["Changed elsewhere", "v5"]);
+});
+
+test("deleting a book that is already gone drops its row", async () => {
+  const page = await booksPage();
+  page.db.bookWriteError = [{ detail: "Book not found." }, 404];
+  page.click(page.$("#library-panel [aria-label='Delete Dune']"));
+  page.click(page.$(".dialog .confirm"));
+  await tick(20);
+  assert.deepEqual(page.store.state.library.books.items, []);
+  assert.equal(page.$("#library-panel [aria-label='Delete Dune']"), null);
+});
+
 test("a refused book save shows why on the card", async () => {
   const page = await boot();
   page.db.bookDrafts = { 1: [bookDraft()] };

@@ -4,7 +4,7 @@ import grpc
 import pytest
 
 from backend.generated import records_pb2
-from backend.records import books, normalize, store, types
+from backend.records import books, normalize, server, store, types
 
 DUNE = {"title": "Dune", "author": "Frank Herbert", "finished_on": "2026-12-10", "rating": 0}
 
@@ -118,3 +118,9 @@ def test_update_book_over_rpc(records_db, run_records, on):
             id=book["id"], version=saved.version, key="k4"), metadata=meta(7))
 
     run_records(scenario)
+
+
+def test_a_book_answer_stored_before_versions_still_reads():
+    # Retry answers last 7 days; ones stored before books had a version lack it.
+    old = {"id": 1, "conversation_id": None, "created_at": 1765756800, **DUNE}
+    assert server._book(old).version == books.version_of(old)

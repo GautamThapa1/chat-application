@@ -2688,6 +2688,7 @@ export function createChatStore() {
       chat.journalSeq += 1; // a list requested earlier is out of date
       if (confirm) {
         markLibraryStale(["books"]);
+        if (edits) Object.assign(draft, edits); // show the book as saved, not as drafted
         draft.done = "Saved";
       } else {
         chat.bookDrafts = chat.bookDrafts.filter((item) => item.proposal_id !== draft.proposal_id);

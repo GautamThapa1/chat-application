@@ -119,3 +119,24 @@ def test_book_card_edit_with_a_future_date_is_refused(user, on):
     with pytest.raises(db.InvalidInput, match="future"):
         save(user, chat, card, {**DUNE, "finished_on": "2999-01-01"})
     assert [p["proposal_id"] for p in pending(user, chat)] == [card["proposal_id"]]
+
+
+def test_book_card_edits_while_off_are_refused(user, on, monkeypatch):
+    chat = db.create_conversation(user, "A")["id"]
+    card = park(user, chat, proposals.new("book", "create", DUNE, summary="Dune"))
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
+    with pytest.raises(db.InvalidInput, match="Books are turned off."):
+        save(user, chat, card, {**DUNE, "title": "Dune Messiah"})
+    assert [p["proposal_id"] for p in pending(user, chat)] == [card["proposal_id"]]
+
+
+def test_a_retried_card_save_reports_what_was_saved(user, on):
+    # A first Save stored edits A, but the graph never recorded it; a second
+    # Save with edits B gets the key's answer, so it must report A.
+    from backend.orchestrator import record_logic
+    chat = db.create_conversation(user, "A")["id"]
+    card = proposals.new("book", "create", DUNE, summary="Dune")
+    first = record_logic.apply(user, chat, card, {**DUNE, "title": "Dune Messiah"})
+    again = record_logic.apply(user, chat, card, {**DUNE, "title": "Emma"})
+    assert again == first and again["title"] == "Dune Messiah"
+    assert client().book_list(user)[1] == 1
