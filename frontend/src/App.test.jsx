@@ -187,6 +187,17 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       else db.journalDrafts = {};
       return json({ status: "saved", action: "create", record_id: 1 });
     }
+    const bookOne = path.match(/^\/api\/books\/(\d+)(\?.*)?$/);
+    if (bookOne && (method === "PUT" || method === "DELETE")) {
+      const body = options.body && JSON.parse(options.body);
+      (db.bookWrites ??= []).push({ method, id: Number(bookOne[1]), query: bookOne[2] || "", body });
+      if (db.bookWriteError) return json(...db.bookWriteError);
+      if (method === "DELETE") {
+        db.books = db.books.filter((b) => b.id !== Number(bookOne[1]));
+        return json({ deleted: Number(bookOne[1]) });
+      }
+      return json({ id: Number(bookOne[1]), ...body.fields, version: `${body.version}+1` });
+    }
     if (path.startsWith("/api/books") && method === "GET") {
       return db.books
         ? json({ enabled: true, books: structuredClone(db.books), total: db.books.length })
@@ -4500,6 +4511,66 @@ test("a book card shows the book and saves once", async () => {
   assert.equal(page.db.bookSent.length, 1);
   assert.deepEqual(page.db.bookSent[0], { id: "b1", body: { decision: "save" } });
   assert.match(page.$(".book-card").textContent, /Saved/);
+});
+
+async function booksPage() {
+  const page = await boot({ db: { ...libraryDb(), books: [{ id: 4, version: "v4", ...bookDraft() }] } });
+  await openTab(page, "Books");
+  return page;
+}
+
+const libraryButton = (page, text) => page.$$("#library-panel button").find((b) => b.textContent === text);
+
+test("editing a book from the sidebar", async () => {
+  const page = await booksPage();
+  page.click(page.$("#library-panel .library-item-toggle"));
+  page.click(libraryButton(page, "Edit"));
+  fireEvent.change(page.$("#library-panel input[name=title]"), { target: { value: "Dune Messiah" } });
+  fireEvent.change(page.$("#library-panel select[name=rating]"), { target: { value: "0" } });
+  page.click(libraryButton(page, "Save changes"));
+  await tick(20);
+  assert.deepEqual(page.db.bookWrites[0], {
+    method: "PUT", id: 4, query: "", body: {
+      fields: { title: "Dune Messiah", author: "Frank Herbert", finished_on: "2026-12-10", rating: 0 },
+      version: "v4",
+    },
+  });
+  assert.equal(page.$("#library-panel input[name=title]"), null, "the editor closes");
+  assert.match(page.$("#library-panel .library-item-title").textContent, /Dune Messiah/);
+});
+
+test("a refused book edit keeps the editor open with the reason", async () => {
+  const page = await booksPage();
+  page.db.bookWriteError = [{ detail: "A book's date cannot be in the future." }, 400];
+  page.click(page.$("#library-panel .library-item-toggle"));
+  page.click(libraryButton(page, "Edit"));
+  page.click(libraryButton(page, "Save changes"));
+  await tick(20);
+  assert.equal(page.$("#library-panel .pending-error").textContent, "A book's date cannot be in the future.");
+  assert.ok(page.$("#library-panel input[name=title]"), "the editor stays open");
+});
+
+test("deleting a book sends its version", async () => {
+  const page = await booksPage();
+  page.click(page.$("#library-panel [aria-label='Delete Dune']"));
+  page.click(page.$(".dialog .confirm"));
+  await tick(20);
+  assert.deepEqual([page.db.bookWrites[0].method, page.db.bookWrites[0].query], ["DELETE", "?version=v4"]);
+});
+
+test("a book card can be edited before saving", async () => {
+  const page = await boot();
+  page.db.bookDrafts = { 1: [bookDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  page.click(page.$$(".book-card button").find((b) => b.textContent === "Edit"));
+  fireEvent.change(page.$(".book-card input[name=title]"), { target: { value: "Dune Messiah" } });
+  page.click(page.$$(".book-card button").find((b) => b.textContent === "Save"));
+  await tick(20);
+  assert.deepEqual(page.db.bookSent[0].body, {
+    decision: "save",
+    book_edits: { title: "Dune Messiah", author: "Frank Herbert", finished_on: "2026-12-10", rating: 4 },
+  });
 });
 
 test("a refused book save shows why on the card", async () => {

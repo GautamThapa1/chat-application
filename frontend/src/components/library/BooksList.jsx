@@ -1,10 +1,23 @@
+import { useState } from "react";
 import { useStore } from "../../StoreContext.js";
-import { stars } from "../BookCard.jsx";
+import { BookEditor, bookFieldsOf, bookFormOf, stars } from "../BookCard.jsx";
 import { formatDay } from "../draftParts.jsx";
-import { ItemRow } from "./parts.jsx";
+import { EditForm, ItemActions, ItemRow } from "./parts.jsx";
+
+function Editing({ book }) {
+  const { actions } = useStore();
+  const [form, setForm] = useState(() => bookFormOf(book));
+  return (
+    <EditForm section="books" id={book.id}
+      onSave={() => void actions.saveLibraryEdit("books", book.id, bookFieldsOf(form))}>
+      <BookEditor form={form} setForm={setForm} />
+    </EditForm>
+  );
+}
 
 function Book({ book }) {
-  const { actions } = useStore();
+  const { state, actions } = useStore();
+  const editing = state.library.books.editing === book.id;
   return (
     <ItemRow
       section="books"
@@ -13,8 +26,13 @@ function Book({ book }) {
       onDelete={() => void actions.deleteLibraryItem("books", book.id)}
       meta={<span className="library-date">{formatDay(book.finished_on)}</span>}
     >
-      {book.author && <p className="library-note">{book.author}</p>}
-      {book.rating > 0 && <p className="library-note" aria-label={`${book.rating} out of 5`}>{stars(book.rating)}</p>}
+      {editing ? <Editing book={book} /> : (
+        <>
+          {book.author && <p className="library-note">{book.author}</p>}
+          {book.rating > 0 && <p className="library-note" aria-label={`${book.rating} out of 5`}>{stars(book.rating)}</p>}
+          <ItemActions section="books" id={book.id} />
+        </>
+      )}
     </ItemRow>
   );
 }

@@ -264,8 +264,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **Books** (only while records lists the type: `RECORDS_BOOKS_ENABLED`; the library asks
   `books_enabled` at most once a minute per user, `book_question.books_on`, and picks
   `ROUTER_CONFIG_WITH_BOOKS`, which adds `BOOK_ROUTER_LINES`): `transfer_to_books` is a tool
-  specialist with only `propose_book_record` (a card with Save and Dismiss, no Edit;
-  [book_tools.py](backend/llm/book_tools.py)); `transfer_to_book_question`
+  specialist with only `propose_book_record` (a card with Save, Edit and Dismiss; the card's
+  edits, `book_edits`, go through `Normalize` before `CreateBook`;
+  [book_tools.py](backend/llm/book_tools.py)); the model cannot edit or delete books; `transfer_to_book_question`
   ([book_question.py](backend/llm/graph/book_question.py)) has no model call and replies in fixed
   text (`📚 N book(s) finished in <range>:` and one `- *Title* by Author (day)` line each, or
   `No books finished in <range>.`). A book transfer while books are off counts as unknown. A Save
@@ -417,16 +418,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   reloads after a reply whose tools changed it (`SECTION_FOR_TOOL`), after a reply to a message
   sent while a journal card was pending (a typed `yes` confirms it with no tool call), after a
   confirmed card (`SECTION_FOR_CLEAR_CARD` for delete-all cards), and after its own writes. Notes,
-  journal and tracker lists are paged (20, "Show more"). Every row has the same shape (`ItemRow`):
+  journal, tracker and book lists are paged (20, "Show more"). Every row has the same shape (`ItemRow`):
   its title opens it, a trash button on the row deletes (after a dialog), and Edit is inside the
   open item; a task's checkbox sits in front. Notes, memories and tasks can be edited
   and deleted with no version, so the last write wins (`PUT /api/notes|memories|tasks/{id}`). A task
   edit sends its deadline only if the user changed it (`UpdateTask` `keep_deadline`; the model's
   `update_task` tool changes only deadlines). Ticking a task marks it done; unticking reopens it
   (`ReopenTask`), queueing its reminder again only if that is still ahead (idempotency key per
-  click). The chat's cards for added items also have Edit and Undo (see Agent). Journal entries and tracker records can be edited
+  click). The chat's cards for added items also have Edit and Undo (see Agent). Journal entries, tracker records and books can be edited
   or deleted with the `version` they were listed with (`update_entry_checked` /
-  `trackers.update_record`, ...): a stale version raises `db.StaleVersion` (`FAILED_PRECONDITION`,
+  `trackers.update_record` / `books.update`, a hash of the fields for trackers and books): a stale version raises `db.StaleVersion` (`FAILED_PRECONDITION`,
   HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
   missing item is 404. These routes are
   the user's own action; the model still cannot reach them.

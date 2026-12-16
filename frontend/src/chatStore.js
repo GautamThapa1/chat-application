@@ -207,7 +207,7 @@ const LIBRARY = {
   journal: { id: "entry_id", list: "/api/journal", key: "entries", paged: true, versioned: true },
   trackers: { id: "record_id", list: "/api/trackers", key: "records", paged: true, versioned: true },
   tasks: { id: "task_id", list: "/api/tasks", key: "tasks", item: "task" },
-  books: { id: "id", list: "/api/books", key: "books", paged: true },
+  books: { id: "id", list: "/api/books", key: "books", paged: true, versioned: true },
 };
 
 export const libraryId = (section, item) => item[LIBRARY[section].id];
@@ -2671,14 +2671,14 @@ export function createChatStore() {
     }
   }
 
-  async function answerBookDraft(chat, draft, confirm) {
+  async function answerBookDraft(chat, draft, confirm, edits) {
     if (draft.busy || draft.done) return;
     const generation = userStateGeneration;
     draft.busy = true;
     draft.error = "";
     emit();
     try {
-      const response = await answerProposal(chat, draft, confirm);
+      const response = await answerProposal(chat, draft, confirm, edits, "book_edits");
       if (generation !== userStateGeneration) return;
       if (response.status === 401) {
         showAuth("Your session has ended. Please log in again.");
