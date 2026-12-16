@@ -204,7 +204,9 @@ def test_forgetting_stored_text_keeps_a_parked_thread(user, chat):
     conn = db.get_connection()
     try:
         with conn:
-            db._forget_stored_text(conn, user, ("save_note",))
+            from backend.chat import checkpoint_store
+
+            checkpoint_store.forget_unparked(conn, user)  # what a delete asks of chat
     finally:
         conn.close()
     assert len(pending(user, chat)) == 1

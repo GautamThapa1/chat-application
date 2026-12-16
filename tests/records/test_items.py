@@ -122,3 +122,25 @@ def test_rpcs_map_errors_and_scope_by_identity(run_records):
         assert page.total_count == 1
 
     run_records(scenario)
+
+
+def test_retry_answers_older_than_a_week_are_purged_at_startup(records_db):
+    """Chat purged its retry rows; now records holds them (plan 2b), it must too."""
+    from backend.records import store
+
+    items.save("note", USER, "Old", "x", "old-key")
+    store.write(USER, "old-journal-key", lambda conn: {"ok": True})
+    items.save("note", USER, "New", "y", "new-key")
+    conn = store.get_connection()
+    with conn:
+        conn.execute("UPDATE api_idempotency SET updated_at = 0 WHERE idempotency_key = 'old-key'")
+        conn.execute("UPDATE idempotency_keys SET created_at = 0")
+    conn.close()
+
+    store.init_db()  # the service's start
+
+    conn = store.get_connection()
+    keys = [r[0] for r in conn.execute("SELECT idempotency_key FROM api_idempotency")]
+    left = conn.execute("SELECT COUNT(*) FROM idempotency_keys").fetchone()[0]
+    conn.close()
+    assert keys == ["new-key"] and left == 0

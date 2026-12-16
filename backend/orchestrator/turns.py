@@ -320,9 +320,6 @@ class TurnRunner:
                 message_id=request.message_id,
                 assistant_message_id=request.assistant_message_id,
                 replace_assistant_id=context.replace_assistant_id,
-                # With records, cards are stored there after the save (plan 2b).
-                change_cards_json=json.dumps(
-                    changes if not stopped and self.records_aio is None else []),
                 keep_clear_cards=list(clear_cards), stopped=stopped, revision=revision)
 
         async def save_stop(text: str) -> None:

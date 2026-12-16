@@ -1,6 +1,7 @@
 """Task 6b: a turn routed to tasks reads the latest tasks before the
 specialist's first call, never the history."""
 
+from tests import records_data
 import logging
 
 from backend.chat import db
@@ -34,7 +35,7 @@ def ask_tasks(user_id, message="when is my meeting", history=None, **control):
 
 
 def test_tasks_turn_fetches_the_snapshot_before_the_first_call(user):
-    db.create_task_idempotent(user, "Meeting", "2026-12-20T11:00", "k1")
+    records_data.remote(user).create_task_idempotent(user, "Meeting", "2026-12-20T11:00", "k1")
     _, models = ask_tasks(user)
     router, first = models.contents
     assert snapshot_parts(router) == []
@@ -48,8 +49,8 @@ def test_tasks_turn_fetches_the_snapshot_before_the_first_call(user):
 
 
 def test_snapshot_reflects_a_change_made_after_the_earlier_reply(user):
-    task = db.create_task_idempotent(user, "Meeting", "2026-12-12T11:00", "k1")
-    db.update_task_deadline_idempotent(user, task["id"], "2026-12-12T15:00", "k2")
+    task = records_data.remote(user).create_task_idempotent(user, "Meeting", "2026-12-12T11:00", "k1")
+    records_data.remote(user).update_task_deadline_idempotent(user, task["id"], "2026-12-12T15:00", "k2")
     _, models = ask_tasks(user)
     [found] = snapshot_parts(models.contents[1])
     [current] = found.response["current_tasks"]
@@ -57,7 +58,7 @@ def test_snapshot_reflects_a_change_made_after_the_earlier_reply(user):
 
 
 def test_snapshot_ids_allow_change_by_id_without_listing(user):
-    task = db.create_task_idempotent(user, "Meeting", "2026-12-20T11:00", "k1")
+    task = records_data.remote(user).create_task_idempotent(user, "Meeting", "2026-12-20T11:00", "k1")
     from backend.llm.turn_control import TurnControl
 
     control = TurnControl()
@@ -69,14 +70,14 @@ def test_records_down_gives_the_error_not_history(user, monkeypatch):
     def down(*_):
         raise ports.RecordsUnavailable
 
-    monkeypatch.setattr(type(ports.data()), "get_tasks", down)
+    records_data.patch_port(monkeypatch, "get_tasks", down)
     _, models = ask_tasks(user)
     [found] = snapshot_parts(models.contents[1])
     assert found.response == {"error": "Could not load your tasks right now."}
 
 
 def test_snapshot_never_enters_history_or_checkpoint(user):
-    db.create_task_idempotent(user, "Secret meeting", "2026-12-20T11:00", "k1")
+    records_data.remote(user).create_task_idempotent(user, "Secret meeting", "2026-12-20T11:00", "k1")
     chat = db.create_conversation(user, "A")["id"]
     ask_tasks(user, conversation_id=chat)
     saved = agent_saver().get_tuple(
@@ -86,7 +87,7 @@ def test_snapshot_never_enters_history_or_checkpoint(user):
 
 def test_snapshot_is_logged_as_a_tool_call_without_content(user, caplog):
     caplog.set_level(logging.INFO, logger="backend")
-    db.create_task_idempotent(user, "Secret meeting", "2026-12-20T11:00", "k1")
+    records_data.remote(user).create_task_idempotent(user, "Secret meeting", "2026-12-20T11:00", "k1")
     ask_tasks(user)
     lines = [r.getMessage() for r in caplog.records]
     assert any(line.startswith("Tool list_tasks ok ms=") for line in lines)
@@ -95,7 +96,7 @@ def test_snapshot_is_logged_as_a_tool_call_without_content(user, caplog):
 
 def test_a_model_call_always_follows_a_user_turn_or_a_function_response(user):
     """Gemini's rule, checked on every request the tasks agent sends."""
-    db.create_task_idempotent(user, "Meeting", "2026-12-20T11:00", "k1")
+    records_data.remote(user).create_task_idempotent(user, "Meeting", "2026-12-20T11:00", "k1")
     _, models = ask_tasks(user)
     for contents in models.contents:
         for before, content in zip(contents, contents[1:]):

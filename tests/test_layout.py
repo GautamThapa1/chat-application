@@ -162,3 +162,41 @@ def test_chat_does_not_call_records():
                       or m == "backend.generated" and "records_pb2" in path.read_text()
                       for m in _imported_modules(path))]
     assert callers == []
+
+
+def test_chat_has_no_sql_on_item_tables():
+    """Notes, memories, tasks and their reminders, vectors, push subscriptions
+    and Undo cards live in records (plan 2b). Chat still creates the old
+    tables (unread, dropped one release later) but runs no query on them."""
+    import re
+
+    tables = ("items", "item_vectors", "item_embedding_jobs", "item_embedding_dedupe",
+              "tasks", "task_reminders", "push_subscriptions", "reply_changes")
+    query = re.compile(r"\b(?:FROM|INTO|UPDATE|JOIN)\s+(" + "|".join(tables) + r")\b",
+                       re.IGNORECASE)
+    found = [f"{path.relative_to(ROOT)}: {match}"
+             for path in _code_files("backend.chat") if path.name != "db.py"
+             for match in query.findall(path.read_text())]
+    # db.py may create and upgrade the old tables (init_db and the schema
+    # helpers it calls), nothing else.
+    import ast
+
+    db_path = ROOT / "backend/chat/db.py"
+    schema = {"init_db", "_allow_journal_items", "_preserve_unowned_table"}
+    for node in ast.parse(db_path.read_text()).body:
+        if isinstance(node, ast.FunctionDef) and node.name not in schema:
+            found += [f"backend/chat/db.py:{node.name}: {match}"
+                      for match in query.findall(ast.get_source_segment(db_path.read_text(),
+                                                                        node))]
+    assert found == []
+
+
+def test_chat_calls_no_other_service():
+    """Chat answers the web app; it calls neither records nor auth."""
+    callers = [str(path.relative_to(ROOT)) for path in _code_files("backend.chat")
+               for module in _imported_modules(path)
+               if module.startswith(("backend.generated.records_pb2_grpc",
+                                     "backend.generated.auth_pb2_grpc"))
+               or "RecordsServiceStub" in path.read_text()
+               or "AuthServiceStub" in path.read_text()]
+    assert callers == []

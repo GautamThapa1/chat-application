@@ -5,28 +5,13 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import time
-from datetime import (
-    date,
-    datetime,
-    time as datetime_time,
-    timedelta,
-    timezone as dt_timezone,
-)
 from pathlib import Path
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 from backend import sqlcipher
 from backend.llm import ports
-from backend.llm.embeddings import (
-    embedding_model,
-    note_content_hash,
-    validate_embedding_vector,
-)
-from backend.chat import search_text
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +66,6 @@ def _preserve_unowned_table(conn, table: str, ownership_columns: set[str]) -> No
         )
     logger.info("Migrating table %s: keeping the old one as %s", table, legacy_table)
     conn.execute(f'ALTER TABLE "{table}" RENAME TO "{legacy_table}"')
-
-
 
 
 _ITEMS_TABLE = """
@@ -492,7 +475,7 @@ def init_db():
                 "CREATE INDEX IF NOT EXISTS idx_reply_changes_message "
                 "ON reply_changes(message_id)"
             )
-            from backend.chat import attachments, journal, text_items, trackers
+            from backend.chat import attachments, journal, trackers
 
             attachments.create_tables(conn)
             journal.create_tables(conn)
@@ -519,7 +502,6 @@ def init_db():
                 )
             """)
             _purge_expired(conn)
-            text_items.reconcile_jobs(conn)
     finally:
         conn.close()
 
@@ -530,23 +512,6 @@ MAX_REQUEST_ID_CHARS = 64
 
 class StaleVersion(Exception):
     """The item changed since the user read it; the message is for the user."""
-
-
-# An Undo found its item no longer as its card left it (`expected`).
-CHANGED_SINCE = "It was changed since, so it was not undone."
-
-
-def check_expected(operation: str, expected: dict | None, current: dict) -> None:
-    """Refuse an Undo (StaleVersion) whose item no longer holds what the
-    change wrote: `expected` is the card's `undo.after`. A done task is
-    refused too. None (a sidebar edit) checks nothing: the last write wins.
-    Call it inside the write transaction, before writing."""
-    if expected is None:
-        return
-    blank = {field: expected.get(field) or "" for field in expected}
-    now = {field: current.get(field) or "" for field in current}
-    if not _unchanged_since(operation, blank, now):
-        raise StaleVersion(CHANGED_SINCE)
 
 
 # The LLM library's error classes, so the library and chat catch the same ones.
@@ -1036,85 +1001,6 @@ def _drop_drafts_for(conn, message_id: int) -> None:
     conn.execute("DELETE FROM stopped_drafts WHERE target_message_id = ?", (message_id,))
 
 
-# The cards a saved reply keeps (reply_changes): tool -> (kind, id field).
-# A rerun's revised add reads as its update (`undoKind` in chatStore.js).
-CHANGE_CARDS = {
-    "update_note": ("note", "note_id"),
-    "save_note": ("note", "note_id"),
-    "update_memory": ("memory", "memory_id"),
-    "save_memory": ("memory", "memory_id"),
-    "update_task": ("task", "task_id"),
-    "create_task": ("task", "task_id"),
-}
-
-
-def drop_reply_changes(conn, user_id: int, kind: str, item_id: int | None = None) -> None:
-    """Forget the Undo cards of an item (or, with no id, of every item of the
-    kind): it changed or went, so their `before` must not be written back.
-    Call it inside the transaction that changes the item."""
-    if item_id is None:
-        conn.execute(
-            "DELETE FROM reply_changes WHERE user_id = ? AND kind = ?", (user_id, kind))
-    else:
-        conn.execute(
-            "DELETE FROM reply_changes WHERE user_id = ? AND kind = ? AND item_id = ?",
-            (user_id, kind, item_id))
-
-
-# The create operation whose fields `_unchanged_since` compares, by kind.
-_KIND_OPERATION = {"note": "save_note", "memory": "save_memory", "task": "create_task"}
-
-
-def _store_reply_changes(conn, user_id: int, conversation_id: int, message_id: int,
-                         changes) -> None:
-    """Keep a saved reply's update cards; an item keeps only its newest card.
-
-    A card is kept only while its item still holds what the change wrote
-    (`undo.after`) and, for a task, is not done: the user may have edited it
-    (or the turn ticked it) before the reply was saved, and Undo must never
-    write old values over that."""
-    for card in changes:
-        kind, id_field = CHANGE_CARDS[card["tool"]]
-        item_id = card["result"][id_field]
-        drop_reply_changes(conn, user_id, kind, item_id)
-        operation = _KIND_OPERATION[kind]
-        current = _turn_item(conn, operation, user_id, item_id)
-        if current is None or not _unchanged_since(
-                operation, card["result"]["undo"]["after"], current):
-            continue
-        conn.execute(
-            """INSERT INTO reply_changes
-               (user_id, conversation_id, message_id, kind, item_id, card_json)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (user_id, conversation_id, message_id, kind, item_id, json.dumps(card)),
-        )
-
-
-def list_reply_changes(user_id: int, conversation_id: int) -> dict[int, list[dict]]:
-    """The update cards of a conversation's replies, by message id, oldest first."""
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            """SELECT message_id, card_json FROM reply_changes
-                WHERE user_id = ? AND conversation_id = ?
-                ORDER BY change_id""",
-            (user_id, conversation_id),
-        ).fetchall()
-    finally:
-        conn.close()
-    cards: dict[int, list[dict]] = {}
-    for row in rows:
-        try:
-            card = json.loads(row["card_json"])
-        except ValueError as exc:
-            # One bad row must not stop the conversation from loading.
-            logger.warning("Skipped an unreadable change card: message %s, %s",
-                           row["message_id"], type(exc).__name__)
-            continue
-        cards.setdefault(row["message_id"], []).append(card)
-    return cards
-
-
 def _revision(conn, user_id: int, conversation_id: int) -> str:
     rows = conn.execute(
         """SELECT message_id, role, content, created_at FROM messages
@@ -1260,13 +1146,9 @@ def replace_edited_turn(
     content: str,
     response: str,
     request_id: str = "",
-    changes=(),
 ) -> bool:
     """Save a finished edit: new text, new reply, later messages removed.
-
-    `changes` are the reply's update cards (tool_result objects with an
-    `undo`), kept with the new reply (reply_changes).
-    """
+    (Its Undo cards live in records, plan 2b.)"""
     conn = get_connection()
     try:
         with conn:
@@ -1287,15 +1169,6 @@ def replace_edited_turn(
             if target is None:
                 return False
 
-            # The removed replies' changes still stand: park their cards on
-            # the edited message (kept), then give them to the new reply.
-            # An item has one card at most, so none needs a tie-break here;
-            # the new reply's own card for an item replaces a moved one.
-            conn.execute(
-                """UPDATE reply_changes SET message_id = ?
-                  WHERE conversation_id = ? AND user_id = ? AND message_id > ?""",
-                (message_id, conversation_id, user_id, message_id),
-            )
             conn.execute(
                 """DELETE FROM messages
                   WHERE conversation_id = ? AND user_id = ?
@@ -1308,18 +1181,12 @@ def replace_edited_turn(
                 (content, message_id, conversation_id, user_id),
             )
             _drop_drafts_for(conn, message_id)
-            reply_id = conn.execute(
+            conn.execute(
                 """INSERT INTO messages
                    (conversation_id, user_id, role, content)
                    VALUES (?, ?, 'assistant', ?)""",
                 (conversation_id, user_id, response),
             ).lastrowid
-            conn.execute(
-                """UPDATE reply_changes SET message_id = ?
-                  WHERE conversation_id = ? AND user_id = ? AND message_id = ?""",
-                (reply_id, conversation_id, user_id, message_id),
-            )
-            _store_reply_changes(conn, user_id, conversation_id, reply_id, changes)
             if request_id:
                 conn.execute(
                     """INSERT INTO conversation_response_requests
@@ -1343,13 +1210,9 @@ def replace_assistant_response(
     assistant_message_id: int,
     response: str,
     request_id: str = "",
-    changes=(),
 ) -> bool:
     """Replace one assistant response atomically and prevent duplicate retries.
-
-    The message keeps its id, so the cards of the replaced reply stay with
-    the new one; `changes` adds the new reply's own (newest per item).
-    """
+    The message keeps its id (its Undo cards, in records, stay with it)."""
     conn = get_connection()
     try:
         with conn:
@@ -1386,8 +1249,6 @@ def replace_assistant_response(
                 (response, assistant_message_id, conversation_id, user_id),
             )
             _drop_drafts_for(conn, assistant_message_id)
-            _store_reply_changes(
-                conn, user_id, conversation_id, assistant_message_id, changes)
             if request_id:
                 conn.execute(
                     """INSERT INTO conversation_response_requests
@@ -1458,14 +1319,9 @@ def save_conversation(
     attachment_ids=(),
     keep_clear_cards: list[str] | None = None,
     stop_save: bool = False,
-    changes=(),
     require_claim: bool = False,
 ) -> str:
     """Save one question and reply, once per request_id.
-
-    `changes` are the reply's update cards (tool_result objects with an
-    `undo`), kept with the saved reply (reply_changes). A stopped reply's
-    save passes none.
 
     `stop_save` is the Stop's save of the partial text. It takes over a Stop's
     claim ('stopping'); the service's own save of the full reply raises
@@ -1555,10 +1411,9 @@ def save_conversation(
                 user_message_id = conn.execute(
                     insert, (conversation_id, user_id, "user", user_content)
                 ).lastrowid
-            reply_id = conn.execute(
+            conn.execute(
                 insert, (conversation_id, user_id, "assistant", assistant_content)
             ).lastrowid
-            _store_reply_changes(conn, user_id, conversation_id, reply_id, changes)
             if stop_save and request_id:
                 conn.execute(
                     """UPDATE conversation_response_requests SET user_message_id = ?
@@ -1610,10 +1465,6 @@ def _payload_hash(payload: dict) -> str:
 
 
 IDEMPOTENCY_TTL_SECONDS = 7 * 24 * 3600
-# Keys made from a chat turn and a tool call's arguments (see gemini_chat).
-TURN_KEY_PREFIX = ports.TURN_KEY_PREFIX
-NOTE_WRITES = ("save_note", "update_note")
-TASK_WRITES = ("create_task", "update_task", "edit_task")
 
 
 def _purge_expired(conn) -> None:
@@ -1630,223 +1481,6 @@ def _purge_expired(conn) -> None:
     from backend.chat import attachments
 
     attachments.purge_attachments(conn, now)
-
-
-def _forget_stored_text(
-    conn, user_id: int, operations: tuple[str, ...], entity_id: int | None = None
-) -> None:
-    """Blank the text that stored retry responses copied from deleted items."""
-    # Saved agent state may quote the deleted item in tool results. It is
-    # rebuilt from messages on the next turn, so dropping it loses nothing.
-    # A thread parked for the user's Save holds only its proposals: kept.
-    from backend.chat.checkpoint_store import forget_unparked
-
-    forget_unparked(conn, user_id)
-    placeholders = ",".join("?" for _ in operations)
-    rows = conn.execute(
-        f"""SELECT idempotency_key, response_json FROM api_idempotency
-             WHERE user_id = ? AND operation IN ({placeholders})
-               AND response_json IS NOT NULL""",
-        (user_id, *operations),
-    ).fetchall()
-    for row in rows:
-        stored = json.loads(row["response_json"])
-        if entity_id is not None and stored.get("id") != entity_id:
-            continue
-        if row["idempotency_key"].startswith(TURN_KEY_PREFIX):
-            # Asking again must create the item again, not report the deleted one.
-            conn.execute(
-                """DELETE FROM api_idempotency
-                    WHERE user_id = ? AND idempotency_key = ?""",
-                (user_id, row["idempotency_key"]),
-            )
-            continue
-        # `before` is what an update replaced (kept for its undo card).
-        for record in (stored, stored.get("before")):
-            if not isinstance(record, dict):
-                continue
-            for field in ("title", "content"):
-                if field in record:
-                    record[field] = ""
-        conn.execute(
-            """UPDATE api_idempotency SET response_json = ?
-                WHERE user_id = ? AND idempotency_key = ?""",
-            (json.dumps(stored, sort_keys=True), user_id, row["idempotency_key"]),
-        )
-
-
-def _turn_item(conn, operation: str, user_id: int, item_id) -> dict | None:
-    """The current fields of the item a turn create made, or None if gone."""
-    from backend.chat import text_items
-
-    if operation == "create_task":
-        row = conn.execute(
-            "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (item_id, user_id)
-        ).fetchone()
-        return None if row is None else _task_from_row(row)
-    kind = text_items.NOTE if operation == "save_note" else text_items.MEMORY
-    row = conn.execute(
-        "SELECT title, content FROM items WHERE id = ? AND user_id = ? AND kind = ?",
-        (item_id, user_id, kind.name),
-    ).fetchone()
-    return None if row is None else {
-        "id": item_id, "title": row["title"], "content": row["content"], "created_at": ""}
-
-
-def _repeat_response(operation: str, stored: dict, current: dict) -> dict:
-    """What a repeat returns: the stored response while the user has not
-    touched the item, else its current values (same shape) and
-    `changed_since`, which the caller moves to the browser only. The stored
-    response itself is never rewritten."""
-    if _unchanged_since(operation, stored, current):
-        return stored
-    return {**current, "changed_since": True}
-
-
-def _unchanged_since(operation: str, stored: dict, current: dict) -> bool:
-    """True if the user has not changed (or ticked) the item since it was stored."""
-    if operation == "create_task":
-        fields = ("title", "due_at_utc", "legacy_due_date")
-        if current["completed"]:
-            return False
-    else:
-        fields = ("title", "content")
-    return all(stored.get(field) == current.get(field) for field in fields)
-
-
-def _revise_turn_item(conn, operation: str, user_id: int, item_id: int, payload: dict) -> dict:
-    """Give the item the payload's values. The result keeps `before`, for Undo."""
-    from backend.chat import text_items
-
-    if operation == "create_task":
-        result = edit_task_in_transaction(
-            conn, user_id, item_id, payload["title"], payload["due_at_local"]
-        )
-    else:
-        kind = text_items.NOTE if operation == "save_note" else text_items.MEMORY
-        result = text_items.update_in_transaction(
-            conn, kind, user_id, item_id, payload["title"], payload["content"]
-        )
-    return {k: v for k, v in result.items() if k != "found"}
-
-
-def run_turn_create(
-    user_id: int,
-    key: str,
-    operation: str,
-    payload: dict,
-    execute,
-    claimed: set,
-) -> tuple[str, dict, str]:
-    """Run a create keyed on a turn slot ("turn:<turn>:<slot>", gemini_chat).
-
-    A rerun of a turn (resend, edit, regenerate) takes the same slots, so it
-    must not add its items again, nor overwrite anything the user kept:
-    1. A slot of this turn and tool that stored the same values, whose item
-       still exists and was not returned this turn, is returned as it is.
-    2. Else this slot's item is revised to the new values, only if it still
-       exists, the user has not changed (or ticked) it since, and it was not
-       returned this turn. The response keeps `before`, for an Undo card.
-    3. Else a new item is made at the next free slot.
-    `claimed` holds (operation, id) of the items this turn returned; the one
-    returned here is added. Returns (outcome, response, key used), outcome
-    being "repeated", "revised" or "created".
-    """
-    prefix, _, slot_text = key.rpartition(":")
-    prefix += ":"
-    slot = int(slot_text)
-    payload_hash = _payload_hash(payload)
-
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            now = int(time.time())
-            rows = conn.execute(
-                """SELECT idempotency_key, operation, payload_hash, status,
-                          response_json
-                     FROM api_idempotency
-                    WHERE user_id = ? AND idempotency_key >= ?
-                      AND idempotency_key < ?""",
-                (user_id, prefix, prefix[:-1] + ";"),
-            ).fetchall()
-            by_slot = {}
-            for row in rows:
-                tail = row["idempotency_key"][len(prefix):]
-                if tail.isdigit():
-                    by_slot[int(tail)] = row
-
-            def usable(row):
-                """The stored response if its item exists and is unclaimed."""
-                if row["status"] != "completed" or row["operation"] != operation:
-                    return None, None
-                stored = json.loads(row["response_json"])
-                if (operation, stored.get("id")) in claimed:
-                    return None, None
-                return stored, _turn_item(conn, operation, user_id, stored.get("id"))
-
-            def keep(stored, at):
-                claimed.add((operation, stored.get("id")))
-                return stored, f"{prefix}{at}"
-
-            # 1. The same values stored on any slot: this slot first.
-            own = by_slot.get(slot)
-            if (own is not None and own["status"] == "completed"
-                    and own["operation"] == operation
-                    and own["payload_hash"] == payload_hash):
-                stored = json.loads(own["response_json"])
-                current = _turn_item(conn, operation, user_id, stored.get("id"))
-                if current is not None:
-                    keep(stored, slot)
-                    return ("repeated", _repeat_response(operation, stored, current),
-                            f"{prefix}{slot}")
-            for at in sorted(by_slot):
-                row = by_slot[at]
-                if row["payload_hash"] != payload_hash:
-                    continue
-                stored, current = usable(row)
-                if current is not None:
-                    keep(stored, at)
-                    return ("repeated", _repeat_response(operation, stored, current),
-                            f"{prefix}{at}")
-
-            # 2. This slot's item, if the user has not changed it since.
-            target = slot
-            if own is not None:
-                stored, current = usable(own)
-                if current is not None and _unchanged_since(operation, stored, current):
-                    response = _revise_turn_item(
-                        conn, operation, user_id, stored["id"], payload)
-                    saved = {k: v for k, v in response.items() if k != "before"}
-                    conn.execute(
-                        """UPDATE api_idempotency
-                              SET payload_hash = ?, response_json = ?, updated_at = ?
-                            WHERE user_id = ? AND idempotency_key = ?""",
-                        (payload_hash, json.dumps(saved, sort_keys=True), now,
-                         user_id, own["idempotency_key"]),
-                    )
-                    claimed.add((operation, response["id"]))
-                    return "revised", response, own["idempotency_key"]
-                gone = (own["status"] == "completed" and stored is not None
-                        and current is None)
-                if not gone:
-                    # 3. Kept by the user or by this turn: a new slot.
-                    target = max(by_slot) + 1
-
-            response = execute(conn)
-            if not isinstance(response, dict):
-                raise TypeError("Idempotent mutation responses must be dictionaries.")
-            conn.execute(
-                """INSERT OR REPLACE INTO api_idempotency
-                       (user_id, idempotency_key, operation, payload_hash,
-                        status, response_json, lease_until, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'completed', ?, 0, ?, ?)""",
-                (user_id, f"{prefix}{target}", operation, payload_hash,
-                 json.dumps(response, sort_keys=True), now, now),
-            )
-            return ("created", *keep(response, target))
-    finally:
-        conn.close()
 
 
 def run_idempotent_request(
@@ -1953,54 +1587,6 @@ def run_idempotent_request(
     )
 
 
-def save_note(user_id: int, title: str, content: str) -> int:
-    """Insert a note and return its id."""
-    from backend.chat import text_items
-    return text_items.save(text_items.NOTE, user_id, title, content)
-
-
-def save_note_idempotent(user_id: int, title: str, content: str, idempotency_key: str) -> dict:
-    from backend.chat import text_items
-    return text_items.save_idempotent(text_items.NOTE, user_id, title, content, idempotency_key)
-
-
-def save_note_idempotent_in_transaction(conn, user_id, title, content) -> dict:
-    from backend.chat import text_items
-    return text_items.save_in_transaction(conn, text_items.NOTE, user_id, title, content)
-
-
-def update_note(user_id: int, note_id: int, title: str, content: str) -> bool:
-    """Update an owned note and queue its replacement vector."""
-    from backend.chat import text_items
-    return text_items.update(text_items.NOTE, user_id, note_id, title, content)
-
-
-def update_note_idempotent(
-    user_id: int, note_id: int, title: str, content: str, idempotency_key: str,
-    expected: dict | None = None,
-) -> dict:
-    from backend.chat import text_items
-    return text_items.update_idempotent(
-        text_items.NOTE, user_id, note_id, title, content, idempotency_key, expected
-    )
-
-
-def search_notes(user_id: int, keyword: str) -> list[dict]:
-    """Notes matching words of `keyword`, best first; all notes if it is blank."""
-    from backend.chat import text_items
-    return text_items.search(text_items.NOTE, user_id, keyword)
-
-
-def get_pending_note_embeddings(limit: int = 20, lease_owner: str | None = None) -> list[dict]:
-    from backend.chat import text_items
-    return text_items.get_pending(limit, lease_owner, kind=text_items.NOTE)
-
-
-def record_note_embedding_failure(note_id: int, error: str) -> None:
-    from backend.chat import text_items
-    text_items.record_failure(note_id, error)
-
-
 MIN_TITLE_SEARCH_LENGTH = 4
 
 
@@ -2040,56 +1626,6 @@ def search_conversation_titles(
         ]
     finally:
         conn.close()
-
-
-def _float_vector(values: list[float]) -> list[float]:
-    return validate_embedding_vector(values)
-
-
-def upsert_note_embedding(
-    user_id: int, note_id: int, embedding: list[float], model: str, content_hash: str
-) -> bool:
-    """Idempotently replace the searchable vector for an owned note."""
-    from backend.chat import text_items
-    return text_items.upsert_embedding(
-        text_items.NOTE, user_id, note_id, embedding, model, content_hash
-    )
-
-
-
-
-def search_notes_hybrid(
-    user_id: int, keyword: str, query_embedding: list[float], model: str, limit: int = 20
-) -> list[dict]:
-    """Combine vector similarity with word matching."""
-    from backend.chat import text_items
-    return text_items.search_hybrid(
-        text_items.NOTE, user_id, keyword, query_embedding, model, limit
-    )
-
-
-def clear_notes(user_id: int) -> int:
-    """Delete all notes owned by a user and return the number deleted."""
-    from backend.chat import text_items
-
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            return text_items.clear_in_transaction(conn, text_items.NOTE, user_id)
-    finally:
-        conn.close()
-
-
-def delete_note_idempotent(user_id: int, note_id: int, idempotency_key: str) -> dict:
-    from backend.chat import text_items
-    return text_items.delete_idempotent(text_items.NOTE, user_id, note_id, idempotency_key)
-
-
-def delete_note(user_id: int, note_id: int) -> bool:
-    """Delete one owned note and its searchable vector."""
-    from backend.chat import text_items
-    return text_items.delete(text_items.NOTE, user_id, note_id)
 
 
 # --------------------------------------------------------------------------- #
@@ -2189,35 +1725,6 @@ def _consume_confirmation(
     return row["scope"]
 
 
-def clear_notes_in_transaction(conn, user_id: int) -> dict:
-    if conn is None:
-        return {"deleted_count": clear_notes(user_id)}
-    from backend.chat import text_items
-
-    return {"deleted_count": text_items.clear_in_transaction(conn, text_items.NOTE, user_id)}
-
-
-def clear_notes_idempotent(
-    user_id: int,
-    idempotency_key: str,
-    *,
-    confirmation: tuple[int, str] | None = None,
-) -> dict:
-    # Clearing has no payload beyond the owner scope. The stored count prevents
-    # a timeout retry from reporting a second deletion as 0 instead of 1.
-    if confirmation is not None and not idempotency_key:
-        raise ValueError("A confirmed clear needs an idempotency key.")
-
-    def execute(conn) -> dict:
-        if confirmation is not None:
-            _consume_confirmation(conn, user_id, "clear_notes", confirmation)
-        return clear_notes_in_transaction(conn, user_id)
-
-    return run_idempotent_request(
-        user_id, idempotency_key, "clear_notes", {}, execute,
-    )
-
-
 # --------------------------------------------------------------------------- #
 # Tasks
 # --------------------------------------------------------------------------- #
@@ -2244,151 +1751,6 @@ _DEADLINE_HELP = (
 )
 
 
-def _relative_day(word: str, today: date) -> date:
-    """today, tomorrow, or a weekday: the next one coming (today counts,
-    except after "next")."""
-    word = " ".join(word.lower().split())
-    if word == "today":
-        return today
-    if word == "tomorrow":
-        return today + timedelta(days=1)
-    prefix, _, name = word.rpartition(" ")
-    ahead = (_WEEKDAYS[name] - today.weekday()) % 7
-    if prefix == "next" and ahead == 0:
-        ahead = 7
-    return today + timedelta(days=ahead)
-
-
-def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
-    if not isinstance(due_at_local, str) or not due_at_local.strip():
-        raise InvalidInput(
-            "Deadline must be an ISO 8601 date or datetime."
-        )
-
-    value = due_at_local.strip()
-    zone = _timezone_info(timezone_name)
-
-    try:
-        relative = re.fullmatch(
-            rf"({_DAY_WORD})(?:\s+at\s+(\d{{1,2}}(?::\d{{2}})?\s*[AaPp][Mm]|\d{{1,2}}:\d{{2}}))?",
-            value,
-            re.IGNORECASE,
-        )
-
-        if relative:
-            target_date = _relative_day(relative.group(1), datetime.now(zone).date())
-
-            time_text = relative.group(2)
-
-            if time_text:
-                normalized = time_text.upper().replace(" ", "")
-
-                formats = ("%I:%M%p", "%I%p", "%H:%M")
-                parsed_time = None
-
-                for time_format in formats:
-                    try:
-                        parsed_time = datetime.strptime(
-                            normalized,
-                            time_format
-                        ).time()
-                        break
-                    except ValueError:
-                        continue
-
-                if parsed_time is None:
-                    raise ValueError("Invalid local deadline time.")
-
-                local = datetime.combine(
-                    target_date,
-                    parsed_time
-                )
-
-            else:
-                local = datetime.combine(
-                    target_date,
-                    datetime_time(hour=9)
-                )
-
-        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            local = datetime.combine(
-                date.fromisoformat(value),
-                datetime_time(hour=9)
-            )
-
-        else:
-            local = datetime.fromisoformat(value)
-
-    except ValueError as exc:
-        raise InvalidInput(_DEADLINE_HELP) from exc
-
-    if local.tzinfo is None:
-        localized = local.replace(tzinfo=zone)
-
-        round_trip = (
-            localized.astimezone(dt_timezone.utc)
-            .astimezone(zone)
-            .replace(tzinfo=None)
-        )
-
-        if round_trip != local:
-            raise InvalidInput(
-                "Deadline falls in a nonexistent local time."
-            )
-
-    else:
-        localized = local
-
-    return int(
-        localized.astimezone(dt_timezone.utc).timestamp()
-    )
-
-def _format_due_at(due_at_utc: int | None) -> str:
-    if due_at_utc is None:
-        return ""
-    return (
-        datetime.fromtimestamp(due_at_utc, dt_timezone.utc)
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
-
-
-def _schedule_task_reminder(
-    conn,
-    task_id: int,
-    user_id: int,
-    due_at_utc: int | None,
-) -> None:
-    if due_at_utc is None:
-        conn.execute("DELETE FROM task_reminders WHERE task_id = ?", (task_id,))
-        return
-    scheduled_at = due_at_utc - 15 * 60
-    existing = conn.execute(
-        "SELECT scheduled_at FROM task_reminders WHERE task_id = ?",
-        (task_id,),
-    ).fetchone()
-    if existing is not None and existing["scheduled_at"] == scheduled_at:
-        return
-    status = "pending" if due_at_utc > int(time.time()) else "expired"
-    conn.execute(
-        """INSERT INTO task_reminders
-               (task_id, user_id, scheduled_at, status, next_attempt_at,
-                attempts, lease_owner, lease_until, last_error, sent_at)
-           VALUES (?, ?, ?, ?, 0, 0, NULL, 0, NULL, NULL)
-           ON CONFLICT(task_id) DO UPDATE SET
-               user_id = excluded.user_id,
-               scheduled_at = excluded.scheduled_at,
-               status = excluded.status,
-               next_attempt_at = 0,
-               attempts = 0,
-               lease_owner = NULL,
-               lease_until = 0,
-               last_error = NULL,
-               sent_at = NULL""",
-        (task_id, user_id, scheduled_at, status),
-    )
-
-
 def get_user_timezone(user_id: int) -> str:
     conn = get_connection()
     try:
@@ -2411,735 +1773,12 @@ def set_user_timezone(user_id: int, timezone_name: str) -> bool:
             )
             if not updated.rowcount:
                 return False
-            legacy_tasks = conn.execute(
-                """SELECT id, due_date, completed
-                     FROM tasks
-                    WHERE user_id = ? AND due_at_utc IS NULL
-                      AND due_date IS NOT NULL""",
-                (user_id,),
-            ).fetchall()
-            for task in legacy_tasks:
-                value = task["due_date"]
-                if not value or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-                    continue
-                try:
-                    due_at_utc = _parse_due_at(value, timezone_name)
-                except ValueError:
-                    continue
-                conn.execute(
-                    """UPDATE tasks
-                          SET due_at_utc = ?, timezone = ?, due_date = NULL
-                        WHERE id = ? AND user_id = ?""",
-                    (due_at_utc, timezone_name, task["id"], user_id),
-                )
-                drop_reply_changes(conn, user_id, "task", task["id"])
-                if not task["completed"]:
-                    _schedule_task_reminder(
-                        conn, task["id"], user_id, due_at_utc
-                    )
             return True
     finally:
         conn.close()
 
 
-def _task_from_row(row) -> dict:
-    return {
-        "id": row["id"],
-        "title": row["title"],
-        "due_at_utc": _format_due_at(row["due_at_utc"]),
-        "timezone": row["timezone"] or "UTC",
-        "legacy_due_date": row["due_date"] or "",
-        "completed": bool(row["completed"]),
-        "created_at": row["created_at"],
-    }
-
-
-def create_task(user_id: int, title: str, due_at_local: str = "") -> int:
-    """Create a task and queue its deadline reminder, if it has a deadline."""
-    conn = get_connection()
-    try:
-        with conn:
-            return create_task_in_transaction(
-                conn, user_id, title, due_at_local
-            )["id"]
-    finally:
-        conn.close()
-
-
-def create_task_request(user_id: int, title: str, due_at_local: str) -> tuple:
-    """(operation, payload, execute) of a create_task, for an idempotent runner."""
-    return (
-        "create_task",
-        {"title": title, "due_at_local": due_at_local},
-        lambda conn: create_task_in_transaction(conn, user_id, title, due_at_local),
-    )
-
-
-def create_task_idempotent(
-    user_id: int,
-    title: str,
-    due_at_local: str,
-    idempotency_key: str,
-) -> dict:
-    operation, payload, execute = create_task_request(user_id, title, due_at_local)
-    return run_idempotent_request(user_id, idempotency_key, operation, payload, execute)
-
-
-def create_task_in_transaction(
-    conn,
-    user_id: int,
-    title: str,
-    due_at_local: str,
-) -> dict:
-    if conn is None:
-        task_id = create_task(user_id, title, due_at_local)
-        return {
-            "id": task_id,
-            "title": title,
-            "due_at_utc": "",
-            "timezone": "UTC",
-            "legacy_due_date": "",
-            "completed": False,
-            "created_at": "",
-        }
-    user = conn.execute(
-        "SELECT timezone FROM users WHERE id = ?", (user_id,)
-    ).fetchone()
-    if user is None:
-        raise ValueError("User does not exist.")
-    timezone_name = user["timezone"] or "UTC"
-    due_at_utc = (
-        _parse_due_at(due_at_local, timezone_name) if due_at_local else None
-    )
-    cur = conn.execute(
-        """INSERT INTO tasks (user_id, title, due_at_utc, timezone)
-           VALUES (?, ?, ?, ?)""",
-        (user_id, title, due_at_utc, timezone_name),
-    )
-    task_id = cur.lastrowid
-    _schedule_task_reminder(conn, task_id, user_id, due_at_utc)
-    row = conn.execute(
-        "SELECT * FROM tasks WHERE id = ?", (task_id,)
-    ).fetchone()
-    return _task_from_row(row)
-
-
 MAX_TASK_TITLE = 200
-
-
-def edit_task_in_transaction(
-    conn, user_id: int, task_id: int, title: str | None, due_at_local: str | None,
-    expected: dict | None = None,
-) -> dict:
-    """Change a task's title and/or deadline; None keeps that part as it is.
-
-    An empty deadline clears it. A done task gets no reminder until reopened.
-    `expected` (an Undo's) refuses the write unless the task still holds it
-    (`check_expected`).
-    """
-    if conn is None:
-        conn = get_connection()
-        try:
-            with conn:
-                return edit_task_in_transaction(
-                    conn, user_id, task_id, title, due_at_local, expected)
-        finally:
-            conn.close()
-    if title is not None:
-        title = title.strip()
-        if not title:
-            raise InvalidInput("Task title cannot be blank.")
-        if len(title) > MAX_TASK_TITLE:
-            raise InvalidInput(f"Task title can have at most {MAX_TASK_TITLE} characters.")
-    task = conn.execute(
-        "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
-        (task_id, user_id),
-    ).fetchone()
-    if task is None:
-        return {"found": False}
-    old = _task_from_row(task)
-    check_expected("create_task", expected, old)
-    before = {key: old[key] for key in ("title", "due_at_utc", "legacy_due_date", "timezone")}
-    drop_reply_changes(conn, user_id, "task", task_id)
-    if title is not None:
-        conn.execute(
-            "UPDATE tasks SET title = ? WHERE id = ? AND user_id = ?",
-            (title, task_id, user_id),
-        )
-    if due_at_local is not None:
-        user = conn.execute(
-            "SELECT timezone FROM users WHERE id = ?", (user_id,)
-        ).fetchone()
-        timezone_name = user["timezone"] or "UTC"
-        due_at_utc = (
-            _parse_due_at(due_at_local, timezone_name) if due_at_local else None
-        )
-        conn.execute(
-            """UPDATE tasks
-                  SET due_at_utc = ?, timezone = ?, due_date = NULL
-                WHERE id = ? AND user_id = ?""",
-            (due_at_utc, timezone_name, task_id, user_id),
-        )
-        _schedule_task_reminder(
-            conn,
-            task_id,
-            user_id,
-            None if task["completed"] else due_at_utc,
-        )
-    row = conn.execute(
-        "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
-        (task_id, user_id),
-    ).fetchone()
-    # `before` is what the task was, for an undo card.
-    return {"found": True, **_task_from_row(row), "before": before}
-
-
-def edit_task_idempotent(
-    user_id: int,
-    task_id: int,
-    title: str | None,
-    due_at_local: str | None,
-    idempotency_key: str,
-    expected: dict | None = None,
-) -> dict:
-    """The user's own edit from the sidebar (UpdateTask). The last write wins,
-    unless an Undo sends `expected` (compare-and-set, `check_expected`)."""
-    payload = {"task_id": task_id, "title": title, "due_at_local": due_at_local}
-    if expected is not None:
-        payload["expected"] = expected
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "edit_task",
-        payload,
-        lambda conn: edit_task_in_transaction(
-            conn, user_id, task_id, title, due_at_local, expected),
-    )
-
-
-def update_task_deadline_in_transaction(
-    conn, user_id: int, task_id: int, due_at_local: str
-) -> dict:
-    return edit_task_in_transaction(conn, user_id, task_id, None, due_at_local)
-
-
-def update_task_deadline(user_id: int, task_id: int, due_at_local: str) -> dict:
-    conn = get_connection()
-    try:
-        with conn:
-            return update_task_deadline_in_transaction(
-                conn, user_id, task_id, due_at_local
-            )
-    finally:
-        conn.close()
-
-
-def update_task_deadline_idempotent(
-    user_id: int,
-    task_id: int,
-    due_at_local: str,
-    idempotency_key: str,
-) -> dict:
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "update_task",
-        {"task_id": task_id, "due_at_local": due_at_local},
-        lambda conn: update_task_deadline_in_transaction(
-            conn, user_id, task_id, due_at_local
-        ),
-    )
-
-
-def get_tasks(user_id: int) -> list[dict]:
-    """Return all tasks, incomplete first, then by id."""
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            """SELECT id, title, due_at_utc, timezone, due_date,
-                      completed, created_at
-                 FROM tasks
-                WHERE user_id = ?
-                ORDER BY completed ASC, id ASC""",
-            (user_id,),
-        ).fetchall()
-        return [_task_from_row(row) for row in rows]
-    finally:
-        conn.close()
-
-
-def complete_task(user_id: int, task_id: int) -> bool:
-    """Mark a task complete. Returns True if a row was updated, False if not found."""
-    conn = get_connection()
-    try:
-        with conn:
-            cur = conn.execute(
-                "UPDATE tasks SET completed = 1 WHERE id = ? AND user_id = ?",
-                (task_id, user_id),
-            )
-            drop_reply_changes(conn, user_id, "task", task_id)
-            if cur.rowcount:
-                conn.execute(
-                    """UPDATE task_reminders
-                          SET status = 'cancelled', lease_owner = NULL,
-                              lease_until = 0
-                        WHERE task_id = ? AND status IN ('pending', 'sending')""",
-                    (task_id,),
-                )
-            return cur.rowcount > 0
-    finally:
-        conn.close()
-
-
-def complete_task_idempotent(
-    user_id: int,
-    task_id: int,
-    idempotency_key: str,
-) -> dict:
-    def execute(conn) -> dict:
-        if conn is None:
-            return {"success": complete_task(user_id, task_id)}
-        updated = conn.execute(
-            "UPDATE tasks SET completed = 1 WHERE id = ? AND user_id = ?",
-            (task_id, user_id),
-        )
-        drop_reply_changes(conn, user_id, "task", task_id)
-        if updated.rowcount:
-            conn.execute(
-                """UPDATE task_reminders
-                      SET status = 'cancelled', lease_owner = NULL,
-                          lease_until = 0
-                    WHERE task_id = ? AND status IN ('pending', 'sending')""",
-                (task_id,),
-            )
-        return {"success": updated.rowcount > 0}
-
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "complete_task",
-        {"task_id": task_id},
-        execute,
-    )
-
-
-def reopen_task_in_transaction(conn, user_id: int, task_id: int) -> dict:
-    """Mark a done task open again (the user's undo from the sidebar).
-
-    Completing cancelled its reminder, so a reminder still ahead is queued
-    again. A reminder already sent stays sent, and one whose deadline has
-    passed is stored as expired, so reopening never sends a late reminder.
-    """
-    if conn is None:
-        conn = get_connection()
-        try:
-            with conn:
-                return reopen_task_in_transaction(conn, user_id, task_id)
-        finally:
-            conn.close()
-    task = conn.execute(
-        "SELECT due_at_utc FROM tasks WHERE id = ? AND user_id = ?",
-        (task_id, user_id),
-    ).fetchone()
-    if task is None:
-        return {"success": False}
-    conn.execute(
-        "UPDATE tasks SET completed = 0 WHERE id = ? AND user_id = ?",
-        (task_id, user_id),
-    )
-    drop_reply_changes(conn, user_id, "task", task_id)
-    reminder = conn.execute(
-        "SELECT status FROM task_reminders WHERE task_id = ?", (task_id,)
-    ).fetchone()
-    if task["due_at_utc"] is not None and (
-        reminder is None or reminder["status"] == "cancelled"
-    ):
-        # _schedule_task_reminder keeps a row whose time is unchanged, so drop
-        # the cancelled one first.
-        conn.execute("DELETE FROM task_reminders WHERE task_id = ?", (task_id,))
-        _schedule_task_reminder(conn, task_id, user_id, task["due_at_utc"])
-    return {"success": True}
-
-
-def reopen_task_idempotent(user_id: int, task_id: int, idempotency_key: str) -> dict:
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "reopen_task",
-        {"task_id": task_id},
-        lambda conn: reopen_task_in_transaction(conn, user_id, task_id),
-    )
-
-
-def open_task_title(user_id: int, task_id: int) -> str | None:
-    """The title of one of the user's tasks that is not done yet, or None."""
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            "SELECT title FROM tasks WHERE id = ? AND user_id = ? AND completed = 0",
-            (task_id, user_id),
-        ).fetchone()
-    finally:
-        conn.close()
-    return row["title"] if row else None
-
-
-def task_title(user_id: int, task_id: int) -> str | None:
-    """The title of one of the user's tasks, or None if there is no such task."""
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            "SELECT title FROM tasks WHERE id = ? AND user_id = ?", (task_id, user_id)
-        ).fetchone()
-    finally:
-        conn.close()
-    return row["title"] if row else None
-
-
-def delete_task(user_id: int, task_id: int) -> bool:
-    """Delete one task. Returns False if it does not exist or is not the user's."""
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute(
-                "DELETE FROM task_reminders WHERE task_id = ? AND user_id = ?",
-                (task_id, user_id),
-            )
-            cur = conn.execute(
-                "DELETE FROM tasks WHERE id = ? AND user_id = ?",
-                (task_id, user_id),
-            )
-            _forget_stored_text(conn, user_id, TASK_WRITES, task_id)
-            drop_reply_changes(conn, user_id, "task", task_id)
-            return cur.rowcount > 0
-    finally:
-        conn.close()
-
-
-def delete_task_in_transaction(conn, user_id: int, task_id: int) -> dict:
-    conn.execute(
-        "DELETE FROM task_reminders WHERE task_id = ? AND user_id = ?",
-        (task_id, user_id),
-    )
-    deleted = conn.execute(
-        "DELETE FROM tasks WHERE id = ? AND user_id = ?",
-        (task_id, user_id),
-    ).rowcount
-    _forget_stored_text(conn, user_id, TASK_WRITES, task_id)
-    drop_reply_changes(conn, user_id, "task", task_id)
-    return {"success": deleted > 0}
-
-
-def delete_task_idempotent(
-    user_id: int,
-    task_id: int,
-    idempotency_key: str,
-) -> dict:
-    def execute(conn) -> dict:
-        if conn is None:
-            return {"success": delete_task(user_id, task_id)}
-        return delete_task_in_transaction(conn, user_id, task_id)
-
-    return run_idempotent_request(
-        user_id,
-        idempotency_key,
-        "delete_task",
-        {"task_id": task_id},
-        execute,
-    )
-
-
-def clear_tasks(user_id: int) -> int:
-    """Delete every task owned by the user and return how many were deleted."""
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute(
-                "DELETE FROM task_reminders WHERE user_id = ?", (user_id,)
-            )
-            deleted = conn.execute(
-                "DELETE FROM tasks WHERE user_id = ?", (user_id,)
-            ).rowcount
-            _forget_stored_text(conn, user_id, TASK_WRITES)
-            drop_reply_changes(conn, user_id, "task")
-            return deleted
-    finally:
-        conn.close()
-
-
-def clear_tasks_idempotent(
-    user_id: int,
-    idempotency_key: str,
-    *,
-    confirmation: tuple[int, str] | None = None,
-) -> dict:
-    # The stored count stops a timeout retry from reporting 0 on the second call.
-    if confirmation is not None and not idempotency_key:
-        raise ValueError("A confirmed clear needs an idempotency key.")
-
-    def execute(conn) -> dict:
-        if confirmation is not None:
-            _consume_confirmation(conn, user_id, "clear_tasks", confirmation)
-        if conn is None:
-            return {"deleted_count": clear_tasks(user_id)}
-        conn.execute(
-            "DELETE FROM task_reminders WHERE user_id = ?", (user_id,)
-        )
-        deleted = conn.execute(
-            "DELETE FROM tasks WHERE user_id = ?", (user_id,)
-        ).rowcount
-        _forget_stored_text(conn, user_id, TASK_WRITES)
-        drop_reply_changes(conn, user_id, "task")
-        return {"deleted_count": deleted}
-
-    return run_idempotent_request(
-        user_id, idempotency_key, "clear_tasks", {}, execute,
-    )
-
-
-def save_push_subscription(
-    user_id: int, endpoint: str, p256dh: str, auth: str
-) -> None:
-    parsed = urlsplit(endpoint)
-    hostname = (parsed.hostname or "").lower().rstrip(".")
-    allowed_host = (
-        hostname == "fcm.googleapis.com"
-        or hostname.endswith(".fcm.googleapis.com")
-        or hostname == "push.services.mozilla.com"
-        or hostname.endswith(".push.services.mozilla.com")
-        or hostname == "web.push.apple.com"
-        or hostname.endswith(".notify.windows.com")
-    )
-    try:
-        valid_port = parsed.port in (None, 443)
-    except ValueError:
-        valid_port = False
-    if (
-        parsed.scheme != "https"
-        or not allowed_host
-        or not valid_port
-        or parsed.username is not None
-        or parsed.password is not None
-        or not parsed.path
-    ):
-        raise InvalidInput("Push endpoint must be a supported HTTPS push service.")
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute(
-                """INSERT INTO push_subscriptions
-                       (user_id, endpoint, p256dh, auth)
-                   VALUES (?, ?, ?, ?)
-                   ON CONFLICT(endpoint) DO UPDATE SET
-                       user_id = excluded.user_id,
-                       p256dh = excluded.p256dh,
-                       auth = excluded.auth""",
-                (user_id, endpoint, p256dh, auth),
-            )
-    finally:
-        conn.close()
-
-
-def task_owner(task_id: int) -> int | None:
-    conn = get_connection()
-    try:
-        row = conn.execute("SELECT user_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        return None if row is None else row["user_id"]
-    finally:
-        conn.close()
-
-
-def get_push_subscriptions(user_id: int) -> list[dict]:
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            """SELECT endpoint, p256dh, auth
-                 FROM push_subscriptions
-                WHERE user_id = ?""",
-            (user_id,),
-        ).fetchall()
-        return [dict(row) for row in rows]
-    finally:
-        conn.close()
-
-
-def delete_push_subscription(user_id: int, endpoint: str) -> bool:
-    conn = get_connection()
-    try:
-        with conn:
-            deleted = conn.execute(
-                "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
-                (user_id, endpoint),
-            )
-            return deleted.rowcount > 0
-    finally:
-        conn.close()
-
-
-def delete_push_subscription_by_endpoint(user_id: int, endpoint: str) -> bool:
-    conn = get_connection()
-    try:
-        with conn:
-            deleted = conn.execute(
-                "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
-                (user_id, endpoint),
-            )
-            return deleted.rowcount > 0
-    finally:
-        conn.close()
-
-
-def claim_due_task_reminders(
-    limit: int = 20,
-    lease_owner: str = "",
-) -> list[dict]:
-    if not 1 <= limit <= 100:
-        raise ValueError("Reminder batch size must be between 1 and 100.")
-    conn = get_connection()
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            now = int(time.time())
-            conn.execute(
-                """UPDATE task_reminders
-                      SET status = CASE
-                              WHEN EXISTS (
-                                  SELECT 1 FROM tasks
-                                   WHERE tasks.id = task_reminders.task_id
-                                     AND tasks.completed = 1
-                              ) THEN 'cancelled'
-                              ELSE 'expired'
-                          END,
-                          lease_owner = NULL, lease_until = 0
-                    WHERE status IN ('pending', 'sending')
-                      AND EXISTS (
-                          SELECT 1 FROM tasks
-                           WHERE tasks.id = task_reminders.task_id
-                             AND (tasks.completed = 1 OR tasks.due_at_utc <= ?)
-                      )""",
-                (now,),
-            )
-            conn.execute(
-                """UPDATE task_reminders
-                      SET status = 'pending', lease_owner = NULL, lease_until = 0
-                    WHERE status = 'sending' AND lease_until <= ?
-                      AND EXISTS (
-                          SELECT 1 FROM tasks
-                           WHERE tasks.id = task_reminders.task_id
-                             AND tasks.completed = 0
-                             AND tasks.due_at_utc > ?
-                      )""",
-                (now, now),
-            )
-            rows = conn.execute(
-                """SELECT r.task_id, r.user_id, r.scheduled_at, t.title,
-                          t.due_at_utc, t.timezone
-                     FROM task_reminders AS r
-                     JOIN tasks AS t
-                       ON t.id = r.task_id AND t.user_id = r.user_id
-                    WHERE r.status = 'pending'
-                      AND r.scheduled_at <= ?
-                      AND r.next_attempt_at <= ?
-                      AND t.completed = 0
-                      AND t.due_at_utc > ?
-                    ORDER BY r.scheduled_at, r.task_id
-                    LIMIT ?""",
-                (now, now, now, limit),
-            ).fetchall()
-            if lease_owner:
-                conn.executemany(
-                    """UPDATE task_reminders
-                          SET status = 'sending', lease_owner = ?, lease_until = ?
-                        WHERE task_id = ? AND status = 'pending'""",
-                    [
-                        (lease_owner, now + 120, row["task_id"])
-                        for row in rows
-                    ],
-                )
-            return [dict(row) for row in rows]
-    finally:
-        conn.close()
-
-
-def mark_task_reminder_sent(task_id: int, lease_owner: str) -> bool:
-    conn = get_connection()
-    try:
-        with conn:
-            updated = conn.execute(
-                """UPDATE task_reminders
-                      SET status = 'sent', sent_at = ?, lease_owner = NULL,
-                          lease_until = 0, last_error = NULL
-                    WHERE task_id = ? AND status = 'sending'
-                      AND lease_owner = ?""",
-                (int(time.time()), task_id, lease_owner),
-            )
-            return updated.rowcount > 0
-    finally:
-        conn.close()
-
-
-def task_reminder_is_sendable(task_id: int, lease_owner: str) -> bool:
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            """SELECT t.due_at_utc, t.completed
-                 FROM task_reminders AS r
-                 JOIN tasks AS t ON t.id = r.task_id
-                WHERE r.task_id = ? AND r.status = 'sending'
-                  AND r.lease_owner = ?""",
-            (task_id, lease_owner),
-        ).fetchone()
-        return bool(
-            row
-            and not row["completed"]
-            and row["due_at_utc"] > int(time.time())
-        )
-    finally:
-        conn.close()
-
-
-def record_task_reminder_failure(
-    task_id: int, lease_owner: str, error: str
-) -> None:
-    conn = get_connection()
-    try:
-        with conn:
-            now = int(time.time())
-            row = conn.execute(
-                """SELECT r.attempts, t.due_at_utc, t.completed
-                     FROM task_reminders AS r
-                     JOIN tasks AS t ON t.id = r.task_id
-                    WHERE r.task_id = ? AND r.lease_owner = ?
-                      AND r.status = 'sending'""",
-                (task_id, lease_owner),
-            ).fetchone()
-            if row is None:
-                return
-            status = (
-                "cancelled"
-                if row["completed"]
-                else "expired"
-                if row["due_at_utc"] <= now
-                else "pending"
-            )
-            attempts = row["attempts"] + 1
-            retry_delay = min(300, 2 ** min(attempts, 8))
-            conn.execute(
-                """UPDATE task_reminders
-                      SET status = ?, attempts = ?, next_attempt_at = ?,
-                          last_error = ?, lease_owner = NULL, lease_until = 0
-                    WHERE task_id = ? AND lease_owner = ?""",
-                (
-                    status,
-                    attempts,
-                    now + retry_delay,
-                    error[:500],
-                    task_id,
-                    lease_owner,
-                ),
-            )
-    finally:
-        conn.close()
 
 
 # --------------------------------------------------------------------------- #

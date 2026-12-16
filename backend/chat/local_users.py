@@ -1,11 +1,10 @@
 """Chat's local list of users: an id and a timezone per user, nothing secret.
 
 Users and passwords live in the auth service. Chat keeps a row per user id
-because its tables point at users(id) (and cascade from it), and because the
-reminder worker and other code without a request need the user's timezone.
-Every RPC brings the user id and timezone the orchestrator got from auth;
-``ensure`` adds the row on first contact and follows a timezone change
-(converting that user's old date-only tasks, as setting a timezone always did).
+because its tables point at users(id) (and cascade from it), and keeps the
+user's timezone for turn context. Every RPC brings the user id and timezone
+the orchestrator got from auth; ``ensure`` adds the row on first contact and
+follows a timezone change.
 """
 
 from __future__ import annotations

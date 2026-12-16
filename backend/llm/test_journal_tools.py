@@ -1,11 +1,12 @@
 """The journal specialist offers drafts; nothing is saved without confirmation."""
 
+from tests import records_data
 import pytest
 
 from tests.proposal_testing import add_journal_entry, journal_entries, tracker_records, tracker_totals
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, journal, memory_store
+from backend.chat import db, journal
 from backend.orchestrator import record_logic
 from tests.proposal_testing import pending
 from backend.llm.journal_tools import today_for
@@ -159,7 +160,7 @@ def test_one_message_creates_a_task_and_a_draft(user, chat):
         replies=[sup.response(sup.text("Added.")), sup.response(sup.text("Save it?"))])
     reply, _ = sup.turn(user, models, "finished the proposal, remind me to invoice",
                         conversation_id=chat)
-    assert [t["title"] for t in db.get_tasks(user)] == ["Send invoice"]
+    assert [t["title"] for t in records_data.get_tasks(user)] == ["Send invoice"]
     assert len(pending(user, chat)) == 1 and entries(user) == []
     assert reply.endswith('"no" to dismiss it.')
 
@@ -176,7 +177,7 @@ def test_memory_in_a_journal_turn_needs_the_word(user, chat, order, message, sav
                  [sup.response(steps[order[1]])]],
         replies=[sup.response(sup.text("A.")), sup.response(sup.text("B."))])
     sup.turn(user, models, message, conversation_id=chat)
-    assert memory_store.list_memories(user)[1] == saved
+    assert records_data.list_memories(user)[1] == saved
     assert len(pending(user, chat)) == 1
 
 

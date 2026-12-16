@@ -1,6 +1,7 @@
 """A turn run by the orchestrator (backend/orchestrator/turns.py) against a real
 chat server: the same events StreamMessage sent, and the turn saved in chat."""
 
+from tests import records_data
 import asyncio
 import json
 import socket
@@ -172,7 +173,6 @@ def test_a_tool_call_writes_to_records(chat, records_runtime):
     assert json.loads(results[0].result_json)["title"] == "Plan"
     assert events[-1].completed.full_text == "I saved the plan."
     assert [n["title"] for n in items.search("note", user_id, "")] == ["Plan"]
-    assert db.search_notes(user_id, "") == []
 
 
 def test_a_saved_reply_keeps_its_cards_after_reload(chat, records_runtime, monkeypatch):
@@ -186,7 +186,6 @@ def test_a_saved_reply_keeps_its_cards_after_reload(chat, records_runtime, monke
     reply = _assistant_ids(user_id, conversation)[-1]
     assert turn_creates.list_reply_changes(user_id, conversation) == {
         reply: [_note_card(note_id)]}
-    assert db.list_reply_changes(user_id, conversation) == {}  # chat stores none
 
 
 def test_edit_moves_cards_and_regenerate_drops_removed_replies_cards(

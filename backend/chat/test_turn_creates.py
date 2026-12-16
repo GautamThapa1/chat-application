@@ -1,9 +1,10 @@
 """Creates are keyed on the turn slot, so a rerun revises its own items."""
 
+from tests import records_data
 import pytest
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, memory_store, text_items
+from backend.chat import db
 from backend.llm import gemini_chat
 from backend.llm.turn_control import TurnControl
 
@@ -34,11 +35,11 @@ def note(title, content):
 
 
 def notes(chat):
-    return text_items.list_items(text_items.NOTE, chat[0])[0]
+    return records_data.list_notes(chat[0])
 
 
 def tasks(chat):
-    return db.get_tasks(chat[0])
+    return records_data.get_tasks(chat[0])
 
 
 def test_rerun_with_new_wording_revises_the_note(chat):
@@ -70,9 +71,9 @@ def test_rerun_revises_the_task_title_and_deadline(chat):
 
 def test_rerun_with_new_wording_revises_the_memory(chat):
     call(chat, "save_memory", note("Diet", "likes tea"), control(chat))
-    first = memory_store.list_memories(chat[0])[0]
+    first = records_data.list_memories(chat[0])[0]
     call(chat, "save_memory", note("Drinks", "likes green tea"), control(chat))
-    after = memory_store.list_memories(chat[0])[0]
+    after = records_data.list_memories(chat[0])[0]
     assert len(after) == 1
     assert after[0]["id"] == first[0]["id"]
     assert (after[0]["title"], after[0]["content"]) == ("Drinks", "likes green tea")
@@ -80,7 +81,7 @@ def test_rerun_with_new_wording_revises_the_memory(chat):
 
 def test_undone_item_comes_back_with_the_new_wording(chat):
     call(chat, "save_note", note("Milk", "buy milk"), control(chat))
-    db.delete_note_idempotent(chat[0], notes(chat)[0]["id"], "undo-1")
+    records_data.delete_note(chat[0], notes(chat)[0]["id"])
     assert notes(chat) == []
     call(chat, "save_note", note("Milk list", "buy oat milk"), control(chat))
     after = notes(chat)
@@ -151,17 +152,6 @@ def test_regenerate_and_edit_reuse_the_turns_seed(chat):
 def test_an_edit_with_no_stored_seed_stores_one(chat):
     seed = db.turn_seed(chat[0], chat[1], 9, "text", [], "edit")
     assert db.turn_seed(chat[0], chat[1], 9, "different", [], "regenerate") == seed
-
-
-def test_other_mismatches_still_conflict(chat):
-    user = chat[0]
-    db.run_idempotent_request(user, "plain-key", "save_note", {"a": 1}, lambda c: {"id": 1})
-    with pytest.raises(db.IdempotencyConflict):
-        db.run_idempotent_request(user, "plain-key", "save_note", {"a": 2}, lambda c: {"id": 1})
-    key = "turn:abc"
-    db.run_idempotent_request(user, key, "save_note", {"a": 1}, lambda c: {"id": 1})
-    with pytest.raises(db.IdempotencyConflict):
-        db.run_idempotent_request(user, key, "save_memory", {"a": 2}, lambda c: {"id": 1})
 
 
 def test_a_refused_call_uses_no_slot(chat):
@@ -322,7 +312,7 @@ def test_a_sidebar_edit_survives_a_regenerate(chat):
     first = control(chat, prompt="p")
     call(chat, "save_note", note("Milk", "buy milk"), first)
     note_id = notes(chat)[0]["id"]
-    db.update_note(chat[0], note_id, "Milk", "buy milk AND my own notes")
+    records_data.update_note(chat[0], note_id, "Milk", "buy milk AND my own notes")
     result = call(chat, "save_note", note("Milk list", "buy milk"), rerun(chat, first))
     after = {n["id"]: n for n in notes(chat)}
     assert after[note_id]["content"] == "buy milk AND my own notes"
@@ -366,7 +356,7 @@ def test_a_task_revision_reads_as_an_update_with_before(chat):
 def test_a_ticked_task_is_not_revised(chat):
     call(chat, "create_task", {"title": "Call Sam", "due_at_local": ""}, control(chat))
     task_id = tasks(chat)[0]["id"]
-    db.complete_task(chat[0], task_id)
+    records_data.complete_task(chat[0], task_id)
     result = call(chat, "create_task", {"title": "Phone Sam", "due_at_local": ""},
                   control(chat))
     assert result.response["status"] == "📌 Task added"
@@ -420,7 +410,7 @@ def test_repeat_after_a_sidebar_edit_returns_the_edited_note(chat):
     first = control(chat, prompt="p")
     call(chat, "save_note", note("Milk", "buy milk"), first)
     note_id = notes(chat)[0]["id"]
-    db.update_note(chat[0], note_id, "Milk edited", "my own text")
+    records_data.update_note(chat[0], note_id, "Milk edited", "my own text")
     result = call(chat, "save_note", note("Milk", "buy milk"), rerun(chat, first))
     assert result.response["note_id"] == note_id
     assert result.response["title"] == "Milk edited"
@@ -435,7 +425,7 @@ def test_repeat_of_a_ticked_task_returns_it_done(chat):
     first = control(chat, prompt="p")
     args = {"title": "Call Sam", "due_at_local": ""}
     call(chat, "create_task", args, first)
-    db.complete_task(chat[0], tasks(chat)[0]["id"])
+    records_data.complete_task(chat[0], tasks(chat)[0]["id"])
     result = call(chat, "create_task", args, rerun(chat, first))
     assert result.response["completed"] is True
     assert result.response["status"] == "📌 Task added"
@@ -456,7 +446,7 @@ def test_a_bulk_repeat_of_a_ticked_task_is_marked_in_the_browser_only(chat):
     first = control(chat, prompt="p")
     items = {"tasks": [{"title": "Call Sam"}, {"title": "Pay rent"}]}
     call(chat, "create_tasks", items, first)
-    db.complete_task(chat[0], tasks(chat)[0]["id"])
+    records_data.complete_task(chat[0], tasks(chat)[0]["id"])
     result = call(chat, "create_tasks", items, rerun(chat, first))
     assert [t.get("changed_since") for t in result.browser["added"]] == [True, None]
     assert "changed_since" not in str(result.response)
@@ -468,6 +458,6 @@ def test_a_bulk_repeat_of_a_ticked_task_tells_the_model_it_is_done(chat):
     first = control(chat, prompt="p")
     items = {"tasks": [{"title": "Call Sam"}, {"title": "Pay rent"}]}
     call(chat, "create_tasks", items, first)
-    db.complete_task(chat[0], tasks(chat)[0]["id"])
+    records_data.complete_task(chat[0], tasks(chat)[0]["id"])
     result = call(chat, "create_tasks", items, rerun(chat, first))
     assert [t.get("completed") for t in result.response["added"]] == [True, None]

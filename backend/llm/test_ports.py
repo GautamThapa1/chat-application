@@ -24,17 +24,25 @@ def _params(signature: inspect.Signature) -> list[str]:
     return [name for name in signature.parameters if name != "self"]
 
 
-def test_chat_data_adapter_implements_every_port_method():
-    adapter = ChatDataAdapter()
+def test_every_port_method_is_served_by_records_or_by_chat():
+    """Plan 2b: the web app's RemoteData calls records for notes, memories and
+    tasks and chat's CallData for the rest; together they cover the port."""
+    from backend.chat import data_rpc
+    from backend.orchestrator.llm_ports import RemoteData
+
     methods = _port_methods()
     assert len(methods) > 20
-    mismatched = {
-        name: (_params(expected), _params(inspect.signature(getattr(adapter, name))))
-        for name, expected in methods.items()
-        if not callable(getattr(adapter, name, None))
-        or _params(inspect.signature(getattr(adapter, name))) != _params(expected)
-    }
+    adapter = ChatDataAdapter()
+    mismatched = {}
+    for name, expected in methods.items():
+        if name in data_rpc.METHODS:
+            target = getattr(adapter, name, None)
+        else:
+            target = RemoteData.__dict__.get(name)
+        if not callable(target) or _params(inspect.signature(target)) != _params(expected):
+            mismatched[name] = _params(expected)
     assert mismatched == {}
+    assert not set(data_rpc.METHODS) & set(RemoteData.__dict__)
 
 
 def test_records_adapter_implements_every_records_port_method():

@@ -7,9 +7,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, tasks
 with Web Push reminders, a journal, number trackers, books read (behind a switch), and
 PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls three
-gRPC services: auth (users and sessions), chat (conversations, notes, memories and tasks)
-and records (journal entries, tracker records and
-books, with the rules for extracting them). Each owns its own SQLCipher file. The web app runs
+gRPC services: auth (users and sessions), chat (conversations, attachments and the agent's
+saved state) and records (notes, memories, tasks, journal entries, tracker records and books,
+with the rules for extracting them). Each owns its own SQLCipher file. The web app runs
 the LangGraph agent on Gemini and is the only process that calls outside APIs (Gemini, Tavily,
 Web Push); the services' one outside call left is their own S3 backup.
 
@@ -26,7 +26,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 |---|---|
 | Install | `uv sync` and `cd frontend && npm ci` |
 | Full stack on :8000 | `docker compose up --build` |
-| Local backend | `make service`, `make auth` and `make back` in separate terminals (`.env` needs `INTERNAL_SERVICE_TOKEN`) |
+| Local backend | `make service`, `make auth`, `make records` and `make back` in separate terminals (`.env` needs `INTERNAL_SERVICE_TOKEN`) |
 | Frontend dev server on :5173 | `cd frontend && npm run dev` (proxies to `BACKEND_URL`, default :8000) |
 | Backend tests | `DATABASE_KEY=test-key make test` |
 | One backend test | `DATABASE_KEY=test-key uv run pytest tests/orchestrator/test_websocket.py -k cancel` |
@@ -60,57 +60,55 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator" (backend/orchestrator/)
                          │  runs every turn with backend/llm (TurnRunner) ─► Gemini, Tavily
                          │  workers: embeddings ─► Gemini; task reminders ─► Web Push
-                         │ auth.proto :50053                    │ chat.proto :50051
-                         │ sign-in; AuthenticateSession          │ x-internal-token, x-user-id, x-user-tz
-                         ▼                                       ▼
-          gRPC auth service (backend/auth/)        gRPC chat service (backend/chat/, grpc.aio;
-          users, passwords, sessions, timezones     DB work in a 64-thread pool)
-          own SQLCipher file (AUTH_DB_PATH)         ├─ serves the turn: GetTurnContext, CallData
-                                                    │  (the library's data port), checkpoints,
-                                                    │  SaveTurn; embedding and reminder job queues
-                                                    ├─ SQLite + SQLCipher (DB_PATH: chats, notes,
-                                                    │  memories, tasks, vectors; users as ids)
-                                                    ├─ S3 backup (its own file)
-                                                    │ records.proto :50052 (internal token + user)
-                                                    ▼
-                                   gRPC records service (backend/records/): journal entries,
-                                   tracker records, books; Normalize (extraction rules);
-                                   own SQLCipher file (RECORDS_DB_PATH). Calls nobody.
+                         │ auth.proto :50053     │ chat.proto :50051      │ records.proto :50052
+                         │ sign-in;              │ x-internal-token,      │ (internal token + user)
+                         │ AuthenticateSession   │ x-user-id, x-user-tz   │
+                         ▼                       ▼                        ▼
+        gRPC auth service          gRPC chat service (backend/chat/,  gRPC records service
+        (backend/auth/): users,    grpc.aio; DB work in a 64-thread   (backend/records/): notes,
+        passwords, sessions,       pool): conversations, drafts,      memories, tasks, reminders,
+        timezones; own file        attachments, checkpoints, turn     push subscriptions, vectors,
+        (AUTH_DB_PATH)             markers, delete cards; serves the  Undo cards, journal, tracker
+                                   turn (GetTurnContext, CallData,    records, books; Normalize;
+                                   SaveTurn); own file (DB_PATH)      own file (RECORDS_DB_PATH)
 ```
 
-The orchestrator also calls records directly for the sidebar's journal, tracker and books lists
-(`backend/orchestrator/records.py`).
+No service calls another (plan 2b, `docs/superpowers/plans/2026-12-15-plan-2b-items-to-records.md`):
+the web app calls each. Each service backs up its own file to S3.
 
 Two kinds of package. **Services** have a process, a port, a contract and a database: auth,
 chat (deployed as `service`) and records. **Libraries** have none of those and are imported: `backend/llm`
-(the agent; data only through `backend/llm/ports.py`, which chat implements in
-`backend/chat/llm_data.py`, and `ports.RecordsPort`, implemented in `backend/chat/llm_records.py`
-over `backend/chat/records_client.py`; the orchestrator reaches both through chat's `CallData`
-RPC, `backend/orchestrator/llm_ports.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
+(the agent; data only through `backend/llm/ports.py`: `ports.ChatData` is the web app's
+`RemoteData`, notes, memories and tasks in records and the rest (turn seed, web-search quota,
+delete cards, timezone, journal-question state; `backend/chat/llm_data.py`) over chat's
+`CallData`; `ports.RecordsPort` is `RecordsAdapter`, straight to records through
+`backend/orchestrator/records_client.py`; both in `backend/orchestrator/llm_ports.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
 `backend/db_backup.py`. `tests/test_layout.py` enforces who may import whom.
 
 The orchestrator runs the agent (plan 3, `docs/superpowers/plans/2026-12-11-orchestrator-outside-calls.md`):
 `turns.TurnRunner` reads a turn's context from chat (`GetTurnContext`, then each file with
-`GetAttachment`), runs `backend/llm` with the web app's Gemini clients, ports over chat's
-`CallData` (`RemoteData`, `RemoteRecords`, which take the user from the turn's identity and refuse
-any other) and checkpoints over chat's checkpoint RPCs (`RpcCheckpointSaver`), and saves with
+`GetAttachment`), runs `backend/llm` with the web app's Gemini clients, its ports
+(`RemoteData`, `RecordsAdapter`, which take the user from the turn's identity, `turn_identity`,
+and refuse any other) and checkpoints over chat's checkpoint RPCs (`RpcCheckpointSaver`), and saves with
 `SaveTurn` (one transaction). `SessionStub.StreamMessage` routes to it, so `websocket.py` reads
 the same `ChatEvent`s chat's old stream sent. The orchestrator keeps no database: all data
-access lives in the services. Card answers (`ListRecordProposals`, `ResolveRecordProposal`, typed
-yes/no via `TypedAnswer`) still resume the graph inside chat, with no model call, under its
-per-thread lock; chat still calls records for the records port.
+access lives in the services. Card answers (list, Save/Dismiss, typed yes/no) run in the web
+app too (`backend/orchestrator/proposals.py`, saves in `record_logic.py`): they resume the graph
+over the checkpoint RPCs, with no model call, under a per-thread lock (one web app process), and
+read the turn marker with chat's `GetTurnMarker`.
 
 | Path | Contents |
 |---|---|
 | [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers (sidebar lists: `notes.py`, `tasks.py`, `journal.py`, `trackers.py`, `books.py`, `memories.py`; journal, trackers and books call records through `records.py`), [websocket.py](backend/orchestrator/websocket.py) |
 | [backend/auth/](backend/auth/) | Auth service: [main.py](backend/auth/main.py), [servicer.py](backend/auth/servicer.py) (AuthService), [store.py](backend/auth/store.py) (users, sessions), [legacy_import.py](backend/auth/legacy_import.py) (first-start copy of chat's old users) |
-| [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py), [text_items.py](backend/chat/text_items.py) (notes and memories), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py), workers |
-| [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
+| [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py) (conversations, drafts, turn seeds and markers, delete cards, web-search quota), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py) (what `CallData` serves), [checkpoint_store.py](backend/chat/checkpoint_store.py), [clear_cards.py](backend/chat/clear_cards.py) (card storage) |
+| [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `items.py` (notes and memories, their vectors and embedding jobs, retry rows), `tasks.py` (tasks, reminders, push subscriptions), `turn_creates.py` (creates keyed on the turn, lasting Undo cards), `search.py` (keyword and vector search), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
 | [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/llm/](backend/llm/) | Agent graph, Gemini adapter, tool wrappers |
 | [backend/proto/chat.proto](backend/proto/chat.proto), [auth.proto](backend/proto/auth.proto), [records.proto](backend/proto/records.proto) | gRPC contracts. `backend/generated/` is generated: never hand-edit it |
-| [backend/llm/embeddings.py](backend/llm/embeddings.py), [vectors.py](backend/chat/vectors.py) | Embedding helpers and vector comparison |
+| [backend/llm/embeddings.py](backend/llm/embeddings.py), [search.py](backend/records/search.py) | Embedding helpers and vector comparison |
+| [backend/orchestrator/proposals.py](backend/orchestrator/proposals.py), [record_logic.py](backend/orchestrator/record_logic.py), [llm_ports.py](backend/orchestrator/llm_ports.py), [records_client.py](backend/orchestrator/records_client.py) | Card answers, record saves, the library's ports, the sync records client (web app) |
 | [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
 | [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it (`components/library/` is the sidebar library) |
 | [deploy/start.sh](deploy/start.sh), [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [render.yaml](render.yaml) | Deployment |
@@ -191,31 +189,31 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 (`fake_async.py`).
 
 - **Record proposals** (journal and tracker saves wait for the user;
-  [confirm.py](backend/llm/graph/confirm.py), [record_proposals.py](backend/chat/record_proposals.py)):
+  [confirm.py](backend/llm/graph/confirm.py), [proposals.py](backend/orchestrator/proposals.py), [record_logic.py](backend/orchestrator/record_logic.py)):
   the journal and trackers tools never write. They add a proposal (`llm/proposals.py`:
   `{proposal_id, type, action, record_id, base_version, fields, summary, created_at}`) to
   `TurnControl.proposals`; after the last specialist `park_records` keeps the ones this turn
   made or corrected (`touched`) in the graph state, clears the conversation from it, and
   `confirm_records` stops at an `interrupt()`. A card's Save or Dismiss
-  (`ListRecordProposals`, `ResolveRecordProposal`; `/api/conversations/{id}/record-proposals`)
+  (`/api/conversations/{id}/record-proposals`, answered in the web app by `proposals.resolve`)
   resumes the thread under a per-thread lock with `{proposal_id, decision, edits}`; the node
-  applies that one proposal (`record_proposals.apply`, idempotency key `proposal:<id>`), sets
+  applies that one proposal (`record_logic.apply` in records, idempotency key `proposal:<id>`), sets
   `last_outcome` (`saved`, `dismissed` or `refused` with a message: "This draft is no longer
   pending.", "This draft expired." after 24 h, "Could not save right now. Try again." when the
   store is down, or a validation message; refused ones stay pending) and waits again while others
   remain. Any new run on the chat starts the graph afresh, which ends the pending cards; a new
   message's run first carries them into `TurnControl.proposals` (`runner._carry_proposals`), so it
   can correct or repeat one, and only those it touches stay. A failed or stopped turn drops the
-  thread (`record_proposals.forget_thread`, through `EndTurn`), so it leaves no cards. Because the
+  thread (`proposals.end_turn`: `forget_thread` and chat's `EndTurn`), so it leaves no cards. Because the
   web app may die mid-turn, `GetTurnContext` writes a turn marker (`turn_markers`,
-  `record_proposals.begin_turn`): parked cards stay hidden from listing, typed answers and
+  chat's `record_proposals.begin_turn`): parked cards stay hidden from listing, typed answers and
   Save/Dismiss while an unsaved turn other than the asker's own is running; a marker whose request
   saved a reply is cleared; one older than `TURN_MARKER_STALE_SECONDS` (240), or replaced by the
   next turn, is a turn that died, and its thread is dropped. Dismissed journal events are
   kept as hashes (`dismissed`, `proposals.event_key`) so they are not offered again.
 - **Journal** (English only): `transfer_to_journal` is a tool specialist that only reads or
   proposes; entries change only through a saved proposal (card, or a typed `yes`/`no` right
-  after a reply ending with the offer line, `record_proposals.typed_answer`).
+  after a reply ending with the offer line, `proposals.typed_answer` in the web app).
   The user may also edit or delete one from the sidebar (see Sidebar library), or delete the whole
   journal with a delete-all card (`clear_journal`, which also drops `journal_questions`; a
   pending edit or delete card is then refused as changed).
@@ -248,7 +246,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   become minutes and metres km). The same message in the same chat returns its still-pending proposal
   (any age) or a record saved from it within 10 minutes; within one reply, identical records are
   kept apart only as often as the message writes the amount (a split hand-off may draft twice).
-  Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is saved (`trackers.apply_proposal`) or the user edits or
+  Unknown categories or units in a totals question get a fixed reply listing the valid ones. Records change only when a card is saved (`record_logic.apply`) or the user edits or
   deletes one from the sidebar (see Sidebar library).
   To delete one, the agent lists records (`list_tracker_records`: ids, newest first, at most 50) and
   calls `delete_tracker_record`, which only makes a delete card; confirming deletes the record,
@@ -308,7 +306,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   image and PDF bytes are stripped before saving (`strip_images` in `checkpoint_store.py`); `turn_input` resets every field each turn and the model input is still rebuilt from SQLite, so
   edit, regenerate, Stop and drafts are unaffected. Only the latest checkpoint is kept. Deleting a
   conversation or user cascades; deleting a note, task or memory drops that user's checkpoints
-  except threads parked at an interrupt (`_forget_stored_text`, `forget_unparked`). Turns with no conversation are not saved. Inspect with
+  except threads parked at an interrupt (the web app's delete routes call chat's
+  `ForgetUnparked`, `checkpoint_store.forget_unparked`). Turns with no conversation are not saved. Inspect with
   `scripts/show_conversation_state.py <user_id> <conversation_id>`.
 - `app_context` (Gemini client, `TurnControl`) stays in `configurable`: LangGraph copies only plain
   values from it into checkpoints (tested). Per-turn fields: "first call of an agent" is
@@ -343,30 +342,32 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   text goes back to the input) the error notice comes first, then a caption naming that message
   (`failedPrompt`), then its cards, so they do not look like the previous reply's. The card (`UndoCard.jsx`) writes the old values back through the
   sidebar's PUT routes (a task gets its exact old UTC time) as a compare-and-set: the body's
-  `expected` is the card's `undo.after`, and the service (`db.check_expected`, in the write
-  transaction) refuses with `db.StaleVersion` (HTTP 409) if the item differs or a task is done
+  `expected` is the card's `undo.after`, and records (`check_expected` in `items.py` and
+  `tasks.py`, in the write transaction) refuses with `FAILED_PRECONDITION` (HTTP 409) if the item differs or a task is done
   since. The card then shows "It was changed since, so it was not undone." with no Undo (a bulk
   row: a "Could not undo task:" notice). A sidebar edit sends no `expected`, so it still wins. An update that changed
   nothing has no card. Deleting an item also blanks `before` in stored retry records.
-  **Lasting cards:** a completed reply keeps its update cards (`db.CHANGE_CARDS`; `chat_service._change_cards`
-  turns a bulk `create_tasks` revision into single `update_task` cards) in `reply_changes`, written in the
-  reply's save transaction (`_store_reply_changes`). `GET /api/conversations/{id}` gives each
-  message its `change_cards` and `ChangeCards` in `Thread.jsx` renders them with `UndoCard`; after
+  **Lasting cards:** a completed reply keeps its update cards (`turn_creates.CHANGE_CARDS` in
+  records; `turns.change_cards` turns a bulk `create_tasks` revision into single `update_task`
+  cards) in records' `reply_changes`, stored right after chat saves the reply
+  (`StoreReplyChanges`, keyed on the request; a failure loses only the cards, logged).
+  `GET /api/conversations/{id}` gives each message its `change_cards` (from `ListReplyChanges`) and `ChangeCards` in `Thread.jsx` renders them with `UndoCard`; after
   a reply ends and the reload succeeds, the browser drops only the live undoable cards and bulk
   `updated` rows that match a stored card (update kind, item id, `undo.after`;
   `withoutStoredChanges`), so a change shows once and one the server did not store (a stopped
   reply, a task ticked since) keeps its live card.
   A card is kept only if the item still equals `undo.after` (a task also not done), one per item (the
   newest wins), and every write that changes or deletes a note, memory or task drops its rows
-  (`db.drop_reply_changes`); the Undo itself is compare-and-set (above), so it never writes back
+  (`drop_reply_changes` in records); the Undo itself is compare-and-set (above), so it never writes back
   stale values, from a live or a lasting card, in any tab. Regenerate keeps the
   message id, so the cards stay. An edit moves the cards of the replies it removes onto its new
-  reply (their changes still stand), in the same transaction. A corrupt `card_json` row is skipped
+  reply (their changes still stand; `MoveReplyChanges`, while a regenerate's removed replies drop
+  theirs, `DropReplyChanges`). A corrupt `card_json` row is skipped
   with a WARNING, so the conversation still loads. A repeat create of an item the user changed since (edited, or a
   task ticked done) returns its current values and the browser part gets `changed_since`: `SavedCard`
   shows Edit and no Undo, and a bulk row has no Undo and Undo all skips it.
 - Tool dispatch: graph → wrapper in [tools/wrappers.py](backend/llm/tools/wrappers.py)
-  → `dispatch_tool_call` → `db.py` / `memory_store.py` → `text_items.py`. Argument errors and
+  → `dispatch_tool_call` → the data port (`RemoteData` → records' `items.py` / `tasks.py`). Argument errors and
   unreadable deadlines go back to the model; any other exception fails the turn (`handle_tool_errors=False`).
 - A change or delete by id (`_CHANGES_BY_ID`) runs only with an id that a list, search or create
   result gave in the same turn (`TurnControl.seen_ids`); otherwise the model is told to list first.
@@ -386,7 +387,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **Create keys** (`_create_key` in `gemini_chat.py`): `turn:<hash of [conversation_id, anchor,
   create_seed, name]>:<slot>`. The slot is the Nth create of that tool in the turn (`create_tasks`
   entries count as `create_task`); identical arguments in one turn reuse the key they resolved to
-  (`TurnControl.create_keys`); a refused call uses no slot. `db.run_turn_create` decides in one
+  (`TurnControl.create_keys`); a refused call uses no slot. Records' `TurnCreate`
+  (`turn_creates.run_turn_create`) decides in one
   transaction: (1) a slot of this turn and tool that stored the same values, whose item exists
   and was not returned this turn (`TurnControl.claimed_items`), is returned as it is, or with its
   current values and a browser-only `changed_since` (no Undo) if the user changed it since; (2) else
@@ -436,10 +438,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 
 - Schema and migrations live in `init_db()`. There is no version table. `turn_seeds` holds each
   turn's create seed and a nullable `create_anchor` (see Create keys).
-- `reply_changes` holds the update cards of saved replies (`message_id` cascades with the message;
-  `kind` note, memory or task; `item_id`; `card_json`), see Cards under a reply.
-- **Records' database** (`RECORDS_DB_PATH`) holds `journal_entries` (+ `journal_vectors`, which
-  chat's embedding worker fills through `UpsertJournalVector`), `tracker_records` + 1–3
+- **Chat's old item tables** (`items`, `item_vectors`, `item_embedding_jobs`, `tasks`,
+  `task_reminders`, `push_subscriptions`, `reply_changes`) are still created by `init_db` but no
+  code reads or writes them (`test_chat_has_no_sql_on_item_tables`): records copied them once
+  (`legacy_import.migrate_items`, through `RECORDS_IMPORT_FROM`). Drop them one release later.
+- **Records' database** (`RECORDS_DB_PATH`) holds notes and memories (`items`, `item_vectors`,
+  `item_embedding_jobs`), `tasks`, `task_reminders`, `push_subscriptions`, the lasting Undo cards
+  (`reply_changes`: `message_id` names chat's message without a foreign key, so the web app moves
+  and drops them, see Cards under a reply), `api_idempotency` (item and task writes, chat's runner
+  moved over, turn keys included), `journal_entries` (+ `journal_vectors`, which
+  the web app's embedding worker fills through `UpsertJournalVector`), `tracker_records` + 1–3
   `tracker_amounts` (one per unit, exact hundredths in `amount_x100`), `books` and
   `idempotency_keys` (every write takes a key; a retry gets the first answer). Pending journal,
   tracker and book changes are record proposals in chat's graph state (24 h, never summed).
@@ -458,8 +466,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   ([embeddings.py](backend/llm/embeddings.py)). Startup does not re-embed items whose vector has another
   size, so changing it leaves them to keyword search until edited. Compare sizes with
   `scripts/measure_memory_search.py --live --dimensions <n>`. All their SQL lives in
-  [text_items.py](backend/chat/text_items.py); `db.py` note functions and `memory_store.py` are
-  thin wrappers. Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
+  records' [items.py](backend/records/items.py). Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
   HTTP API still treat them as separate.
 - Attachments (PNG, JPEG, PDF) live in the `attachments` table (`attachments.py`): the bytes are a
   BLOB, `pages` holds a PDF's page count (NULL for images), a message delete cascades, and a row with no `message_id` is an unsent upload. Quotas are per user
@@ -472,14 +479,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   unreadable and over-`MAX_PDF_PAGES` files) before the write transaction opens.
 - Each database function opens its own connection. The SQLCipher key is derived once per process
   and file, then reused as a raw key (`get_connection`).
-- Expired sessions and confirmations, and idempotency records older than 7 days, are purged at
-  startup and login. Deleting notes, tasks or memories blanks their text in those records.
+- Chat purges expired delete cards, its own old retry records and stale files hourly and at
+  startup; records purges retry answers older than 7 days at startup (`store.purge_old_answers`);
+  auth purges its sessions. Deleting notes, tasks or memories blanks their text in records' retry
+  rows.
 - The orchestrator's [embeddings_worker.py](backend/orchestrator/embeddings_worker.py) and
-  [reminders_worker.py](backend/orchestrator/reminders_worker.py) work chat's SQLite job tables
+  [reminders_worker.py](backend/orchestrator/reminders_worker.py) work records' job tables
   (leases and retries) through token-only RPCs: `ClaimEmbeddingJobs` / `StoreEmbedding` (as the
   item's user) / `FailEmbedding`, and `ClaimDueReminders` / `AckReminder`.
 - [db_backup.py](backend/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s),
-  in each service for its own file (`app.db.enc`, `auth.db.enc`).
+  in each service for its own file (`app.db.enc`, `auth.db.enc`, `records.db.enc`).
 - Sessions live in the auth service. They end after 15 minutes without activity
   (`SESSION_TTL_SECONDS`) and 7 days after login at the latest (`SESSION_MAX_LIFETIME_SECONDS`, the
   cookie's `SESSION_MAX_AGE`). Activity is any service call: the web app's `SessionStub` calls
@@ -487,9 +496,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   socket's per-frame check and `/api/me` use `ValidateSession` (`get_session_identity`), which only
   checks, so an idle open tab is signed out.
 - Chat keeps a local `users` row per user id (`local_users.ensure` on each call: inserted on first
-  contact, timezone followed, converting old date-only tasks). Its tables point at it; it holds no
-  password. Chat purges expired confirmations, old retry records and stale files hourly and at
-  startup (login no longer does).
+  contact, timezone followed). Its tables point at it; it holds no password.
 - Browser timezone names may be old aliases (e.g. `Asia/Katmandu`); the `tzdata` dependency supplies them.
 
 ## Invariants
@@ -501,9 +508,11 @@ Preserve these when changing code:
 - Only the web app calls outside APIs (Gemini, Tavily, Web Push). The services import no
   outside client (`test_services_import_no_outside_client`) and sit on an `internal: true`
   network in Compose; their own S3 backup (`backend/db_backup.py`) is the one exception.
-- Each service alone touches its own database: auth the users and sessions, records the journal,
-  tracker records and books, chat everything else. Records calls no other service and no outside
-  API (callers hand in vectors).
+- Each service alone touches its own database: auth the users and sessions; records the notes,
+  memories, tasks (with reminders and push subscriptions), lasting Undo cards, journal, tracker
+  records and books; chat the conversations, attachments, drafts, checkpoints, turn markers, delete
+  cards and web-search quota. No service calls another service or an outside API (callers hand in
+  vectors; `test_chat_calls_no_other_service`): the web app joins them.
   No service imports another, and the orchestrator imports no service (`tests/test_layout.py`).
 - Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
@@ -516,13 +525,16 @@ Preserve these when changing code:
   the user it names (`x-user-id`, `x-user-tz`). Chat never sees a session token. Only auth's
   Register, Login, Logout and ValidateSession are public; its AuthenticateSession and
   SetUserTimezone need the token. Client- and bidirectional-streaming RPCs are refused.
-- Writes that can be retried need an idempotency key (`run_idempotent_request` in `db.py`).
+- Writes that can be retried need an idempotency key (records' `store.write` and
+  `items.run_idempotent`; chat's `run_idempotent_request` for attachments).
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
 - Clearing all notes, tasks, tracker records, memories or journal entries, and deleting one note,
   task or memory, happens only when the user presses Delete all / Delete on a card
   ([clear_cards.py](backend/chat/clear_cards.py)). The tool only records a pending request
   (`pending_confirmations`, 10 minutes, single use) and the card is confirmed over an authenticated
-  HTTP route the model cannot reach (`ConfirmClearCard`). `scope` narrows it and is stored with it:
+  HTTP route the model cannot reach ([orchestrator/clear_cards.py](backend/orchestrator/clear_cards.py)):
+  chat names the card's key (`ClaimClearCard`), records deletes under `clear:<key>` (a retry
+  deletes once), chat uses the card up (`FinishClearCard`). `scope` narrows it and is stored with it:
   a tracker category for a delete-all (one card per chat and action, a new one replaces it), the
   item id for a single delete (one card per item, picked by `?scope=`), so confirming cannot widen
   it. The primary key includes `scope`; the CHECK lists the actions, and `init_db` rebuilds a table
@@ -633,7 +645,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 | Attachment RPC or field | `chat.proto` → `make proto` → `attachments.py` → servicer → `orchestrator/attachments.py` / `websocket.py` → `chatStore.js` → tests. Limits are checked in several layers (see Configuration) |
 | WebSocket event | `websocket.py`, `chat_service.py`, `handleServerEvent` in `chatStore.js`, both test suites |
 | Tool result shown in UI | Only added items (`isSavedResult`, `SAVED_TOOLS`: `save_memory`, `save_note`, `create_task`, each with an exact status; a note needs its `content`), `create_tasks` results (`summarizeBulkTasks`) updates with an `undo` (`isUndoableResult`, `UNDO_TOOLS`: `update_note`, `update_memory`, `update_task`; an add a rerun revised reads as its update, `undoKind`) and a task this call marked done (`isDoneResult`: `complete_task` with a browser-only `title`, sent only if the task was open; Undo reopens it) render. Journal, tracker and delete-all cards come from `record-proposals` /
-  `clear-cards`, not tool results. A saved reply's updates come back as `change_cards` on its messages (`GET /api/conversations/{id}`, from `reply_changes`); a repeat of a changed item has `changed_since` and no Undo |
+  `clear-cards`, not tool results. A saved reply's updates come back as `change_cards` on its messages (`GET /api/conversations/{id}`, from records' `reply_changes`); a repeat of a changed item has `changed_since` and no Undo |
 | Schema | Handle existing databases in `init_db()` (`ALTER` or migration); test with an old schema |
 | Setting | Its reader, `compose.yaml`, `render.yaml`, README. `VITE_*` values are fixed at build time |
 | New top-level Python package | Add a `COPY` to the [Dockerfile](Dockerfile) |
@@ -646,8 +658,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `RECORDS_BIND` (`127.0.0.1:50052`), `RECORDS_BOOKS_ENABLED` (`0`; read by records alone: off,
   books are missing from `ListRecordTypes`, the book RPCs answer `FAILED_PRECONDITION` "Books are
   turned off.", the router is not offered them and the sidebar hides the Books tab),
-  `RECORDS_IMPORT_FROM` (chat's database file, copied once on start), `INTERNAL_SERVICE_TOKEN`.
-  Callers (chat and the web app) use `RECORDS_TARGET` (`127.0.0.1:50052`). Backed up like the
+  `RECORDS_IMPORT_FROM` (chat's database file, copied once on start), `INTERNAL_SERVICE_TOKEN`,
+  `GEMINI_EMBEDDING_MODEL` (the name only, to tell which vectors are current). The web app
+  reaches it at `RECORDS_TARGET` (`127.0.0.1:50052`); chat does not call it. Backed up like the
   others, as `records.db.enc`.
 - **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
   (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (secret, required; Compose reads it from `.env`,
@@ -655,8 +668,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   backup uses the same `BACKUP_S3_*` settings under its own names (`auth.db.enc`, `auth-owner.json`).
   `AUTH_IMPORT_FROM` (chat's database file): on auth's first start, while it has no users, it copies
   chat's old users and live sessions (read-only on that file; `deploy/start.sh` and Compose set it).
-- **Service:** `GEMINI_EMBEDDING_MODEL` (the name only, to tell which vectors are current),
-  `DB_PATH`, `GRPC_BIND`.
+- **Service (chat):** `DB_PATH`, `GRPC_BIND`.
 - **Web app:** `GEMINI_API_KEY` (required), `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`,
   `GEMINI_MAX_INPUT_TOKENS`, `TAVILY_API_KEY` and `WEB_SEARCH_*`, `VAPID_PRIVATE_KEY`,
   `VAPID_SUBJECT` (it runs turns, embeddings and reminders), `GRPC_TARGET`, `AUTH_TARGET` (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (required), `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `VAPID_PUBLIC_KEY`, `PORT` (start script),
@@ -698,10 +710,14 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 These are **not** intended behavior. Don't copy these patterns. Re-check an entry before relying
 on it, and remove it once fixed.
 
-- Plan 3 is partly done: the services still back themselves up to S3 (restore at startup runs
-  before the web app exists), chat still calls records for the library's records port, and card
-  answers still resume the graph in chat. Notes, tasks and memories are still in chat ("Plan 2b").
-- The turn has not yet been checked in a browser since it moved to the web app (only tests).
+- The services still back themselves up to S3 (restore at startup runs before the web app
+  exists), the one outside call left in them.
+- The turn, card answers and delete cards have not yet been checked in a browser since they moved
+  to the web app (only tests).
+- Chat's old item tables are still created (unread) and in its backups; drop them one release
+  after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
+  reply, so a crash between the two loses the cards (not the reply).
+- Records purges old retry answers only at startup (chat purged hourly).
 
 - A rerun that makes fewer items keeps the ones it did not make again (they are not deleted);
   one that rewords a create the user has edited since adds a second item instead. A rerun that
@@ -723,7 +739,7 @@ on it, and remove it once fixed.
 - Stop waits for the `ClaimStop` round trip (up to 2 s, `_CLAIM_STOP_TIMEOUT_SECONDS`) before
   cancelling; meanwhile the model may keep streaming or start a tool.
 - Vector search has no relevance cutoff: `MIN_SIMILARITY` in
-  [search_text.py](backend/chat/search_text.py) is unset until measured with
+  [search.py](backend/records/search.py) is unset until measured with
   `scripts/measure_memory_search.py --live`.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
 - Tracker amounts must be written in digits: "four fifty" is not matched, so the agent asks.

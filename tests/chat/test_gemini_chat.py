@@ -1,3 +1,4 @@
+from tests import records_data
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -50,7 +51,7 @@ def test_run_turn_streams_text_and_dispatches_tools_in_process(monkeypatch):
             "created_at": "",
         }
 
-    monkeypatch.setattr(db, "save_note_idempotent", save_note)
+    records_data.patch_port(monkeypatch, "save_note_idempotent", save_note)
     initial = _response(
         ("save_note", {"title": " Plan ", "content": " Launch "}),
         text="Saving the plan.",
@@ -121,7 +122,7 @@ def test_request_id_produces_a_repeatable_tool_idempotency_key(monkeypatch):
         calls.append((user_id, idempotency_key))
         return {"id": 1, "title": title, "content": content, "created_at": ""}
 
-    monkeypatch.setattr(db, "save_note_idempotent", save_note)
+    records_data.patch_port(monkeypatch, "save_note_idempotent", save_note)
 
     for _ in range(2):
         client = _client(
@@ -204,8 +205,7 @@ def test_clear_tools_only_ask_with_a_card(
         calls.append((user_id, idempotency_key, confirmation))
         return result
 
-    monkeypatch.setattr(db, store_function, clear)
-    monkeypatch.setattr(db, "create_pending_confirmation", Mock())
+    records_data.patch_port(monkeypatch, "clear_card_request", Mock())
     control = TurnControl(conversation_id=5, can_confirm=True)
     pending = gemini_chat.dispatch_tool_call(
         name,
@@ -252,7 +252,7 @@ def test_search_notes_uses_sync_embedding_and_hybrid_storage(monkeypatch):
             {"id": 2, "title": "Garden", "content": "Tomatoes", "created_at": ""}
         ]
 
-    monkeypatch.setattr(db, "search_notes_hybrid", search)
+    records_data.patch_port(monkeypatch, "search_notes_hybrid", search)
     result = gemini_chat.dispatch_tool_call(
         "search_notes",
         {"keyword": " garden "},
@@ -283,7 +283,7 @@ def test_create_task_formats_due_at_utc_in_the_users_timezone(monkeypatch):
             "timezone": "America/Los_Angeles",
         }
 
-    monkeypatch.setattr(db, "create_task_idempotent", create_task)
+    records_data.patch_port(monkeypatch, "create_task_idempotent", create_task)
 
     result = gemini_chat.dispatch_tool_call(
         "create_task",

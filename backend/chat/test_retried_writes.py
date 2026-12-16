@@ -1,11 +1,12 @@
 """Resending or editing a request must not create the same item twice."""
 
+from tests import records_data
 from tests import records_inprocess as rec
 import pytest
 from google.genai import types
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, memory_store
+from backend.chat import db
 from backend.llm.gemini_chat import dispatch_tool_call
 from backend.chat.test_chat_stream import (  # noqa: F401 - fixture
     _chunk, _Context, _GeminiClient, _request, chat_setup,
@@ -38,10 +39,10 @@ def call(user_id, name, args, anchor, conversation=1, request="r1", control=None
 
 def count(user_id, name):
     if name == "save_note":
-        return len(db.search_notes(user_id, ""))
+        return len(records_data.search_notes(user_id, ""))
     if name == "save_memory":
-        return memory_store.list_memories(user_id)[1]
-    return len(db.get_tasks(user_id))
+        return records_data.list_memories(user_id)[1]
+    return len(records_data.get_tasks(user_id))
 
 
 @pytest.mark.parametrize("name", CREATES)
@@ -71,11 +72,11 @@ def test_different_arguments_in_one_turn_create_separate_items(user):
 
 def delete_all(user_id, name):
     if name == "save_note":
-        assert db.delete_note(user_id, db.search_notes(user_id, "")[0]["id"])
+        assert records_data.delete_note(user_id, records_data.search_notes(user_id, "")[0]["id"])
     elif name == "save_memory":
-        assert memory_store.delete_memory(user_id, memory_store.list_memories(user_id)[0][0]["id"])
+        assert records_data.delete_memory(user_id, records_data.list_memories(user_id)[0][0]["id"])
     else:
-        assert db.delete_task(user_id, db.get_tasks(user_id)[0]["id"])
+        assert records_data.delete_task(user_id, records_data.get_tasks(user_id)[0]["id"])
 
 
 @pytest.mark.parametrize("name", CREATES)
@@ -86,12 +87,13 @@ def test_a_retry_after_the_item_was_deleted_creates_it_again(user, name):
     assert count(user, name) == 1
 
 
-@pytest.mark.parametrize("clear", [db.clear_notes_idempotent, db.clear_tasks_idempotent],
-                         ids=["notes", "tasks"])
-def test_a_retry_after_clearing_creates_again(user, clear):
-    name = "save_note" if clear is db.clear_notes_idempotent else "create_task"
+@pytest.mark.parametrize("name", ["save_note", "create_task"], ids=["notes", "tasks"])
+def test_a_retry_after_clearing_creates_again(user, name):
     call(user, name, CREATES[name], anchor=4)
-    clear(user, "clear-key")
+    if name == "save_note":
+        records_data._items().clear("note", user, "clear-key")
+    else:
+        records_data._tasks().clear(user, "clear-key")
     call(user, name, CREATES[name], anchor=4, request="r2")
     assert count(user, name) == 1
 

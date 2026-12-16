@@ -1,5 +1,6 @@
 """Adding a list of tasks with one create_tasks call."""
 
+from tests import records_data
 import json
 import sqlite3
 
@@ -31,7 +32,7 @@ def call(user_id, tasks, anchor=4, request="r1", name="create_tasks", control=No
 
 
 def titles(user_id):
-    return sorted(task["title"] for task in db.get_tasks(user_id))
+    return sorted(task["title"] for task in records_data.get_tasks(user_id))
 
 
 def test_saves_every_task(user):
@@ -112,7 +113,7 @@ def test_resend_after_single_create_task(user):
 
 def test_deleted_task_is_created_again(user):
     call(user, [{"title": "A"}])
-    assert db.delete_task(user, db.get_tasks(user)[0]["id"])
+    assert records_data.delete_task(user, records_data.get_tasks(user)[0]["id"])
     call(user, [{"title": "A"}], request="r2")
     assert titles(user) == ["A"]
 
@@ -125,16 +126,14 @@ def test_without_a_turn_anchor(user):
 
 
 def test_database_failure_part_way(user, monkeypatch):
-    real = db.create_task_request
+    real = records_data.LocalData().run_turn_create
 
-    def flaky(user_id, title, due):
-        operation, payload, execute = real(user_id, title, due)
-        if title == "B":
-            def execute(conn):
-                raise sqlite3.OperationalError("secret detail")
-        return operation, payload, execute
+    def flaky(user_id, key, operation, payload, execute, claimed):
+        if payload["title"] == "B":
+            raise sqlite3.OperationalError("secret detail")
+        return real(user_id, key, operation, payload, execute, claimed)
 
-    monkeypatch.setattr(db, "create_task_request", flaky)
+    records_data.patch_port(monkeypatch, "run_turn_create", flaky)
     result = call(user, [{"title": "A"}, {"title": "B"}, {"title": "C"}])
     assert result["added_count"] == 2
     assert result["failed"][0]["reason"] == "Could not be saved."
@@ -162,8 +161,8 @@ def test_regenerate_reuses_tasks_still_there_and_re_adds_undone_ones(user):
     assert titles(user) == ["Bring eggs", "Eat eggs", "Go to gym"]
 
     # The user pressed Undo on two of them, then Regenerate.
-    assert db.delete_task_idempotent(user, ids[0], "undo-1")["success"]
-    assert db.delete_task_idempotent(user, ids[2], "undo-2")["success"]
+    assert records_data.delete_task(user, ids[0])
+    assert records_data.delete_task(user, ids[2])
     redone = call(user, [{"title": "Bring eggs"}, {"title": "Eat eggs"}, {"title": "Go to gym"}],
                   request="r3", control=regenerate())
     assert redone["added_count"] == 3 and redone["status"] == "📌 Tasks added"
@@ -183,8 +182,8 @@ def test_regenerate_may_add_but_never_change_or_delete(user):
                                     confirmation_token="t", idempotency_key="k",
                                     control=control).response
         assert result["error"].startswith("Changes are blocked"), name
-    assert [t["title"] for t in db.get_tasks(user)] == ["Keep"]
-    assert db.get_tasks(user)[0]["completed"] is False
+    assert [t["title"] for t in records_data.get_tasks(user)] == ["Keep"]
+    assert records_data.get_tasks(user)[0]["completed"] is False
 
 
 def test_regenerate_re_adds_an_undone_note_and_memory(user):
@@ -197,15 +196,14 @@ def test_regenerate_re_adds_an_undone_note_and_memory(user):
     note = save("save_note", original)
     memory = save("save_memory", original)
     assert save("save_note", regenerate())["note_id"] == note["note_id"]
-    db.delete_note(user, note["note_id"])
-    from backend.chat import memory_store
-    memory_store.delete_memory(user, memory["memory_id"])
+    records_data.delete_note(user, note["note_id"])
+    records_data.delete_memory(user, memory["memory_id"])
 
     again_note = save("save_note", regenerate())
     again_memory = save("save_memory", regenerate())
     assert again_note["status"] == "📝 Note added"
     assert again_memory["status"] == "🧠 Memory saved"
-    assert [n["title"] for n in db.search_notes(user, "")] == ["Pet"]
+    assert [n["title"] for n in records_data.search_notes(user, "")] == ["Pet"]
 
 
 def test_users_are_separate(user):

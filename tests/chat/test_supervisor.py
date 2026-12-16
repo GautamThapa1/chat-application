@@ -1,5 +1,6 @@
 """Supervisor mode: a router hands off to notes, tasks and search specialists."""
 
+from tests import records_data
 from types import SimpleNamespace
 
 import pytest
@@ -129,7 +130,7 @@ def test_router_hands_a_task_request_to_the_tasks_agent(user):
     tasks_config = models.stream_configs[1]
     assert tool_names(tasks_config) == sorted(supervisor.AGENTS["tasks"][1])
     assert "Add 'buy milk' due tomorrow" in tasks_config.system_instruction
-    assert [t["title"] for t in db.get_tasks(user)] == ["buy milk"]
+    assert [t["title"] for t in records_data.get_tasks(user)] == ["buy milk"]
 
 
 def test_the_tasks_agent_adds_a_whole_list(user):
@@ -145,7 +146,7 @@ def test_the_tasks_agent_adds_a_whole_list(user):
     reply, _ = turn(user, models, "add these tasks")
 
     assert reply == "Added 12 tasks."
-    assert len(db.get_tasks(user)) == 12
+    assert len(records_data.get_tasks(user)) == 12
 
 
 def test_two_specialists_run_in_order_and_replies_are_joined(user):
@@ -226,7 +227,7 @@ def test_a_specialist_cannot_use_another_agents_tool(user):
 
     assert reply == "I can't do that."
     assert not [e for e in events if e[0] == "tool_result"]
-    assert db.search_notes(user, "t") == []
+    assert records_data.search_notes(user, "t") == []
 
 
 def test_stop_during_a_specialist_starts_no_more_work(user):
@@ -253,7 +254,7 @@ def test_regenerate_still_changes_no_data(user):
     )
 
     turn(user, models, allow_writes=False)
-    assert db.get_tasks(user) == []
+    assert records_data.get_tasks(user) == []
 
 
 def test_tool_rounds_are_limited_across_the_whole_turn(user):

@@ -36,12 +36,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.chat import db, memory_store, text_items  # noqa: E402
+from backend.chat import db  # noqa: E402
 from backend.chat.checkpoint_store import agent_saver  # noqa: E402
 from backend.orchestrator import proposals as card_answers  # noqa: E402
 from backend.orchestrator import record_logic, records_client  # noqa: E402
 from backend.orchestrator.grpc_session import Identity  # noqa: E402
-from backend.orchestrator.llm_ports import RecordsAdapter, turn_identity  # noqa: E402
+from backend.orchestrator.llm_ports import RecordsAdapter, RemoteData, turn_identity  # noqa: E402
 from backend.chat import db as _chat_db  # noqa: E402
 from backend.orchestrator.turns import time_context as _zone_time_context  # noqa: E402
 
@@ -59,17 +59,59 @@ class _LocalCards:
         _chat_db.clear_turn_marker(who.user_id, conversation_id, request_id)
 
 
+class _ScriptData:
+    """The library's data port as a turn in the web app gets it: notes,
+    memories and tasks in records (RemoteData), the rest in chat's tables."""
+
+    def __init__(self, records_stub) -> None:
+        self._records = records_stub
+
+    def __getattr__(self, method: str):
+        from backend.chat import data_rpc
+        from backend.llm import ports
+
+        if method in data_rpc.METHODS:
+            return lambda user_id, *a, **k: getattr(data_rpc._adapter, method)(user_id, *a, **k)
+        if method.startswith("_") or not hasattr(ports.ChatData, method):
+            raise AttributeError(method)
+        return lambda user_id, *a, **k: getattr(_remote(user_id), method)(user_id, *a, **k)
+
+
+_records_stub = None
+
+
+def _metadata(user_id: int) -> tuple:
+    from backend.orchestrator.grpc_session import internal_metadata
+
+    who = _who(user_id)
+    return internal_metadata(who.user_id, who.timezone)
+
+
+def _remote(user_id: int):
+    return RemoteData(None, _who(user_id), records=_records_stub)
+
+
 def _wire_records() -> None:
-    """Records as the web app reaches it: a local records service (RECORDS_TARGET)."""
+    """Records as the web app reaches it: a local records service
+    (RECORDS_TARGET). Kept as it is when already set up (tests)."""
     import grpc
 
     from backend.generated import records_pb2_grpc
     from backend.llm import ports
 
-    channel = grpc.insecure_channel(os.getenv("RECORDS_TARGET", records_client.DEFAULT_TARGET))
-    records_client.use(records_client.RecordsClient(records_pb2_grpc.RecordsServiceStub(channel)))
-    ports.set_default_records(RecordsAdapter())
-    card_answers.use(_LocalCards())
+    global _records_stub
+    try:
+        records_client.client()
+    except RuntimeError:
+        channel = grpc.insecure_channel(
+            os.getenv("RECORDS_TARGET", records_client.DEFAULT_TARGET))
+        _records_stub = records_pb2_grpc.RecordsServiceStub(channel)
+        records_client.use(records_client.RecordsClient(_records_stub))
+        ports.set_default_records(RecordsAdapter())
+        ports.set_default(_ScriptData(_records_stub))
+        card_answers.use(_LocalCards())
+    else:
+        _records_stub = records_client.client()._stub
 
 
 def _who(user_id: int) -> Identity:
@@ -198,12 +240,13 @@ def _tracker_fields(user_id: int, item: dict) -> dict:
 
 
 def _seed(user_id: int, chat: int, setup: dict) -> None:
+    seed = lambda: f"seed:{secrets.token_hex(8)}"  # noqa: E731
     for title, content in setup.get("notes", []):
-        db.save_note(user_id, title, content)
+        _remote(user_id).save_note_idempotent(user_id, title, content, seed())
     for title, content in setup.get("memories", []):
-        memory_store.save_memory(user_id, title, content)
+        _remote(user_id).save_memory_idempotent(user_id, title, content, seed())
     for title, due in setup.get("tasks", []):
-        db.create_task(user_id, title, due)
+        _remote(user_id).create_task_idempotent(user_id, title, due, seed())
     for item in setup.get("journal", []):
         records_client.client().journal_create(user_id, record_logic.validate_journal({
             "title": item["title"], "content": item["content"],
@@ -221,11 +264,16 @@ def _seed(user_id: int, chat: int, setup: dict) -> None:
 
 
 def _after(user_id: int, chat: int) -> dict:
-    count = lambda kind: text_items.list_items(kind, user_id, 100, 0)[1]  # noqa: E731
+    from backend.generated import records_pb2
+
+    def count(kind: str) -> int:
+        found = _records_stub.ListItems(records_pb2.ListItemsRequest(kind=kind, limit=1),
+                                        metadata=_metadata(user_id), timeout=30)
+        return found.total_count
     cards = asyncio.run(card_answers.list_pending(_who(user_id), chat))
     return {
-        "notes": count(text_items.NOTE), "memories": count(text_items.MEMORY),
-        "tasks": len(db.get_tasks(user_id)),
+        "notes": count("note"), "memories": count("memory"),
+        "tasks": len(_remote(user_id).get_tasks(user_id)),
         "journal_drafts": sum(card["type"] == "journal" for card in cards),
         "tracker_drafts": [[c["fields"]["category"],
                             [[a["unit"], a["amount_x100"] / 100] for a in c["fields"]["amounts"]]]

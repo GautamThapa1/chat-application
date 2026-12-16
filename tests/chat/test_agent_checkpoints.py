@@ -4,6 +4,7 @@ SQLite messages stay the source of truth: every turn rebuilds the model's
 input from them. The checkpoint is a per-conversation record of the last turn.
 """
 
+from tests import records_data
 from types import SimpleNamespace
 
 from backend.llm.graph.task_snapshot import is_snapshot  # the tasks snapshot is not a tool round
@@ -169,11 +170,21 @@ def test_deleting_a_conversation_deletes_its_state(user):
 
 def test_deleting_a_task_clears_saved_tool_results(user):
     chat = db.create_conversation(user, "A")["id"]
-    task = db.create_task(user, "secret errand")
+    task = records_data.create_task(user, "secret errand")
     models = Models(streams=[[response(call("list_tasks"))]], replies=[response(text("ok"))])
     turn(user, chat, "tasks", models)
 
-    db.delete_task(user, task)
+    # The web app's delete route deletes in records, then asks chat to forget
+    # the saved states that may quote the task (ForgetUnparked).
+    from backend.chat import checkpoint_store
+
+    records_data.delete_task(user, task)
+    conn = db.get_connection()
+    try:
+        with conn:
+            checkpoint_store.forget_unparked(conn, user)
+    finally:
+        conn.close()
     assert not saved_state(user, chat).values
 
 

@@ -1,9 +1,10 @@
 """Too many tool calls must not fail the whole reply."""
 
+from tests import records_data
 import pytest
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, memory_store
+from backend.chat import db
 from tests.chat import test_supervisor as sup
 from tests.chat.test_defect_fixes import part_call, part_text, response, run
 
@@ -23,7 +24,7 @@ def notes(start, stop):
 
 
 def stored(user_id):
-    return len(db.search_notes(user_id, ""))
+    return len(records_data.search_notes(user_id, ""))
 
 
 def test_calls_over_the_limit_are_not_run_and_can_be_sent_again(user):
@@ -48,7 +49,7 @@ def test_the_reply_says_so_when_calls_are_never_sent_again(user):
 def test_memories_over_the_limit(user):
     calls = [part_call("save_memory", title=f"M{n}", content="c") for n in range(9)]
     _, reply, _ = run([response(*calls)], [response(part_text("Done."))], user_id=user)
-    assert memory_store.list_memories(user)[1] == 8
+    assert records_data.list_memories(user)[1] == 8
     assert NOT_ALL_RUN in reply
 
 
@@ -77,7 +78,7 @@ def test_a_later_specialist_without_rounds_left_still_answers(user, monkeypatch)
                  sup.response(sup.text("No room for the task."))],
     )
     reply, _ = sup.turn(user, models)
-    assert stored(user) == 5 and db.get_tasks(user) == []
+    assert stored(user) == 5 and records_data.get_tasks(user) == []
     assert reply.startswith("Notes saved.\n\nNo room for the task.\n\n" + NOT_ALL_RUN)
 
 

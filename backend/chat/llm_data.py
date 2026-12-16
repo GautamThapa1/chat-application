@@ -1,114 +1,23 @@
-"""Chat's data for the LLM library: ``backend.llm.ports.ChatData`` on chat's tables.
+"""What chat still serves the LLM library (plan 2b): the turn seed, the
+web-search quota, delete cards, the user's timezone and the journal-question
+state. Notes, memories and tasks live in records; the web app reaches them
+itself. ``data_rpc`` serves these methods over ``CallData``.
 
-Each method calls the chat function it is named after, unchanged. Importing this
-module registers an adapter as the library's default, for code that runs outside
-a turn (the legacy ``run_turn`` and direct tool calls in tests); a turn passes its
-own explicitly. It also registers chat's checkpoint provider.
+Importing this module registers chat's checkpoint provider as the library's
+default (code that runs outside a turn, tests).
 """
 
 from __future__ import annotations
 
-from datetime import date
-from typing import Any
-
-from backend.chat import (
-    checkpoint_store, clear_cards, db, journal, memory_store, text_items,
-)
+from backend.chat import checkpoint_store, clear_cards, db, journal
 from backend.llm import ports
 
 
 class ChatDataAdapter:
-    # Notes
-    def save_note_idempotent(self, user_id: int, title: str, content: str,
-                             idempotency_key: str) -> dict:
-        return db.save_note_idempotent(user_id, title, content, idempotency_key)
-
-    def update_note_idempotent(self, user_id: int, note_id: int, title: str, content: str,
-                               idempotency_key: str, expected: dict | None = None) -> dict:
-        if expected is None:  # the call shape the tools used before this adapter
-            return db.update_note_idempotent(user_id, note_id, title, content, idempotency_key)
-        return db.update_note_idempotent(
-            user_id, note_id, title, content, idempotency_key, expected=expected)
-
-    def search_notes(self, user_id: int, keyword: str) -> list[dict]:
-        return db.search_notes(user_id, keyword)
-
-    def search_notes_hybrid(self, user_id: int, keyword: str, query_embedding: list[float],
-                            model: str, limit: int = 20) -> list[dict]:
-        return db.search_notes_hybrid(user_id, keyword, query_embedding, model, limit)
-
-    def note_title(self, user_id: int, note_id: int) -> str | None:
-        return text_items.title_of(text_items.NOTE, user_id, note_id)
-
-    def note_save_request(self, user_id: int, title: str, content: str) -> tuple:
-        return text_items.save_request(text_items.NOTE, user_id, title, content)
-
-    # Memories
-    def save_memory_idempotent(self, user_id: int, title: str, content: str,
-                               idempotency_key: str) -> dict:
-        return memory_store.save_memory_idempotent(user_id, title, content, idempotency_key)
-
-    def update_memory_idempotent(self, user_id: int, memory_id: int, title: str, content: str,
-                                 idempotency_key: str, expected: dict | None = None) -> dict:
-        if expected is None:  # the call shape the tools used before this adapter
-            return memory_store.update_memory_idempotent(user_id, memory_id, title, content, idempotency_key)
-        return memory_store.update_memory_idempotent(
-            user_id, memory_id, title, content, idempotency_key, expected=expected)
-
-    def search_memories(self, user_id: int, keyword: str) -> list[dict]:
-        return memory_store.search_memories(user_id, keyword)
-
-    def search_memories_hybrid(self, user_id: int, keyword: str, query_embedding: list[float],
-                               model: str, limit: int = 20) -> list[dict]:
-        return memory_store.search_memories_hybrid(
-            user_id, keyword, query_embedding, model, limit)
-
-    def list_memories(self, user_id: int, limit: int = 20,
-                      offset: int = 0) -> tuple[list[dict], int]:
-        return memory_store.list_memories(user_id, limit, offset)
-
-    def memory_title(self, user_id: int, memory_id: int) -> str | None:
-        return text_items.title_of(text_items.MEMORY, user_id, memory_id)
-
-    def memory_save_request(self, user_id: int, title: str, content: str) -> tuple:
-        return text_items.save_request(text_items.MEMORY, user_id, title, content)
-
-    # Tasks
-    def create_task_idempotent(self, user_id: int, title: str, due_at_local: str,
-                               idempotency_key: str) -> dict:
-        return db.create_task_idempotent(user_id, title, due_at_local, idempotency_key)
-
-    def create_task_request(self, user_id: int, title: str, due_at_local: str) -> tuple:
-        return db.create_task_request(user_id, title, due_at_local)
-
-    def update_task_deadline_idempotent(self, user_id: int, task_id: int, due_at_local: str,
-                                        idempotency_key: str) -> dict:
-        return db.update_task_deadline_idempotent(
-            user_id, task_id, due_at_local, idempotency_key)
-
-    def complete_task_idempotent(self, user_id: int, task_id: int,
-                                 idempotency_key: str) -> dict:
-        return db.complete_task_idempotent(user_id, task_id, idempotency_key)
-
-    def get_tasks(self, user_id: int) -> list[dict]:
-        return db.get_tasks(user_id)
-
-    def task_title(self, user_id: int, task_id: int) -> str | None:
-        return db.task_title(user_id, task_id)
-
-    def open_task_title(self, user_id: int, task_id: int) -> str | None:
-        return db.open_task_title(user_id, task_id)
-
-    # Creates keyed on the turn
-    def run_turn_create(self, user_id: int, key: str, operation: str, payload: dict,
-                        execute: Any, claimed: set) -> tuple[str, dict, str]:
-        return db.run_turn_create(user_id, key, operation, payload, execute, claimed)
-
     def turn_seed(self, user_id: int, conversation_id: int, anchor: int, prompt: str,
                   attachment_ids: list[str], mode: str) -> str:
         return db.turn_seed(user_id, conversation_id, anchor, prompt, attachment_ids, mode)
 
-    # Web search quota, delete cards, the user
     def reserve_web_search(self, user_id: int, daily_limit: int, monthly_limit: int,
                            now: int | None = None, user_monthly_limit: int = 100) -> bool:
         return db.reserve_web_search(
@@ -121,7 +30,6 @@ class ChatDataAdapter:
     def user_timezone(self, user_id: int) -> str:
         return db.get_user_timezone(user_id)
 
-    # Journal
     def journal_load_question(self, user_id: int, conversation_id: int) -> dict | None:
         return journal.load_question(user_id, conversation_id)
 
@@ -129,5 +37,4 @@ class ChatDataAdapter:
         return journal.save_question(user_id, conversation_id, state)
 
 
-ports.set_default(ChatDataAdapter())
 ports.set_default_checkpoints(checkpoint_store.turn_checkpoint)

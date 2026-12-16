@@ -1,12 +1,13 @@
 """Questions answered only from journal entries."""
 
+from tests import records_data
 import json
 
 import pytest
 
 from backend.chat.grpc_test_support import make_user
 from tests.proposal_testing import add_journal_entry, delete_journal_entry
-from backend.chat import db, journal, memory_store
+from backend.chat import db, journal
 from backend.llm import journal_tools, web_search
 from backend.llm.graph import supervisor
 from backend.llm.fake_async import collect_turn
@@ -90,7 +91,7 @@ def test_reader_sees_no_history_memories_or_other_users(user, chat):
     add(user, "Proposal")
     other = make_user("other", "correct-horse")
     add(other, "OTHERS SECRET")
-    memory_store.save_memory(user, "MEMORY SECRET", "x")
+    records_data.save_memory(user, "MEMORY SECRET", "x")
     models = Models([{"period": "all"}], [{"answer": "a", "entry_ids": []}])
     ask(user, chat, models, history=[
         {"role": "user", "content": "HISTORY SECRET"},

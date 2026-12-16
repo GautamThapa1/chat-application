@@ -57,6 +57,10 @@ def _records_in_process(tmp_path, monkeypatch):
 
     monkeypatch.setattr(records_client, "_metadata", metadata)
     ports.set_default_records(RecordsAdapter())
+    # Notes, memories and tasks live in records (plan 2b); the rest in chat.
+    from tests.records_data import LocalData
+
+    ports.set_default(LocalData())
     proposals.use(LocalBackend())
     yield
     proposals.use(None)

@@ -91,5 +91,18 @@ def init_db() -> None:
             turn_creates.create_tables(conn)
             items.create_tables(conn)
             tasks.create_tables(conn)
+            purge_old_answers(conn)
     finally:
         conn.close()
+
+
+# A retry comes within minutes; a week-old answer is never reused (chat kept
+# the same limit before notes, memories and tasks moved here).
+ANSWER_TTL_SECONDS = 7 * 24 * 3600
+
+
+def purge_old_answers(conn, now: int | None = None) -> None:
+    """Drop stored retry answers older than a week (at startup)."""
+    cutoff = int(now if now is not None else time.time()) - ANSWER_TTL_SECONDS
+    conn.execute("DELETE FROM idempotency_keys WHERE created_at < ?", (cutoff,))
+    conn.execute("DELETE FROM api_idempotency WHERE updated_at < ?", (cutoff,))

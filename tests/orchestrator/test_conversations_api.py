@@ -23,7 +23,6 @@ def conversation_stub():
         content="Hello",
         created_at="created",
         attachments=[],
-        change_cards_json=[],
     )
     stub = SimpleNamespace(
         ListConversations=AsyncMock(

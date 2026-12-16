@@ -1,5 +1,6 @@
 """Delete-all asks with a card: nothing is deleted until the user presses Delete all."""
 
+from tests import records_data
 import grpc
 import pytest
 
@@ -43,7 +44,7 @@ def ask(user, chat, name, args=None, **control):
 
 def tasks(user, *titles):
     for title in titles:
-        db.create_task(user, title)
+        records_data.create_task(user, title)
 
 
 def record(user, chat, fields):
@@ -57,7 +58,7 @@ def test_asking_shows_a_card_and_deletes_nothing(user, chat):
     assert "confirm clear" not in str(result)
     assert control.clear_cards == ["clear_tasks"]
     assert clear_cards.list_cards(user, chat) == [{"action": "clear_tasks", "scope": ""}]
-    assert len(db.get_tasks(user)) == 2
+    assert len(records_data.get_tasks(user)) == 2
 
 
 def test_a_tracker_category_card_deletes_only_that_category(user, chat):
@@ -71,7 +72,7 @@ def test_keep_dismisses_the_card(user, chat):
     tasks(user, "Gym")
     ask(user, chat, "clear_tasks")
     assert clear_cards.dismiss(user, chat, "clear_tasks") is True
-    assert clear_cards.list_cards(user, chat) == [] and len(db.get_tasks(user)) == 1
+    assert clear_cards.list_cards(user, chat) == [] and len(records_data.get_tasks(user)) == 1
 
 
 def test_another_user_cannot_confirm_or_see_the_card(user, chat):
@@ -124,7 +125,7 @@ def test_a_new_message_drops_earlier_cards(user, chat):
 
 
 # ---------- Memories and journal ----------
-from backend.chat import journal, memory_store  # noqa: E402
+from backend.chat import journal  # noqa: E402
 
 ENTRY = {"title": "River walk", "content": "Cold and bright.", "event_date": "2026-12-05",
          "category": "personal", "tags": ["walk"]}
@@ -168,7 +169,7 @@ def test_an_older_confirmations_table_is_rebuilt_for_the_new_cards(tmp_path, mon
 
 
 def test_a_regenerated_reply_cannot_ask_to_clear_memories_or_the_journal(user, chat):
-    memory_store.save_memory(user, "Diet", "Vegetarian")
+    records_data.save_memory(user, "Diet", "Vegetarian")
     for name in ("clear_memories", "clear_journal"):
         result, _ = ask(user, chat, name, allow_writes=False)
         assert result["error"].startswith("Changes are blocked"), name
@@ -197,25 +198,25 @@ def call(user, control, name, args):
 
 
 def test_deleting_a_note_asks_with_a_card_and_deletes_on_the_press(user, chat):
-    note = db.save_note(user, "Packing list", "passport")
+    note = records_data.save_note(user, "Packing list", "passport")
     control = turn(chat)
     call(user, control, "list_notes", {})
     result = call(user, control, "delete_note", {"note_id": note})
     assert result["status"] == "🗑️ Delete card ready" and "Packing list" in result["message"]
-    assert len(db.search_notes(user, "")) == 1, "nothing deleted yet"
+    assert len(records_data.search_notes(user, "")) == 1, "nothing deleted yet"
     assert control.clear_cards == [f"delete_note:{note}"]
     assert clear_cards.list_cards(user, chat) == [{"action": "delete_note", "scope": str(note)}]
 
 
 def test_two_deletes_in_one_reply_make_two_cards(user, chat):
-    first, second = db.save_note(user, "A", "a"), db.save_note(user, "B", "b")
+    first, second = records_data.save_note(user, "A", "a"), records_data.save_note(user, "B", "b")
     control = turn(chat)
     call(user, control, "list_notes", {})
     call(user, control, "delete_note", {"note_id": first})
     call(user, control, "delete_note", {"note_id": second})
     assert [c["scope"] for c in clear_cards.list_cards(user, chat)] == [str(first), str(second)]
     assert clear_cards.dismiss(user, chat, "delete_note", str(second))
-    assert len(db.search_notes(user, "")) == 2, "Keep deletes nothing"
+    assert len(records_data.search_notes(user, "")) == 2, "Keep deletes nothing"
     assert [c["scope"] for c in clear_cards.list_cards(user, chat)] == [str(first)]
 
 
@@ -227,7 +228,7 @@ def test_a_missing_item_gets_no_card(user, chat):
 
 
 def test_a_new_message_keeps_only_the_delete_cards_it_made(user, chat):
-    old, new = db.save_note(user, "Old", "x"), db.save_note(user, "New", "y")
+    old, new = records_data.save_note(user, "Old", "x"), records_data.save_note(user, "New", "y")
     control = turn(chat)
     call(user, control, "list_notes", {})
     call(user, control, "delete_note", {"note_id": old})
@@ -239,7 +240,7 @@ def test_a_new_message_keeps_only_the_delete_cards_it_made(user, chat):
 
 
 def test_a_regenerated_reply_cannot_ask_to_delete(user, chat):
-    note = db.save_note(user, "Keep", "x")
+    note = records_data.save_note(user, "Keep", "x")
     control = turn(chat, allow_writes=False)
     call(user, control, "list_notes", {})
     assert call(user, control, "delete_note", {"note_id": note})["error"].startswith("Changes are blocked")
@@ -272,7 +273,7 @@ def test_a_confirmations_table_without_single_deletes_is_rebuilt(tmp_path, monke
 
     db.init_db()
 
-    a, b = db.save_note(user_id, "A", "a"), db.save_note(user_id, "B", "b")
+    a, b = records_data.save_note(user_id, "A", "a"), records_data.save_note(user_id, "B", "b")
     clear_cards.request(user_id, chat_id, "delete_note", str(a))
     clear_cards.request(user_id, chat_id, "delete_note", str(b))
     assert sorted(c["action"] + c["scope"] for c in clear_cards.list_cards(user_id, chat_id)) == sorted(
@@ -281,7 +282,7 @@ def test_a_confirmations_table_without_single_deletes_is_rebuilt(tmp_path, monke
 
 def test_card_messages_say_the_card_is_already_shown_and_give_the_reply(user, chat):
     # Seen live: "This will prepare a confirmation card to delete your note ...".
-    note = db.save_note(user, "Old code", "1")
+    note = records_data.save_note(user, "Old code", "1")
     control = turn(chat)
     call(user, control, "list_notes", {})
     single = call(user, control, "delete_note", {"note_id": note})["message"]

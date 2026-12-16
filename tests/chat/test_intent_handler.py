@@ -1,10 +1,11 @@
+from tests import records_data
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from google.genai import types
 
-from backend.chat import db, memory_store, text_items
+from backend.chat import db
 from backend.llm import gemini_chat
 from backend.llm.turn_control import TurnControl
 
@@ -95,9 +96,9 @@ def test_save_and_update_tools_use_in_process_storage(monkeypatch):
         )
         return {"found": True, "id": memory_id, "title": title}
 
-    monkeypatch.setattr(db, "save_note_idempotent", save_note)
-    monkeypatch.setattr(db, "update_note_idempotent", update_note)
-    monkeypatch.setattr(memory_store, "update_memory_idempotent", update_memory)
+    records_data.patch_port(monkeypatch, "save_note_idempotent", save_note)
+    records_data.patch_port(monkeypatch, "update_note_idempotent", update_note)
+    records_data.patch_port(monkeypatch, "update_memory_idempotent", update_memory)
 
     saved = gemini_chat.dispatch_tool_call(
         "save_note",
@@ -154,9 +155,8 @@ def test_memory_save_and_delete_use_the_memory_store(monkeypatch):
         calls.append(("delete", user_id, memory_id, idempotency_key))
         return {"success": True}
 
-    monkeypatch.setattr(memory_store, "save_memory_idempotent", save_memory)
-    monkeypatch.setattr(memory_store, "delete_memory_idempotent", delete_memory)
-    monkeypatch.setattr(text_items, "title_of", lambda kind, user, item: "Style")
+    records_data.patch_port(monkeypatch, "save_memory_idempotent", save_memory)
+    records_data.patch_port(monkeypatch, "memory_title", lambda user, item: "Style")
 
     saved = gemini_chat.dispatch_tool_call(
         "save_memory",
@@ -195,7 +195,7 @@ def test_search_notes_falls_back_to_keyword_search_when_embedding_fails(
 ):
     notes = [{"id": 2, "title": "Garden", "content": "Tomatoes", "created_at": ""}]
     search = Mock(return_value=notes)
-    monkeypatch.setattr(db, "search_notes", search)
+    records_data.patch_port(monkeypatch, "search_notes", search)
     monkeypatch.setattr(
         gemini_chat, "embed_text", Mock(side_effect=RuntimeError("offline"))
     )
@@ -217,7 +217,7 @@ def test_search_notes_falls_back_to_keyword_search_when_embedding_fails(
 
 def test_list_notes_uses_storage_search_with_an_empty_keyword(monkeypatch):
     search = Mock(return_value=[])
-    monkeypatch.setattr(db, "search_notes", search)
+    records_data.patch_port(monkeypatch, "search_notes", search)
 
     result = gemini_chat.dispatch_tool_call(
         "list_notes",
@@ -261,14 +261,11 @@ def test_task_tools_use_in_process_storage(monkeypatch):
         calls.append(("delete", user_id, task_id, idempotency_key))
         return {"success": True}
 
-    monkeypatch.setattr(
-        db, "update_task_deadline_idempotent", update_deadline
-    )
-    monkeypatch.setattr(db, "get_tasks", lambda user_id: [task])
-    monkeypatch.setattr(db, "complete_task_idempotent", complete_task)
-    monkeypatch.setattr(db, "delete_task_idempotent", delete_task)
-    monkeypatch.setattr(db, "task_title", lambda user_id, task_id: "Review")
-    monkeypatch.setattr(db, "open_task_title", lambda user_id, task_id: "Review")
+    records_data.patch_port(monkeypatch, "update_task_deadline_idempotent", update_deadline)
+    records_data.patch_port(monkeypatch, "get_tasks", lambda user_id: [task])
+    records_data.patch_port(monkeypatch, "complete_task_idempotent", complete_task)
+    records_data.patch_port(monkeypatch, "task_title", lambda user_id, task_id: "Review")
+    records_data.patch_port(monkeypatch, "open_task_title", lambda user_id, task_id: "Review")
 
     updated = gemini_chat.dispatch_tool_call(
         "update_task",
@@ -364,8 +361,8 @@ def test_unknown_tool_is_rejected():
 def test_run_turn_executes_multiple_tools_and_returns_results_to_gemini(
     monkeypatch,
 ):
-    monkeypatch.setattr(
-        db,
+    records_data.patch_port(
+        monkeypatch,
         "save_note_idempotent",
         lambda user_id, title, content, key: {
             "id": 3,
@@ -374,7 +371,7 @@ def test_run_turn_executes_multiple_tools_and_returns_results_to_gemini(
             "created_at": "",
         },
     )
-    monkeypatch.setattr(db, "get_tasks", lambda user_id: [])
+    records_data.patch_port(monkeypatch, "get_tasks", lambda user_id: [])
     client = _client(
         _response(
             ("save_note", {"title": "Plan", "content": "Launch"}),
@@ -410,8 +407,8 @@ def test_run_turn_executes_multiple_tools_and_returns_results_to_gemini(
 
 
 def test_run_turn_supports_multiple_tool_rounds(monkeypatch):
-    monkeypatch.setattr(db, "search_notes", lambda user_id, keyword: [])
-    monkeypatch.setattr(db, "get_tasks", lambda user_id: [])
+    records_data.patch_port(monkeypatch, "search_notes", lambda user_id, keyword: [])
+    records_data.patch_port(monkeypatch, "get_tasks", lambda user_id: [])
     client = _client(
         _response(("search_notes", {"keyword": "launch"})),
         _response(("list_tasks", {})),
@@ -436,9 +433,8 @@ def test_run_turn_supports_multiple_tool_rounds(monkeypatch):
 
 
 def test_run_turn_propagates_storage_failures(monkeypatch):
-    monkeypatch.setattr(
-        db, "get_tasks", Mock(side_effect=RuntimeError("storage unavailable"))
-    )
+    records_data.patch_port(
+        monkeypatch, "get_tasks", Mock(side_effect=RuntimeError("storage unavailable")))
     client = _client(_response(("list_tasks", {})), _response(text="unreachable"))
 
     with pytest.raises(RuntimeError, match="storage unavailable"):
@@ -456,7 +452,7 @@ def test_run_turn_propagates_storage_failures(monkeypatch):
 
 def test_listed_tool_without_a_handler_completes_nothing(monkeypatch):
     complete = Mock()
-    monkeypatch.setattr(db, "complete_task_idempotent", complete)
+    records_data.patch_port(monkeypatch, "complete_task_idempotent", complete)
     monkeypatch.setitem(
         gemini_chat._TOOL_FIELDS, "snooze_task", ({"task_id"}, {"task_id"})
     )

@@ -26,20 +26,18 @@ def startup_summary() -> str:
 
     Names, models and on/off only: a secret is never printed, only whether
     the feature it enables is on."""
-    from backend.llm.embeddings import embedding_model
-
     def on(name: str) -> str:
         return "on" if os.getenv(name) else "off"
 
     # Model calls, web search and push run in the web app (plan 3).
     return (
-        f"embeddings={embedding_model()} backup={on('BACKUP_S3_BUCKET')} "
+        f"backup={on('BACKUP_S3_BUCKET')} "
         f"log_format={os.getenv('LOG_FORMAT', 'text')}"
     )
 
 
-# Must exceed the orchestrator's 40 turns, whose data calls run here, so stuck
-# tool calls cannot starve the other RPCs.
+# Must exceed the orchestrator's 40 turns, whose context, checkpoint and
+# save calls run here, so a slow one cannot starve the other RPCs.
 DB_EXECUTOR_THREADS = 64
 # Login used to purge expired confirmations, old retry records and stale files;
 # login lives in the auth service now, so chat purges on a timer instead.

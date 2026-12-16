@@ -20,7 +20,7 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
 - **gRPC Communication** — Separate application logic from the backend service.
-- **SQLite Storage** — Persistent data storage, one encrypted file per service: auth (users and sessions), chat (conversations, notes, memories, tasks) and records (journal entries, tracker records and books).
+- **SQLite Storage** — Persistent data storage, one encrypted file per service: auth (users and sessions), chat (conversations, attachments, the agent's saved state) and records (notes, memories, tasks, journal entries, tracker records and books). The services never call each other; the web app calls each.
 
 ## 🛠 Tech Stack
 
@@ -92,7 +92,7 @@ LOG_TIMEZONE=Asia/Kathmandu
 The web app (`app` in Compose) is the only process that calls Gemini, Tavily and
 Web Push, so it reads `GEMINI_*`, `TAVILY_API_KEY`, `WEB_SEARCH_*` and the VAPID
 keys. The auth, chat and records services sit on an internal network with no
-outside access; chat reads only `GEMINI_EMBEDDING_MODEL`, the model's name.
+outside access; records reads only `GEMINI_EMBEDDING_MODEL`, the model's name.
 
 Web Push requires HTTPS (localhost is allowed for development). Generate a
 VAPID key pair with `uv run vapid --gen`, then set the private PEM as
@@ -105,10 +105,10 @@ The browser's timezone is saved with the account; date-only task deadlines use
 deadline, and its push-service TTL is limited to the remaining time before that
 deadline.
 
-Notes and memories are indexed with Gemini embeddings. The gRPC service queues
-new and updated items, backfills missing ones at startup, and retries failed
+Notes and memories are indexed with Gemini embeddings. The records service
+queues new and updated items (the web app embeds them), backfills missing ones at startup, and retries failed
 embeddings without delaying or undoing saves. Text, vectors and indexing jobs
-all live in the encrypted SQLite database; search compares the query with each
+all live in records' encrypted SQLite database; search compares the query with each
 of the user's own vectors, combines that with keyword matching, and falls back
 to keyword-only search if query embedding fails.
 `/api/conversations/search` matches conversation titles only (case-insensitive,
@@ -127,11 +127,13 @@ startup, an existing plaintext `app.db` is migrated to an encrypted database.
 **4. Start the gRPC services**
 
 The chat service first, then the auth service (users, passwords and sessions,
-in its own `auth.db`), each in its own terminal:
+in its own `auth.db`) and the records service (notes, memories, tasks, journal,
+trackers and books, in its own `records.db`), each in its own terminal:
 
 ```bash
 make service
 make auth
+make records
 ```
 
 On its first start the auth service copies the users of an existing `app.db`
@@ -179,10 +181,10 @@ Open [http://localhost:8000](http://localhost:8000).
 | `DB_PATH` | service | Database file path (default `app.db`) |
 | `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
 | `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
-| `RECORDS_TARGET` | app, service | Address of the records service (Compose sets `records:50052`; local default `127.0.0.1:50052`) |
+| `RECORDS_TARGET` | app | Address of the records service (Compose sets `records:50052`; local default `127.0.0.1:50052`) |
 | `RECORDS_DB_PATH` | records | Records database file (default `records.db`; `/data/records.db` in Compose and Render) |
 | `RECORDS_BOOKS_ENABLED` | records | `1` turns on books read (default `0`); only records reads it |
-| `RECORDS_IMPORT_FROM` | records | Chat's database file: on start, copies its journal entries and tracker records once (or run `scripts/migrate_records.py`) |
+| `RECORDS_IMPORT_FROM` | records | Chat's database file: on start, copies its notes, memories, tasks, journal entries and tracker records once (each batch once; or run `scripts/migrate_records.py` for the journal and trackers) |
 | `TRACKER_CURRENCY` | service | Label before money in tracker totals (default `Rs`; empty for none) |
 | `VITE_TRACKER_CURRENCY` | frontend build | The same label on tracker cards (default `Rs`), fixed when the frontend is built: a Docker build arg or a Vercel variable |
 

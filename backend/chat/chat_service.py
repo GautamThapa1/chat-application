@@ -9,9 +9,8 @@ import grpc
 
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.chat import clear_cards, journal, record_proposals
-from backend.chat import attachments, db, memory_store, text_items, trackers
+from backend.chat import attachments, db
 from backend.chat import checkpoint_store, data_rpc
-from backend.llm.tracker_units import to_x100
 from backend.chat import local_users
 from backend.internal_auth import InternalInterceptor, current_user_id
 
@@ -95,11 +94,10 @@ def _prepare_turn(request, user_id: int, mode: str):
 
 
 def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
-               replace_assistant_id: int | None, clear_cards_asked: list[str] = (),
-               changes: list[dict] = ()) -> str:
+               replace_assistant_id: int | None, clear_cards_asked: list[str] = ()) -> str:
     """Commit a finished reply (one complete sync unit, run in a thread).
+    Its Undo cards are kept in records (plan 2b).
 
-    `changes` (the turn's update cards) are kept with the saved reply.
     Returns the outcome ("saved", or "already_completed" for a new message
     whose request was saved before)."""
     if mode == "edit":
@@ -110,7 +108,6 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             message,
             full_text,
             request.request_id,
-            changes=list(changes),
         ):
             raise ValueError("Could not save the edited message.")
         return "saved"
@@ -121,7 +118,6 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             replace_assistant_id,
             full_text,
             request.request_id,
-            changes=list(changes),
         )
         if not replaced:
             raise ValueError("Could not replace the assistant response.")
@@ -135,7 +131,6 @@ def _save_turn(request, user_id: int, mode: str, message: str, full_text: str,
             request.request_id,
             attachment_ids=list(request.attachment_ids),
             keep_clear_cards=list(clear_cards_asked),
-            changes=list(changes),
         )
 
 
@@ -516,12 +511,6 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await _require_text(context, request.request_id)
         await _require_within_limits(
             context, message=request.message, request_id=request.request_id)
-        try:
-            changes = json.loads(request.change_cards_json or "[]")
-        except ValueError:
-            changes = None
-        if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
         user_id = current_user_id()
 
         def message_ids() -> list[int]:
@@ -540,8 +529,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             else:
                 outcome = await asyncio.to_thread(
                     _save_turn, request, user_id, mode, request.message, request.reply,
-                    request.replace_assistant_id or None, list(request.keep_clear_cards),
-                    changes)
+                    request.replace_assistant_id or None, list(request.keep_clear_cards))
         except db.ReplyStopped:
             await context.abort(grpc.StatusCode.ABORTED, "The reply was stopped.")
         except db.ConversationNotFound:
@@ -692,7 +680,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def GetConversation(self, request, context):
         user_id = current_user_id()
-        conversation, messages, drafts, cards = await asyncio.to_thread(
+        conversation, messages, drafts = await asyncio.to_thread(
             _conversation_with_messages, user_id, request.conversation_id
         )
         if conversation is None:
@@ -709,9 +697,6 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     created_at=str(row["created_at"] or ""),
                     attachments=[
                         chat_pb2.AttachmentInfo(**info) for info in row["attachments"]
-                    ],
-                    change_cards_json=[
-                        json.dumps(card) for card in cards.get(row["id"], [])
                     ],
                 )
                 for row in messages
@@ -852,20 +837,16 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
             await context.abort(grpc.StatusCode.NOT_FOUND, "Attachment not found.")
         return chat_pb2.DeleteAttachmentResponse(success=True)
 
-    # ---------------------------------------------------------------- #
-    # Notes  (db.save_note / db.search_notes)
-    # ---------------------------------------------------------------- #
 
 
 def _conversation_with_messages(user_id: int, conversation_id: int):
     conversation = db.get_conversation(user_id, conversation_id)
     if conversation is None:
-        return None, [], [], {}
+        return None, [], []
     return (
         conversation,
         db.get_conversation_messages(user_id, conversation_id),
         db.list_stopped_drafts(user_id, conversation_id),
-        db.list_reply_changes(user_id, conversation_id),
     )
 
 

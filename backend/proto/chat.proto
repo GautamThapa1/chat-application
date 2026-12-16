@@ -110,8 +110,7 @@ message ConversationMessage {
   string content         = 5;
   string created_at      = 6;
   repeated AttachmentInfo attachments = 7;
-  // The Undo cards of a reply's changes, each a JSON {tool, result}.
-  repeated string change_cards_json = 8;
+  reserved 8;  // change_cards_json: Undo cards live in records (plan 2b)
 }
 
 message CreateConversationRequest {
@@ -400,7 +399,7 @@ message SaveTurnRequest {
   int64 message_id = 7;
   int64 assistant_message_id = 8;
   int64 replace_assistant_id = 9;   // 0: none
-  string change_cards_json = 10;    // the reply's update cards, a JSON list
+  reserved 10;                      // change_cards_json: cards live in records (plan 2b)
   repeated string keep_clear_cards = 11;
   bool stopped = 12;                // save a Stop's text, only under a claim
   string revision = 13;             // for a stopped edit or regeneration

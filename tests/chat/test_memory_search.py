@@ -1,9 +1,13 @@
-"""Keyword matching and the relevance cutoff for memories and notes."""
+"""Keyword matching and the relevance cutoff for memories and notes, as the
+agent's tools reach them in records (plan 2b)."""
 
+from tests import records_data
 import pytest
 
 from backend.chat.grpc_test_support import make_user
-from backend.chat import db, memory_store, search_text
+from backend.chat import db
+from backend.records import items as record_items
+from backend.records import search as search_text
 
 MODEL = "test-embedding"
 
@@ -24,12 +28,12 @@ SEEDS = [
 
 
 def seed(kind, user):
-    save = memory_store.save_memory if kind == "memory" else db.save_note
+    save = records_data.save_memory if kind == "memory" else records_data.save_note
     return [save(user, title, content) for title, content in SEEDS]
 
 
 def keyword(kind, user, text):
-    search = memory_store.search_memories if kind == "memory" else db.search_notes
+    search = records_data.search_memories if kind == "memory" else records_data.search_notes
     return [row["title"] for row in search(user, text)]
 
 
@@ -53,22 +57,23 @@ def test_keyword_search_matches_words_and_ranks_by_how_many(user, kind, question
 def test_listing_notes_still_returns_everything(user):
     seed("note", user)
 
-    assert len(db.search_notes(user, "")) == 3
+    assert len(records_data.search_notes(user, "")) == 3
 
 
 def test_short_words_do_not_match_inside_longer_ones(user):
-    db.save_note(user, "Career", "Interested in category theory")
+    records_data.save_note(user, "Career", "Interested in category theory")
 
-    assert db.search_notes(user, "car cat") == []
+    assert records_data.search_notes(user, "car cat") == []
 
 
 def index(kind, user, record_id, title, content, vector):
-    upsert = memory_store.upsert_memory_embedding if kind == "memory" else db.upsert_note_embedding
-    assert upsert(user, record_id, vector, MODEL, db.note_content_hash(title, content))
+    assert record_items.store_embedding(kind, user, record_id, vector, MODEL,
+                                        search_text.content_hash(title, content))
 
 
 def hybrid(kind, user, text, vector):
-    search = memory_store.search_memories_hybrid if kind == "memory" else db.search_notes_hybrid
+    remote = records_data.remote(user)
+    search = remote.search_memories_hybrid if kind == "memory" else remote.search_notes_hybrid
     return [row["title"] for row in search(user, text, vector, MODEL)]
 
 

@@ -1,3 +1,4 @@
+from tests import records_data
 from tests import records_inprocess as rec
 from tests.records_inprocess import records_stubs
 import asyncio
@@ -1344,7 +1345,7 @@ async def test_an_update_streams_its_undo_to_the_browser_but_not_to_the_model(ch
     from backend.llm import runner
 
     user_id, _, conversation_id, _ = chat_setup
-    note_id = db.save_note(user_id, "Pet", "Dog Miso")
+    note_id = records_data.save_note(user_id, "Pet", "Dog Miso")
     fake = _GeminiClient([], calls=[
         [_tool_call_chunk("list_notes")],
         [_tool_call_chunk("update_note", note_id=note_id, title="Pet", content="Cat Luna")],

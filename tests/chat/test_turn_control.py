@@ -1,5 +1,6 @@
 """Per-turn rules: Stop and time limits, run through the real agent graph."""
 
+from tests import records_data
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -52,7 +53,7 @@ def test_stop_prevents_the_next_tool(monkeypatch):
         control.cancelled.set()
         return {"id": 1, "title": title, "content": content, "created_at": ""}
 
-    monkeypatch.setattr(db, "save_note_idempotent", save_note)
+    records_data.patch_port(monkeypatch, "save_note_idempotent", save_note)
     calls = _response(
         ("save_note", {"title": "A", "content": "c"}),
         ("save_note", {"title": "B", "content": "c"}),

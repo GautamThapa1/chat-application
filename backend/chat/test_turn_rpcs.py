@@ -248,17 +248,6 @@ def test_save_turn_respects_a_stop_claim(grpc_runtime):
     assert _replies(user_id, conversation) == [("user", "q"), ("assistant", "part")]
 
 
-def test_save_turn_refuses_bad_change_cards(grpc_runtime):
-    user_id, _, _, metadata, start_server = grpc_runtime
-    stub = start_server(_Client())
-    conversation = db.create_conversation(user_id, "Chat")["id"]
-    with pytest.raises(grpc.RpcError) as error:
-        stub.SaveTurn(chat_pb2.SaveTurnRequest(
-            conversation_id=conversation, mode="message", request_id="r1", message="q",
-            reply="a", change_cards_json="{}"), metadata=metadata)
-    assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
-
-
 def test_delete_checkpoint_thread_takes_the_proposal_lock(grpc_runtime, monkeypatch):
     from backend.chat import record_proposals
 

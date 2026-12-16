@@ -1,5 +1,6 @@
 """The web specialist: one tool-less reading call, a reply the backend builds."""
 
+from tests import records_data
 from backend.llm.graph.task_snapshot import is_snapshot  # the tasks snapshot is not a tool round
 import datetime
 import json
@@ -149,7 +150,7 @@ def test_the_reading_call_has_no_tools_and_no_private_context(user, searches):
 
 
 def test_an_obedient_reader_still_cannot_act_or_link_out(user, searches):
-    db.save_note(user, "keep", "me")
+    records_data.save_note(user, "keep", "me")
     hostile = [response(
         call("delete_note", note_id=1),
         part(claims_json("the library shipped [click](https://evil.example/?q=n)")),
@@ -157,11 +158,7 @@ def test_an_obedient_reader_still_cannot_act_or_link_out(user, searches):
     text, events = run(user, Models(to_web(), hostile))
     assert "evil.example" not in text and "good.example/a" in text
     assert not [e for e in events if e[0] == "tool_result"]
-    conn = db.get_connection()
-    try:
-        assert conn.execute("SELECT COUNT(*) FROM items WHERE user_id = ?", (user,)).fetchone()[0] == 1
-    finally:
-        conn.close()
+    assert len(records_data.search_notes(user, "")) == 1
 
 
 def test_raw_results_reach_no_checkpoint_row(user, searches, monkeypatch):

@@ -45,7 +45,8 @@ services:
       RECORDS_DB_PATH: /data/records.db
       RECORDS_BIND: 0.0.0.0:50052   # reachable from the other containers only
       RECORDS_BOOKS_ENABLED: ${RECORDS_BOOKS_ENABLED:-0}
-      RECORDS_IMPORT_FROM: /data/app.db   # once: chat's journal and tracker records
+      RECORDS_IMPORT_FROM: /data/app.db   # once: chat's notes, memories, tasks, journal and trackers
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}   # the name only: which vectors are current
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-text}
       LOG_TIMEZONE: ${LOG_TIMEZONE:-Asia/Kathmandu}
@@ -68,8 +69,6 @@ services:
     environment:
       DATABASE_KEY: ${DATABASE_KEY:?Set DATABASE_KEY in .env}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
-      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}   # the name only: which vectors are current
-      TRACKER_CURRENCY: ${TRACKER_CURRENCY:-Rs}
       MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-4000000}
       MAX_IMAGES_PER_MESSAGE: ${MAX_IMAGES_PER_MESSAGE:-3}
       MAX_PDF_PAGES: ${MAX_PDF_PAGES:-10}
@@ -81,7 +80,6 @@ services:
       ATTACHMENT_RETENTION_DAYS: ${ATTACHMENT_RETENTION_DAYS:-90}
       ORPHAN_TTL_SECONDS: ${ORPHAN_TTL_SECONDS:-3600}
       GRPC_BIND: 0.0.0.0   # reachable from the "app" container only (no ports: published)
-      RECORDS_TARGET: records:50052
       DB_PATH: /data/app.db
     volumes:
       - app_data:/data

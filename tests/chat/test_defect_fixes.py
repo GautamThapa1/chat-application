@@ -1,5 +1,6 @@
 """Regression tests for defects found while investigating the app."""
 
+from tests import records_data
 import json
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from backend.chat.grpc_test_support import make_user
 from backend.generated import chat_pb2
 from backend import sqlcipher
 from backend import internal_auth
-from backend.chat import clear_cards, db, memory_store
+from backend.chat import clear_cards, db
 from backend.llm import gemini_chat
 from backend.chat.chat_service import ChatServicer
 from backend.chat.grpc_test_support import call_async
@@ -90,7 +91,7 @@ def run(first, replies=(), user_id=1, **kwargs):
 # ---- tool errors and task results ------------------------------------- #
 @pytest.mark.parametrize("name", ["create_task", "update_task"])
 def test_unparseable_deadline_is_returned_to_the_model(user, name):
-    task = db.create_task(user, "existing")
+    task = records_data.create_task(user, "existing")
     arguments = {"title": "t", "due_at_local": "sometime next month"}
     if name == "update_task":
         arguments = {"task_id": task, "due_at_local": "sometime next month"}
@@ -98,7 +99,7 @@ def test_unparseable_deadline_is_returned_to_the_model(user, name):
     result = dispatch(user, name, arguments)
 
     assert "ISO 8601" in result["error"]
-    assert [t["title"] for t in db.get_tasks(user)] == ["existing"]
+    assert [t["title"] for t in records_data.get_tasks(user)] == ["existing"]
 
 
 def test_every_task_result_has_a_local_deadline_and_flags_the_past(user):
@@ -121,15 +122,12 @@ def chat_turn(user, **extra):
 
 
 def stored_responses():
-    conn = db.get_connection()
-    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
-    conn.close()
-    return json.dumps(stored)
+    return json.dumps([row["response_json"] for row in records_data.stored_answers()])
 
 
 def test_delete_note_cannot_touch_another_user_or_a_memory(user):
     other = make_user("someone_else", "correct-horse")
-    theirs = db.save_note(other, "Theirs", "private")
+    theirs = records_data.save_note(other, "Theirs", "private")
     chat, control = chat_turn(user)
     memory = dispatch(user, "save_memory", {"title": "Mine", "content": "kept"},
                       control=control, idempotency_key="m")["memory_id"]
@@ -140,35 +138,34 @@ def test_delete_note_cannot_touch_another_user_or_a_memory(user):
                           idempotency_key=f"d{note_id}")
         assert result["error"] == "Note not found."
     assert clear_cards.list_cards(user, chat) == []
-    assert [row["id"] for row in db.search_notes(other, "")] == [theirs]
+    assert [row["id"] for row in records_data.search_notes(other, "")] == [theirs]
     assert dispatch(user, "list_memories", {})["memories"]
 
 
 def test_regenerate_cannot_delete_a_note(user):
-    note = db.save_note(user, "Keep", "me")
+    note = records_data.save_note(user, "Keep", "me")
 
     result = dispatch(user, "delete_note", {"note_id": note},
                       control=TurnControl(allow_writes=False))
 
     assert "error" in result
-    assert [row["id"] for row in db.search_notes(user, "")] == [note]
+    assert [row["id"] for row in records_data.search_notes(user, "")] == [note]
 
 
 @pytest.mark.parametrize("kind", ["note", "task"])
 def test_cleared_items_leave_no_copy(user, kind):
     arguments = {"title": "SECRET", "content": "SECRET"} if kind == "note" else {"title": "SECRET"}
     dispatch(user, "save_note" if kind == "note" else "create_task", arguments, idempotency_key="k1")
-    getattr(db, f"clear_{kind}s_idempotent")(user, "k2")
-
-    conn = db.get_connection()
-    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
-    conn.close()
-    assert "SECRET" not in json.dumps(stored)
+    if kind == "note":
+        records_data._items().clear("note", user, "k2")
+    else:
+        records_data._tasks().clear(user, "k2")
+    assert "SECRET" not in stored_responses()
 
 
 def test_long_lists_are_capped(user):
     for index in range(60):
-        db.save_note(user, f"n{index}", "x" * 5000)
+        records_data.save_note(user, f"n{index}", "x" * 5000)
 
     result = dispatch(user, "list_notes", {})
 
@@ -178,21 +175,6 @@ def test_long_lists_are_capped(user):
 
 
 # ---- storage ----------------------------------------------------------- #
-def test_old_idempotency_rows_are_purged(user):
-    # Sessions live in the auth service now (test_login_purges_only_sessions).
-    db.save_note_idempotent(user, "n", "c", "old-key")
-    conn = db.get_connection()
-    with conn:
-        conn.execute("UPDATE api_idempotency SET updated_at = 0")
-    conn.close()
-
-    db.purge_expired()  # hourly, and at startup
-
-    conn = db.get_connection()
-    assert conn.execute("SELECT count(*) FROM api_idempotency").fetchone()[0] == 0
-    conn.close()
-
-
 def test_later_connections_skip_passphrase_derivation(user, monkeypatch):
     db.get_connection().close()
     used = []
@@ -479,16 +461,14 @@ def test_ids_seen_in_one_turn_do_not_carry_into_the_next(user):
 
 @pytest.mark.parametrize("delete", ["one", "all"])
 def test_a_task_edited_from_the_sidebar_leaves_no_copy_once_deleted(user, delete):
-    task_id = db.create_task(user, "Plain")
-    db.edit_task_idempotent(user, task_id, "SECRET", None, "edit-1")
+    task_id = records_data.create_task(user, "Plain")
+    records_data.edit_task(user, task_id, "SECRET", None)
     if delete == "one":
-        assert db.delete_task_idempotent(user, task_id, "del-1")["success"]
+        assert records_data.delete_task(user, task_id)
     else:
-        db.clear_tasks_idempotent(user, "clear-1")
+        records_data._tasks().clear(user, "clear-1")
 
-    conn = db.get_connection()
-    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
-    conn.close()
+    stored = [row["response_json"] for row in records_data.stored_answers()]
     assert "SECRET" not in json.dumps(stored)
 
 
@@ -545,9 +525,9 @@ def test_a_deadline_change_carries_the_old_deadline(user):
     }
     # Undo writes the old deadline back exactly, in any timezone.
     db.set_user_timezone(user, "America/New_York")
-    restored = db.edit_task_idempotent(user, task["task_id"], "Call mum",
-                                       moved.undo["before"]["due_at_utc"], "")
-    assert restored["due_at_utc"] == "2099-12-01T11:15:00Z"
+    restored = records_data.edit_task(user, task["task_id"], "Call mum",
+                                      moved.undo["before"]["due_at_utc"], "America/New_York")
+    assert records_data.get_tasks(user)[0]["due_at_utc"] == "2099-12-01T11:15:00Z"
 
 
 def test_deleting_an_updated_note_forgets_its_old_text_too(user):
@@ -555,11 +535,9 @@ def test_deleting_an_updated_note_forgets_its_old_text_too(user):
                     idempotency_key="n")
     _result(user, "update_note", {"note_id": note["note_id"], "title": "Pet",
                                   "content": "new"}, idempotency_key="u")
-    db.delete_note(user, note["note_id"])
+    records_data.delete_note(user, note["note_id"])
 
-    conn = db.get_connection()
-    stored = [row["response_json"] for row in conn.execute("SELECT response_json FROM api_idempotency")]
-    conn.close()
+    stored = [row["response_json"] for row in records_data.stored_answers()]
     assert "SECRET" not in json.dumps(stored)
 
 
