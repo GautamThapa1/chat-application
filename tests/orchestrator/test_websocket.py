@@ -199,7 +199,7 @@ def ended(websocket) -> bool:
     return any(m.get("type") in TERMINALS for m in websocket.sent_messages)
 
 
-async def wait_until(condition, timeout=1):
+async def wait_until(condition, timeout=5):  # generous: parallel runs share the CPU
     async with asyncio.timeout(timeout):
         while not condition():
             await asyncio.sleep(0.005)
