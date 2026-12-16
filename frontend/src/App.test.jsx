@@ -338,6 +338,16 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
   return page;
 }
 
+test("each starter does what its label says", async () => {
+  // Seen live: "Save note" sent "Remember that ...", which saves a memory.
+  const page = await boot();
+  const hints = page.$$(".prompt-hints button").map((b) => b.textContent.toLowerCase());
+  const save = hints.find((h) => h.includes("save note"));
+  assert.ok(save, "a Save note starter");
+  assert.match(save, /note:/);
+  assert.doesNotMatch(save, /remember/);
+});
+
 test("shows the signed-in user's real name", async () => {
   const page = await boot({ username: "Gautam" });
   assert.equal(page.$("#user-name").textContent, "Gautam");

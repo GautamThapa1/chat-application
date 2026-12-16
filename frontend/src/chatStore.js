@@ -27,7 +27,7 @@ const STOPPED = "Stopped.";
 const SESSION_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
 export const PROMPT_HINTS = [
-  ["Remember that my backend uses FastAPI", "Save note"],
+  ["Save a note: my backend uses FastAPI", "Save note"],
   ["Show my notes", "Retrieve notes"],
   ["Create a task to finish gRPC", "Create task"],
   ["Show my tasks", "List tasks"],
