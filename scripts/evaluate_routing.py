@@ -45,6 +45,8 @@ from langgraph.graph import END, START, StateGraph  # noqa: E402
 from backend.chat import db, journal  # noqa: E402
 from backend.chat import db as _chat_db  # noqa: E402
 from backend.orchestrator.turns import time_context as _zone_time_context  # noqa: E402
+from backend.orchestrator.grpc_session import Identity  # noqa: E402
+from backend.orchestrator.llm_ports import RecordsAdapter, turn_identity  # noqa: E402
 
 
 def _time_context(user_id: int) -> str:
@@ -97,6 +99,25 @@ def _router_graph():
     return graph.compile()
 
 
+def _wire_records() -> None:
+    """Records at RECORDS_TARGET, so the router sees whether books are on.
+    Without a records service the router treats books as off."""
+    import grpc
+
+    from backend.generated import records_pb2_grpc
+    from backend.llm import ports
+    from backend.orchestrator import records_client
+
+    try:
+        records_client.client()
+    except RuntimeError:
+        channel = grpc.insecure_channel(
+            os.getenv("RECORDS_TARGET", records_client.DEFAULT_TARGET))
+        records_client.use(records_client.RecordsClient(
+            records_pb2_grpc.RecordsServiceStub(channel)))
+    ports.set_default_records(RecordsAdapter())
+
+
 class _Routes(logging.Handler):
     """Collect the router's route log lines."""
 
@@ -131,16 +152,20 @@ async def route_case(case: dict, aio, model: str, user_id: int, graph=None) -> d
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     started = time.monotonic()
+    identity = Identity(user_id=user_id,
+                        timezone=await asyncio.to_thread(db.get_user_timezone, user_id))
     try:
         contents = await build_initial_contents_async(case["message"], aio, model, history, None)
         state = None
-        async for state in (graph or _router_graph()).astream(
-            turn_input(contents, app_context["request_id"]),
-            config={"configurable": {"app_context": app_context,
-                                     "thread_id": app_context["request_id"]}},
-            stream_mode="values",
-        ):
-            pass
+        # The router asks records whether books are on, as this user.
+        with turn_identity(identity):
+            async for state in (graph or _router_graph()).astream(
+                turn_input(contents, app_context["request_id"]),
+                config={"configurable": {"app_context": app_context,
+                                         "thread_id": app_context["request_id"]}},
+                stream_mode="values",
+            ):
+                pass
         planned = (state or {}).get("route", [])
         record["instructions"] = [step.get("instruction", "") for step in planned]
         record["text"] = bool((state or {}).get("emitted_text"))
@@ -335,6 +360,7 @@ def main(argv=None) -> None:
     from backend.orchestrator.turns import build_http_options
 
     apply_env_settings()
+    _wire_records()
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise SystemExit("Set GEMINI_API_KEY before running the evaluation.")
