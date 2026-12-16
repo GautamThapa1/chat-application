@@ -207,7 +207,10 @@ def _apply_book(user_id: int, conversation_id: int, proposal: dict,
 def _book_before(user_id: int, proposal: dict) -> dict | None:
     if proposal["action"] != "edit":
         return None
-    book = client().book_get(user_id, proposal["record_id"])
+    try:
+        book = client().book_get(user_id, proposal["record_id"])
+    except StaleVersion:  # books are off: the card still lists, its Apply says so
+        return None
     return book and {name: book[name] for name in _BOOK_FIELDS}
 
 

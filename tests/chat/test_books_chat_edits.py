@@ -161,3 +161,10 @@ def test_regenerate_makes_no_edit_or_delete_card(user, chat, book):
         name = "update_book" if "rating" in args else "delete_book"
         assert "blocked while regenerating" in call(user, name, args, control)["error"]
     assert control.touched_proposals("book") == []
+
+
+def test_cards_still_list_while_books_are_off(user, chat, book, monkeypatch):
+    card = edit_card(user, chat, book, rating=5)
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
+    [listed_card] = pending(user, chat)
+    assert listed_card["proposal_id"] == card["proposal_id"] and listed_card["before"] is None
