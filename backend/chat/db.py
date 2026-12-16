@@ -1301,13 +1301,32 @@ def conversation_title_from_message(message: str, has_images: bool = False) -> s
     if not title:
         return "New chat"
 
-    # Keep a whole-word title where possible so sidebar labels stay readable.
-    if len(title) > 48:
-        shortened = title[:48]
-        if " " in shortened:
-            shortened = shortened.rsplit(" ", 1)[0]
-        title = shortened.rstrip(" ,.:;!?")
+    if len(title) > _TITLE_CHARS:
+        title = _shortened_title(title)
     return title[0].upper() + title[1:]
+
+
+_TITLE_CHARS = 48
+# Where a phrase ends: a comma, semicolon or a joining word before the next one.
+_PHRASE_END = re.compile(r"\s*[,;]\s+|\s+(?:and|but|then|so|because)\s+", re.IGNORECASE)
+# Small words a cut title should not end on ("... and add a").
+_DANGLING = {"a", "an", "the", "and", "or", "but", "to", "of", "in", "on", "at", "by",
+             "for", "with", "from", "we", "i", "my", "your", "is", "was", "were", "it"}
+
+
+def _shortened_title(title: str) -> str:
+    """A long title cut where a phrase ends, or else at a word with "…",
+    so sidebar labels never stop mid-phrase."""
+    head = title[:_TITLE_CHARS + 1]
+    ends = [m.start() for m in _PHRASE_END.finditer(head) if m.start() >= 16]
+    if ends:
+        return title[:ends[-1]].rstrip(" ,.:;!?")
+    words = title[:_TITLE_CHARS].split()
+    if len(title) > _TITLE_CHARS and not title[_TITLE_CHARS].isspace() and len(words) > 1:
+        words.pop()  # a cut-off word
+    while len(words) > 1 and words[-1].casefold() in _DANGLING:
+        words.pop()
+    return " ".join(words).rstrip(" ,.:;!?") + "…"
 
 
 def save_conversation(

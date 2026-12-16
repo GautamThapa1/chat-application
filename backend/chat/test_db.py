@@ -461,3 +461,22 @@ def test_the_retry_runner_answers_a_retry_once_and_refuses_other_payloads(owners
         db.run_idempotent_request(user_a, "key", "op", {"a": 2}, execute)
     # The key is per user.
     assert db.run_idempotent_request(user_b, "key", "op", {"a": 1}, execute) == {"n": 2}
+
+
+@pytest.mark.parametrize("message, title", [
+    # Seen live: titles stopped mid-phrase ("..., we were", "... and add a").
+    ("I dreamed about Gandhi last night, we were walking by a river",
+     "I dreamed about Gandhi last night"),
+    ("remind me to call mum tomorrow at 9am and add a task to pay rent by friday",
+     "Remind me to call mum tomorrow at 9am"),
+    ("I finished The Hobbit by Tolkien yesterday, 4 stars",
+     "I finished The Hobbit by Tolkien yesterday"),
+    # No break to cut at: whole words, no dangling small word, and "…".
+    ("Today I finally finished the quarterly report at work, felt relieved",
+     "Today I finally finished the quarterly report…"),
+    ("write me a 600 word story about a lighthouse keeper and his dog",
+     "Write me a 600 word story about a lighthouse…"),
+    ("Spent 450 on lunch and ran 5 km in 28 min", "Spent 450 on lunch and ran 5 km in 28 min"),
+])
+def test_a_long_first_message_is_cut_where_a_phrase_ends(message, title):
+    assert db.conversation_title_from_message(message) == title
