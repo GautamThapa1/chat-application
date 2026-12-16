@@ -1,5 +1,6 @@
 """Per-turn rules that travel from ChatService to the agent and its tools."""
 
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -12,6 +13,18 @@ class TurnStopped(Exception):
 class TurnTimedOut(Exception):
     """The turn ran past its time limit."""
 
+
+# A reply that points the user at a card ("Press Apply on the card", "Book
+# change ready"). The model can write that without making one (seen live on
+# Regenerate, which may not change or delete), so code checks it.
+_CARD_CLAIM = re.compile(
+    r"\bon (?:the|each|both|your|these) cards?\b|\b(?:draft|change|card) ready\b",
+    re.IGNORECASE)
+NO_CARD_NOTE = "No card was made for this reply, so there is nothing to press. Please ask again."
+NO_CARD_ON_REGENERATE = (
+    "A regenerated answer cannot change or delete anything, so no card was made "
+    "and there is nothing to press. Send the request again as a new message if "
+    "you still want it.")
 
 _OFFERS = {
     "create": 'to save it or "no" to dismiss it.',
@@ -79,9 +92,12 @@ class TurnControl:
     # True while an edited message is being answered.
     editing: bool = False
 
-    def closing_text(self) -> str:
-        """What the application itself adds at the very end of the reply."""
+    def closing_text(self, reply: str = "") -> str:
+        """What the application itself adds at the very end of the reply,
+        whose text so far is `reply`."""
         parts = []
+        if _CARD_CLAIM.search(reply) and not (self.touched or self.clear_cards):
+            parts.append(NO_CARD_NOTE if self.allow_writes else NO_CARD_ON_REGENERATE)
         if self.skipped:
             parts.insert(0, (
                 "I can only handle 3 parts of a message at once, so I did not do: "

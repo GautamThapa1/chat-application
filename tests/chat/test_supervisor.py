@@ -257,6 +257,21 @@ def test_regenerate_still_changes_no_data(user):
     assert records_data.get_tasks(user) == []
 
 
+def test_a_reply_pointing_at_a_card_it_did_not_make_is_corrected(user):
+    from backend.llm.turn_control import NO_CARD_ON_REGENERATE
+
+    # Seen live on Regenerate: the books agent listed, then claimed a card.
+    models = Models(
+        streams=[
+            [response(call("transfer_to_tasks", instruction="x"))],
+            [response(call("list_tasks"))],
+        ],
+        replies=[response(text("📚 Book change ready. Press Apply on the card."))],
+    )
+    reply, _ = turn(user, models, allow_writes=False)
+    assert reply.endswith(f"on the card.\n\n{NO_CARD_ON_REGENERATE}")
+
+
 def test_tool_rounds_are_limited_across_the_whole_turn(user):
     rounds = [response(call("list_tasks"))] * 6
     models = Models(

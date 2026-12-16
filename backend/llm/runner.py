@@ -124,22 +124,24 @@ async def _run_turn(message, gemini_client, gemini_aio, model, history, user_id,
         config=graph_config,
         stream_mode="custom",
     )
-    replied = False
+    shown: list[str] = []
     try:
         async for event in stream:
             if not isinstance(event, dict):
                 continue
             kind = event.get("kind")
             if kind == "chunk":
-                replied = replied or bool(event["text"])
+                shown.append(event["text"])
                 yield ("chunk", event["text"])
             elif kind == "tool_result":
                 yield ("tool_result", event["tool"], event["result"])
             elif kind == "final":
+                shown.append(event["text"])
                 yield ("final", event["text"])
-        closing = control.closing_text()
+        reply = "".join(shown)
+        closing = control.closing_text(reply)
         if closing:
-            yield ("chunk", f"\n\n{closing}" if replied else closing)
+            yield ("chunk", f"\n\n{closing}" if reply else closing)
     finally:
         await stream.aclose()
         if saver_thread is not None:
