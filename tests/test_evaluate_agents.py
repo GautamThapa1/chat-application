@@ -163,7 +163,8 @@ def test_news_cases_seed_shared_articles_and_turn_news_on(tmp_path, monkeypatch)
     try:
         run_dir = ev.run([case], SimpleNamespace(models=script), "m",
                          results_dir=tmp_path, repeats=1, delay=0)
-        assert os.environ["NEWS_FEEDS"].endswith("/fastapi/fastapi/releases.atom")
+        assert os.environ["NEWS_FEEDS"].split() == [
+            "https://github.com/fastapi/fastapi/releases.atom", "https://dev.to/feed"]
     finally:
         os.environ.pop("NEWS_FEEDS", None)
     [record] = ev.read_records(run_dir)

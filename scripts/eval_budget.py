@@ -73,8 +73,9 @@ def print_compare(before_dir: Path, after_dir: Path) -> None:
     print(f"\n{len(rows)} cases in both runs: {better} better, {worse} worse.")
 
 
-# The feed the news evaluation cases are written for (their questions name fastapi).
-NEWS_EVAL_FEED = "https://github.com/fastapi/fastapi/releases.atom"
+# The feeds the news evaluation cases are written for: their questions name fastapi
+# (a releases feed) or ask about programming articles (a general feed).
+NEWS_EVAL_FEED = "https://github.com/fastapi/fastapi/releases.atom https://dev.to/feed"
 
 
 def _wants_news(case: dict) -> bool:

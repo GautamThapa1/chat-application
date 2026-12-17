@@ -125,6 +125,42 @@ def test_router_offers_news_only_when_a_feed_is_configured(user, monkeypatch):
     assert "acme/tool" in supervisor.router_lines(False, True)
 
 
+def test_router_describes_a_general_feed_as_articles_not_releases(user, monkeypatch):
+    monkeypatch.setenv("NEWS_FEEDS", "https://dev.to/feed")
+    [transfer] = supervisor.news_transfers()
+    assert "dev.to" in transfer.description and "articles" in transfer.description
+    assert "releases" not in transfer.description
+    lines = supervisor.router_lines(False, True)
+    section = lines.split("# News")[1].split("transfer_to_web")[0]
+    assert "dev.to" in section and "programming news" in section
+    assert "versions" not in section and "releases" not in section
+    assert "transfer_to_web" in lines  # everything else stays with web search
+
+
+def test_router_names_both_kinds_of_source(user, monkeypatch):
+    monkeypatch.setenv("NEWS_FEEDS", "https://github.com/fastapi/fastapi/releases.atom https://dev.to/feed")
+    [transfer] = supervisor.news_transfers()
+    for text in (transfer.description, supervisor.router_lines(False, True)):
+        assert "fastapi/fastapi" in text and "dev.to" in text
+        assert "releases" in text and "articles" in text
+    # "my news" and "the digest" are named once, for the whole set.
+    assert supervisor.router_lines(False, True).count("the digest") == 1
+
+
+def test_a_releases_only_feed_keeps_its_wording(user, monkeypatch):
+    monkeypatch.setenv("NEWS_FEEDS", "https://github.com/acme/tool/releases.atom")
+    [transfer] = supervisor.news_transfers()
+    assert ("answer from stored articles about releases, versions and "
+            "announcements of acme/tool, with citations") in transfer.description
+    assert "programming news" not in supervisor.router_lines(False, True)
+
+
+def test_the_news_prompt_covers_articles_as_well_as_releases():
+    prompt = " ".join(supervisor.agent_prompt("news").split()).lower()
+    assert "configured feeds" in prompt and "articles" in prompt
+    assert "[n]" in prompt and "never write a url" in prompt
+
+
 def test_every_configured_source_is_named(monkeypatch):
     monkeypatch.setenv("NEWS_FEEDS", "https://github.com/fastapi/fastapi/releases.atom https://dev.to/feed")
     assert supervisor.news_subjects() == ["fastapi/fastapi", "dev.to"]

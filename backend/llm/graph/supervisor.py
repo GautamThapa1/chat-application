@@ -213,20 +213,26 @@ def news_enabled() -> bool:
     return bool(os.getenv("NEWS_FEEDS", "").strip())
 
 
-def news_subjects() -> list[str]:
-    """What each configured feed covers, read from its URL: `owner/repo` for a
-    GitHub releases feed, else the site's name. Never a path, query or login."""
-    names = []
+def _news_sources() -> list[tuple[str, bool]]:
+    """(name, is a GitHub releases feed) for each configured feed, repeats dropped.
+    The name is `owner/repo` for GitHub, else the site's name: never a path,
+    query or login."""
+    sources: list[tuple[str, bool]] = []
     for feed in os.getenv("NEWS_FEEDS", "").replace(",", " ").split():
         parts = urlsplit(feed)
         path = [p for p in parts.path.split("/") if p]
         if parts.hostname == "github.com" and len(path) >= 2:
-            name = f"{path[0]}/{path[1]}"
+            source = (f"{path[0]}/{path[1]}", parts.path.endswith("/releases.atom"))
         else:
-            name = parts.hostname or "the configured feed"
-        if name not in names:
-            names.append(name)
-    return names
+            source = (parts.hostname or "the configured feed", False)
+        if source not in sources:
+            sources.append(source)
+    return sources
+
+
+def news_subjects() -> list[str]:
+    """What each configured feed covers, in order."""
+    return [name for name, _ in _news_sources()]
 
 
 def news_subject() -> str:
@@ -234,20 +240,38 @@ def news_subject() -> str:
     return " and ".join(news_subjects()) or "the configured feed"
 
 
+def _news_scope() -> tuple[str, str]:
+    """(release part, article part): what the stored news covers, one phrase each
+    and empty when no feed is of that kind. The transfer's description and the
+    router's lines are both built from these, so they cannot disagree."""
+    sources = _news_sources()
+    releases = " and ".join(name for name, release in sources if release)
+    others = " and ".join(name for name, release in sources if not release)
+    return (f"releases, versions and announcements of {releases}" if releases else "",
+            f"recent programming news and articles from {others}" if others else "")
+
+
 def news_transfers() -> list[types.FunctionDeclaration]:
-    """The news hand-off, only while a feed is configured: the stored articles
-    cover one project, so the router is told which."""
+    """The news hand-off, only while a feed is configured: the router is told
+    what the stored articles cover."""
     if not news_enabled():
         return []
-    return [_transfer(NEWS, "answer from stored articles about releases, versions and "
-                            f"announcements of {news_subject()}, with citations")]
+    scope = " and ".join(part for part in _news_scope() if part)
+    return [_transfer(NEWS, f"answer from stored articles about {scope}, with citations")]
 
 
 def news_router_lines() -> str:
-    return f"""# News
-- Questions about releases, versions or announcements of {news_subject()} (what
-  changed, what is the latest version), or about "my news" or "the digest":
-  transfer_to_news.
+    releases, articles = _news_scope()
+    ask = '"my news" or "the digest"'
+    bullets = []
+    if releases:
+        bullets.append(f"""- Questions about {releases} (what
+  changed, what is the latest version){"" if articles else f", or about {ask}"}:
+  transfer_to_news.""")
+    if articles:
+        bullets.append(f"""- Questions about {articles} (what is new, what
+  people are writing about), or about {ask}: transfer_to_news.""")
+    return "# News\n" + "\n".join(bullets) + """
 - Every other news or current-events question, and anything ambiguous:
   transfer_to_web, not transfer_to_news."""
 
