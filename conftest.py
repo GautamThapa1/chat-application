@@ -16,6 +16,8 @@ def _default_agent_settings(monkeypatch):
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
     # Books are off unless a test turns them on (a developer's .env may say 1).
     monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "0")
+    # News is off unless a test turns it on (a developer's .env may set a feed).
+    monkeypatch.setenv("NEWS_FEEDS", "")
     # Chat remembers which users it has seen; each test has a fresh database.
     from backend.chat import local_users
 

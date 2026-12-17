@@ -154,3 +154,62 @@ def test_news_rpcs_need_token_and_writes_are_token_only(run_records):
             articles=[records_pb2.NewsArticleIn(url="ftp://x", title="t")]),
             metadata=token_only)) == grpc.StatusCode.INVALID_ARGUMENT
     run_records(scenario)
+
+
+# ---- ListNews: what the sidebar's News tab shows --------------------------------
+def test_list_articles_newest_first_and_paged(records_db):
+    news.upsert_articles([
+        article("https://example.com/old", "Old", published_at=NOW - 5 * DAY),
+        article("https://example.com/new", "New", published_at=NOW - 1 * DAY),
+        article("https://example.com/unknown", "Unknown", published_at=0),
+    ])
+    everything = news.list_articles(20, 0)
+    # An article with no date sorts by when it was fetched (now): newest.
+    assert [a["title"] for a in everything["articles"]] == ["Unknown", "New", "Old"]
+    assert everything["total"] == 3
+    first, second = news.list_articles(2, 0), news.list_articles(2, 2)
+    assert [len(first["articles"]), len(second["articles"])] == [2, 1]
+    assert first["total"] == second["total"] == 3
+    assert len(news.list_articles(500, 0)["articles"]) == 3  # clamped, not an error
+    assert news.list_articles(20, 50)["articles"] == []
+    assert set(everything["articles"][0]) == {
+        "id", "source", "url", "title", "text", "published_at", "has_vector"}
+
+
+def test_list_articles_counts_only_current_vectors_as_indexed(records_db):
+    news.upsert_articles([article("https://example.com/a", "A"),
+                          article("https://example.com/b", "B"),
+                          article("https://example.com/c", "C")])
+    for job in news.vectors_needed("m", 10):
+        if job["title"] != "C":
+            assert news.upsert_vector(job["article_id"], job["content_hash"], "m", [1.0])
+    listed = news.list_articles(20, 0)
+    assert listed["indexed"] == 2
+    assert {a["title"]: a["has_vector"] for a in listed["articles"]} == {
+        "A": True, "B": True, "C": False}
+    news.upsert_articles([article("https://example.com/a", "A", text="Rewritten")])
+    listed = news.list_articles(20, 0)
+    assert listed["indexed"] == 1
+    assert {a["title"]: a["has_vector"] for a in listed["articles"]}["A"] is False
+
+
+def test_list_articles_reports_the_last_run_day(records_db):
+    assert news.list_articles(20, 0)["last_run_day"] == ""
+    news.claim_run("2026-12-17")
+    news.claim_run("2026-12-18")
+    assert news.list_articles(20, 0)["last_run_day"] == "2026-12-18"
+
+
+def test_list_news_rpc_needs_a_user_and_is_not_token_only(run_records):
+    assert "/records.RecordsService/ListNews" not in server.TOKEN_ONLY_METHODS
+
+    async def scenario(stub, meta):
+        assert await code_of(stub.ListNews(records_pb2.Page(limit=5))) \
+            == grpc.StatusCode.UNAUTHENTICATED
+        assert await code_of(stub.ListNews(records_pb2.Page(limit=5), metadata=meta(1)[:1])) \
+            == grpc.StatusCode.UNAUTHENTICATED  # the token alone is not a user
+        news.upsert_articles([article()])
+        listed = await stub.ListNews(records_pb2.Page(limit=5), metadata=meta(1))
+        assert [a.title for a in listed.articles] == ["Release 1.0"]
+        assert listed.total == 1 and listed.indexed == 0 and listed.last_run_day == ""
+    run_records(scenario)

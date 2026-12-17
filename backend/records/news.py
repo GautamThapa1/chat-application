@@ -207,6 +207,32 @@ def search_articles(query: str, vector: list[float] | None, model: str, limit: i
     return [result for _, result in ranked[:limit]]
 
 
+def list_articles(limit: int, offset: int) -> dict:
+    """The newest stored articles, a page of them, with how many are indexed
+    (have a vector made from their current text) and the last claimed run day."""
+    limit = min(max(limit or 20, 1), 100)
+    offset = max(offset, 0)
+
+    def work(conn):
+        current = """EXISTS (SELECT 1 FROM news_vectors AS v
+                              WHERE v.article_id = a.id AND v.content_hash = a.content_hash)"""
+        rows = conn.execute(
+            f"""SELECT a.id, a.source, a.url, a.title, a.text, a.published_at,
+                       {current} AS has_vector
+                  FROM news_articles AS a
+              ORDER BY CASE WHEN a.published_at > 0 THEN a.published_at ELSE a.fetched_at END DESC,
+                       a.id DESC
+                 LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+        total, indexed = conn.execute(
+            f"SELECT COUNT(*), COALESCE(SUM({current}), 0) FROM news_articles AS a").fetchone()
+        last = conn.execute("SELECT MAX(day) FROM news_runs").fetchone()[0]
+        return {"articles": [{**dict(row), "has_vector": bool(row["has_vector"])}
+                             for row in rows],
+                "total": total, "indexed": indexed, "last_run_day": last or ""}
+
+    return store.read(work)
+
+
 def claim_run(day: str) -> bool:
     """True only for the first caller of this `day` (YYYY-MM-DD)."""
     if not _DAY.fullmatch(day or ""):

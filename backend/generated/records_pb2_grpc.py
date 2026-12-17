@@ -268,6 +268,11 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.PurgeNewsRequest.SerializeToString,
                 response_deserializer=records__pb2.Deleted.FromString,
                 _registered_method=True)
+        self.ListNews = channel.unary_unary(
+                '/records.RecordsService/ListNews',
+                request_serializer=records__pb2.Page.SerializeToString,
+                response_deserializer=records__pb2.NewsList.FromString,
+                _registered_method=True)
         self.TurnCreate = channel.unary_unary(
                 '/records.RecordsService/TurnCreate',
                 request_serializer=records__pb2.TurnCreateRequest.SerializeToString,
@@ -644,6 +649,13 @@ class RecordsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListNews(self, request, context):
+        """The sidebar's News tab: stored articles and how many are indexed (user-called).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def TurnCreate(self, request, context):
         """Creates keyed on a chat turn, and the lasting Undo cards (plan 2b).
         """
@@ -963,6 +975,11 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     servicer.PurgeNews,
                     request_deserializer=records__pb2.PurgeNewsRequest.FromString,
                     response_serializer=records__pb2.Deleted.SerializeToString,
+            ),
+            'ListNews': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListNews,
+                    request_deserializer=records__pb2.Page.FromString,
+                    response_serializer=records__pb2.NewsList.SerializeToString,
             ),
             'TurnCreate': grpc.unary_unary_rpc_method_handler(
                     servicer.TurnCreate,
@@ -2281,6 +2298,33 @@ class RecordsService:
             '/records.RecordsService/PurgeNews',
             records__pb2.PurgeNewsRequest.SerializeToString,
             records__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListNews(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ListNews',
+            records__pb2.Page.SerializeToString,
+            records__pb2.NewsList.FromString,
             options,
             channel_credentials,
             insecure,
