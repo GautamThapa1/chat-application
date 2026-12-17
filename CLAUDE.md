@@ -777,6 +777,11 @@ on it, and remove it once fixed.
   that stays in the feed is fetched again after its purge. The agent news cases share one records
   database: a fresh `RECORDS_DB_PATH` per run, and `news-nothing-matches` tests "no match", not an
   empty store.
+- News live evaluations of 2026-12-17 (`gemini-3.5-flash-lite`, one repeat): routing core 21/23 (the
+  two misses are the `books-*` cases, which need books on) with no existing case worse than the
+  pre-news router (`compare`: 19 cases in both, 1 better, 0 worse); `news-` routing cases and the
+  web and notes cases beside them 8/8; agent `news-` cases 3/3 (cited link, no match, injected
+  instruction not obeyed). Not run: the full agent core set after the news change.
 - Records purges old retry answers only at startup (chat purged hourly).
 
 - A rerun that makes fewer items keeps the ones it did not make again (they are not deleted);
