@@ -76,6 +76,14 @@ const PATHS = {
       <path d="M2 20h20" />
     </>
   ),
+  // A folded newspaper (the notes tab uses `note`).
+  news: (
+    <>
+      <path d="M4 5h13v14a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2z" />
+      <path d="M17 9h3v10a2 2 0 0 1-2 2" />
+      <path d="M7 9h7M7 13h7M7 17h4" />
+    </>
+  ),
   chart: (
     <>
       <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />

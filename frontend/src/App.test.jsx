@@ -199,6 +199,13 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       }
       return json({ id: Number(bookOne[1]), ...body.fields, version: `${body.version}+1` });
     }
+    if (path.startsWith("/api/news") && method === "GET") {
+      const news = db.news;
+      return news
+        ? json({ enabled: true, feed: "fastapi/fastapi", articles: structuredClone(news.articles),
+                 total: news.articles.length, indexed: news.indexed ?? 0, last_run: news.last_run ?? "" })
+        : json({ enabled: false, feed: "", articles: [], total: 0, indexed: 0, last_run: "" });
+    }
     if (path.startsWith("/api/books") && method === "GET") {
       return db.books
         ? json({ enabled: true, books: structuredClone(db.books), total: db.books.length })
@@ -4642,6 +4649,68 @@ test("the books tab shows only while books are switched on", async () => {
   await act(() => on.store.actions.openSection("books"));
   await tick(20);
   assert.deepEqual(on.store.state.library.books.items.map((b) => b.title), ["Dune"]);
+});
+
+// ---------- News (shown while NEWS_FEEDS is set) ----------
+const article = (changes = {}) => ({
+  id: 1, title: "Release notes from fastapi: 0.168.1", text: "Fixes dependency caching.",
+  url: "https://github.com/fastapi/fastapi/releases/tag/0.168.1",
+  published_at: Math.floor(new Date(2026, 11, 14, 12).getTime() / 1000), has_vector: true, ...changes,
+});
+
+async function newsPage(news) {
+  const page = await boot({ db: { ...libraryDb(), news } });
+  await openTab(page, "News");
+  return page;
+}
+
+test("the news tab shows only while news is switched on", async () => {
+  const off = await boot();
+  await tick(20);
+  assert.equal(off.$("#library-tab-news"), null);
+  const on = await boot({ db: { ...libraryDb(), news: { articles: [article()] } } });
+  await tick(20);
+  assert.ok(on.$("#library-tab-news"));
+  // Its own icon: two tabs that look the same are hard to tell apart.
+  for (const other of ["notes", "journal", "memories"]) {
+    assert.notEqual(on.$("#library-tab-news").innerHTML, on.$(`#library-tab-${other}`).innerHTML);
+  }
+});
+
+test("the news list shows a status strip and the newest articles first, with no delete", async () => {
+  const page = await newsPage({
+    articles: [article({ id: 2, title: "Newer", published_at: 1765700000 }), article({ id: 1, title: "Older" })],
+    indexed: 1, last_run: "2026-12-17",
+  });
+  const strip = page.$("#library-panel .news-status");
+  assert.match(strip.textContent, /fastapi\/fastapi/);
+  assert.match(strip.textContent, /Last run/);
+  assert.match(strip.textContent, /2 stored · 1 indexed/);
+  assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent), ["Newer", "Older"]);
+  assert.equal(page.$("#library-panel .library-item-delete"), null);
+});
+
+test("an open news row shows plain text and a safe link", async () => {
+  const page = await newsPage({
+    articles: [article({ text: "<b>bold</b> **x** & more" }),
+               article({ id: 2, title: "Bad link", url: "javascript:alert(1)" })],
+  });
+  const [first, second] = page.$$("#library-panel .library-item");
+  page.click(first.querySelector(".library-item-toggle"));
+  const body = first.querySelector(".library-item-body");
+  assert.equal(body.querySelector("b"), null); // shown literally, not as HTML
+  assert.match(body.textContent, /<b>bold<\/b> \*\*x\*\* & more/);
+  const link = body.querySelector("a");
+  assert.equal(link.getAttribute("href"), "https://github.com/fastapi/fastapi/releases/tag/0.168.1");
+  assert.match(link.getAttribute("rel"), /noopener/);
+  page.click(second.querySelector(".library-item-toggle"));
+  assert.equal(second.querySelector("a"), null);
+});
+
+test("an empty news store says so", async () => {
+  const page = await newsPage({ articles: [] });
+  assert.match(page.$("#library-panel .library-empty").textContent, /No news fetched yet\./);
+  assert.match(page.$("#library-panel .news-status").textContent, /fastapi\/fastapi/);
 });
 
 test("a closed book row shows its author and rating, like a journal row its text", async () => {

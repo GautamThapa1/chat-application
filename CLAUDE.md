@@ -103,7 +103,7 @@ read the turn marker with chat's `GetTurnMarker`.
 | [backend/auth/](backend/auth/) | Auth service: [main.py](backend/auth/main.py), [servicer.py](backend/auth/servicer.py) (AuthService), [store.py](backend/auth/store.py) (users, sessions), [legacy_import.py](backend/auth/legacy_import.py) (first-start copy of chat's old users) |
 | [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py) (conversations, drafts, turn seeds and markers, delete cards, web-search quota), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py) (what `CallData` serves), [checkpoint_store.py](backend/chat/checkpoint_store.py), [clear_cards.py](backend/chat/clear_cards.py) (card storage) |
 | [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `items.py` (notes and memories, their vectors and embedding jobs, retry rows), `news.py` (shared news articles, their vectors and the once-a-day claim), `tasks.py` (tasks, reminders, push subscriptions), `turn_creates.py` (creates keyed on the turn, lasting Undo cards), `search.py` (keyword and vector search), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
-| [backend/orchestrator/news_worker.py](backend/orchestrator/news_worker.py), [news_fetcher.py](backend/orchestrator/news_fetcher.py), [backend/llm/news_tools.py](backend/llm/news_tools.py), [citations.py](backend/llm/citations.py), [chunking.py](backend/llm/chunking.py) | News: the daily worker (fetch, store, embed), the safe feed parser, the `search_news` tool, `[n]` to link rewriting, text splitting |
+| [backend/orchestrator/news_worker.py](backend/orchestrator/news_worker.py), [news_fetcher.py](backend/orchestrator/news_fetcher.py), [news.py](backend/orchestrator/news.py) (the sidebar's `GET /api/news`), [backend/llm/news_tools.py](backend/llm/news_tools.py), [citations.py](backend/llm/citations.py), [chunking.py](backend/llm/chunking.py) | News: the daily worker (fetch, store, embed), the safe feed parser, the `search_news` tool, `[n]` to link rewriting, text splitting |
 | [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/llm/](backend/llm/) | Agent graph, Gemini adapter, tool wrappers |
@@ -464,6 +464,13 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
   missing item is 404. These routes are
   the user's own action; the model still cannot reach them.
+- **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
+  `enabled`, like books): the stored articles newest first, paged, each row opening to its text
+  (plain text nodes, never HTML or Markdown) and an "Open release" link for `http`/`https` URLs,
+  under a status strip (feed name, last run day, stored and indexed counts; `ListNews` counts a
+  vector as indexed only if it matches the article's current text). The route sends the feed's
+  short name (`news_subject`), never the feed address. No edit, delete or refetch, and no
+  `SECTION_FOR_TOOL` entry: the chat only reads news.
 - Chat titles come from the first message (`conversation_title_from_message`): a long one is cut
   where a phrase ends (a comma or a joining word) or else at a word, with "…".
 - A task deadline given as a day only is set for 9:00 AM, and its `due_at_local_display` ends
@@ -499,7 +506,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   public articles shared by all users, so they have **no `user_id`**: the one exception to scoping
   every query. Only token-only RPCs write them (`UpsertNewsArticles`, `NewsVectorsNeeded`,
   `UpsertNewsVector`, `ClaimNewsRun`, `PurgeNews`; natural-key upserts by URL and content hash, no
-  `idempotency_keys`, since the worker has no user) and `SearchNews` only reads. A changed text
+  `idempotency_keys`, since the worker has no user) and `SearchNews` and `ListNews` (the sidebar) only read. A changed text
   drops its vectors; a vector for an old hash is refused. `NewsWorker` (web app, one pass per 60 s)
   claims the local date (`ClaimNewsRun`), fetches the feed, stores the newest
   `NEWS_MAX_ARTICLES_PER_RUN`, purges by fetch time, then embeds pending articles up to

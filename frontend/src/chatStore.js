@@ -172,8 +172,9 @@ const WRITE_TOOLS = new Set([
 ]);
 
 // ---------- The sidebar library ----------
-// "books" shows only while the server has books switched on (library.booksEnabled).
-export const LIBRARY_SECTIONS = ["chats", "notes", "tasks", "journal", "trackers", "books", "memories"];
+// "books" and "news" show only while the server has them switched on
+// (library.booksEnabled, library.newsEnabled).
+export const LIBRARY_SECTIONS = ["chats", "notes", "tasks", "journal", "trackers", "books", "news", "memories"];
 export const LIBRARY_PAGE = 20;
 
 // The library section each data-changing tool (and delete-all card) touches.
@@ -208,6 +209,8 @@ const LIBRARY = {
   trackers: { id: "record_id", list: "/api/trackers", key: "records", paged: true, versioned: true },
   tasks: { id: "task_id", list: "/api/tasks", key: "tasks", item: "task" },
   books: { id: "id", list: "/api/books", key: "books", paged: true, versioned: true },
+  // Read-only: the stored articles are shared by every user.
+  news: { id: "id", list: "/api/news", key: "articles", paged: true },
 };
 
 export const libraryId = (section, item) => item[LIBRARY[section].id];
@@ -217,11 +220,12 @@ function emptySection() {
     items: [], total: 0, loading: false, error: "", notice: "", loaded: false, seq: 0,
     expanded: null, editing: null, editError: "", busyId: null,
     month: "", monthTotals: [], // trackers only
+    status: null, // news only: { feed, indexed, lastRun }
   };
 }
 
 function emptyLibrary() {
-  const library = { section: "chats", booksEnabled: false };
+  const library = { section: "chats", booksEnabled: false, newsEnabled: false };
   for (const name of Object.keys(LIBRARY)) library[name] = emptySection();
   return library;
 }
@@ -609,6 +613,13 @@ export function createChatStore() {
       section.items = more ? [...section.items, ...items] : items;
       section.total = response.data.pagination?.total_count ?? response.data.total ?? items.length;
       if (name === "books") state.library.booksEnabled = Boolean(response.data.enabled);
+      if (name === "news") {
+        state.library.newsEnabled = Boolean(response.data.enabled);
+        section.status = {
+          feed: response.data.feed || "", indexed: response.data.indexed || 0,
+          lastRun: response.data.last_run || "",
+        };
+      }
       if (name === "trackers") {
         section.month = response.data.month || "";
         section.monthTotals = response.data.month_totals || [];
@@ -1006,6 +1017,7 @@ export function createChatStore() {
     void loadConversations();
     void syncTaskReminderSettings();
     void loadSection("books"); // also tells whether books are switched on
+    void loadSection("news"); // and whether news is
   }
 
   /** Returns true when the user is now signed in. */

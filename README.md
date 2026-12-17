@@ -243,6 +243,8 @@ articles are public and shared by all users, so they have no owner column.
 
 A feed that fails is skipped and not retried the same day.
 
+A read-only **News** tab in the sidebar (shown while `NEWS_FEEDS` is set) lists what was fetched, newest first, with the last run day and how many articles are stored and indexed. Open a row for its text and a link to the release.
+
 ## 🖼 Attachments
 
 Attach up to 3 files to a message: PNG or JPEG images, or PDFs (text is optional

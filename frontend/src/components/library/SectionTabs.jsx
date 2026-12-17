@@ -5,12 +5,12 @@ import Icon from "../Icon.jsx";
 
 export const SECTION_LABELS = {
   chats: "Chats", notes: "Notes", tasks: "Tasks", journal: "Journal",
-  trackers: "Trackers", books: "Books", memories: "Memories",
+  trackers: "Trackers", books: "Books", news: "News", memories: "Memories",
 };
 
 const ICONS = {
   chats: "chat", notes: "note", tasks: "tasks", journal: "book",
-  trackers: "chart", books: "shelf", memories: "memory",
+  trackers: "chart", books: "shelf", news: "news", memories: "memory",
 };
 
 /** The row of icons that picks what the sidebar lists. Arrow keys move along it. */
@@ -18,8 +18,10 @@ export default function SectionTabs() {
   const { state, actions } = useStore();
   const current = state.library.section;
   const refs = useRef({});
-  // Books show only while the server has them switched on.
-  const sections = LIBRARY_SECTIONS.filter((name) => name !== "books" || state.library.booksEnabled);
+  // Books and news show only while the server has them switched on.
+  const sections = LIBRARY_SECTIONS.filter((name) => (
+    (name !== "books" || state.library.booksEnabled) && (name !== "news" || state.library.newsEnabled)
+  ));
 
   const move = (event) => {
     const at = sections.indexOf(current);
