@@ -57,7 +57,9 @@ from backend.llm.graph.state import AgentState  # noqa: E402
 from backend.llm.client import build_initial_contents_async  # noqa: E402
 from backend.llm.runner import turn_input  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
-from scripts.eval_budget import Budget, is_quota_error, pick, print_compare  # noqa: E402
+from scripts.eval_budget import (  # noqa: E402
+    Budget, is_quota_error, news_on_for, pick, print_compare,
+)
 from scripts.evaluate_web_search import (  # noqa: E402
     _git, _isolated_app, _redact, _write_csv, read_csv,
 )
@@ -209,6 +211,7 @@ def run(cases, aio, model, results_dir=RESULTS_DIR, label="", repeats=3, delay=4
     (run_dir / "cases.json").write_text(json.dumps(cases, indent=1, ensure_ascii=False))
 
     budget = Budget(max_calls)
+    news_on_for(cases)
 
     async def route_all(user_id):
         graph = _router_graph()

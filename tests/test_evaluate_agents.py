@@ -1,6 +1,7 @@
 """The agent evaluation script, run with a fake Gemini."""
 
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -142,5 +143,29 @@ def test_the_call_budget_stops_the_run(tmp_path):
 
 def test_the_shipped_core_set_is_small_and_covers_every_specialist():
     core = [c for c in ev.load_cases() if c.get("core")]
-    assert 8 <= len(core) <= 14
+    assert 8 <= len(core) <= 15
     assert {"notes", "tasks", "search", "journal", "trackers"} <= {c.get("agent") for c in core}
+
+
+def test_news_cases_seed_shared_articles_and_turn_news_on(tmp_path, monkeypatch):
+    monkeypatch.delenv("NEWS_FEEDS", raising=False)
+    url = "https://github.com/fastapi/fastapi/releases/tag/9.9.9"
+    case = {"id": "news-seeded", "agent": "news", "message": "what changed in caching?",
+            "setup": {"news": [{"url": url, "title": "Release notes from fastapi: 9.9.9",
+                                "text": "Fixes dependency caching."}]},
+            "expect": {"tools": ["search_news"], "no_writes": True,
+                       "reply_has": [url]}}
+    script = Script([
+        response(call("transfer_to_news", instruction="What changed in caching?")),
+        response(call("search_news", query="caching")),
+        response(text("Caching was fixed [1].")),
+    ])
+    try:
+        run_dir = ev.run([case], SimpleNamespace(models=script), "m",
+                         results_dir=tmp_path, repeats=1, delay=0)
+        assert os.environ["NEWS_FEEDS"].endswith("/fastapi/fastapi/releases.atom")
+    finally:
+        os.environ.pop("NEWS_FEEDS", None)
+    [record] = ev.read_records(run_dir)
+    assert record["error"] == "" and record["tools"] == ["search_news"]
+    assert url in record["reply"] and record["failed"] == []

@@ -17,6 +17,7 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Journal** — Mention something that happened and confirm the draft to log it; find entries by date or topic and ask questions answered only from them, with sources (English).
 - **Trackers** — Log amounts like "Spent 450 on lunch" or "Ran 5 km in 28 min", confirm each record on its card, fix one with "sorry, it was 350", and ask totals such as "how much did I spend on food this week?", added up from saved records, never by the AI.
 - **Books Read** (off by default; `RECORDS_BOOKS_ENABLED=1`) — Say "I finished Dune by Frank Herbert yesterday", press Save on the card, and later ask "which books did I finish this month?" for an exact list. A Books tab appears in the sidebar while it is on.
+- **News** (off by default; `NEWS_FEEDS`) — A daily-fetched feed is stored and searched by meaning, and questions about its project are answered with links the server writes (see [News](#-news)).
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
 - **gRPC Communication** — Separate application logic from the backend service.
@@ -215,6 +216,32 @@ are a paragraph. Questions about recent events search recent pages and show thei
 nothing passes, the reply says so and offers the closest pages. Other sites, and forums on trusted sites, are marked
 unconfirmed. This does not prove the sentence means what the page means, or that
 it is true, so open the link when it matters.
+
+## 📰 News
+
+Once a day the web app fetches one news feed, embeds the articles with Gemini and
+stores them in the records service. Ask about the project the feed covers
+("what changed in the latest fastapi release?") and a news specialist answers
+only from those articles. Every claim ends with a number that the server turns
+into a link to the article, so the model never writes a link. Every other news or
+current-events question still goes to web search. News is off while `NEWS_FEEDS`
+is empty.
+
+Feeds are untrusted: they are parsed with `defusedxml`, limited to 2 MB, 10 seconds
+and 3 redirects, and article text is only ever data, never instructions. The
+articles are public and shared by all users, so they have no owner column.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `NEWS_FEEDS` | empty (off) | One feed URL, `http` or `https`; the first release supports exactly one (a GitHub `https://github.com/<owner>/<repo>/releases.atom`). The app refuses to start with more |
+| `NEWS_RUN_AT` | `06:00` | Local time after which the day's fetch runs (`HH:MM`) |
+| `NEWS_TIMEZONE` | `LOG_TIMEZONE`, else `UTC` | IANA zone for "today" and `NEWS_RUN_AT` |
+| `NEWS_RETENTION_DAYS` | `14` | Articles older than this (by fetch time) are deleted after each run |
+| `NEWS_MAX_ARTICLES_PER_RUN` | `30` | Newest articles stored per run |
+| `NEWS_MAX_EMBEDS_PER_DAY` | `60` | Gemini embedding calls per local day (counted in memory, so a restart resets it) |
+| `NEWS_MAX_TEXT_CHARS` | `4000` | Stored and embedded text per article |
+
+A feed that fails is skipped and not retried the same day.
 
 ## 🖼 Attachments
 

@@ -10,6 +10,7 @@ Shared by evaluate_routing.py and evaluate_agents.py:
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -70,3 +71,20 @@ def print_compare(before_dir: Path, after_dir: Path) -> None:
     worse = sum(r["change"] == "worse" for r in rows)
     better = sum(r["change"] == "better" for r in rows)
     print(f"\n{len(rows)} cases in both runs: {better} better, {worse} worse.")
+
+
+# The feed the news evaluation cases are written for (their questions name fastapi).
+NEWS_EVAL_FEED = "https://github.com/fastapi/fastapi/releases.atom"
+
+
+def _wants_news(case: dict) -> bool:
+    expect = case.get("expect")
+    return ((isinstance(expect, list) and "news" in expect)
+            or "news" in case.get("setup", {}) or case.get("agent") == "news")
+
+
+def news_on_for(cases) -> None:
+    """Turn the news hand-off on for a run that has news cases: the router only
+    offers it while NEWS_FEEDS is set. An existing setting is kept."""
+    if any(_wants_news(case) for case in cases):
+        os.environ.setdefault("NEWS_FEEDS", NEWS_EVAL_FEED)

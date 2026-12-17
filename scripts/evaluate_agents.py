@@ -131,7 +131,9 @@ from backend.llm.journal_tools import today_for  # noqa: E402
 from backend.llm.tracker_tools import _source_hash  # noqa: E402
 from backend.records.units import to_x100  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
-from scripts.eval_budget import Budget, is_quota_error, pick, print_compare  # noqa: E402
+from scripts.eval_budget import (  # noqa: E402
+    Budget, is_quota_error, news_on_for, pick, print_compare,
+)
 from scripts.evaluate_web_search import (  # noqa: E402
     _git, _isolated_app, _redact, _write_csv, read_csv,
 )
@@ -262,6 +264,17 @@ def _seed(user_id: int, chat: int, setup: dict) -> None:
             "title": item["title"], "author": item.get("author", ""),
             "finished_on": _day(user_id, item.get("days_ago", 0)),
             "rating": item.get("rating", 0)}, seed())
+    news = setup.get("news", [])
+    if news:  # shared public articles: written by the web app's token, no user
+        from backend.generated import records_pb2
+        from backend.orchestrator.grpc_session import internal_metadata
+
+        _records_stub.UpsertNewsArticles(records_pb2.UpsertNewsArticlesRequest(articles=[
+            records_pb2.NewsArticleIn(
+                source=item.get("source", "Release notes from fastapi"), url=item["url"],
+                title=item["title"], text=item["text"],
+                published_at=int(time.time()) - item.get("days_ago", 1) * 86400)
+            for item in news]), metadata=internal_metadata(), timeout=30)
     for item in setup.get("tracker_records", []):
         record_logic.apply(user_id, chat, proposals.new(
             "tracker", "create", _tracker_fields(user_id, item)), None)
@@ -358,6 +371,7 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
     (run_dir / "cases.json").write_text(json.dumps(cases, indent=1, ensure_ascii=False))
 
     budget = Budget(max_calls)
+    news_on_for(cases)
     _wire_records()
 
     async def run_all():

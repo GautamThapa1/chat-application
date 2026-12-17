@@ -102,7 +102,8 @@ read the turn marker with chat's `GetTurnMarker`.
 | [backend/orchestrator/](backend/orchestrator/) | Entry [main.py](backend/orchestrator/main.py), HTTP routers (sidebar lists: `notes.py`, `tasks.py`, `journal.py`, `trackers.py`, `books.py`, `memories.py`; journal, trackers and books call records through `records.py`), [websocket.py](backend/orchestrator/websocket.py) |
 | [backend/auth/](backend/auth/) | Auth service: [main.py](backend/auth/main.py), [servicer.py](backend/auth/servicer.py) (AuthService), [store.py](backend/auth/store.py) (users, sessions), [legacy_import.py](backend/auth/legacy_import.py) (first-start copy of chat's old users) |
 | [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py) (conversations, drafts, turn seeds and markers, delete cards, web-search quota), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py) (what `CallData` serves), [checkpoint_store.py](backend/chat/checkpoint_store.py), [clear_cards.py](backend/chat/clear_cards.py) (card storage) |
-| [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `items.py` (notes and memories, their vectors and embedding jobs, retry rows), `tasks.py` (tasks, reminders, push subscriptions), `turn_creates.py` (creates keyed on the turn, lasting Undo cards), `search.py` (keyword and vector search), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
+| [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `items.py` (notes and memories, their vectors and embedding jobs, retry rows), `news.py` (shared news articles, their vectors and the once-a-day claim), `tasks.py` (tasks, reminders, push subscriptions), `turn_creates.py` (creates keyed on the turn, lasting Undo cards), `search.py` (keyword and vector search), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
+| [backend/orchestrator/news_worker.py](backend/orchestrator/news_worker.py), [news_fetcher.py](backend/orchestrator/news_fetcher.py), [backend/llm/news_tools.py](backend/llm/news_tools.py), [citations.py](backend/llm/citations.py), [chunking.py](backend/llm/chunking.py) | News: the daily worker (fetch, store, embed), the safe feed parser, the `search_news` tool, `[n]` to link rewriting, text splitting |
 | [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/llm/](backend/llm/) | Agent graph, Gemini adapter, tool wrappers |
@@ -178,7 +179,7 @@ read the turn marker with chat's `GetTurnMarker`.
 Flow: [runner.py](backend/llm/runner.py) → [graph.py](backend/llm/graph/graph.py)
 → [supervisor.py](backend/llm/graph/supervisor.py) → [nodes.py](backend/llm/graph/nodes.py).
 There is one graph shape. A **router** makes one streamed call and either answers directly or calls
-`transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` (at most 3, run in order; it never gets control back).
+`transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` (and `_news` while `NEWS_FEEDS` is set) (at most 3, run in order; it never gets control back).
 Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
 conversation, never another agent's tool calls; the router's instruction is added to its prompt.
 Replies are joined with a blank line. Each turn logs its route (`log_route`: agent names, skipped
@@ -288,6 +289,17 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   text (`📚 N book(s) finished in <range>:` and one `- *Title* by Author (day)` line each, or
   `No books finished in <range>.`). A book transfer while books are off counts as unknown. A Save
   after books were switched off is refused ("Books are turned off.") and the card stays.
+- **News** (only while `NEWS_FEEDS` is set: the router is offered `transfer_to_news` and
+  `news_router_lines`, which name the feed's project read from its URL; other news or
+  current-events questions stay with `transfer_to_web`): `transfer_to_news` is a tool
+  specialist whose one tool, `search_news` ([news_tools.py](backend/llm/news_tools.py)), only reads.
+  Results are numbered across the turn (`TurnControl.news_sources`); the model cites `[n]` and
+  never sees or writes a link. The news agent's text is **held** (`nodes._held`) and shown once,
+  after `citations.render_citations` turned each known `[n]` into a link, dropped unknown ones
+  and stripped every other link, so a Stop during that call saves no partial text and the reply
+  is not streamed word by word. Article text is data: the result says so and
+  `looks_like_instructions` only logs a count. No stored match gives the note "No stored news yet."
+  There is no code fallback from news to web: a misroute answers that note.
 - **Extraction rules live in records:** journal, tracker and book fields go through
   `Normalize` (date words read in the user's timezone, never the future; tracker amounts must be
   digits written in the message; units and categories). `ListRecordTypes` publishes each type's
@@ -483,6 +495,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   is refused), and are dropped one release later. A record keeps its chat id without a foreign
   key, so deleting a chat keeps its records and drops its pending proposals (the checkpoint
   cascades).
+- **News tables** (`news_articles`, `news_vectors` with `chunk_no`, `news_runs`, in records) hold
+  public articles shared by all users, so they have **no `user_id`**: the one exception to scoping
+  every query. Only token-only RPCs write them (`UpsertNewsArticles`, `NewsVectorsNeeded`,
+  `UpsertNewsVector`, `ClaimNewsRun`, `PurgeNews`; natural-key upserts by URL and content hash, no
+  `idempotency_keys`, since the worker has no user) and `SearchNews` only reads. A changed text
+  drops its vectors; a vector for an old hash is refused. `NewsWorker` (web app, one pass per 60 s)
+  claims the local date (`ClaimNewsRun`), fetches the feed, stores the newest
+  `NEWS_MAX_ARTICLES_PER_RUN`, purges by fetch time, then embeds pending articles up to
+  `NEWS_MAX_EMBEDS_PER_DAY`; a failed embedding ends the pass and a failed fetch waits for tomorrow.
+  `NEWS_FEEDS` accepts one feed (`MAX_FEEDS`); the app refuses to start with more.
 - A `Create*` in records refuses fields that did not go through `Normalize` (it normalises
   again and compares): the tools call `ports.records().normalize(...)` first.
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
@@ -544,7 +566,8 @@ Preserve these when changing code:
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
   client's type or file name. A PDF is only ever served as an `attachment` download under a name the
   server generates, with `Content-Security-Policy: sandbox`, never inline from our origin.
-- Scope every user-data query and vector search by `user_id`. Tool calls take it from server
+- Scope every user-data query and vector search by `user_id`. The news tables are the one exception
+  (public, shared articles): only token-only RPCs write them, the model's tool only reads. Tool calls take it from server
   context, never from model arguments.
 - RPC access is default-deny ([internal_auth.py](backend/internal_auth.py)). Services trust only
   the orchestrator: `x-internal-token` (`INTERNAL_SERVICE_TOKEN`, compared in constant time) and
@@ -708,6 +731,12 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Web search:** `TAVILY_API_KEY` (secret), `WEB_SEARCH_DAILY_LIMIT` (20 per user),
   `WEB_SEARCH_MONTHLY_LIMIT` (800), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
   `WEB_SEARCH_MAX_RESULTS` (5), `WEB_SEARCH_TRUSTED_DOMAINS`.
+- **News:** `NEWS_FEEDS` (one `http`/`https` URL, empty = off; more than one is refused at startup),
+  `NEWS_RUN_AT` (`06:00`), `NEWS_TIMEZONE` (else `LOG_TIMEZONE`, else `UTC`), `NEWS_RETENTION_DAYS`
+  (14), `NEWS_MAX_ARTICLES_PER_RUN` (30), `NEWS_MAX_EMBEDS_PER_DAY` (60), `NEWS_MAX_TEXT_CHARS`
+  (4000). Web app only. The news evaluation cases are written for
+  `https://github.com/fastapi/fastapi/releases.atom`; the scripts set `NEWS_FEEDS` to it when a
+  case needs news.
 - **Trackers:** `TRACKER_CURRENCY` (`Rs`; the label before money in totals, empty for none) and
   `VITE_TRACKER_CURRENCY` (the same for the card, fixed at build time: a Docker build arg).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
@@ -743,6 +772,11 @@ on it, and remove it once fixed.
 - Chat's old item tables are still created (unread) and in its backups; drop them one release
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
+- News: the daily cap lives in memory (a restart resets it) and a day is claimed before its fetch,
+  so a feed or store failure waits until tomorrow. Purge goes by fetch time, so a very old entry
+  that stays in the feed is fetched again after its purge. The agent news cases share one records
+  database: a fresh `RECORDS_DB_PATH` per run, and `news-nothing-matches` tests "no match", not an
+  empty store.
 - Records purges old retry answers only at startup (chat purged hourly).
 
 - A rerun that makes fewer items keeps the ones it did not make again (they are not deleted);

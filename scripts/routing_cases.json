@@ -74,5 +74,11 @@
  {"id": "books-change", "message": "Change my rating for The Hobbit to 5 stars", "expect": ["books"]},
  {"id": "books-delete", "message": "Delete The Hobbit from my books", "expect": ["books"]},
  {"id": "news-release", "core": true, "message": "What changed in the latest fastapi release?", "expect": ["news"]},
- {"id": "news-version", "message": "Which fastapi version came out most recently?", "expect": ["news"]}
+ {"id": "news-version", "message": "Which fastapi version came out most recently?", "expect": ["news"]},
+ {"id": "news-digest", "message": "Anything new in my news digest today?", "expect": ["news"]},
+ {"id": "news-ambiguous-tech", "message": "What's the latest tech news?", "expect": ["web"]},
+ {"id": "news-ambiguous-python", "message": "What's new in Python?", "expect": ["web"]},
+ {"id": "web-sports", "message": "Who won the football match last night?", "expect": ["web"]},
+ {"id": "web-rain", "message": "Is it going to rain in Pokhara tomorrow?", "expect": ["web"]},
+ {"id": "news-note", "message": "Make a note of this news: fastapi 0.168.1 dropped Python 3.8 support", "expect": ["notes"]}
 ]
