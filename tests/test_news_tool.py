@@ -125,6 +125,16 @@ def test_router_offers_news_only_when_a_feed_is_configured(user, monkeypatch):
     assert "acme/tool" in supervisor.router_lines(False, True)
 
 
+def test_every_configured_source_is_named(monkeypatch):
+    monkeypatch.setenv("NEWS_FEEDS", "https://github.com/fastapi/fastapi/releases.atom https://dev.to/feed")
+    assert supervisor.news_subjects() == ["fastapi/fastapi", "dev.to"]
+    assert supervisor.news_subject() == "fastapi/fastapi and dev.to"
+    monkeypatch.setenv("NEWS_FEEDS", "https://user:secret@feeds.example.com/x.xml?token=abc,https://dev.to/feed/")
+    assert supervisor.news_subjects() == ["feeds.example.com", "dev.to"]
+    monkeypatch.setenv("NEWS_FEEDS", "")
+    assert supervisor.news_subjects() == [] and supervisor.news_subject() == "the configured feed"
+
+
 # ---- citations --------------------------------------------------------------
 SOURCES = [Source(1, "tool: 1", "https://github.com/acme/tool/releases/tag/1"),
            Source(2, "Local file.md", None)]

@@ -213,15 +213,25 @@ def news_enabled() -> bool:
     return bool(os.getenv("NEWS_FEEDS", "").strip())
 
 
+def news_subjects() -> list[str]:
+    """What each configured feed covers, read from its URL: `owner/repo` for a
+    GitHub releases feed, else the site's name. Never a path, query or login."""
+    names = []
+    for feed in os.getenv("NEWS_FEEDS", "").replace(",", " ").split():
+        parts = urlsplit(feed)
+        path = [p for p in parts.path.split("/") if p]
+        if parts.hostname == "github.com" and len(path) >= 2:
+            name = f"{path[0]}/{path[1]}"
+        else:
+            name = parts.hostname or "the configured feed"
+        if name not in names:
+            names.append(name)
+    return names
+
+
 def news_subject() -> str:
-    """What the configured feed covers, read from its URL: `owner/repo` for a
-    GitHub releases feed, else the site's name."""
-    feeds = os.getenv("NEWS_FEEDS", "").replace(",", " ").split()
-    parts = urlsplit(feeds[0]) if feeds else urlsplit("")
-    path = [p for p in parts.path.split("/") if p]
-    if parts.hostname == "github.com" and len(path) >= 2:
-        return f"{path[0]}/{path[1]}"
-    return parts.hostname or "the configured feed"
+    """The sources as one phrase: `fastapi/fastapi and dev.to`."""
+    return " and ".join(news_subjects()) or "the configured feed"
 
 
 def news_transfers() -> list[types.FunctionDeclaration]:

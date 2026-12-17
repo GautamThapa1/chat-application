@@ -34,7 +34,7 @@ def test_news_is_listed_for_the_user(monkeypatch):
     monkeypatch.setenv("NEWS_FEEDS", FEED)
     api, stub = client()
     assert api.get("/api/news?limit=5&offset=10").json() == {
-        "enabled": True, "feed": "fastapi/fastapi", "total": 7, "indexed": 6,
+        "enabled": True, "feed": "fastapi/fastapi", "feeds": ["fastapi/fastapi"], "total": 7, "indexed": 6,
         "last_run": "2026-12-17",
         "articles": [{"id": 3, "title": "Release notes from fastapi: 0.168.1",
                       "url": "https://github.com/fastapi/fastapi/releases/tag/1",
@@ -45,11 +45,19 @@ def test_news_is_listed_for_the_user(monkeypatch):
     assert dict(call.kwargs["metadata"])["x-user-id"] == "7"
 
 
+def test_the_route_names_every_source(monkeypatch):
+    monkeypatch.setenv("NEWS_FEEDS", f"{FEED} https://dev.to/feed")
+    api, _ = client()
+    body = api.get("/api/news").json()
+    assert body["feeds"] == ["fastapi/fastapi", "dev.to"]
+    assert body["feed"] == "fastapi/fastapi and dev.to"
+
+
 def test_switched_off_news_says_so_without_listing(monkeypatch):
     monkeypatch.setenv("NEWS_FEEDS", "")
     api, stub = client()
     assert api.get("/api/news").json() == {
-        "enabled": False, "feed": "", "articles": [], "total": 0, "indexed": 0, "last_run": ""}
+        "enabled": False, "feed": "", "feeds": [], "articles": [], "total": 0, "indexed": 0, "last_run": ""}
     stub.ListNews.assert_not_awaited()
 
 

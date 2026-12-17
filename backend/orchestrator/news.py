@@ -19,12 +19,13 @@ async def list_news(request: Request, limit: int = Query(20, ge=1, le=100),
     """{"enabled": false} while news is switched off, so the sidebar hides the tab."""
     who = await records.identity(request)
     if not supervisor.news_enabled():
-        return {"enabled": False, "feed": "", "articles": [], "total": 0, "indexed": 0,
+        return {"enabled": False, "feed": "", "feeds": [], "articles": [], "total": 0, "indexed": 0,
                 "last_run": ""}
     found = await records.call(request, "ListNews",
                                records_pb2.Page(limit=limit, offset=offset), who)
     return {
         "enabled": True, "feed": supervisor.news_subject(),
+        "feeds": supervisor.news_subjects(),
         "articles": [{"id": a.id, "title": a.title, "url": a.url, "text": a.text,
                       "published_at": a.published_at, "has_vector": a.has_vector}
                      for a in found.articles],
