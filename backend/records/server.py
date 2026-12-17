@@ -16,7 +16,7 @@ from datetime import date
 
 from backend.internal_auth import InternalInterceptor, current_timezone, current_user_id
 from backend.records import (
-    books, items, journal, normalize, store, tasks, trackers, turn_creates, types,
+    books, items, journal, news, normalize, store, tasks, trackers, turn_creates, types,
 )
 
 CHUNK_BYTES = 1024 * 1024
@@ -26,7 +26,12 @@ TOKEN_ONLY_METHODS = frozenset({"/records.RecordsService/Snapshot",
                                 "/records.RecordsService/ClaimEmbeddingJobs",
                                 "/records.RecordsService/FailEmbedding",
                                 "/records.RecordsService/ClaimDueReminders",
-                                "/records.RecordsService/AckReminder"})
+                                "/records.RecordsService/AckReminder",
+                                "/records.RecordsService/UpsertNewsArticles",
+                                "/records.RecordsService/NewsVectorsNeeded",
+                                "/records.RecordsService/UpsertNewsVector",
+                                "/records.RecordsService/ClaimNewsRun",
+                                "/records.RecordsService/PurgeNews"})
 
 
 def _snapshot_bytes() -> bytes:
@@ -240,6 +245,37 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
         jobs = await _call(context, journal.vectors_needed, request.model,
                            min(max(request.limit or 20, 1), 100))
         return records_pb2.VectorJobs(jobs=[records_pb2.VectorJob(**job) for job in jobs])
+
+    # ---- News: shared public articles (no user_id on purpose) -----------------
+    async def UpsertNewsArticles(self, request, context):
+        articles = [{"source": a.source, "url": a.url, "title": a.title, "text": a.text,
+                     "published_at": a.published_at} for a in request.articles]
+        return records_pb2.Stored(
+            stored=await _call(context, news.upsert_articles, articles) > 0)
+
+    async def NewsVectorsNeeded(self, request, context):
+        jobs = await _call(context, news.vectors_needed, request.model,
+                           min(max(request.limit or 20, 1), 100))
+        return records_pb2.NewsVectorJobs(
+            jobs=[records_pb2.NewsVectorJob(**job) for job in jobs])
+
+    async def UpsertNewsVector(self, request, context):
+        stored = await _call(context, news.upsert_vector, request.article_id,
+                             request.content_hash, request.model, list(request.vector),
+                             request.chunk_no)
+        return records_pb2.Stored(stored=stored)
+
+    async def SearchNews(self, request, context):
+        found = await _call(context, news.search_articles, request.query,
+                            list(request.vector), request.model, request.limit, request.days)
+        return records_pb2.NewsResults(results=[records_pb2.NewsResult(**r) for r in found])
+
+    async def ClaimNewsRun(self, request, context):
+        return records_pb2.Stored(stored=await _call(context, news.claim_run, request.day))
+
+    async def PurgeNews(self, request, context):
+        return records_pb2.Deleted(
+            count=await _call(context, news.purge, request.older_than_days))
 
     # ---- Notes and memories (plan 2b) ----------------------------------------
     async def SaveItem(self, request, context):

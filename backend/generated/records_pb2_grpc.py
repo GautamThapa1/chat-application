@@ -238,6 +238,36 @@ class RecordsServiceStub:
                 request_serializer=records__pb2.AckReminderRequest.SerializeToString,
                 response_deserializer=records__pb2.Empty.FromString,
                 _registered_method=True)
+        self.UpsertNewsArticles = channel.unary_unary(
+                '/records.RecordsService/UpsertNewsArticles',
+                request_serializer=records__pb2.UpsertNewsArticlesRequest.SerializeToString,
+                response_deserializer=records__pb2.Stored.FromString,
+                _registered_method=True)
+        self.NewsVectorsNeeded = channel.unary_unary(
+                '/records.RecordsService/NewsVectorsNeeded',
+                request_serializer=records__pb2.VectorsNeededRequest.SerializeToString,
+                response_deserializer=records__pb2.NewsVectorJobs.FromString,
+                _registered_method=True)
+        self.UpsertNewsVector = channel.unary_unary(
+                '/records.RecordsService/UpsertNewsVector',
+                request_serializer=records__pb2.UpsertNewsVectorRequest.SerializeToString,
+                response_deserializer=records__pb2.Stored.FromString,
+                _registered_method=True)
+        self.SearchNews = channel.unary_unary(
+                '/records.RecordsService/SearchNews',
+                request_serializer=records__pb2.SearchNewsRequest.SerializeToString,
+                response_deserializer=records__pb2.NewsResults.FromString,
+                _registered_method=True)
+        self.ClaimNewsRun = channel.unary_unary(
+                '/records.RecordsService/ClaimNewsRun',
+                request_serializer=records__pb2.ClaimNewsRunRequest.SerializeToString,
+                response_deserializer=records__pb2.Stored.FromString,
+                _registered_method=True)
+        self.PurgeNews = channel.unary_unary(
+                '/records.RecordsService/PurgeNews',
+                request_serializer=records__pb2.PurgeNewsRequest.SerializeToString,
+                response_deserializer=records__pb2.Deleted.FromString,
+                _registered_method=True)
         self.TurnCreate = channel.unary_unary(
                 '/records.RecordsService/TurnCreate',
                 request_serializer=records__pb2.TurnCreateRequest.SerializeToString,
@@ -576,6 +606,44 @@ class RecordsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def UpsertNewsArticles(self, request, context):
+        """Shared news articles (no user_id: public text). Writes are token-only (the
+        web app's news worker); SearchNews is called inside a turn.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def NewsVectorsNeeded(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpsertNewsVector(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchNews(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ClaimNewsRun(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PurgeNews(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def TurnCreate(self, request, context):
         """Creates keyed on a chat turn, and the lasting Undo cards (plan 2b).
         """
@@ -865,6 +933,36 @@ def add_RecordsServiceServicer_to_server(servicer, server):
                     servicer.AckReminder,
                     request_deserializer=records__pb2.AckReminderRequest.FromString,
                     response_serializer=records__pb2.Empty.SerializeToString,
+            ),
+            'UpsertNewsArticles': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpsertNewsArticles,
+                    request_deserializer=records__pb2.UpsertNewsArticlesRequest.FromString,
+                    response_serializer=records__pb2.Stored.SerializeToString,
+            ),
+            'NewsVectorsNeeded': grpc.unary_unary_rpc_method_handler(
+                    servicer.NewsVectorsNeeded,
+                    request_deserializer=records__pb2.VectorsNeededRequest.FromString,
+                    response_serializer=records__pb2.NewsVectorJobs.SerializeToString,
+            ),
+            'UpsertNewsVector': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpsertNewsVector,
+                    request_deserializer=records__pb2.UpsertNewsVectorRequest.FromString,
+                    response_serializer=records__pb2.Stored.SerializeToString,
+            ),
+            'SearchNews': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchNews,
+                    request_deserializer=records__pb2.SearchNewsRequest.FromString,
+                    response_serializer=records__pb2.NewsResults.SerializeToString,
+            ),
+            'ClaimNewsRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimNewsRun,
+                    request_deserializer=records__pb2.ClaimNewsRunRequest.FromString,
+                    response_serializer=records__pb2.Stored.SerializeToString,
+            ),
+            'PurgeNews': grpc.unary_unary_rpc_method_handler(
+                    servicer.PurgeNews,
+                    request_deserializer=records__pb2.PurgeNewsRequest.FromString,
+                    response_serializer=records__pb2.Deleted.SerializeToString,
             ),
             'TurnCreate': grpc.unary_unary_rpc_method_handler(
                     servicer.TurnCreate,
@@ -2021,6 +2119,168 @@ class RecordsService:
             '/records.RecordsService/AckReminder',
             records__pb2.AckReminderRequest.SerializeToString,
             records__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpsertNewsArticles(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpsertNewsArticles',
+            records__pb2.UpsertNewsArticlesRequest.SerializeToString,
+            records__pb2.Stored.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def NewsVectorsNeeded(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/NewsVectorsNeeded',
+            records__pb2.VectorsNeededRequest.SerializeToString,
+            records__pb2.NewsVectorJobs.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpsertNewsVector(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/UpsertNewsVector',
+            records__pb2.UpsertNewsVectorRequest.SerializeToString,
+            records__pb2.Stored.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchNews(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/SearchNews',
+            records__pb2.SearchNewsRequest.SerializeToString,
+            records__pb2.NewsResults.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClaimNewsRun(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/ClaimNewsRun',
+            records__pb2.ClaimNewsRunRequest.SerializeToString,
+            records__pb2.Stored.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PurgeNews(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/records.RecordsService/PurgeNews',
+            records__pb2.PurgeNewsRequest.SerializeToString,
+            records__pb2.Deleted.FromString,
             options,
             channel_credentials,
             insecure,

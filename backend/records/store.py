@@ -88,7 +88,7 @@ def saved_from(user_id: int, table: str, conversation_id: int, source_hash: str)
 
 
 def init_db() -> None:
-    from backend.records import books, items, journal, tasks, trackers, turn_creates
+    from backend.records import books, items, journal, news, tasks, trackers, turn_creates
 
     conn = get_connection()
     try:
@@ -109,6 +109,7 @@ def init_db() -> None:
             turn_creates.create_tables(conn)
             items.create_tables(conn)
             tasks.create_tables(conn)
+            news.create_tables(conn)
             purge_old_answers(conn)
     finally:
         conn.close()

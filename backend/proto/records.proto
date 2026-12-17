@@ -70,6 +70,15 @@ service RecordsService {
   rpc ClaimDueReminders(ClaimDueRemindersRequest) returns (DueReminders);
   rpc AckReminder(AckReminderRequest) returns (Empty);
 
+  // Shared news articles (no user_id: public text). Writes are token-only (the
+  // web app's news worker); SearchNews is called inside a turn.
+  rpc UpsertNewsArticles(UpsertNewsArticlesRequest) returns (Stored);
+  rpc NewsVectorsNeeded(VectorsNeededRequest) returns (NewsVectorJobs);
+  rpc UpsertNewsVector(UpsertNewsVectorRequest) returns (Stored);
+  rpc SearchNews(SearchNewsRequest) returns (NewsResults);
+  rpc ClaimNewsRun(ClaimNewsRunRequest) returns (Stored);
+  rpc PurgeNews(PurgeNewsRequest) returns (Deleted);
+
   // Creates keyed on a chat turn, and the lasting Undo cards (plan 2b).
   rpc TurnCreate(TurnCreateRequest) returns (TurnCreateResponse);
   rpc StoreReplyChanges(StoreReplyChangesRequest) returns (Empty);
@@ -508,4 +517,67 @@ message VectorJob {
 
 message VectorJobs {
   repeated VectorJob jobs = 1;
+}
+
+// ---- News ------------------------------------------------------------------
+message NewsArticleIn {
+  string source       = 1;
+  string url          = 2;
+  string title        = 3;
+  string text         = 4;
+  int64 published_at  = 5;  // unix seconds, 0 = unknown
+}
+
+message UpsertNewsArticlesRequest {
+  repeated NewsArticleIn articles = 1;
+}
+
+message NewsVectorJob {
+  int64 article_id    = 1;
+  string title        = 2;
+  string text         = 3;
+  string content_hash = 4;
+}
+
+message NewsVectorJobs {
+  repeated NewsVectorJob jobs = 1;
+}
+
+message UpsertNewsVectorRequest {
+  int64 article_id      = 1;
+  string content_hash   = 2;
+  string model          = 3;
+  repeated float vector = 4;
+  int32 chunk_no        = 5;  // 0 for news (one vector per article)
+}
+
+message SearchNewsRequest {
+  string query          = 1;
+  repeated float vector = 2;  // empty: keywords only
+  string model          = 3;
+  int32 limit           = 4;
+  int32 days            = 5;
+}
+
+message NewsResult {
+  int64 article_id    = 1;
+  string source       = 2;
+  string url          = 3;
+  string title        = 4;
+  string text         = 5;
+  int64 published_at  = 6;
+  double score        = 7;
+  int32 chunk_no      = 8;  // the best-scoring chunk
+}
+
+message NewsResults {
+  repeated NewsResult results = 1;
+}
+
+message ClaimNewsRunRequest {
+  string day = 1;  // YYYY-MM-DD
+}
+
+message PurgeNewsRequest {
+  int32 older_than_days = 1;
 }
