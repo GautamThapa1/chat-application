@@ -349,6 +349,22 @@ _ENTRY_ID = _schema("INTEGER", description="The journal entry's numeric ID.", mi
 
 FUNCTION_DECLARATIONS += [
     types.FunctionDeclaration(
+        name="search_news",
+        description=(
+            "Search the stored news articles (shared, fetched daily) by meaning and "
+            "keywords. Results are numbered: cite them as [n]; never write a link."
+        ),
+        parameters=_object_schema(
+            {
+                "query": _schema("STRING", description="What to look for.", min_length=1),
+                "days": types.Schema(
+                    type="INTEGER", minimum=1, maximum=30,
+                    description="How many days back to look (1 to 30). Default 7."),
+            },
+            required=["query"],
+        ),
+    ),
+    types.FunctionDeclaration(
         name="propose_journal_entry",
         description=(
             "Draft a journal entry about something that happened to the user. "
@@ -568,6 +584,7 @@ _TOOL_FIELDS = {
     ),
     "search_notes": ({"keyword"}, {"keyword"}),
     "search_memories": ({"keyword"}, {"keyword"}),
+    "search_news": ({"query"}, {"query", "days"}),
     "list_notes": (set(), set()),
     "list_memories": (set(), set()),
     "clear_memories": (set(), set()),
@@ -856,6 +873,14 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
         if not isinstance(keyword, str) or not keyword.strip():
             raise ValueError("The keyword must be a non-empty string.")
         arguments = {**arguments, "keyword": keyword.strip()}
+    elif name == "search_news":
+        query = arguments.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("The query must be a non-empty string.")
+        days = arguments.get("days", 7)
+        if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 30:
+            raise ValueError("The days must be a whole number from 1 to 30.")
+        arguments = {**arguments, "query": query.strip()[:300], "days": days}
     elif name == "create_tasks":
         # Each task is validated on its own later, so one bad entry is reported.
         tasks = arguments.get("tasks")
@@ -1365,6 +1390,13 @@ def _dispatch_tool_call(
     if name == "delete_memory":
         title = ports.data().memory_title(user_id, args["memory_id"])
         return _delete_card(name, "memory_id", args["memory_id"], "memory", title, user_id, control)
+
+    if name == "search_news":
+        from backend.llm import news_tools
+
+        response, browser = news_tools.search(
+            user_id, args["query"], args["days"], gemini_client, control)
+        return ToolExecutionResult(response, browser=browser)
 
     if name in {"search_notes", "list_notes", "search_memories", "list_memories"}:
         is_memory = name in {"search_memories", "list_memories"}

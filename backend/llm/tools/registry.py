@@ -6,6 +6,7 @@ from backend.llm.schemas import DECLARATIONS_BY_NAME
 from backend.llm.tools.books import BOOK_TOOL_NAMES
 from backend.llm.tools.journal import JOURNAL_TOOL_NAMES
 from backend.llm.tools.memories import MEMORY_TOOL_NAMES
+from backend.llm.tools.news import NEWS_TOOL_NAMES
 from backend.llm.tools.notes import NOTE_TOOL_NAMES
 from backend.llm.tools.tasks import TASK_TOOL_NAMES
 from backend.llm.tools.trackers import TRACKER_TOOL_NAMES
@@ -13,7 +14,7 @@ from backend.llm.tools.wrappers import make_dispatch_tool
 
 ALL_TOOL_NAMES = (
     NOTE_TOOL_NAMES + MEMORY_TOOL_NAMES + TASK_TOOL_NAMES + JOURNAL_TOOL_NAMES
-    + TRACKER_TOOL_NAMES + BOOK_TOOL_NAMES
+    + TRACKER_TOOL_NAMES + BOOK_TOOL_NAMES + NEWS_TOOL_NAMES
 )
 
 

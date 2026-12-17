@@ -156,5 +156,5 @@ def test_the_call_budget_stops_the_run(tmp_path):
 
 def test_the_shipped_core_set_is_small_and_covers_every_route():
     core = [c for c in ev.load_cases() if c.get("core")]
-    assert 15 <= len(core) <= 22
+    assert 15 <= len(core) <= 23
     assert {a for c in core for a in c["expect"]} == set(supervisor.ROUTABLE)

@@ -19,6 +19,7 @@ from backend.llm.adapter import (
     tool_messages_to_gemini_content,
 )
 from backend.llm import flow
+from backend.llm.citations import render_citations
 from backend.llm.graph import task_snapshot
 from backend.llm.graph.state import AgentState
 from backend.llm.config import (
@@ -221,6 +222,32 @@ async def stream_model_call(
     return content, calls, text, finish_reason, True
 
 
+def _held(writer):
+    """A writer that keeps the model's text instead of streaming it, so code can
+    write the citations first (the news specialist), and the text so far."""
+    held: list[str] = []
+
+    def hold(event):
+        if event.get("kind") == "chunk":
+            held.append(event["text"])
+        else:
+            writer(event)
+
+    return hold, held
+
+
+def _release(held: list[str], separator: str, control, writer) -> str:
+    """Show the held text once, with its [n] turned into links (or dropped) and
+    every other link removed; returns what was shown."""
+    raw = "".join(held)
+    raw = raw[len(separator):] if separator and raw.startswith(separator) else raw
+    body = render_citations(raw, control.news_sources)
+    if not body:
+        return ""
+    writer({"kind": "chunk", "text": separator + body})
+    return separator + body
+
+
 def make_agent_node(spec: AgentSpec):
     """A Gemini node for one agent: stream its first call, then loop with tools."""
 
@@ -273,10 +300,14 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
     pending_tools = _pending_tool_messages(messages)
     if agent_calls == 0:  # this agent's first call of the turn streams
         separator = "\n\n" if emitted_text else ""
+        model_writer, held = _held(writer) if spec.name == "news" else (writer, None)
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
             app_context, contents=sent(contents), config=configured(spec.tool_config),
-            writer=writer, separator=separator, agent=spec.name,
+            writer=model_writer, separator=separator, agent=spec.name,
         )
+        if held is not None and not empty:
+            streamed_text = _release(held, separator, control, writer)
+            empty = not (calls or streamed_text)
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
             writer({"kind": "chunk", "text": streamed_text})
@@ -306,10 +337,14 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         no_tools = round_index > MAX_TOOL_ROUNDS
         generation_config = spec.final_config if no_tools else spec.tool_config
         separator = "\n\n" if emitted_text else ""
+        model_writer, held = _held(writer) if spec.name == "news" else (writer, None)
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
             app_context, contents=sent(contents), config=configured(generation_config),
-            writer=writer, separator=separator, agent=spec.name,
+            writer=model_writer, separator=separator, agent=spec.name,
         )
+        if held is not None and not empty:
+            streamed_text = _release(held, separator, control, writer)
+            empty = not (calls or streamed_text)
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
             writer({"kind": "chunk", "text": streamed_text})

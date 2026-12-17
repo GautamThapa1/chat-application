@@ -84,6 +84,9 @@ class TurnControl:
     # {"task_id": {ids}, ...}: ids that list, search or create results gave
     # this turn. A change by id must use one of them (gemini_chat._unseen_id).
     seen_ids: dict = field(default_factory=dict)
+    # The news sources this turn's searches numbered, in order: code turns the
+    # model's [n] into links (citations.py); the model never sees a link.
+    news_sources: list = field(default_factory=list)
     # The tasks specialist's {"snapshot", "at"} for this turn (Task 6b).
     task_snapshot: dict = field(default_factory=dict)
 

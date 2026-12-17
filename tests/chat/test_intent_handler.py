@@ -78,6 +78,7 @@ def test_native_tools_declare_all_supported_operations():
         "list_books",
         "update_book",
         "delete_book",
+        "search_news",
     }
 
 
@@ -469,7 +470,7 @@ def test_listed_tool_without_a_handler_completes_nothing(monkeypatch):
 
 READ_TOOLS = {
     "search_notes", "search_memories", "list_notes", "list_memories", "list_tasks",
-    "list_journal_entries", "list_tracker_records", "list_books",
+    "list_journal_entries", "list_tracker_records", "list_books", "search_news",
 }
 
 

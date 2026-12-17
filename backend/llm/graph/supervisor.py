@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from google.genai import types
 from langchain_core.messages import AIMessage, RemoveMessage
@@ -77,12 +79,17 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         COMMON + ("Using tools",) + CARE,
         ("propose_book_record", "list_books", "update_book", "delete_book"),
     ),
+    "news": (
+        COMMON + ("Using tools",) + CARE,
+        ("search_news",),
+    ),
     # Not a tool loop (see journal_question.py).
     "journal_question": (("Formatting",) + CARE, ()),
     # Not a tool loop (see web.py): one reading call that can call nothing.
     "web": (("Formatting",) + CARE, ()),
 }
-SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers", "books")  # run tools
+SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers", "books", "news")  # run tools
+NEWS = "news"  # offered only while NEWS_FEEDS is set (news_transfers)
 WEB = "web"
 QUESTION = "journal_question"
 JOURNAL_AGENTS = ("journal", QUESTION)
@@ -94,7 +101,8 @@ ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION)
 _PAGE_WORDS = {"more", "show more", "next page"}
 # How a part that did not fit is named to the user.
 _LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question",
-           TRACKER_QUESTION: "totals question", BOOK_QUESTION: "books question"}
+           TRACKER_QUESTION: "totals question", BOOK_QUESTION: "books question",
+           NEWS: "news search"}
 _SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 _TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
@@ -201,6 +209,39 @@ TRANSFERS = [
 ]
 
 
+def news_enabled() -> bool:
+    return bool(os.getenv("NEWS_FEEDS", "").strip())
+
+
+def news_subject() -> str:
+    """What the configured feed covers, read from its URL: `owner/repo` for a
+    GitHub releases feed, else the site's name."""
+    feeds = os.getenv("NEWS_FEEDS", "").replace(",", " ").split()
+    parts = urlsplit(feeds[0]) if feeds else urlsplit("")
+    path = [p for p in parts.path.split("/") if p]
+    if parts.hostname == "github.com" and len(path) >= 2:
+        return f"{path[0]}/{path[1]}"
+    return parts.hostname or "the configured feed"
+
+
+def news_transfers() -> list[types.FunctionDeclaration]:
+    """The news hand-off, only while a feed is configured: the stored articles
+    cover one project, so the router is told which."""
+    if not news_enabled():
+        return []
+    return [_transfer(NEWS, "answer from stored articles about releases, versions and "
+                            f"announcements of {news_subject()}, with citations")]
+
+
+def news_router_lines() -> str:
+    return f"""# News
+- Questions about releases, versions or announcements of {news_subject()} (what
+  changed, what is the latest version), or about "my news" or "the digest":
+  transfer_to_news.
+- Every other news or current-events question, and anything ambiguous:
+  transfer_to_web, not transfer_to_news."""
+
+
 def _specialist_spec(name: str) -> AgentSpec:
     prompt = agent_prompt(name)
     _, tool_names = AGENTS[name]
@@ -248,12 +289,18 @@ BOOK_ROUTER_LINES = """# Books
   period."""
 
 
-def _router_config(with_books: bool) -> types.GenerateContentConfig:
-    prompt = agent_prompt("router")
+def router_lines(with_books: bool, with_news: bool) -> str:
+    """The router's instruction: its prompt, plus the lines for what is on."""
+    return "\n\n".join([agent_prompt("router"),
+                         *([BOOK_ROUTER_LINES] if with_books else []),
+                         *([news_router_lines()] if with_news else [])])
+
+
+def _router_config(with_books: bool, with_news: bool = False) -> types.GenerateContentConfig:
     return types.GenerateContentConfig(
-        system_instruction=f"{prompt}\n\n{BOOK_ROUTER_LINES}" if with_books else prompt,
+        system_instruction=router_lines(with_books, with_news),
         tools=[types.Tool(function_declarations=TRANSFERS + (
-            BOOK_TRANSFERS if with_books else []))],
+            BOOK_TRANSFERS if with_books else []) + (news_transfers() if with_news else []))],
         tool_config=types.ToolConfig(
             function_calling_config=types.FunctionCallingConfig(mode="AUTO")
         ),
@@ -262,6 +309,13 @@ def _router_config(with_books: bool) -> types.GenerateContentConfig:
 
 ROUTER_CONFIG = _router_config(False)
 ROUTER_CONFIG_WITH_BOOKS = _router_config(True)
+
+
+def router_config(with_books: bool) -> types.GenerateContentConfig:
+    """This turn's router: the fixed configs, or one rebuilt while news is on."""
+    if news_enabled():
+        return _router_config(with_books, True)
+    return ROUTER_CONFIG_WITH_BOOKS if with_books else ROUTER_CONFIG
 
 
 def known_agent(name: str) -> str | None:
@@ -367,8 +421,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     with_books = await asyncio.to_thread(book_question.books_on, app_context["user_id"])
     _, calls, streamed_text, finish_reason, empty = await stream_model_call(
         app_context, contents=list(state.get("contents", [])),
-        config=_with_time(ROUTER_CONFIG_WITH_BOOKS if with_books else ROUTER_CONFIG,
-                          control.time_context),
+        config=_with_time(router_config(with_books), control.time_context),
         writer=writer, agent="router",
     )
     if empty:  # answered directly with the fixed reply
@@ -380,6 +433,8 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         agent = known_agent(call.name or "")
         if agent in BOOK_AGENTS and not with_books:
             agent = None  # books were not offered this turn
+        if agent == NEWS and not news_enabled():
+            agent = None  # news was not offered this turn
         if agent is None:
             unknown.append(call.name or "")
         elif agent != (call.name or "").removeprefix("transfer_to_"):

@@ -169,6 +169,15 @@ class RecordsClient:
                            records_pb2.GetJournalEntriesRequest(ids=list(ids)), user_id)
         return [_entry(e) for e in found.entries]
 
+    def news_search(self, user_id: int, query: str, vector: list[float] | None, model: str,
+                    days: int, limit: int) -> list[dict]:
+        found = self._call("SearchNews", records_pb2.SearchNewsRequest(
+            query=query, vector=vector or [], model=model or "", days=days, limit=limit),
+            user_id)
+        return [{"article_id": r.article_id, "source": r.source, "url": r.url,
+                 "title": r.title, "text": r.text, "published_at": r.published_at,
+                 "score": r.score} for r in found.results]
+
     def journal_search(self, user_id: int, start: date | None, end: date | None,
                        category: str = "", topic: str = "",
                        vector: list[float] | None = None, model: str = "") -> list[int]:
