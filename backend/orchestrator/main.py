@@ -31,6 +31,7 @@ from backend.orchestrator import turns
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator import proposals, records_client
 from backend.orchestrator.llm_ports import RecordsAdapter
+from backend.orchestrator.news_worker import NewsWorker
 from backend.orchestrator.reminders_worker import ReminderWorker
 from backend.generated import auth_pb2_grpc, chat_pb2_grpc, records_pb2_grpc
 from backend.orchestrator import (
@@ -108,6 +109,9 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     reminders = ReminderWorker.from_env(records_sync)  # Web Push goes out from here too
     if reminders is not None:
         reminders.start()
+    news = NewsWorker.from_env(gemini_client, records_sync)  # off unless NEWS_FEEDS is set
+    if news is not None:
+        news.start()
     logging.getLogger(__name__).info("Web app runs turns: %s", turns.startup_summary())
     try:
         yield # pasue point to give handle to FastAPI
@@ -116,6 +120,8 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
         await asyncio.to_thread(embeddings.stop)
         if reminders is not None:
             await asyncio.to_thread(reminders.stop)
+        if news is not None:
+            await asyncio.to_thread(news.stop)
         records_sync_channel.close()
         sync_channel.close()
         gemini_client.close()

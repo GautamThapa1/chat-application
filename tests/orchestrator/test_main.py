@@ -48,6 +48,8 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
     monkeypatch.setattr(main.EmbeddingWorker, "from_gemini", Mock(return_value=worker))
     reminders = Mock()
     monkeypatch.setattr(main.ReminderWorker, "from_env", Mock(return_value=reminders))
+    news = Mock()
+    monkeypatch.setattr(main.NewsWorker, "from_env", Mock(return_value=news))
 
     app = FastAPI()
 
@@ -66,6 +68,7 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
         assert app.state.turn_runner.gemini_client is fake_gemini
         worker.start.assert_called_once()
         reminders.start.assert_called_once()
+        news.start.assert_called_once()
 
         assert fake_channel.close.await_count == 0
 
@@ -73,6 +76,7 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
     assert fake_sync_channel.close.call_count == 2  # chat's and records' sync channels
     worker.stop.assert_called_once()
     reminders.stop.assert_called_once()
+    news.stop.assert_called_once()
     fake_gemini.close.assert_called_once()
 
 
