@@ -175,5 +175,4 @@ def fetch_feed(client: httpx.Client, url: str, *, max_items: int,
     except Exception as exc:  # a feed must never break the worker
         logger.warning("News feed failed: %s", type(exc).__name__)
         return []
-    logger.info("News feed read: %d items", len(items))
     return items

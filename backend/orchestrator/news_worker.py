@@ -35,7 +35,7 @@ from backend.orchestrator.news_fetcher import fetch_feed
 
 logger = logging.getLogger(__name__)
 
-MAX_FEEDS = 1  # the first release has one feed; more needs the plan extended
+MAX_FEEDS = 3
 _RPC_TIMEOUT_SECONDS = 30
 _EMBED_BATCH = 20
 _FEED_READ_LIMIT = 200  # read generously, then keep the newest (feeds are not always sorted)
@@ -77,7 +77,10 @@ class NewsWorker:
 
     @classmethod
     def from_env(cls, gemini_client, records_stub) -> "NewsWorker | None":
-        feeds = os.getenv("NEWS_FEEDS", "").replace(",", " ").split()
+        feeds = []
+        for url in os.getenv("NEWS_FEEDS", "").replace(",", " ").split():
+            if url.rstrip("/") not in [seen.rstrip("/") for seen in feeds]:
+                feeds.append(url)  # the same feed twice is read once
         if not feeds:
             return None
         if len(feeds) > MAX_FEEDS:
@@ -139,17 +142,22 @@ class NewsWorker:
         items = []
         client = self._http or httpx.Client()
         try:
-            for url in self._feeds:
+            for number, url in enumerate(self._feeds, 1):
                 try:
-                    items.extend(fetch_feed(client, url, max_items=_FEED_READ_LIMIT,
-                                            max_text_chars=self._max_text_chars))
+                    found = fetch_feed(client, url, max_items=_FEED_READ_LIMIT,
+                                       max_text_chars=self._max_text_chars)
                 except Exception as exc:  # fetch_feed does not raise; belt and braces
-                    logger.warning("News feed failed: %s", type(exc).__name__)
+                    logger.warning("News feed %d of %d failed: %s", number, len(self._feeds),
+                                   type(exc).__name__)
+                    continue
+                # The cap is per feed: a busy feed must not push out a quiet one.
+                found.sort(key=lambda item: item.published_at, reverse=True)
+                logger.info("News feed %d of %d read: %d items", number, len(self._feeds),
+                            len(found))
+                items.extend(found[:self._max_articles])
         finally:
             if self._http is None:
                 client.close()
-        items.sort(key=lambda item: item.published_at, reverse=True)
-        items = items[:self._max_articles]
         if items:
             self._records.UpsertNewsArticles(
                 records_pb2.UpsertNewsArticlesRequest(articles=[
