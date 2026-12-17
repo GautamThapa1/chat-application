@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 _MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()\s]|\([^)\s]*\)|\s+\"[^\"]*\")*\)")
 _BARE_LINK = re.compile(
-    r"(?:\b[a-z][a-z0-9+.-]*://|\bwww\.|\b(?:javascript|data|vbscript|mailto):)\S*",
+    r"(?:\b[a-z][a-z0-9+.-]*://|\bwww\.|\b(?:javascript|data|vbscript|mailto):)\S+",
     re.IGNORECASE)
 _CITATION = re.compile(r"\[(\d+)\]")
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \t]+([.,;:!?)])")

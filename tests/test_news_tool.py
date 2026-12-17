@@ -168,3 +168,10 @@ def test_reply_with_invented_link_is_cleaned_in_the_turn(user, monkeypatch):
     assert "evil" not in reply and "[9]" not in reply
     assert "[tool: 1](https://github.com/acme/tool/releases/tag/1)" in reply
     assert not any("evil" in str(e) for e in events)
+
+
+def test_render_citations_keeps_ordinary_words_that_end_in_a_colon():
+    out = render_citations("The data: shows growth. Note: javascript:alert(1) and data:text/x.",
+                           [])
+    assert out.startswith("The data: shows growth. Note:")
+    assert "alert" not in out and "text/x" not in out
