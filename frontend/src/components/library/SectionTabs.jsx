@@ -18,13 +18,15 @@ export default function SectionTabs() {
   const { state, actions } = useStore();
   const current = state.library.section;
   const refs = useRef({});
-  // Books and news show only while the server has them switched on.
+  // Books show only while the server has them switched on. News is a bar of
+  // its own below the icons, shown only while news is on.
   const sections = LIBRARY_SECTIONS.filter((name) => (
-    (name !== "books" || state.library.booksEnabled) && (name !== "news" || state.library.newsEnabled)
+    name !== "news" && (name !== "books" || state.library.booksEnabled)
   ));
+  const newsOn = state.library.newsEnabled;
 
   const move = (event) => {
-    const at = sections.indexOf(current);
+    const at = Math.max(sections.indexOf(current), 0);
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     let next;
     if (step) next = sections[(at + step + sections.length) % sections.length];
@@ -37,6 +39,7 @@ export default function SectionTabs() {
   };
 
   return (
+    <>
     <div id="library-tabs" className="library-tabs" role="tablist" aria-label="Show in sidebar">
       {sections.map((name) => {
         const selected = name === current;
@@ -63,5 +66,19 @@ export default function SectionTabs() {
         );
       })}
     </div>
+    {newsOn && (
+      <button
+        type="button"
+        id="library-tab-news"
+        className="news-bar"
+        aria-pressed={current === "news"}
+        aria-controls="library-panel"
+        onClick={() => void actions.openSection("news")}
+      >
+        <Icon name={ICONS.news} />
+        <span>{SECTION_LABELS.news}</span>
+      </button>
+    )}
+    </>
   );
 }

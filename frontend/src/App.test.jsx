@@ -4660,21 +4660,36 @@ const article = (changes = {}) => ({
 
 async function newsPage(news) {
   const page = await boot({ db: { ...libraryDb(), news } });
-  await openTab(page, "News");
+  await tick(20);
+  page.click(page.$("#library-tab-news"));
+  await tick(20);
   return page;
 }
 
-test("the news tab shows only while news is switched on", async () => {
+test("the news tab is its own long bar, apart from the icon row, and only while news is on", async () => {
   const off = await boot();
   await tick(20);
   assert.equal(off.$("#library-tab-news"), null);
   const on = await boot({ db: { ...libraryDb(), news: { articles: [article()] } } });
   await tick(20);
-  assert.ok(on.$("#library-tab-news"));
-  // Its own icon: two tabs that look the same are hard to tell apart.
-  for (const other of ["notes", "journal", "memories"]) {
-    assert.notEqual(on.$("#library-tab-news").innerHTML, on.$(`#library-tab-${other}`).innerHTML);
-  }
+  const bar = on.$("#library-tab-news");
+  assert.ok(bar);
+  const tabs = bar.previousElementSibling; // this page's icon row (the "off" page is still in the document)
+  assert.equal(tabs.id, "library-tabs");
+  assert.equal(tabs.querySelector("#library-tab-news"), null); // not one of the icon tabs
+  assert.ok(bar.classList.contains("news-bar"));
+  assert.match(bar.textContent, /News/); // named in words, on every screen
+  assert.equal(bar.getAttribute("aria-pressed"), "false");
+  assert.deepEqual([...tabs.querySelectorAll("[role=tab]")].map((t) => t.getAttribute("aria-label")),
+    ["Chats", "Notes", "Tasks", "Journal", "Trackers", "Memories"]);
+  on.click(bar);
+  await tick(20);
+  assert.equal(bar.getAttribute("aria-pressed"), "true");
+  assert.equal(on.store.state.library.section, "news");
+  assert.equal(tabs.querySelector("[aria-selected=true]"), null); // only one place is selected
+  on.click(tabs.querySelector("#library-tab-notes"));
+  await tick(20);
+  assert.equal(bar.getAttribute("aria-pressed"), "false");
 });
 
 test("the news list shows a status strip and the newest articles first, with no delete", async () => {
