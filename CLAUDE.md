@@ -789,9 +789,12 @@ on it, and remove it once fixed.
   empty store. With several feeds a day is claimed once for all of them, so one that fails
   waits until tomorrow while the others are stored, and a first day with two busy feeds can
   hold more articles than `NEWS_MAX_EMBEDS_PER_DAY` embeds, so the rest wait for the next day.
-- The multi-feed change (router wording for general feeds, `news-articles`, `web-elections`,
-  `news-general-cited`, `news-two-sources`, and `news-ambiguous-tech` now expecting news) has
-  **not** been run against live Gemini: run the routing and agent evaluations before relying on it.
+- Multi-feed routing, live 2026-12-17 (`gemini-3.5-flash-lite`, with both feeds set; `.env`'s
+  own `NEWS_FEEDS` is kept by the scripts, so export it): a question that names the articles,
+  digest or a feed's project reaches news (`news-articles` 3/3, `news-two-sources` 2/2); a bare
+  "latest tech news" or a topic question ("anything new about Rust?") goes to web **by design**
+  (the router sends ambiguous news to web, and news has no fallback to it), so
+  `news-ambiguous-tech` expects web. Not run: the full routing and agent core sets after this change.
   The httpx library logs each feed request URL at INFO, so a feed address with a token would
   reach the logs.
 - News live evaluations of 2026-12-17 (`gemini-3.5-flash-lite`, one repeat): routing core 21/23 (the

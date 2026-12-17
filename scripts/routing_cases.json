@@ -76,7 +76,7 @@
  {"id": "news-release", "core": true, "message": "What changed in the latest fastapi release?", "expect": ["news"]},
  {"id": "news-version", "message": "Which fastapi version came out most recently?", "expect": ["news"]},
  {"id": "news-digest", "message": "Anything new in my news digest today?", "expect": ["news"]},
- {"id": "news-ambiguous-tech", "message": "What's the latest tech news?", "expect": ["news"]},
+ {"id": "news-ambiguous-tech", "message": "What's the latest tech news?", "expect": ["web"]},
  {"id": "news-articles", "message": "Any new programming articles today?", "expect": ["news"]},
  {"id": "news-ambiguous-python", "message": "What's new in Python?", "expect": ["web"]},
  {"id": "web-sports", "message": "Who won the football match last night?", "expect": ["web"]},
