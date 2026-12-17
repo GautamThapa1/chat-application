@@ -220,7 +220,7 @@ function emptySection() {
     items: [], total: 0, loading: false, error: "", notice: "", loaded: false, seq: 0,
     expanded: null, editing: null, editError: "", busyId: null,
     month: "", monthTotals: [], // trackers only
-    status: null, // news only: { feed, indexed, lastRun }
+    status: null, // news only: { feeds, indexed, lastRun }
   };
 }
 
@@ -616,7 +616,10 @@ export function createChatStore() {
       if (name === "news") {
         state.library.newsEnabled = Boolean(response.data.enabled);
         section.status = {
-          feed: response.data.feed || "", indexed: response.data.indexed || 0,
+          // The sources' names; an older server sends only the joined `feed`.
+          feeds: response.data.feeds?.length ? response.data.feeds
+            : (response.data.feed ? [response.data.feed] : []),
+          indexed: response.data.indexed || 0,
           lastRun: response.data.last_run || "",
         };
       }

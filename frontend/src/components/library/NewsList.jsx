@@ -25,7 +25,7 @@ function Article({ article }) {
       {isWebLink(article.url) && (
         <div className="library-actions">
           <a className="button secondary" href={article.url} target="_blank" rel="noopener noreferrer">
-            Open release
+            Open article
           </a>
         </div>
       )}
@@ -41,7 +41,7 @@ export default function NewsList() {
     <>
       {status && (
         <p className="library-note news-status">
-          {[status.feed, status.lastRun ? `Last run ${formatDay(status.lastRun)}` : "No run yet",
+          {[status.feeds.join(" · "), status.lastRun ? `Last run ${formatDay(status.lastRun)}` : "No run yet",
             `${total} stored · ${status.indexed} indexed`].filter(Boolean).join(" — ")}
         </p>
       )}

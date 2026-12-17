@@ -202,7 +202,8 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
     if (path.startsWith("/api/news") && method === "GET") {
       const news = db.news;
       return news
-        ? json({ enabled: true, feed: "fastapi/fastapi", articles: structuredClone(news.articles),
+        ? json({ enabled: true, feed: news.feed ?? "fastapi/fastapi",
+                 ...(news.feeds ? { feeds: news.feeds } : {}), articles: structuredClone(news.articles),
                  total: news.articles.length, indexed: news.indexed ?? 0, last_run: news.last_run ?? "" })
         : json({ enabled: false, feed: "", articles: [], total: 0, indexed: 0, last_run: "" });
     }
@@ -4703,6 +4704,19 @@ test("the news list shows a status strip and the newest articles first, with no 
   assert.match(strip.textContent, /2 stored · 1 indexed/);
   assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent), ["Newer", "Older"]);
   assert.equal(page.$("#library-panel .library-item-delete"), null);
+});
+
+test("the status strip names every source, or the one feed an older server names", async () => {
+  const two = await newsPage({
+    articles: [article()], feed: "fastapi/fastapi and dev.to", feeds: ["fastapi/fastapi", "dev.to"],
+  });
+  const strip = two.$("#library-panel .news-status");
+  assert.match(strip.textContent, /fastapi\/fastapi · dev\.to/);
+  assert.doesNotMatch(strip.textContent, /https?:/); // never an address
+  assert.doesNotMatch(strip.textContent, / and dev\.to/); // the list is used, not the joined phrase
+  document.body.innerHTML = "";
+  const old = await newsPage({ articles: [article()], feed: "fastapi/fastapi" });
+  assert.match(old.$("#library-panel .news-status").textContent, /^fastapi\/fastapi/);
 });
 
 test("an open news row shows plain text and a safe link", async () => {

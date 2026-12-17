@@ -56,9 +56,9 @@ services:
         value: "5"
       - key: WEB_SEARCH_TRUSTED_DOMAINS
         value: ""            # empty: the built-in list
-      # News from one feed (off while NEWS_FEEDS is empty)
+      # News from up to three feeds (off while NEWS_FEEDS is empty)
       - key: NEWS_FEEDS
-        value: ""            # one GitHub releases.atom URL
+        value: ""            # feed URLs, space separated (a GitHub releases.atom, https://dev.to/feed)
       - key: NEWS_RUN_AT
         value: "06:00"
       - key: NEWS_TIMEZONE

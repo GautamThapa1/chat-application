@@ -111,7 +111,7 @@ services:
       WEB_SEARCH_USER_MONTHLY_LIMIT: ${WEB_SEARCH_USER_MONTHLY_LIMIT:-100}
       WEB_SEARCH_MAX_RESULTS: ${WEB_SEARCH_MAX_RESULTS:-5}
       WEB_SEARCH_TRUSTED_DOMAINS: ${WEB_SEARCH_TRUSTED_DOMAINS:-}
-      NEWS_FEEDS: ${NEWS_FEEDS:-}   # empty: news is off; one feed URL (a GitHub releases.atom)
+      NEWS_FEEDS: ${NEWS_FEEDS:-}   # empty: news is off; up to three feed URLs, space separated
       NEWS_RUN_AT: ${NEWS_RUN_AT:-06:00}
       NEWS_TIMEZONE: ${NEWS_TIMEZONE:-}   # empty: LOG_TIMEZONE
       NEWS_RETENTION_DAYS: ${NEWS_RETENTION_DAYS:-14}

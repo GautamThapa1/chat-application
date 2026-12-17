@@ -290,8 +290,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `No books finished in <range>.`). A book transfer while books are off counts as unknown. A Save
   after books were switched off is refused ("Books are turned off.") and the card stays.
 - **News** (only while `NEWS_FEEDS` is set: the router is offered `transfer_to_news` and
-  `news_router_lines`, which name the feed's project read from its URL; other news or
-  current-events questions stay with `transfer_to_web`): `transfer_to_news` is a tool
+  `news_router_lines`, built from one phrase that names each feed read from its URL: a GitHub
+  releases feed as releases, versions and announcements of `owner/repo`, any other feed as
+  recent programming news and articles from its host; other news or current-events questions
+  stay with `transfer_to_web`): `transfer_to_news` is a tool
   specialist whose one tool, `search_news` ([news_tools.py](backend/llm/news_tools.py)), only reads.
   Results are numbered across the turn (`TurnControl.news_sources`); the model cites `[n]` and
   never sees or writes a link. The news agent's text is **held** (`nodes._held`) and shown once,
@@ -466,10 +468,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   the user's own action; the model still cannot reach them.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
   `enabled`, like books): the stored articles newest first, paged, each row opening to its text
-  (plain text nodes, never HTML or Markdown) and an "Open release" link for `http`/`https` URLs,
-  under a status strip (feed name, last run day, stored and indexed counts; `ListNews` counts a
-  vector as indexed only if it matches the article's current text). The route sends the feed's
-  short name (`news_subject`), never the feed address. No edit, delete or refetch, and no
+  (plain text nodes, never HTML or Markdown) and an "Open article" link for `http`/`https` URLs,
+  under a status strip (the sources' names from `feeds`, last run day, stored and indexed counts; `ListNews` counts a
+  vector as indexed only if it matches the article's current text). The route sends the sources'
+  short names (`news_subjects`, and `feed`, the same joined, for older browsers), never a feed address. No edit, delete or refetch, and no
   `SECTION_FOR_TOOL` entry: the chat only reads news.
 - Chat titles come from the first message (`conversation_title_from_message`): a long one is cut
   where a phrase ends (a comma or a joining word) or else at a word, with "…".
@@ -508,10 +510,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `UpsertNewsVector`, `ClaimNewsRun`, `PurgeNews`; natural-key upserts by URL and content hash, no
   `idempotency_keys`, since the worker has no user) and `SearchNews` and `ListNews` (the sidebar) only read. A changed text
   drops its vectors; a vector for an old hash is refused. `NewsWorker` (web app, one pass per 60 s)
-  claims the local date (`ClaimNewsRun`), fetches the feed, stores the newest
-  `NEWS_MAX_ARTICLES_PER_RUN`, purges by fetch time, then embeds pending articles up to
+  claims the local date (`ClaimNewsRun`), fetches each feed (one failing does not stop the
+  others), stores the newest `NEWS_MAX_ARTICLES_PER_RUN` of **each feed**, purges by fetch time, then embeds pending articles up to
   `NEWS_MAX_EMBEDS_PER_DAY`; a failed embedding ends the pass and a failed fetch waits for tomorrow.
-  `NEWS_FEEDS` accepts one feed (`MAX_FEEDS`); the app refuses to start with more.
+  `NEWS_FEEDS` accepts up to three feeds (`MAX_FEEDS`; a repeated URL is read once); the app
+  refuses to start with more.
 - A `Create*` in records refuses fields that did not go through `Normalize` (it normalises
   again and compares): the tools call `ports.records().normalize(...)` first.
 - Notes and memories share one `items` table with a `kind` column, one embedding job queue and one
@@ -738,12 +741,12 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
 - **Web search:** `TAVILY_API_KEY` (secret), `WEB_SEARCH_DAILY_LIMIT` (20 per user),
   `WEB_SEARCH_MONTHLY_LIMIT` (800), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
   `WEB_SEARCH_MAX_RESULTS` (5), `WEB_SEARCH_TRUSTED_DOMAINS`.
-- **News:** `NEWS_FEEDS` (one `http`/`https` URL, empty = off; more than one is refused at startup),
+- **News:** `NEWS_FEEDS` (up to three `http`/`https` URLs, space or comma separated, empty = off; more is refused at startup),
   `NEWS_RUN_AT` (`06:00`), `NEWS_TIMEZONE` (else `LOG_TIMEZONE`, else `UTC`), `NEWS_RETENTION_DAYS`
-  (14), `NEWS_MAX_ARTICLES_PER_RUN` (30), `NEWS_MAX_EMBEDS_PER_DAY` (60), `NEWS_MAX_TEXT_CHARS`
+  (14), `NEWS_MAX_ARTICLES_PER_RUN` (30, per feed), `NEWS_MAX_EMBEDS_PER_DAY` (60, all feeds), `NEWS_MAX_TEXT_CHARS`
   (4000). Web app only. The news evaluation cases are written for
-  `https://github.com/fastapi/fastapi/releases.atom`; the scripts set `NEWS_FEEDS` to it when a
-  case needs news.
+  `https://github.com/fastapi/fastapi/releases.atom` and `https://dev.to/feed`; the scripts set
+  `NEWS_FEEDS` to both when a case needs news.
 - **Trackers:** `TRACKER_CURRENCY` (`Rs`; the label before money in totals, empty for none) and
   `VITE_TRACKER_CURRENCY` (the same for the card, fixed at build time: a Docker build arg).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
@@ -783,7 +786,14 @@ on it, and remove it once fixed.
   so a feed or store failure waits until tomorrow. Purge goes by fetch time, so a very old entry
   that stays in the feed is fetched again after its purge. The agent news cases share one records
   database: a fresh `RECORDS_DB_PATH` per run, and `news-nothing-matches` tests "no match", not an
-  empty store.
+  empty store. With several feeds a day is claimed once for all of them, so one that fails
+  waits until tomorrow while the others are stored, and a first day with two busy feeds can
+  hold more articles than `NEWS_MAX_EMBEDS_PER_DAY` embeds, so the rest wait for the next day.
+- The multi-feed change (router wording for general feeds, `news-articles`, `web-elections`,
+  `news-general-cited`, `news-two-sources`, and `news-ambiguous-tech` now expecting news) has
+  **not** been run against live Gemini: run the routing and agent evaluations before relying on it.
+  The httpx library logs each feed request URL at INFO, so a feed address with a token would
+  reach the logs.
 - News live evaluations of 2026-12-17 (`gemini-3.5-flash-lite`, one repeat): routing core 21/23 (the
   two misses are the `books-*` cases, which need books on) with no existing case worse than the
   pre-news router (`compare`: 19 cases in both, 1 better, 0 worse); `news-` routing cases and the
