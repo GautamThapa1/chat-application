@@ -5306,3 +5306,17 @@ test("password screens close on Back, and the temporary password goes", async ()
   await tick(20);
   assert.equal(page.$(".password-panel"), null);
 });
+
+test("password change shows Saving, then a success notice", async () => {
+  const held = deferred();
+  const { page, fill } = await passwordPage({ held: held.promise });
+  const save = () => page.$("#password-form button[type=submit]");
+  fill("old-password", "new-password", "new-password");
+  await tick(20);
+  assert.equal(save().textContent, "Saving…");
+  assert.ok(save().querySelector(".spinner"));
+  held.release();
+  await tick(20);
+  assert.equal(save().textContent, "Save");
+  assert.match(page.$(".password-done").textContent, /Password changed\. Your other devices were signed out\./);
+});

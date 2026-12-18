@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useStore } from "../StoreContext.js";
+import Icon from "./Icon.jsx";
+import Spinner from "./Spinner.jsx";
 
 const FIELDS = [
   ["current", "Current password", "current-password"],
@@ -37,9 +39,17 @@ export default function PasswordPanel() {
           </label>
         ))}
         {error && <p className="pending-error" role="alert">{error}</p>}
-        {done && <p role="status">Password changed.</p>}
+        {done && (
+          <p className="password-done" role="status">
+            <Icon name="check" />
+            Password changed. Your other devices were signed out.
+          </p>
+        )}
         <div className="library-actions">
-          <button type="submit" className="button primary" disabled={busy}>Save</button>
+          <button type="submit" className="button primary" disabled={busy}>
+            {busy && <Spinner />}
+            {busy ? "Saving…" : "Save"}
+          </button>
           <button type="button" className="button secondary" disabled={busy}
             onClick={actions.closePassword}>Cancel</button>
         </div>

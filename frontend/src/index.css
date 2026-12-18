@@ -1369,6 +1369,19 @@ svg.icon {
 .password-panel { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; }
 .password-panel form { display: flex; flex-direction: column; gap: 14px; max-width: 320px; }
 .password-panel p { margin: 0; }
+.password-panel .password-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  font-size: 14px;
+}
+.password-done svg { flex: none; width: 18px; height: 18px; color: var(--success); }
+.password-panel button[type="submit"] { display: inline-flex; align-items: center; gap: 8px; }
+.password-panel .spinner { border-color: rgb(255 255 255 / 35%); border-top-color: #fff; }
 .link-button { color: var(--accent); font-weight: 600; }
 .link-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 
