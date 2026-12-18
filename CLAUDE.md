@@ -794,7 +794,8 @@ on it, and remove it once fixed.
   digest or a feed's project reaches news (`news-articles` 3/3, `news-two-sources` 2/2); a bare
   "latest tech news" or a topic question ("anything new about Rust?") goes to web **by design**
   (the router sends ambiguous news to web, and news has no fallback to it), so
-  `news-ambiguous-tech` expects web. Not run: the full routing and agent core sets after this change.
+  `news-ambiguous-tech` expects web. Full core sets after this change, 2026-12-18 (books on): routing
+  46/46 (2 repeats), agents 15/15 (1 repeat).
   The httpx library logs each feed request URL at INFO, so a feed address with a token would
   reach the logs.
 - News live evaluations of 2026-12-17 (`gemini-3.5-flash-lite`, one repeat): routing core 21/23 (the
