@@ -6,6 +6,7 @@ export default function AuthScreen() {
   const { state, actions } = useStore();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [forgot, setForgot] = useState(false);
   const usernameRef = useRef(null);
   const registering = state.authMode === "register";
   const busy = state.authSubmitting;
@@ -69,11 +70,21 @@ export default function AuthScreen() {
             className="link-button"
             type="button"
             disabled={busy}
-            onClick={actions.toggleAuthMode}
+            onClick={() => {
+              setForgot(false);
+              actions.toggleAuthMode();
+            }}
           >
             {registering ? "Log in" : "Create one"}
           </button>
         </p>
+        {!registering && (
+          <p className="auth-switch auth-forgot">
+            <button className="link-button" type="button" aria-expanded={forgot}
+              onClick={() => setForgot(!forgot)}>Forgot password?</button>
+            {forgot && <span>Ask the person who runs this app to reset your password.</span>}
+          </p>
+        )}
       </div>
     </section>
   );

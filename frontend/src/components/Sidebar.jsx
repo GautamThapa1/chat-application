@@ -228,6 +228,16 @@ export default function Sidebar() {
           </div>
         </div>
         <button
+          id="open-password"
+          className="icon-button"
+          type="button"
+          title="Change password"
+          aria-label="Change password"
+          onClick={actions.openPassword}
+        >
+          <Icon name="key" />
+        </button>
+        <button
           id="logout"
           className="icon-button"
           type="button"

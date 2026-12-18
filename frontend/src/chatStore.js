@@ -217,7 +217,12 @@ export const libraryId = (section, item) => item[LIBRARY[section].id];
 
 // The usage page, for accounts the server marks as admin.
 function emptyAdmin() {
-  return { open: false, days: 7, loading: false, error: "", data: null, seq: 0 };
+  // reset: { username, temporary } while a temporary password is on screen.
+  return { open: false, days: 7, loading: false, error: "", data: null, seq: 0, reset: null };
+}
+
+function emptyPassword() {
+  return { open: false, busy: false, error: "", done: false };
 }
 
 function emptySection() {
@@ -476,6 +481,7 @@ export function createChatStore() {
     sidebarOpen: false,
     isAdmin: false,
     admin: emptyAdmin(),
+    password: emptyPassword(), // the Change password screen
     confirm: null, // {message, action} while a dialog is open
     reminders: { visible: false, enabled: false, busy: false, status: "" },
     library: emptyLibrary(),
@@ -592,6 +598,7 @@ export function createChatStore() {
     const seq = ++admin.seq;
     const generation = userStateGeneration;
     Object.assign(admin, { open: true, days, loading: true, error: "" });
+    state.password = emptyPassword();
     state.sidebarOpen = false;
     emit();
     try {
@@ -631,6 +638,86 @@ export function createChatStore() {
     }
     state.admin.error = failure;
     emit();
+  }
+
+  // Back to the chat: a temporary password never stays in memory behind it.
+  function closePanels() {
+    state.admin.open = false;
+    state.admin.reset = null;
+    state.password = emptyPassword();
+  }
+
+  async function resetPassword(userId, username) {
+    const generation = userStateGeneration;
+    if (!await askConfirm(`Reset the password for ${username}? They will be signed out.`,
+      "Reset password")) return;
+    let failure = "";
+    let temporary = "";
+    try {
+      const response = await api(`/api/admin/users/${userId}/password`, "POST");
+      if (generation !== userStateGeneration) return;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      if (response.ok) temporary = response.data.temporary_password;
+      else failure = errorMessage(response.data);
+    } catch {
+      failure = "Could not reach the server.";
+    }
+    if (generation !== userStateGeneration || !state.admin.open) return;
+    state.admin.reset = temporary ? { username, temporary } : null;
+    state.admin.error = failure;
+    emit();
+  }
+
+  function dismissReset() {
+    state.admin.reset = null;
+    emit();
+  }
+
+  // ---------- Change password ----------
+  function openPassword() {
+    closePanels();
+    state.password.open = true;
+    state.sidebarOpen = false;
+    emit();
+  }
+
+  function closePassword() {
+    closePanels();
+    emit();
+  }
+
+  /** Resolves to true once the password has changed. */
+  async function changePassword(current, next, repeat) {
+    const form = state.password;
+    if (form.busy) return false;
+    Object.assign(form, { error: "", done: false });
+    if (next !== repeat) {
+      form.error = "The new passwords do not match.";
+      emit();
+      return false;
+    }
+    const generation = userStateGeneration;
+    form.busy = true;
+    emit();
+    try {
+      const response = await api("/api/password", "POST",
+        { current_password: current, new_password: next });
+      if (generation !== userStateGeneration) return false;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return false;
+      }
+      if (response.ok) form.done = true;
+      else form.error = errorMessage(response.data);
+    } catch {
+      form.error = "Could not reach the server.";
+    }
+    form.busy = false;
+    emit();
+    return form.done;
   }
 
   // ---------- The sidebar library ----------
@@ -1034,6 +1121,7 @@ export function createChatStore() {
     userStateGeneration += 1;
     state.isAdmin = false;
     state.admin = emptyAdmin();
+    state.password = emptyPassword();
     shownFailures.clear();
     answerConfirm(false);
     closeSocket();
@@ -1852,7 +1940,7 @@ export function createChatStore() {
   // Switching only changes which conversation is DISPLAYED. It does not touch
   // the socket and does not cancel anything: the other chat keeps generating.
   function selectConversation(conversationId) {
-    state.admin.open = false;
+    closePanels();
     closeSidebar();
     resetSearch();
     if (conversationId === state.activeConversationId) {
@@ -1879,7 +1967,7 @@ export function createChatStore() {
   // "New chat" is lazy: it shows a blank screen and the conversation is only
   // created on the server when the first message is sent. Nothing is cleared.
   function startNewChat() {
-    state.admin.open = false;
+    closePanels();
     closeSidebar();
     resetSearch();
     focusInput();
@@ -3066,6 +3154,11 @@ export function createChatStore() {
       selectConversation,
       openAdmin,
       setUserBlocked,
+      resetPassword,
+      dismissReset,
+      openPassword,
+      closePassword,
+      changePassword,
       startNewChat,
       deleteConversation,
       loadMoreConversations,

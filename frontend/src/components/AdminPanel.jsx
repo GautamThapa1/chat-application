@@ -33,6 +33,15 @@ export default function AdminPanel() {
             onClick={() => void actions.openAdmin(value)}>{label}</button>
         ))}
       </div>
+      {state.admin.reset && (
+        <div className="admin-reset" role="status">
+          <span>
+            Temporary password for {state.admin.reset.username}: <code>{state.admin.reset.temporary}</code>.
+            It is not shown again.
+          </span>
+          <button type="button" className="button secondary admin-block" onClick={actions.dismissReset}>Done</button>
+        </div>
+      )}
       {error && <Notice error onRetry={() => void actions.openAdmin()}>{error}</Notice>}
       {loading && !data && <p role="status"><Spinner /> Loading…</p>}
       {data && (
@@ -66,6 +75,10 @@ export default function AdminPanel() {
                           <button type="button" className="button secondary admin-block"
                             onClick={() => void actions.setUserBlocked(user.user_id, !user.blocked)}>
                             {user.blocked ? "Unblock" : "Block"}
+                          </button>
+                          <button type="button" className="button secondary admin-block"
+                            onClick={() => void actions.resetPassword(user.user_id, user.username)}>
+                            Reset password
                           </button>
                         </>
                       )}

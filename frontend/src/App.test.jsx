@@ -5127,7 +5127,7 @@ test("the usage page lists users and can change the period", async () => {
   assert.match(page.$(".admin-summary").textContent, /2 users.*1 active today.*12 model calls today/);
   const cells = [...page.$$(".admin-table tbody tr")[0].querySelectorAll("th, td")].map((c) => c.textContent);
   assert.equal(cells[0], "ram");
-  assert.deepEqual(cells.slice(2), ["Today", "2", "5", "96k", "1", "Block"]);
+  assert.deepEqual(cells.slice(2), ["Today", "2", "5", "96k", "1", "BlockReset password"]);
   assert.match(page.$(".admin-summary").textContent, /limit 30 messages a day/);
   assert.match(page.$$(".admin-table tbody tr")[1].textContent, /boss.*—/);
   page.click(page.$$(".admin-panel .news-chip")[2]);
@@ -5176,4 +5176,116 @@ test("an ordinary reply has no task card and loads no tasks", async () => {
   assert.match(page.threadText(), /Hello\./);
   assert.equal(page.$(".tasks-card"), null);
   assert.equal(libraryCalls(page, "GET /api/tasks").length, 0);
+});
+
+// ---------- Passwords ----------
+async function passwordPage({ status = 200, detail = "", held } = {}) {
+  const page = await boot();
+  const real = globalThis.fetch;
+  const sent = [];
+  vi.stubGlobal("fetch", async (path, options) => {
+    if (String(path) !== "/api/password") return real(path, options);
+    sent.push(JSON.parse(options.body));
+    if (held) await held;
+    return new Response(JSON.stringify(status === 200 ? { ok: true } : { detail }),
+      { status, headers: { "Content-Type": "application/json" } });
+  });
+  await tick(20);
+  page.click(page.$("#open-password"));
+  await tick(10);
+  const fill = (current, next, repeat) => {
+    fireEvent.change(page.$("#password-current"), { target: { value: current } });
+    fireEvent.change(page.$("#password-new"), { target: { value: next } });
+    fireEvent.change(page.$("#password-repeat"), { target: { value: repeat } });
+    fireEvent.submit(page.$("#password-form"));
+  };
+  return { page, sent, fill };
+}
+
+test("password change shows that it worked and empties the fields", async () => {
+  const { page, sent, fill } = await passwordPage();
+  assert.equal(page.$("#chat-title").textContent, "Change password");
+  fill("old-password", "new-password", "new-password");
+  await tick(20);
+  assert.deepEqual(sent, [{ current_password: "old-password", new_password: "new-password" }]);
+  assert.match(page.$(".password-panel").textContent, /Password changed\./);
+  assert.equal(page.$("#password-new").value, "");
+  page.click(page.$("#new-chat"));
+  await tick(10);
+  assert.equal(page.$(".password-panel"), null);
+});
+
+test("password change that does not match sends nothing", async () => {
+  const { page, sent, fill } = await passwordPage();
+  fill("old-password", "new-password", "new-passwore");
+  await tick(20);
+  assert.deepEqual(sent, []);
+  assert.match(page.$(".password-panel").textContent, /The new passwords do not match\./);
+});
+
+test("password change refused by the server keeps the user signed in", async () => {
+  const { page, fill } = await passwordPage({ status: 400, detail: "Your current password is wrong." });
+  fill("nope-password", "new-password", "new-password");
+  await tick(20);
+  assert.match(page.$(".password-panel").textContent, /Your current password is wrong\./);
+  assert.equal(page.$("#auth"), null);
+});
+
+test("password change sends one request for two presses of Save", async () => {
+  const held = deferred();
+  const { sent, fill } = await passwordPage({ held: held.promise });
+  fill("old-password", "new-password", "new-password");
+  fill("old-password", "new-password", "new-password");
+  await tick(20);
+  assert.equal(sent.length, 1);
+  held.release();
+  await tick(20);
+});
+
+test("password reset asks first, shows the temporary password and forgets it", async () => {
+  const { page } = await adminPage(true);
+  const real = globalThis.fetch;
+  const resets = [];
+  vi.stubGlobal("fetch", (path, options) => {
+    if (!String(path).endsWith("/password")) return real(path, options);
+    resets.push(String(path));
+    return Promise.resolve(new Response(JSON.stringify({ temporary_password: "Temp-pass-1234567" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  page.click(page.$("#open-admin"));
+  await tick(20);
+  const resetButton = () => page.$$(".admin-table button").find((b) => b.textContent === "Reset password");
+  assert.equal(page.$$(".admin-table tbody tr")[1].querySelector("button"), null); // not for an admin
+  page.click(resetButton());
+  await tick(10);
+  assert.match(document.body.textContent, /Reset the password for ram\? They will be signed out\./);
+  assert.deepEqual(resets, []);
+  page.store.actions.answerConfirm(true);
+  await tick(20);
+  assert.deepEqual(resets, ["/api/admin/users/8/password"]);
+  assert.match(page.$(".admin-panel").textContent, /Temp-pass-1234567/);
+  page.click(page.$$(".admin-panel button").find((b) => b.textContent === "Done"));
+  await tick(10);
+  assert.doesNotMatch(page.$(".admin-panel").textContent, /Temp-pass/);
+
+  page.click(resetButton());
+  await tick(10);
+  page.store.actions.answerConfirm(true);
+  await tick(20);
+  page.click(page.$("#new-chat"));
+  await tick(10);
+  assert.equal(page.store.state.admin.reset, null); // gone once the page is closed
+});
+
+test("password help is offered on log in and not when registering", async () => {
+  const page = await boot({ signedOut: true });
+  await tick(20);
+  const forgot = () => page.$$("#auth button").find((b) => b.textContent === "Forgot password?");
+  page.click(forgot());
+  await tick(10);
+  assert.match(page.$("#auth").textContent, /Ask the person who runs this app to reset your password\./);
+  page.click(page.$("#auth-switch"));
+  await tick(10);
+  assert.equal(forgot(), undefined);
+  assert.doesNotMatch(page.$("#auth").textContent, /Ask the person/);
 });

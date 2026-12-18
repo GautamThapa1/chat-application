@@ -1299,7 +1299,8 @@ svg.icon {
 
 .auth-card form { display: flex; flex-direction: column; gap: 14px; }
 
-.auth-card label {
+.auth-card label,
+.password-panel label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1308,7 +1309,8 @@ svg.icon {
   font-weight: 550;
 }
 
-.auth-card input {
+.auth-card input,
+.password-panel input {
   padding: 11px 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -1319,7 +1321,8 @@ svg.icon {
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.auth-card input:focus {
+.auth-card input:focus,
+.password-panel input:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
@@ -1362,6 +1365,10 @@ svg.icon {
 .auth-error:empty { margin-top: -14px; } /* no gap, but still announced when filled */
 .auth-error:not(:empty) { padding: 8px 12px; border-radius: var(--radius-md); }
 .auth-switch { margin: 18px 0 0; color: var(--muted); font-size: 14px; text-align: center; }
+.auth-forgot { display: grid; justify-items: center; gap: 6px; margin-top: 8px; }
+.password-panel { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; }
+.password-panel form { display: flex; flex-direction: column; gap: 14px; max-width: 320px; }
+.password-panel p { margin: 0; }
 .link-button { color: var(--accent); font-weight: 600; }
 .link-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 
@@ -1822,6 +1829,9 @@ a.attachment-file:hover { border-color: var(--muted); }
 .admin-table tbody th { font-weight: 550; }
 .admin-blocked { margin-right: 8px; color: var(--danger); font-weight: 550; }
 .admin-block { padding: 3px 12px; font-size: 12.5px; box-shadow: none; }
+.admin-table .admin-block + .admin-block { margin-left: 6px; }
+.admin-reset { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
+.admin-reset code { user-select: all; }
 
 /* ---------- Tasks: the chips in the sidebar and the card in chat ---------- */
 .library-group.overdue { color: var(--danger); }

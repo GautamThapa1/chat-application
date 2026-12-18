@@ -495,6 +495,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `FAILED_PRECONDITION` with the text the user reads. Edit and Regenerate count; a turn that
   fails after this still counts. If the check itself fails the message goes through. Card
   answers, sidebar edits and news embeddings are not limited.
+- **Passwords:** no email, so no reset link. `POST /api/password` (auth's `ChangePassword`,
+  token only) ends the user's other sessions; 10 tries per 15 minutes per account. An admin's
+  `POST /api/admin/users/{id}/password` (auth's `ResetPassword`; not for an admin account) returns a
+  random temporary password once and ends every session. Changing it afterwards is not forced, and
+  a locked-out admin needs server access.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
   `enabled`, like books): the stored articles newest first, paged, each row (title and preview on
   up to two lines, source name and day) opening to its text
