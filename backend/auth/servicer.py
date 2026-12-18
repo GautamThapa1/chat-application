@@ -18,11 +18,13 @@ PUBLIC_METHODS = frozenset({
     "/auth.AuthService/Logout",
     "/auth.AuthService/ValidateSession",
 })
-# AuthenticateSession and SetUserTimezone need the internal token, no user id.
+# These need the internal token, no user id.
 TOKEN_ONLY_METHODS = frozenset({
     "/auth.AuthService/ListUsers",
     "/auth.AuthService/AuthenticateSession",
     "/auth.AuthService/SetUserTimezone",
+    "/auth.AuthService/ChangePassword",
+    "/auth.AuthService/ResetPassword",
 })
 
 
@@ -91,3 +93,22 @@ class AuthServicer(auth_pb2_grpc.AuthServiceServicer):
         except ValueError as exc:
             await _abort_invalid(context, exc)
         return auth_pb2.SetUserTimezoneResponse()
+
+    async def ChangePassword(self, request, context):
+        try:
+            changed = await asyncio.to_thread(
+                store.change_password, request.session_token,
+                request.current_password, request.new_password)
+        except ValueError as exc:
+            await _abort_invalid(context, exc)
+        if not changed:
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "Missing or invalid session.")
+        logger.info("Password changed")
+        return auth_pb2.ChangePasswordResponse()
+
+    async def ResetPassword(self, request, context):
+        temporary = await asyncio.to_thread(store.reset_password, request.user_id)
+        if temporary is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "User not found.")
+        logger.info("Password reset user_id=%d", request.user_id)
+        return auth_pb2.ResetPasswordResponse(temporary_password=temporary)

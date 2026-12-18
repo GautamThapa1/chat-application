@@ -28,7 +28,7 @@ if _version_not_supported:
 class AuthServiceStub:
     """The auth service: users, passwords, sessions and timezones. Only the
     orchestrator calls it. Register, Login, Logout and ValidateSession are public;
-    AuthenticateSession, SetUserTimezone and ListUsers need the internal token.
+    every other RPC needs the internal token.
     """
 
     def __init__(self, channel):
@@ -72,12 +72,22 @@ class AuthServiceStub:
                 request_serializer=auth__pb2.ListUsersRequest.SerializeToString,
                 response_deserializer=auth__pb2.ListUsersResponse.FromString,
                 _registered_method=True)
+        self.ChangePassword = channel.unary_unary(
+                '/auth.AuthService/ChangePassword',
+                request_serializer=auth__pb2.ChangePasswordRequest.SerializeToString,
+                response_deserializer=auth__pb2.ChangePasswordResponse.FromString,
+                _registered_method=True)
+        self.ResetPassword = channel.unary_unary(
+                '/auth.AuthService/ResetPassword',
+                request_serializer=auth__pb2.ResetPasswordRequest.SerializeToString,
+                response_deserializer=auth__pb2.ResetPasswordResponse.FromString,
+                _registered_method=True)
 
 
 class AuthServiceServicer:
     """The auth service: users, passwords, sessions and timezones. Only the
     orchestrator calls it. Register, Login, Logout and ValidateSession are public;
-    AuthenticateSession, SetUserTimezone and ListUsers need the internal token.
+    every other RPC needs the internal token.
     """
 
     def Register(self, request, context):
@@ -126,6 +136,20 @@ class AuthServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ChangePassword(self, request, context):
+        """Ends the user's other sessions. UNAUTHENTICATED if the session is not live.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ResetPassword(self, request, context):
+        """An admin's reset: a temporary password, and every session ends.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AuthServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -164,6 +188,16 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     request_deserializer=auth__pb2.ListUsersRequest.FromString,
                     response_serializer=auth__pb2.ListUsersResponse.SerializeToString,
             ),
+            'ChangePassword': grpc.unary_unary_rpc_method_handler(
+                    servicer.ChangePassword,
+                    request_deserializer=auth__pb2.ChangePasswordRequest.FromString,
+                    response_serializer=auth__pb2.ChangePasswordResponse.SerializeToString,
+            ),
+            'ResetPassword': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResetPassword,
+                    request_deserializer=auth__pb2.ResetPasswordRequest.FromString,
+                    response_serializer=auth__pb2.ResetPasswordResponse.SerializeToString,
+            ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
             'auth.AuthService', rpc_method_handlers)
@@ -175,7 +209,7 @@ def add_AuthServiceServicer_to_server(servicer, server):
 class AuthService:
     """The auth service: users, passwords, sessions and timezones. Only the
     orchestrator calls it. Register, Login, Logout and ValidateSession are public;
-    AuthenticateSession, SetUserTimezone and ListUsers need the internal token.
+    every other RPC needs the internal token.
     """
 
     @staticmethod
@@ -357,6 +391,60 @@ class AuthService:
             '/auth.AuthService/ListUsers',
             auth__pb2.ListUsersRequest.SerializeToString,
             auth__pb2.ListUsersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ChangePassword(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/ChangePassword',
+            auth__pb2.ChangePasswordRequest.SerializeToString,
+            auth__pb2.ChangePasswordResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ResetPassword(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/ResetPassword',
+            auth__pb2.ResetPasswordRequest.SerializeToString,
+            auth__pb2.ResetPasswordResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -117,14 +117,18 @@ _MIN_PASSWORD, _MAX_PASSWORD = 8, 128  # the max stops huge-password CPU abuse
 _DUMMY_HASH = hash_password("dummy-password-for-timing")
 
 
-def register_user(username: str, password: str) -> int:
-    """Create a user and return its id. Raises InvalidInput / UsernameTaken."""
-    if not _USERNAME_RE.match(username):
-        raise InvalidInput("Username must be 3-32 chars: letters, digits, underscore.")
+def _check_password_length(password: str) -> None:
     if not _MIN_PASSWORD <= len(password) <= _MAX_PASSWORD:
         raise InvalidInput(
             f"Password must be {_MIN_PASSWORD}-{_MAX_PASSWORD} characters."
         )
+
+
+def register_user(username: str, password: str) -> int:
+    """Create a user and return its id. Raises InvalidInput / UsernameTaken."""
+    if not _USERNAME_RE.match(username):
+        raise InvalidInput("Username must be 3-32 chars: letters, digits, underscore.")
+    _check_password_length(password)
     password_hash = hash_password(password)
     conn = get_connection()
     try:
@@ -292,3 +296,44 @@ def delete_session(token: str) -> None:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),))
     finally:
         conn.close()
+
+
+def change_password(token: str, current: str, new: str) -> bool:
+    """Set a new password for the session's user and end their other sessions.
+    False if the session is not live."""
+    identity = get_session_identity(token)
+    if identity is None:
+        return False
+    user_id = identity[0]
+    conn = get_connection()
+    try:
+        stored = conn.execute("SELECT password_hash FROM users WHERE id = ?",
+                              (user_id,)).fetchone()["password_hash"]
+        if len(current) > _MAX_PASSWORD or not verify_password(current, stored):
+            raise InvalidInput("Your current password is wrong.")
+        _check_password_length(new)
+        new_hash = hash_password(new)  # slow: outside the write transaction
+        with conn:
+            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_id))
+            conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                         (user_id, _hash_token(token)))
+    finally:
+        conn.close()
+    return True
+
+
+def reset_password(user_id: int) -> str | None:
+    """A new temporary password (returned once) and no sessions left; None if
+    there is no such user."""
+    temporary = secrets.token_urlsafe(12)  # 16 characters
+    new_hash = hash_password(temporary)
+    conn = get_connection()
+    try:
+        with conn:
+            if not conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                                (new_hash, user_id)).rowcount:
+                return None
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    finally:
+        conn.close()
+    return temporary

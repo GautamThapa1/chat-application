@@ -201,3 +201,67 @@ def test_new_users_get_random_ids_that_never_follow_on(auth_db):
     ids = [store.register_user(f"user_{n}", "correct-horse") for n in range(5)]
     assert all(2**31 <= i < 2**53 for i in ids)  # above old ids, exact in JavaScript
     assert sorted(ids) != list(range(ids[0], ids[0] + 5))
+
+
+def test_change_password_keeps_only_this_session(auth_db):
+    uid = store.register_user("sam", "old-password")
+    mine, other = store.create_session(uid), store.create_session(uid)
+    assert store.change_password(mine, "old-password", "new-password")
+    assert store.authenticate("sam", "old-password") is None
+    assert store.authenticate("sam", "new-password") == uid
+    assert store.get_session_identity(mine) and not store.get_session_identity(other)
+
+
+@pytest.mark.parametrize("current,new", [("wrong-password", "new-password"),
+                                         ("old-password", "short"),
+                                         ("old-password", "x" * 129)])
+def test_refused_change_changes_nothing(auth_db, current, new):
+    uid = store.register_user("sam", "old-password")
+    mine, other = store.create_session(uid), store.create_session(uid)
+    with pytest.raises(store.InvalidInput):
+        store.change_password(mine, current, new)
+    assert store.authenticate("sam", "old-password") == uid
+    assert store.get_session_identity(other)
+
+
+def test_change_with_a_dead_session_changes_nothing(auth_db):
+    uid = store.register_user("sam", "old-password")
+    assert store.change_password("no-such-token", "old-password", "new-password") is False
+    assert store.authenticate("sam", "old-password") == uid
+
+
+def test_reset_ends_every_session(auth_db):
+    uid = store.register_user("sam", "old-password")
+    token = store.create_session(uid)
+    temporary = store.reset_password(uid)
+    assert len(temporary) == 16 and store.authenticate("sam", temporary) == uid
+    assert not store.get_session_identity(token)
+    assert store.reset_password(uid + 1) is None
+
+
+def test_password_rpcs_need_the_token_and_map_errors(auth_db):
+    async def scenario(stub):
+        user = await stub.Register(auth_pb2.RegisterRequest(
+            username="dana", password="correct-horse"))
+        token = (await stub.Login(auth_pb2.LoginRequest(
+            username="dana", password="correct-horse"))).session_token
+
+        def change(current, session=token):
+            return auth_pb2.ChangePasswordRequest(
+                session_token=session, current_password=current, new_password="battery-staple")
+
+        reset = auth_pb2.ResetPasswordRequest(user_id=user.user_id)
+        assert await _code(stub.ChangePassword(change("correct-horse"))) \
+            == grpc.StatusCode.UNAUTHENTICATED
+        assert await _code(stub.ResetPassword(reset)) == grpc.StatusCode.UNAUTHENTICATED
+        assert await _code(stub.ChangePassword(change("wrong-password"), metadata=INTERNAL)) \
+            == grpc.StatusCode.INVALID_ARGUMENT
+        assert await _code(stub.ChangePassword(change("x", "dead"), metadata=INTERNAL)) \
+            == grpc.StatusCode.UNAUTHENTICATED
+        await stub.ChangePassword(change("correct-horse"), metadata=INTERNAL)
+        temporary = (await stub.ResetPassword(reset, metadata=INTERNAL)).temporary_password
+        assert await stub.Login(auth_pb2.LoginRequest(username="dana", password=temporary))
+        assert await _code(stub.ResetPassword(
+            auth_pb2.ResetPasswordRequest(user_id=1), metadata=INTERNAL)) \
+            == grpc.StatusCode.NOT_FOUND
+    _run(scenario)
