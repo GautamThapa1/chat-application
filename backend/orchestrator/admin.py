@@ -9,7 +9,7 @@ import logging
 import os
 
 import grpc
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from backend.generated import auth_pb2, chat_pb2
@@ -68,6 +68,23 @@ async def block(user_id: int, body: BlockBody, request: Request):
         raise _unavailable(exc) from exc
     logger.info("Admin set blocked=%s for user_id=%d", body.blocked, user_id)
     return {"ok": True}
+
+
+@router.post("/users/{user_id}/password")
+async def reset_password(user_id: int, request: Request, response: Response):
+    await _admin(request)
+    if user_id < 1 or is_admin(user_id):
+        raise HTTPException(status_code=400, detail="That account cannot be reset.")
+    try:
+        result = await request.app.state.auth_stub.ResetPassword(
+            auth_pb2.ResetPasswordRequest(user_id=user_id), metadata=internal_metadata())
+    except grpc.aio.AioRpcError as exc:
+        if exc.code() == grpc.StatusCode.NOT_FOUND:
+            raise HTTPException(status_code=404, detail="Not Found") from exc
+        raise _unavailable(exc) from exc
+    logger.info("Admin reset password for user_id=%d", user_id)  # never the password
+    response.headers["Cache-Control"] = "no-store"
+    return {"temporary_password": result.temporary_password}
 
 
 @router.get("/usage")

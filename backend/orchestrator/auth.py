@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, Field
 
 from backend.generated import auth_pb2
-from backend.orchestrator.grpc_session import trace_metadata
+from backend.orchestrator.grpc_session import internal_metadata, trace_metadata
 from backend.orchestrator.rate_limit import (
     clear_login_limit,
     limiter,
@@ -122,6 +122,38 @@ async def login(body: LoginBody, request: Request, response: Response):
 
     return {"user_id": result.user_id,
             **({"is_admin": True} if is_admin(result.user_id) else {})}
+
+
+class PasswordBody(BaseModel):
+    # Loose on purpose: the auth service states the rule in words the user reads.
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
+
+
+@router.post("/password")
+async def change_password(body: PasswordBody, request: Request):
+    from backend.orchestrator import records  # it imports this module
+
+    who = await records.identity(request)
+    key = f"password:{who.user_id}"  # a username cannot hold ":"
+    retry_after = login_limit_retry_after(key)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many attempts for this account. Please wait a few minutes and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    try:
+        await request.app.state.auth_stub.ChangePassword(
+            auth_pb2.ChangePasswordRequest(
+                session_token=request.cookies[SESSION_COOKIE],
+                current_password=body.current_password, new_password=body.new_password),
+            metadata=internal_metadata(),
+        )
+    except grpc.aio.AioRpcError as exc:
+        raise _http_error(exc, "ChangePassword") from exc
+    clear_login_limit(key)
+    return {"ok": True}
 
 
 @router.post("/logout")

@@ -68,3 +68,39 @@ def test_login_message_logout_round_trip(databases):
             await auth.stop(None)
 
     asyncio.run(scenario())
+
+
+def test_change_password_statuses_and_limit(databases, caplog):
+    async def scenario():
+        auth_port = _port()
+        auth = auth_server.create_server(port=auth_port, host="127.0.0.1")
+        await auth.start()
+        channel = grpc.aio.insecure_channel(f"127.0.0.1:{auth_port}")
+        main.app.state.auth_stub = auth_pb2_grpc.AuthServiceStub(channel)
+        transport = httpx.ASGITransport(app=main.app)
+
+        def change(web, current, new="Marker-new-pass"):
+            return web.post("/api/password", json={"current_password": current,
+                                                   "new_password": new})
+        try:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                account = {"username": "anna", "password": "Marker-old-pass"}
+                await web.post("/api/register", json=account)
+                assert (await change(web, "Marker-old-pass")).status_code == 401
+                await web.post("/api/login", json=account)
+                wrong = await change(web, "Marker-wrong")
+                assert (wrong.status_code, wrong.json()["detail"]) == (
+                    400, "Your current password is wrong.")
+                short = await change(web, "Marker-old-pass", "short")
+                assert short.status_code == 400 and "8-128" in short.json()["detail"]
+                assert (await change(web, "Marker-old-pass")).json() == {"ok": True}
+                assert (await web.get("/api/me")).status_code == 200  # still signed in
+                statuses = [(await change(web, "Marker-wrong")).status_code for _ in range(11)]
+                assert statuses == [400] * 10 + [429]  # success cleared the count
+        finally:
+            await channel.close()
+            await auth.stop(None)
+
+    with caplog.at_level("DEBUG"):
+        asyncio.run(scenario())
+    assert "Marker-" not in caplog.text

@@ -16,7 +16,7 @@ from backend.chat import chat_service, db, usage_store
 from backend.chat.grpc_test_support import make_user
 from backend.generated import auth_pb2, chat_pb2
 from backend.orchestrator import admin, auth as web_auth
-from tests.orchestrator.fake_auth import FakeAuth
+from tests.orchestrator.fake_auth import FakeAuth, rpc_error
 
 
 @pytest.fixture
@@ -170,3 +170,30 @@ def test_an_admin_blocks_and_unblocks_a_user_but_never_an_admin(monkeypatch):
     other, _, other_chat = client(8)
     assert other.post("/api/admin/users/7/block", json={"blocked": True}).status_code == 404
     other_chat.SetUserBlocked.assert_not_awaited()
+
+
+def test_an_admin_resets_a_password_and_it_reaches_no_log(monkeypatch, caplog):
+    monkeypatch.setenv("ADMIN_USER_IDS", "7 9")
+    api, auth_stub, _ = client(7)
+    auth_stub.ResetPassword = AsyncMock(return_value=auth_pb2.ResetPasswordResponse(
+        temporary_password="Temp-Marker-12345"))
+    with caplog.at_level("DEBUG"):
+        response = api.post("/api/admin/users/8/password")
+    assert response.json() == {"temporary_password": "Temp-Marker-12345"}
+    assert response.headers["cache-control"] == "no-store"
+    assert auth_stub.ResetPassword.await_args.args[0].user_id == 8
+    assert "Admin reset password for user_id=8" in caplog.text
+    assert "Temp-Marker" not in caplog.text
+    for blocked in (9, 0):
+        refused = api.post(f"/api/admin/users/{blocked}/password")
+        assert (refused.status_code, refused.json()["detail"]) == (400, "That account cannot be reset.")
+    auth_stub.ResetPassword.side_effect = rpc_error(grpc.StatusCode.NOT_FOUND, "User not found.")
+    assert api.post("/api/admin/users/8/password").status_code == 404
+
+
+def test_only_an_admin_can_reset(monkeypatch):
+    monkeypatch.setenv("ADMIN_USER_IDS", "7")
+    api, auth_stub, _ = client(8)
+    auth_stub.ResetPassword = AsyncMock()
+    assert api.post("/api/admin/users/7/password").status_code == 404
+    auth_stub.ResetPassword.assert_not_awaited()
