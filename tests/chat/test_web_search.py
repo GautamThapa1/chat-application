@@ -191,7 +191,7 @@ def compose(*claims, trusted=TRUSTED, results=SOURCES):
 
 def _destinations(reply):
     """Every Markdown link destination left unescaped in a reply."""
-    return re.findall(r"(?<!\\)\]\(<([^<>]*)>\)", reply)
+    return re.findall(r'(?<!\\)\]\(<([^<>]*)>(?: "(?:\\.|[^"\\])*")?\)', reply)
 
 
 @pytest.mark.parametrize("attack", ATTACKS)
@@ -200,10 +200,21 @@ def test_no_link_or_code_block_from_the_model_survives(attack):
     if reply.startswith("I could not verify"):  # the claim was dropped whole
         assert len(_destinations(reply)) == 2
         return
-    text = re.sub(r"\\\[\[good\.example\]\(<[^<>]*>\), unconfirmed\\\]", "", reply)
+    text = re.sub(r'\[1\]\(<[^<>]*> "First page · unconfirmed"\)', "", reply)
     assert not re.search(r"(?i)(https?:|www\.|\S@\S+\.)", text)
     assert not re.search(r"(?<!\\)[\[\]<`~]", text)
     assert _destinations(reply) == ["https://good.example/a?x=1&y=2"]
+
+
+def test_a_page_keeps_one_number_and_its_title_cannot_break_the_citation():
+    page = [Result('Say "hi" \\ [x](https://evil.example/q) www.evil.example', "https://vendor.test/a",
+                   QUOTE),
+            Result("Other", "https://vendor.test/b", QUOTE)]
+    claim = "the library shipped version three."
+    reply = compose((claim, 2, QUOTE), (claim, 1, QUOTE), (claim, 2, QUOTE), results=page)
+    assert reply.count('[1](<https://vendor.test/b> "Other")') == 2  # numbered as cited
+    assert '[2](<https://vendor.test/a> "Say \\"hi\\" \\\\ x")' in reply
+    assert "evil" not in reply
 
 
 def test_the_answer_is_a_summary_with_inline_citations_only():
@@ -212,10 +223,10 @@ def test_the_answer_is_a_summary_with_inline_citations_only():
         ("Vendor says Model Nine 9.1 is available.", 2, "Model Nine 9.1 is available now."),
     )
     assert reply == (
-        "the library shipped version three. "
-        "\\[[good.example](<https://good.example/a?x=1&y=2>), unconfirmed\\] "
-        "Vendor says Model Nine 9.1 is available. "
-        "\\[[vendor.test](<https://www.vendor.test/b(1)%3Cx%3E>)\\]"
+        'the library shipped version three. '
+        '[1](<https://good.example/a?x=1&y=2> "First page · unconfirmed") '
+        'Vendor says Model Nine 9.1 is available. '
+        '[2](<https://www.vendor.test/b(1)%3Cx%3E> "vendor.test")'
     )
 
 
@@ -248,7 +259,7 @@ def test_a_forum_listed_by_its_own_name_is_trusted():
 
 def test_a_look_alike_domain_is_not_trusted():
     fake = [Result("t", "https://notvendor.test/a", QUOTE)]
-    assert ", unconfirmed" in compose(("the library shipped", 1, QUOTE), results=fake)
+    assert ' · unconfirmed")' in compose(("the library shipped", 1, QUOTE), results=fake)
 
 
 @pytest.mark.parametrize("claim", [
@@ -271,7 +282,7 @@ def test_unsupported_claims_are_never_shown_as_findings(claim):
 def test_quotes_match_despite_spacing_case_and_curly_quotes():
     page = [Result("t", "https://good.example/a", "It\u2019s   the LIBRARY\nthat shipped today, they said.")]
     reply = compose(("the library shipped", 1, "it's the library that shipped today"), results=page)
-    assert reply.startswith("the library shipped \\[")
+    assert reply.startswith("the library shipped [1](")
 
 
 def test_one_bad_claim_does_not_hide_a_good_one_and_claims_are_capped():
@@ -386,7 +397,7 @@ def test_recent_answers_date_their_sources(published, shown):
     page = [Result("t", "https://vendor.test/a", QUOTE, published)]
     reply = web_search.compose_reply(
         [("the library shipped.", 1, QUOTE)], page, TRUSTED, dated=True)
-    assert reply.endswith(f"[vendor.test](<https://vendor.test/a>){shown}\\]")
+    assert reply.endswith(f'[1](<https://vendor.test/a> "t{shown.replace(",", " ·")}")')
     assert "2026" not in compose(("the library shipped.", 1, QUOTE), results=page)
 
 

@@ -4789,6 +4789,57 @@ test("a chosen source that is gone falls back to all", async () => {
   assert.equal(page.$$("#library-panel .library-item").length, 1);
 });
 
+const CITED = 'Parsing is faster [1](https://github.com/a/b/releases/1 "b: 1.0"). '
+  + 'A post agrees [2](https://www.dev.to/x/post "Say \\"hi\\""). Again [1](https://github.com/a/b/releases/1 "b: 1.0").';
+
+async function replyPage(content) {
+  const page = await boot({ db: {
+    ...libraryDb(),
+    conversations: [{ conversation_id: 1, title: "Chat A", created_at: "2026-12-18", updated_at: "2026-12-18" }],
+    messages: { 1: [{ message_id: 2, conversation_id: 1, role: "assistant", content }] },
+  } });
+  await tick(20);
+  await page.open("Chat A");
+  await tick(20);
+  return page;
+}
+
+test("citations are numbered badges with a Sources pill that lists them", async () => {
+  const page = await replyPage(CITED);
+  const badges = page.$$(".markdown a.citation");
+  assert.deepEqual(badges.map((a) => a.textContent), ["1", "2", "1"]);
+  assert.equal(badges[0].getAttribute("aria-label"), "Source 1: b: 1.0");
+  assert.equal(badges[0].getAttribute("target"), "_blank");
+  const sources = page.$("details.sources");
+  assert.equal(sources.open, false); // short until asked for
+  assert.equal(sources.querySelector("summary").textContent, "Sources · 2");
+  const rows = [...sources.querySelectorAll("li a")];
+  assert.deepEqual(rows.map((a) => a.getAttribute("href")),
+    ["https://github.com/a/b/releases/1", "https://www.dev.to/x/post"]);
+  assert.match(rows[0].textContent, /github\.com.*b: 1\.0/);
+  assert.match(rows[1].textContent, /dev\.to.*Say "hi"/);
+  assert.doesNotMatch(rows[1].textContent, /www\./);
+});
+
+test("a web answer's citations get badges and the pill too", async () => {
+  const page = await replyPage('It shipped [1](<https://good.example/a(1)> "Page · 2 Dec 2026") (unconfirmed)');
+  assert.equal(page.$(".markdown a.citation").textContent, "1");
+  assert.match(page.$("details.sources li a").textContent, /good\.example.*Page · 2 Dec 2026/);
+  assert.equal(page.$("details.sources li a").getAttribute("href"), "https://good.example/a(1)");
+});
+
+test("the pill itself says how many sources are unconfirmed", async () => {
+  const page = await replyPage('A [1](<https://good.example/a> "Page · unconfirmed") '
+    + 'B [2](<https://nasa.gov/b> "Other · 7 Dec 2026")');
+  assert.equal(page.$("details.sources summary").textContent, "Sources · 2 · 1 unconfirmed");
+});
+
+test("ordinary links are not citations and get no pill", async () => {
+  const page = await replyPage('See [the docs](https://x.example "Docs") and [1](https://y.example).');
+  assert.equal(page.$(".markdown a.citation"), null);
+  assert.equal(page.$("details.sources"), null);
+});
+
 test("an empty news store says so", async () => {
   const page = await newsPage({ articles: [] });
   assert.match(page.$("#library-panel .library-empty").textContent, /No news fetched yet\./);

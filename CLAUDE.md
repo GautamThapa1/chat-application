@@ -301,8 +301,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   adds (`NEWS_SOURCE_NOTE` in `nodes.py`): from stored feeds, not live, say "search the web".
   Results are numbered across the turn (`TurnControl.news_sources`); the model cites `[n]` and
   never sees or writes a link. The news agent's text is **held** (`nodes._held`) and shown once,
-  after `citations.render_citations` turned each known `[n]` into a link, dropped unknown ones
-  and stripped every other link, so a Stop during that call saves no partial text and the reply
+  after `citations.render_citations` turned each known `[n]` into a numbered link whose title is
+  the article (`[1](url "title")`, renumbered in the order cited), dropped unknown ones
+  and stripped every other link (`Markdown.jsx` draws these as badges with a "Sources · N" pill
+  that lists site and title), so a Stop during that call saves no partial text and the reply
   is not streamed word by word. Article text is data: the result says so and
   `looks_like_instructions` only logs a count. No stored match gives the note "No stored news yet."
   There is no code fallback from news to web: a misroute answers that note.
@@ -326,8 +328,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   naming passages (`passages`/`quote_for`; weather JSON is first written as sentences,
   `web_weather.py`);
   `compose_reply` builds a paragraph, or a bulleted list for news (`wants_list`) cut to the number
-  asked for (`requested_count`, read from the user message), with inline citations, strips
-  every other link and adds only the search's own URLs. A sentence is shown only if the cited
+  asked for (`requested_count`, read from the user message), with inline citations
+  (`[1](<url> "page title · date · unconfirmed")`, one number per page, drawn as badges with the
+  Sources pill, which counts the unconfirmed ones ("Sources · 4 · 2 unconfirmed"); nothing
+  beside the badge says so, and the date shows only in the list),
+  strips every other link and adds only the search's own URLs. A sentence is shown only if the cited
   passages (looked up by code) hold it: its numbers are in them or the title, or form the publication date (a year
   may be nearby) and its names are there, near the quote or in the site name (`_supported`); this
   does not check meaning (a dropped "not" can pass). Questions about recent events get a Tavily

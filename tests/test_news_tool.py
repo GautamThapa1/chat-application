@@ -208,9 +208,9 @@ def test_render_citations_links_known_numbers_and_drops_unknown():
     reply = ("Faster parsing [1]. Also see [2]. Invented [7]. Own link [x](https://evil.example/a) "
              "and bare https://evil.example/b and www.evil.example. Linked [1](https://evil.example).")
     out = render_citations(reply, SOURCES)
-    assert "[tool: 1](https://github.com/acme/tool/releases/tag/1)" in out
+    assert '[1](https://github.com/acme/tool/releases/tag/1 "tool: 1")' in out
     assert "Local file.md" in out and "[Local file.md]" not in out  # no URL: bare label
-    assert "[7]" not in out and "7" not in out.replace("tool: 1", "")
+    assert "[7]" not in out and "7" not in out
     assert "evil" not in out
     assert out.count("github.com/acme") == 2
 
@@ -222,11 +222,21 @@ def test_number_sources_numbers_from_one():
     assert citations.render_citations("no refs [1]", []) == "no refs"
 
 
+def test_render_citations_numbers_in_the_order_cited():
+    sources = [Source(n, f"t{n}", f"https://a.example/{n}") for n in (1, 2, 3, 4)]
+    out = render_citations("a [4] b [2] c [4]", sources)
+    assert out == ('a [1](https://a.example/4 "t4") b [2](https://a.example/2 "t2") '
+                   'c [1](https://a.example/4 "t4")')
+    # A citation the model copied from an earlier reply stays one number.
+    copied = 'x [3](https://a.example/3 "say \\"hi\\"")'
+    assert render_citations(copied, sources) == 'x [1](https://a.example/3 "t3")'
+
+
 def test_render_citations_refuses_non_http_urls_and_escapes_labels():
     out = render_citations("x [1]", [Source(1, "a [b] c", "javascript:alert(1)")])
     assert "javascript" not in out and "a [b] c" in out
-    out = render_citations("x [1]", [Source(1, "a [b] c", "https://ok.example/p")])
-    assert out == r"x [a \[b\] c](https://ok.example/p)"
+    out = render_citations("x [1]", [Source(1, 'a "b" \\ c', "https://ok.example/p")])
+    assert out == r'x [1](https://ok.example/p "a \"b\" \\ c")'
 
 
 # ---- in the turn ------------------------------------------------------------
@@ -240,7 +250,7 @@ def test_reply_with_invented_link_is_cleaned_in_the_turn(user, monkeypatch):
             "(see https://evil.example/x and [more](https://evil.example/y)) [9]."))])
     reply, events = turn(user, models, "what changed in the latest tool release?")
     assert "evil" not in reply and "[9]" not in reply
-    assert "[tool: 1](https://github.com/acme/tool/releases/tag/1)" in reply
+    assert '[1](https://github.com/acme/tool/releases/tag/1 "tool: 1")' in reply
     assert not any("evil" in str(e) for e in events)
     # Code, not the model, says where a stored-news answer came from.
     note = 'From your stored feeds, not live. Say "search the web" for live news.'

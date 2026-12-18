@@ -26,6 +26,7 @@ MAX_QUESTION_CHARS = 400
 MAX_RESULT_CHARS = 1_500
 MAX_CLAIMS = 6  # shown when no number is asked for
 MAX_CLAIM_CHARS = 300
+MAX_TITLE_CHARS = 150
 MAX_PASSAGE_CHARS = 300
 MIN_QUOTE_CHARS = 20
 MIN_VERSION_QUOTE_CHARS = 5  # a quote that holds a version number may be short
@@ -383,9 +384,13 @@ def _link(result: Result) -> str:
     """A link named after the site, to a URL the search returned."""
     name = clean_text(_host(result.url).removeprefix("www.")) or "source"
     name = re.sub(r"([*_|#])", r"\\\1", _escape(name))
+    return f"[{name}](<{_url(result)}>)"
+
+
+def _url(result: Result) -> str:
+    """The result's address, made safe to stand between `<` and `>`."""
     url = result.url.replace("\\", "%5C").replace("<", "%3C").replace(">", "%3E")
-    url = re.sub(r"&(?=#?\w+;)", "%26", url)
-    return f"[{name}](<{url}>)"
+    return re.sub(r"&(?=#?\w+;)", "%26", url)
 
 
 def _published(text: str) -> date | None:
@@ -407,10 +412,21 @@ def _date(published: str) -> str:
     return f"{when.day} {_MONTHS[when.month - 1][:3].title()} {when.year}"
 
 
-def _citation(result: Result, trusted, dated: bool) -> str:
+def _source_title(result: Result, trusted, dated: bool) -> str:
+    """What the Sources pill says about a page: its title, date and standing."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", result.title)  # a link keeps its words
+    title = " ".join(re.sub(r"[\[\]<>]", "", clean_text(text)).split())[:MAX_TITLE_CHARS]
+    title = title or clean_text(_host(result.url).removeprefix("www.")) or "source"
     when = _date(result.published) if dated else ""
-    note = "" if is_trusted(result.url, trusted) else ", unconfirmed"
-    return f"\\[{_link(result)}{f', {when}' if when else ''}{note}\\]"
+    note = "" if is_trusted(result.url, trusted) else "unconfirmed"
+    return " · ".join(part for part in (title, when, note) if part)
+
+
+def _citation(result: Result, number: int, trusted, dated: bool) -> str:
+    """`[1](<url> "title")`, which the browser draws as a badge and lists in a
+    Sources pill. An unconfirmed site is named so in the title, which the pill counts."""
+    title = _source_title(result, trusted, dated).replace("\\", "\\\\").replace('"', '\\"')
+    return f'[{number}](<{_url(result)}> "{title}")'
 
 
 def _closest(results: list[Result], trusted) -> str:
@@ -437,6 +453,7 @@ def compose_reply(
     repeated; the reply says so and offers the closest pages.
     """
     shown = []
+    pages: dict[str, int] = {}  # address -> its number in this reply
     for text, number, quote in claims:
         if not 1 <= number <= len(results):
             continue
@@ -444,7 +461,8 @@ def compose_reply(
         claim = _one_line(_MARKER.sub("", text), MAX_CLAIM_CHARS)
         claim = re.sub(r"^(?:(?:[*+\-]\s+)|#+\s*)+", "", claim)  # no list or heading
         if claim and _supported(claim, quote, result):
-            shown.append(f"{_escape(claim)} {_citation(result, trusted, dated)}")
+            cited = pages.setdefault(result.url, len(pages) + 1)
+            shown.append(f"{_escape(claim)} {_citation(result, cited, trusted, dated)}")
         if len(shown) == (limit or MAX_CLAIMS):
             break
     if not shown:

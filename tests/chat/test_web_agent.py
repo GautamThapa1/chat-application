@@ -125,7 +125,7 @@ def test_a_web_question_is_answered_with_its_sources(user, searches):
     text, _ = run(user, Models(to_web(), reading()))
     assert text == (
         "the library shipped version three "
-        "\\[[good.example](<https://good.example/a>), unconfirmed\\]"
+        '[1](<https://good.example/a> "Page · unconfirmed")'
     )
     assert searches.calls == [("What shipped today?", "tvly-test", 5)]
 
@@ -307,7 +307,8 @@ def test_a_news_question_filters_by_date_and_dates_its_sources(user, searches, m
 
     monkeypatch.setattr(web_search, "search", fake)
     text, _ = run(user, Models(to_web("latest news about the library"), reading()))
-    assert seen["range"] == "month" and text.endswith(", 2 Dec 2026, unconfirmed\\]")
+    assert seen["range"] == "month"
+    assert text.endswith('"Page · 2 Dec 2026 · unconfirmed")')
 
 
 def test_two_news_items_asked_for_means_two_bullets(user, searches):
