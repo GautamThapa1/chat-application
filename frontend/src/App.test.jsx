@@ -5289,3 +5289,20 @@ test("password help is offered on log in and not when registering", async () => 
   assert.equal(forgot(), undefined);
   assert.doesNotMatch(page.$("#auth").textContent, /Ask the person/);
 });
+
+test("password screens close on Back, and the temporary password goes", async () => {
+  const { page } = await adminPage(true);
+  page.click(page.$("#open-admin"));
+  await tick(20);
+  page.store.state.admin.reset = { username: "ram", temporary: "Temp-pass-1234567" };
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await tick(20);
+  assert.equal(page.store.state.admin.reset, null);
+  assert.equal(page.$(".admin-panel"), null);
+
+  page.click(page.$("#open-password"));
+  await tick(10);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await tick(20);
+  assert.equal(page.$(".password-panel"), null);
+});

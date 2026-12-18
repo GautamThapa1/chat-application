@@ -432,8 +432,12 @@ export function createChatStore() {
   // Back or Forward: show the chat the address now names.
   function followAddress() {
     if (state.view !== "chat") return;
+    closePanels(); // Usage and Change password have no address of their own
     const id = readAddressChat();
-    if (id === state.activeConversationId) return;
+    if (id === state.activeConversationId) {
+      emit();
+      return;
+    }
     closeSidebar();
     resetSearch();
     saveDraft();

@@ -622,8 +622,8 @@ Preserve these when changing code:
 - RPC access is default-deny ([internal_auth.py](backend/internal_auth.py)). Services trust only
   the orchestrator: `x-internal-token` (`INTERNAL_SERVICE_TOKEN`, compared in constant time) and
   the user it names (`x-user-id`, `x-user-tz`). Chat never sees a session token. Only auth's
-  Register, Login, Logout and ValidateSession are public; its AuthenticateSession and
-  SetUserTimezone need the token. Client- and bidirectional-streaming RPCs are refused.
+  Register, Login, Logout and ValidateSession are public; its AuthenticateSession,
+  SetUserTimezone, ListUsers, ChangePassword and ResetPassword need the token. Client- and bidirectional-streaming RPCs are refused.
 - Writes that can be retried need an idempotency key (records' `store.write` and
   `items.run_idempotent`; chat's `run_idempotent_request` for attachments).
   A tool that creates an item also goes in `CREATE_TOOLS` (`gemini_chat.py`).
