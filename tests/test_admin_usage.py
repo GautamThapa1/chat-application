@@ -57,9 +57,13 @@ def test_an_old_users_table_gains_last_seen(auth_db):
 def test_usage_adds_up_per_user_within_the_window(chat_db):
     ram, sita = make_user("ram", "x"), make_user("sita", "x")
     now = 1_800_000_000
+    assert usage_store.reserve(ram, 0, now=now) == ""
     usage_store.record(ram, 2, 100, 10, now=now)
+    assert usage_store.reserve(ram, 0, now=now) == ""
     usage_store.record(ram, 3, 200, 20, now=now)
+    assert usage_store.reserve(ram, 0, now=now - 3 * 86_400) == ""
     usage_store.record(ram, 1, 50, 5, now=now - 3 * 86_400)
+    assert usage_store.reserve(sita, 0, now=now - 20 * 86_400) == ""
     usage_store.record(sita, 4, 400, 40, now=now - 20 * 86_400)
     conn = db.get_connection()
     with conn:
@@ -69,16 +73,43 @@ def test_usage_adds_up_per_user_within_the_window(chat_db):
     today = usage_store.report(1, now=now)
     assert today["calls_today"] == 5
     assert today["users"] == [{"user_id": ram, "messages": 2, "model_calls": 5,
-                               "tokens_in": 300, "tokens_out": 30, "web_searches": 1}]
+                               "tokens_in": 300, "tokens_out": 30, "web_searches": 1,
+                               "blocked": False}]
     week = usage_store.report(7, now=now)["users"]
     assert [(u["user_id"], u["messages"], u["model_calls"]) for u in week] == [(ram, 3, 6)]
     month = usage_store.report(30, now=now)["users"]
     assert {u["user_id"] for u in month} == {ram, sita}
 
 
+def test_the_daily_limit_counts_messages_per_quota_day(chat_db):
+    ram, sita = make_user("ram", "x"), make_user("sita", "x")
+    now = 1_800_000_000
+    assert [usage_store.reserve(ram, 2, now=now) for _ in range(3)] == ["", "", "limit"]
+    assert usage_store.reserve(sita, 2, now=now) == ""          # each user's own
+    assert usage_store.reserve(ram, 2, now=now + 86_400) == ""  # a new day
+    assert usage_store.reserve(ram, 0, now=now) == ""           # 0: no limit
+    [mine] = [u for u in usage_store.report(1, now=now)["users"] if u["user_id"] == ram]
+    assert mine["messages"] == 3  # the refused one is not counted
+
+
+def test_a_blocked_user_is_refused_until_unblocked(chat_db):
+    ram = make_user("ram", "x")
+    usage_store.set_blocked(ram, True)
+    usage_store.set_blocked(ram, True)  # safe to repeat
+    assert usage_store.reserve(ram, 0) == "blocked"
+    [row] = usage_store.report(7)["users"]  # listed even with nothing used
+    assert row["blocked"] is True and row["messages"] == 0
+    usage_store.set_blocked(ram, False)
+    assert usage_store.reserve(ram, 0) == ""
+    usage_store.set_blocked(12345, True)  # a user chat has not seen yet
+    assert usage_store.reserve(make_user("new", "x"), 0) == ""
+
+
 def test_the_report_needs_no_user_but_recording_does():
     assert "/chat.ChatService/GetUsageReport" in chat_service.TOKEN_ONLY_METHODS
     assert "/chat.ChatService/RecordTurnUsage" not in chat_service.TOKEN_ONLY_METHODS
+    assert "/chat.ChatService/ReserveTurn" not in chat_service.TOKEN_ONLY_METHODS
+    assert "/chat.ChatService/SetUserBlocked" in chat_service.TOKEN_ONLY_METHODS
 
 
 # ---- the route --------------------------------------------------------------
@@ -89,7 +120,8 @@ def client(user_id):
         auth_pb2.UserSummary(user_id=8, username="ram", created_at=150, last_seen=0)]))
     chat = SimpleNamespace(GetUsageReport=AsyncMock(return_value=chat_pb2.UsageReport(
         users=[chat_pb2.UserUsage(user_id=8, messages=2, model_calls=5, tokens_in=90,
-                                  tokens_out=9, web_searches=1)], calls_today=5)))
+                                  tokens_out=9, web_searches=1, blocked=True)], calls_today=5)),
+        SetUserBlocked=AsyncMock(return_value=chat_pb2.SetUserBlockedResponse()))
     app = FastAPI()
     app.state.auth_stub, app.state.grpc_stub = auth_stub, chat
     app.include_router(admin.router)
@@ -107,9 +139,11 @@ def test_an_admin_sees_every_user_heaviest_first(monkeypatch):
     assert body["calls_today"] == 5 and body["days"] == 30
     assert body["users"] == [
         {"user_id": 8, "username": "ram", "created_at": 150, "last_seen": 0, "messages": 2,
-         "model_calls": 5, "tokens_in": 90, "tokens_out": 9, "web_searches": 1},
+         "model_calls": 5, "tokens_in": 90, "tokens_out": 9, "web_searches": 1,
+         "blocked": True, "admin": False},
         {"user_id": 7, "username": "boss", "created_at": 100, "last_seen": 200, "messages": 0,
-         "model_calls": 0, "tokens_in": 0, "tokens_out": 0, "web_searches": 0}]
+         "model_calls": 0, "tokens_in": 0, "tokens_out": 0, "web_searches": 0,
+         "blocked": False, "admin": True}]
     assert chat.GetUsageReport.await_args.args[0].days == 30
     assert api.get("/api/admin/usage?days=0").status_code == 422
 
@@ -122,3 +156,17 @@ def test_anyone_else_gets_not_found_and_nothing_is_read(monkeypatch, admins):
     assert api.get("/api/admin/usage").status_code == 404
     auth_stub.ListUsers.assert_not_awaited()
     chat.GetUsageReport.assert_not_awaited()
+
+
+def test_an_admin_blocks_and_unblocks_a_user_but_never_an_admin(monkeypatch):
+    monkeypatch.setenv("ADMIN_USER_IDS", "7 9")
+    api, _, chat = client(7)
+    assert api.post("/api/admin/users/8/block", json={"blocked": True}).status_code == 200
+    sent = chat.SetUserBlocked.await_args.args[0]
+    assert (sent.user_id, sent.blocked) == (8, True)
+    assert api.post("/api/admin/users/9/block", json={"blocked": True}).status_code == 400
+    assert api.post("/api/admin/users/8/block", json={}).status_code == 422
+    assert chat.SetUserBlocked.await_count == 1
+    other, _, other_chat = client(8)
+    assert other.post("/api/admin/users/7/block", json={"blocked": True}).status_code == 404
+    other_chat.SetUserBlocked.assert_not_awaited()

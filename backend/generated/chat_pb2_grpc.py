@@ -179,6 +179,16 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.UsageReportRequest.SerializeToString,
                 response_deserializer=chat__pb2.UsageReport.FromString,
                 _registered_method=True)
+        self.ReserveTurn = channel.unary_unary(
+                '/chat.ChatService/ReserveTurn',
+                request_serializer=chat__pb2.ReserveTurnRequest.SerializeToString,
+                response_deserializer=chat__pb2.ReserveTurnResponse.FromString,
+                _registered_method=True)
+        self.SetUserBlocked = channel.unary_unary(
+                '/chat.ChatService/SetUserBlocked',
+                request_serializer=chat__pb2.SetUserBlockedRequest.SerializeToString,
+                response_deserializer=chat__pb2.SetUserBlockedResponse.FromString,
+                _registered_method=True)
         self.GetJournalQuestion = channel.unary_unary(
                 '/chat.ChatService/GetJournalQuestion',
                 request_serializer=chat__pb2.GetJournalQuestionRequest.SerializeToString,
@@ -399,6 +409,19 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReserveTurn(self, request, context):
+        """Counts a message against the day's limit, or says why it is refused.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetUserBlocked(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetJournalQuestion(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -595,6 +618,16 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.GetUsageReport,
                     request_deserializer=chat__pb2.UsageReportRequest.FromString,
                     response_serializer=chat__pb2.UsageReport.SerializeToString,
+            ),
+            'ReserveTurn': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReserveTurn,
+                    request_deserializer=chat__pb2.ReserveTurnRequest.FromString,
+                    response_serializer=chat__pb2.ReserveTurnResponse.SerializeToString,
+            ),
+            'SetUserBlocked': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetUserBlocked,
+                    request_deserializer=chat__pb2.SetUserBlockedRequest.FromString,
+                    response_serializer=chat__pb2.SetUserBlockedResponse.SerializeToString,
             ),
             'GetJournalQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.GetJournalQuestion,
@@ -1420,6 +1453,60 @@ class ChatService:
             '/chat.ChatService/GetUsageReport',
             chat__pb2.UsageReportRequest.SerializeToString,
             chat__pb2.UsageReport.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReserveTurn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/ReserveTurn',
+            chat__pb2.ReserveTurnRequest.SerializeToString,
+            chat__pb2.ReserveTurnResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetUserBlocked(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/SetUserBlocked',
+            chat__pb2.SetUserBlockedRequest.SerializeToString,
+            chat__pb2.SetUserBlockedResponse.FromString,
             options,
             channel_credentials,
             insecure,

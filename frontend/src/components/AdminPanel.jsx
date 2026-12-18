@@ -19,7 +19,7 @@ const joined = (seconds) => new Date(seconds * 1000)
 
 const short = (n) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`);
 
-/** Who the users are and how much of the AI each used. Numbers only. */
+/** Who the users are and how much of the AI each used, with Block. Numbers only. */
 export default function AdminPanel() {
   const { state, actions } = useStore();
   const { data, days, loading, error } = state.admin;
@@ -38,13 +38,14 @@ export default function AdminPanel() {
       {data && (
         <>
           <p className="admin-summary">
-            {`${users.length} users · ${activeToday} active today · ${data.calls_today} model call${data.calls_today === 1 ? "" : "s"} today`}
+            {`${users.length} users · ${activeToday} active today · ${data.calls_today} model call${data.calls_today === 1 ? "" : "s"} today · `
+              + (data.daily_limit ? `limit ${data.daily_limit} messages a day` : "no daily limit")}
           </p>
           <div className="table-scroll">
             <table className="admin-table">
               <thead>
                 <tr>
-                  {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Web searches"]
+                  {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Web searches", "Access"]
                     .map((heading) => <th key={heading} scope="col">{heading}</th>)}
                 </tr>
               </thead>
@@ -58,6 +59,17 @@ export default function AdminPanel() {
                     <td>{user.model_calls}</td>
                     <td>{short(user.tokens_in + user.tokens_out)}</td>
                     <td>{user.web_searches}</td>
+                    <td>
+                      {user.admin ? "Admin" : (
+                        <>
+                          {user.blocked && <span className="admin-blocked">Blocked</span>}
+                          <button type="button" className="button secondary admin-block"
+                            onClick={() => void actions.setUserBlocked(user.user_id, !user.blocked)}>
+                            {user.blocked ? "Unblock" : "Block"}
+                          </button>
+                        </>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

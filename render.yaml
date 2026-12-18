@@ -58,10 +58,13 @@ services:
         value: ""            # empty: the built-in list
       # Accounts that may see the Usage page: their user ids (from /api/me), space separated
       - key: ADMIN_USER_IDS
-        value: ""
+        sync: false
+      # Messages each user may send a day (admins are not limited); 0: no limit
+      - key: DAILY_MESSAGE_LIMIT
+        value: "30"
       # News from up to three feeds (off while NEWS_FEEDS is empty)
       - key: NEWS_FEEDS
-        value: ""            # feed URLs, space separated (a GitHub releases.atom, https://dev.to/feed)
+        sync: false          # feed URLs, space separated (a GitHub releases.atom, https://dev.to/feed)
       - key: NEWS_RUN_AT
         value: "06:00"
       - key: NEWS_TIMEZONE

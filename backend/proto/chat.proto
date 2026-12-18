@@ -474,7 +474,19 @@ message UserUsage {
   int64 tokens_in = 4;
   int64 tokens_out = 5;
   int64 web_searches = 6;
+  bool blocked = 7;
 }
+message ReserveTurnRequest {
+  int32 daily_limit = 1;  // 0: no limit
+}
+message ReserveTurnResponse {
+  string refused = 1;  // "", "blocked" or "limit"
+}
+message SetUserBlockedRequest {
+  int64 user_id = 1;  // the account to block, not the caller
+  bool blocked = 2;
+}
+message SetUserBlockedResponse {}
 message UsageReport {
   repeated UserUsage users = 1;  // only those who used something
   int64 calls_today = 2;
@@ -511,6 +523,9 @@ service ChatService {
   // Numbers only, for the admin page. GetUsageReport spans users (token only).
   rpc RecordTurnUsage(TurnUsageRequest) returns (TurnUsageResponse);
   rpc GetUsageReport(UsageReportRequest) returns (UsageReport);
+  // Counts a message against the day's limit, or says why it is refused.
+  rpc ReserveTurn(ReserveTurnRequest) returns (ReserveTurnResponse);
+  rpc SetUserBlocked(SetUserBlockedRequest) returns (SetUserBlockedResponse);
   rpc GetJournalQuestion(GetJournalQuestionRequest) returns (GetJournalQuestionResponse);
   rpc PutJournalQuestion(PutJournalQuestionRequest) returns (PutJournalQuestionResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);

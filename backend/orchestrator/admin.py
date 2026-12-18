@@ -1,20 +1,23 @@
-"""The admin page: who the users are and how much of the AI they used.
+"""The admin page: who the users are, how much of the AI they used, and blocking.
 
 Only the accounts in ADMIN_USER_IDS may read it; to anyone else the route does
 not exist. Names and numbers only, never anything a user wrote."""
 
 from __future__ import annotations
 
+import logging
 import os
 
 import grpc
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from backend.generated import auth_pb2, chat_pb2
 from backend.orchestrator import records
 from backend.orchestrator.grpc_session import internal_metadata
 from backend.orchestrator.rpc_log import log_rpc_failure
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 _COUNTS = ("messages", "model_calls", "tokens_in", "tokens_out", "web_searches")
@@ -24,23 +27,66 @@ def is_admin(user_id: int) -> bool:
     return str(user_id) in os.getenv("ADMIN_USER_IDS", "").replace(",", " ").split()
 
 
-@router.get("/usage")
-async def usage(request: Request, days: int = Query(7, ge=1, le=31)):
+DEFAULT_DAILY_LIMIT = 30
+
+
+def daily_limit(user_id: int) -> int:
+    """Messages `user_id` may send a day; 0 means no limit (always, for an admin)."""
+    if is_admin(user_id):
+        return 0
+    try:
+        return max(int(os.getenv("DAILY_MESSAGE_LIMIT") or DEFAULT_DAILY_LIMIT), 0)
+    except ValueError:
+        return DEFAULT_DAILY_LIMIT
+
+
+async def _admin(request: Request) -> None:
     who = await records.identity(request)
     if not is_admin(who.user_id):
         raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _unavailable(exc: grpc.aio.AioRpcError) -> HTTPException:
+    log_rpc_failure("Admin", exc)
+    return HTTPException(status_code=503, detail="Service temporarily unavailable.")
+
+
+class BlockBody(BaseModel):
+    blocked: bool
+
+
+@router.post("/users/{user_id}/block")
+async def block(user_id: int, body: BlockBody, request: Request):
+    await _admin(request)
+    if user_id < 1 or is_admin(user_id):
+        raise HTTPException(status_code=400, detail="That account cannot be blocked.")
+    try:
+        await request.app.state.grpc_stub.SetUserBlocked(
+            chat_pb2.SetUserBlockedRequest(user_id=user_id, blocked=body.blocked),
+            metadata=internal_metadata())
+    except grpc.aio.AioRpcError as exc:
+        raise _unavailable(exc) from exc
+    logger.info("Admin set blocked=%s for user_id=%d", body.blocked, user_id)
+    return {"ok": True}
+
+
+@router.get("/usage")
+async def usage(request: Request, days: int = Query(7, ge=1, le=31)):
+    await _admin(request)
     try:
         listed = await request.app.state.auth_stub.ListUsers(
             auth_pb2.ListUsersRequest(), metadata=internal_metadata())
         report = await request.app.state.grpc_stub.GetUsageReport(
             chat_pb2.UsageReportRequest(days=days), metadata=internal_metadata())
     except grpc.aio.AioRpcError as exc:
-        log_rpc_failure("AdminUsage", exc)
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable.") from exc
+        raise _unavailable(exc) from exc
     used = {u.user_id: u for u in report.users}
     users = [{"user_id": u.user_id, "username": u.username, "created_at": u.created_at,
               "last_seen": u.last_seen,
-              **{key: getattr(used.get(u.user_id), key, 0) for key in _COUNTS}}
+              **{key: getattr(used.get(u.user_id), key, 0) for key in _COUNTS},
+              "blocked": getattr(used.get(u.user_id), "blocked", False),
+              "admin": is_admin(u.user_id)}
              for u in listed.users]
     users.sort(key=lambda u: (-u["model_calls"], u["username"].lower()))
-    return {"days": days, "calls_today": report.calls_today, "users": users}
+    return {"days": days, "calls_today": report.calls_today, "users": users,
+            "daily_limit": daily_limit(0)}

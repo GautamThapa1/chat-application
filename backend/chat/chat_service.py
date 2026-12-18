@@ -616,6 +616,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                                 request.tokens_in, request.tokens_out)
         return chat_pb2.TurnUsageResponse()
 
+    async def ReserveTurn(self, request, context):
+        refused = await asyncio.to_thread(
+            usage_store.reserve, current_user_id(), request.daily_limit)
+        return chat_pb2.ReserveTurnResponse(refused=refused)
+
+    async def SetUserBlocked(self, request, context):
+        await asyncio.to_thread(usage_store.set_blocked, request.user_id, request.blocked)
+        return chat_pb2.SetUserBlockedResponse()
+
     async def GetUsageReport(self, request, context):
         report = await asyncio.to_thread(usage_store.report, request.days)
         return chat_pb2.UsageReport(
@@ -880,8 +889,9 @@ GRPC_MESSAGE_OPTIONS = [
 ]
 
 
-# The one call that spans users: the admin page's usage report (numbers only).
-TOKEN_ONLY_METHODS: frozenset[str] = frozenset({"/chat.ChatService/GetUsageReport"})
+# The admin page's calls: they are about other users, so they name none as the caller.
+TOKEN_ONLY_METHODS: frozenset[str] = frozenset({
+    "/chat.ChatService/GetUsageReport", "/chat.ChatService/SetUserBlocked"})
 
 
 def create_server(port: int = 50051, host: str | None = None) -> grpc.aio.Server:

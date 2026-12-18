@@ -18,7 +18,8 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Trackers** — Log amounts like "Spent 450 on lunch" or "Ran 5 km in 28 min", confirm each record on its card, fix one with "sorry, it was 350", and ask totals such as "how much did I spend on food this week?", added up from saved records, never by the AI.
 - **Books Read** (off by default; `RECORDS_BOOKS_ENABLED=1`) — Say "I finished Dune by Frank Herbert yesterday", press Save on the card, and later ask "which books did I finish this month?" for an exact list. A Books tab appears in the sidebar while it is on.
 - **News** (off by default; `NEWS_FEEDS`) — Daily-fetched feeds (up to three) are stored and searched by meaning, and questions about them are answered with links the server writes (see [News](#-news)).
-- **Usage page** (off by default; `ADMIN_USER_IDS`) — The listed accounts see every user with their join date, last activity, messages, model calls, tokens and web searches. Counts only, never content. Find your id at `/api/me` while signed in.
+- **Usage page** (off by default; `ADMIN_USER_IDS`) — The listed accounts see every user with their join date, last activity, messages, model calls, tokens and web searches. Counts only, never content, with Block and Unblock for each account. Find your id at `/api/me` while signed in.
+- **Daily limit** (`DAILY_MESSAGE_LIMIT`, 30; `0` is off) — messages each user may send a day; admins are not limited. It resets at midnight Pacific.
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
 - **gRPC Communication** — Separate application logic from the backend service.

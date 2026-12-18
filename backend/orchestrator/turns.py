@@ -38,6 +38,7 @@ from backend.llm import runner
 from backend.llm.turn_control import TurnControl, TurnStopped
 from backend.llm.usage import TurnUsage, metered
 from backend.orchestrator import proposals
+from backend.orchestrator import admin
 from backend.orchestrator.grpc_session import Identity, internal_metadata
 from backend.orchestrator.llm_ports import RemoteData, RpcCheckpointSaver, turn_identity
 
@@ -258,6 +259,25 @@ class TurnRunner:
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
+    async def _reserve(self, who: Identity) -> str:
+        """Why this user may not send a message now, or "". If the count cannot
+        be read the message goes through: a limit must not take the app down."""
+        limit = admin.daily_limit(who.user_id)
+        try:
+            refused = (await self.chat_aio.ReserveTurn(
+                chat_pb2.ReserveTurnRequest(daily_limit=limit),
+                metadata=internal_metadata(who.user_id, who.timezone),
+                timeout=_USAGE_TIMEOUT_SECONDS)).refused
+        except Exception as exc:
+            logger.warning("Could not check the message limit: %s", type(exc).__name__)
+            return ""
+        if refused == "blocked":
+            return "Your account has been blocked from using the assistant."
+        if refused == "limit":
+            return (f"You have used your {limit} message{'' if limit == 1 else 's'} for today. "
+                    "The limit resets at midnight Pacific time.")
+        return ""
+
     async def _record_usage(self, who: Identity, usage: TurnUsage) -> None:
         """Count the turn for the admin page. Losing the count never loses the
         reply, and a cancel does not stop the write."""
@@ -308,6 +328,10 @@ class TurnRunner:
                     request_id=request.request_id,
                     error=chat_pb2.ChatError(message=CHAT_STREAM_ERROR_MESSAGE))
                 return
+            refused = await self._reserve(who)
+            if refused:
+                turn_log["outcome"] = "limited"  # ends the turn chat had started
+                raise TurnRejected(grpc.StatusCode.FAILED_PRECONDITION, refused)
             # aclosing: a close at a yield reaches _generate, whose handler
             # keeps a claimed Stop's text.
             async with contextlib.aclosing(self._generate(

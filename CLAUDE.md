@@ -475,13 +475,20 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
   missing item is 404. These routes are
   the user's own action; the model still cannot reach them.
-- **Usage page** (admin only, view only): `ADMIN_USER_IDS` (web app; ids from `/api/me`, which also
+- **Usage page** (admin only): `ADMIN_USER_IDS` (web app; ids from `/api/me`, which also
   adds `is_admin: true` for them, as does login) shows a sidebar button and `GET /api/admin/usage?days=` (404
   to anyone else). It joins auth's `ListUsers` (token only; `users.last_seen` moves with session
   activity) with chat's `GetUsageReport` (token only, the one chat read that spans users): counts
   per user per Pacific day from `turn_usage`, which `TurnRunner` writes with `RecordTurnUsage`
   after every turn that made a model call (failed and stopped too), plus `web_searches`. Embedding
   calls are not counted. No message or title ever reaches it.
+  `POST /api/admin/users/{id}/block` (not an admin) sets chat's `blocked_users` (token only).
+- **Daily limit and blocking:** after `GetTurnContext`, `TurnRunner` calls `ReserveTurn`, which
+  in one transaction refuses a blocked user or one at `DAILY_MESSAGE_LIMIT` (default 30, `0` off,
+  admins exempt, Pacific day) and else counts the message; the refusal is a
+  `FAILED_PRECONDITION` with the text the user reads. Edit and Regenerate count; a turn that
+  fails after this still counts. If the check itself fails the message goes through. Card
+  answers, sidebar edits and news embeddings are not limited.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
   `enabled`, like books): the stored articles newest first, paged, each row (title and preview on
   up to two lines, source name and day) opening to its text

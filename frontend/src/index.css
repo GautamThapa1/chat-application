@@ -1838,3 +1838,5 @@ a.attachment-file:hover { border-color: var(--muted); }
 .admin-table th:first-child, .admin-table td:nth-child(-n+3), .admin-table th:nth-child(-n+3) { text-align: left; }
 .admin-table thead th { color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .admin-table tbody th { font-weight: 550; }
+.admin-blocked { margin-right: 8px; color: var(--danger); font-weight: 550; }
+.admin-block { padding: 3px 12px; font-size: 12.5px; box-shadow: none; }

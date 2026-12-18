@@ -230,3 +230,29 @@ def test_a_turns_model_calls_are_counted_for_the_user(chat):
     run_turn(chat, _Client([_chunk("Hi.")]))
     [mine] = usage_store.report(1)["users"]
     assert (mine["user_id"], mine["messages"], mine["model_calls"]) == (user_id, 1, 1)
+
+
+def test_a_message_over_the_daily_limit_is_refused_before_the_model(chat, monkeypatch):
+    monkeypatch.setenv("DAILY_MESSAGE_LIMIT", "1")
+    monkeypatch.setenv("ADMIN_USER_IDS", "")  # .env must not decide who is admin here
+    user_id, conversation = chat[0], chat[1]
+    client = _Client([_chunk("Hi.")])
+    run_turn(chat, client)
+    with pytest.raises(turns.TurnRejected) as refused:
+        run_turn(chat, _Client(), request_id="req-2", message="Again")
+    assert refused.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+    assert "1 message" in refused.value.details()
+    assert [text for _, text in _messages(user_id, conversation)] == ["Hello", "Hi."]
+    # An admin is not limited.
+    monkeypatch.setenv("ADMIN_USER_IDS", str(user_id))
+    run_turn(chat, _Client([_chunk("Yes.")]), request_id="req-3", message="Once more")
+
+
+def test_a_blocked_user_cannot_use_the_assistant(chat):
+    from backend.chat import usage_store
+
+    usage_store.set_blocked(chat[0], True)
+    with pytest.raises(turns.TurnRejected) as refused:
+        run_turn(chat, _Client())
+    assert "blocked" in refused.value.details()
+    assert _messages(chat[0], chat[1]) == []

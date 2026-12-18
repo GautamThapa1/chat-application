@@ -611,6 +611,28 @@ export function createChatStore() {
     emit();
   }
 
+  async function setUserBlocked(userId, blocked) {
+    const generation = userStateGeneration;
+    let failure = "";
+    try {
+      const response = await api(`/api/admin/users/${userId}/block`, "POST", { blocked });
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      if (!response.ok) failure = errorMessage(response.data);
+    } catch {
+      failure = "Could not reach the server.";
+    }
+    if (generation !== userStateGeneration || !state.admin.open) return;
+    if (!failure) {
+      await openAdmin();
+      return;
+    }
+    state.admin.error = failure;
+    emit();
+  }
+
   // ---------- The sidebar library ----------
   const sessionEnded = () => showAuth("Your session has ended. Please log in again.");
   const failureText = (error) => (error instanceof Error ? error.message : "The request failed.");
@@ -3043,6 +3065,7 @@ export function createChatStore() {
       toggleTaskReminders,
       selectConversation,
       openAdmin,
+      setUserBlocked,
       startNewChat,
       deleteConversation,
       loadMoreConversations,
