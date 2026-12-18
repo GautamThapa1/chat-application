@@ -54,6 +54,22 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
   `backend/generated/`, then runs frontend tests and the build. Before finishing a change, run
   backend tests, frontend tests and the build.
 
+### Smoke check in a browser
+
+Unit tests use fake Gemini clients and a simulated DOM, so they pass while the real app can still
+misbehave. No automated browser test exists yet. Until one does, after a change that a user can
+see, or that touches sign-in, the chat pipeline, cards or a sidebar list:
+
+1. Rebuild (`docker compose up --build -d`) and open `http://localhost:8000`.
+2. Check the changed screen, then these: sign in and out; send a message and get a reply; reload
+   and see it saved; add a task and tick it; save a journal card; open each sidebar tab.
+3. Screenshot every screen you changed, narrow and wide, and look at it. An action needs visible
+   feedback while it runs and when it ends.
+4. Say in the final report what was checked and what was not (signed-in screens need a test
+   account; live replies use Gemini quota). Never report an unchecked screen as working.
+
+A bug found by hand gets a failing test before its fix.
+
 ## Architecture
 
 ```text
