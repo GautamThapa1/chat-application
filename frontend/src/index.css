@@ -1840,3 +1840,9 @@ a.attachment-file:hover { border-color: var(--muted); }
 .admin-table tbody th { font-weight: 550; }
 .admin-blocked { margin-right: 8px; color: var(--danger); font-weight: 550; }
 .admin-block { padding: 3px 12px; font-size: 12.5px; box-shadow: none; }
+
+/* ---------- Tasks: the chips in the sidebar and the card in chat ---------- */
+.library-group.overdue { color: var(--danger); }
+.tasks-card { padding: 12px 8px; }
+.tasks-card .library-list { margin: 0; }
+.tasks-card-text { display: flex; flex: 1; min-width: 0; flex-direction: column; padding: 6px 8px; }

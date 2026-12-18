@@ -25,7 +25,7 @@ export function dueText(task) {
   return task.legacy_due_date ? formatDay(task.legacy_due_date) : "";
 }
 
-function Due({ task }) {
+export function Due({ task }) {
   const text = dueText(task);
   if (!text) return null;
   const overdue = !task.completed && task.due_at_utc && new Date(task.due_at_utc) < new Date();
@@ -93,17 +93,7 @@ function Task({ task }) {
       section="tasks"
       item={task}
       className={`task${task.completed ? " done" : ""}`}
-      lead={
-        <input
-          type="checkbox"
-          className="task-box"
-          aria-label={task.title}
-          checked={task.completed}
-          onChange={() => void (task.completed
-            ? actions.reopenTask(task.task_id)
-            : actions.completeTask(task.task_id))}
-        />
-      }
+      lead={<TaskBox task={task} />}
       title={task.title}
       meta={<Due task={task} />}
       onDelete={() => void actions.deleteTask(task.task_id)}
@@ -120,20 +110,76 @@ const dueTime = (task) => {
   return Number.isNaN(time) ? Infinity : time;
 };
 
-/** Open tasks first, soonest due on top, then done ones; the checkbox marks a task done or open again. */
+const FILTERS = [["pending", "Pending"], ["completed", "Completed"], ["all", "All"]];
+const EMPTY = { pending: "No pending tasks.", completed: "No completed tasks yet." };
+
+/** The pending tasks by when they are due, then the completed ones, as `show` asks. */
+function groupTasks(tasks, show) {
+  const now = Date.now();
+  const today = new Date().toDateString();
+  const when = (task) => {
+    const time = dueTime(task);
+    if (time === Infinity) return "No date";
+    if (time < now) return "Overdue";
+    return new Date(time).toDateString() === today ? "Today" : "Upcoming";
+  };
+  const pending = tasks.filter((task) => !task.completed).sort((a, b) => dueTime(a) - dueTime(b));
+  const groups = show === "completed" ? [] : ["Overdue", "Today", "Upcoming", "No date"]
+    .map((label) => [label, pending.filter((task) => when(task) === label)]);
+  if (show !== "pending") groups.push(["Completed", tasks.filter((task) => task.completed)]);
+  return groups.filter(([, found]) => found.length);
+}
+
+/** The Pending / Completed / All chips and the groups below them; `row` draws one task. */
+export function TaskGroups({ tasks, show, onShow, row }) {
+  const done = tasks.filter((task) => task.completed).length;
+  const counts = { pending: tasks.length - done, completed: done, all: tasks.length };
+  const groups = groupTasks(tasks, show);
+  return (
+    <>
+      <div className="news-chips" role="group" aria-label="Which tasks">
+        {FILTERS.map(([value, label]) => (
+          <button key={value} type="button" className="news-chip" aria-pressed={show === value}
+            onClick={() => onShow(value)}>
+            {label} <span className="news-chip-count">{counts[value]}</span>
+          </button>
+        ))}
+      </div>
+      {!groups.length && EMPTY[show] && <p className="library-empty">{EMPTY[show]}</p>}
+      {groups.map(([label, found]) => (
+        <section key={label} className="library-section" aria-label={`${label} tasks`}>
+          <h3 className={`library-group${label === "Overdue" ? " overdue" : ""}`}>{label}</h3>
+          <ul className="library-list">{found.map(row)}</ul>
+        </section>
+      ))}
+    </>
+  );
+}
+
+/** The checkbox that completes a task or opens it again. */
+export function TaskBox({ task }) {
+  const { actions } = useStore();
+  return (
+    <input
+      type="checkbox"
+      className="task-box"
+      aria-label={task.title}
+      checked={task.completed}
+      onChange={() => void (task.completed
+        ? actions.reopenTask(task.task_id)
+        : actions.completeTask(task.task_id))}
+    />
+  );
+}
+
+/** Filtered by the chips, soonest due on top; the checkbox marks a task done or open again. */
 export default function TaskList() {
   const { state } = useStore();
+  const [show, setShow] = useState("pending");
   const { items } = state.library.tasks;
-  const groups = [
-    ["Open", items.filter((task) => !task.completed).sort((a, b) => dueTime(a) - dueTime(b))],
-    ["Done", items.filter((task) => task.completed)],
-  ].filter(([, tasks]) => tasks.length);
-  return groups.map(([label, tasks]) => (
-    <section key={label} className="library-section" aria-label={`${label} tasks`}>
-      <h3 className="library-group">{label}</h3>
-      <ul className="library-list">
-        {tasks.map((task) => <Task key={task.task_id} task={task} />)}
-      </ul>
-    </section>
-  ));
+  if (!items.length) return null;
+  return (
+    <TaskGroups tasks={items} show={show} onShow={setShow}
+      row={(task) => <Task key={task.task_id} task={task} />} />
+  );
 }

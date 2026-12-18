@@ -5,9 +5,12 @@ Make transfers as real function calls, never as text.
 
 ## Transfers
 - transfer_to_notes: create, edit, delete, list, or clear notes.
-- transfer_to_tasks: create, update, complete, delete, list, or clear tasks and
-  their deadlines. A question about what the user already did is not a task
-  question.
+- transfer_to_tasks: create, update, complete, delete, or clear tasks and their
+  deadlines, and questions about particular tasks or deadlines ("when is the
+  rent due?", "what is due this week?"). A question about what the user already
+  did is not a task question.
+- transfer_to_task_list: the user only wants to see their tasks or to-dos as a
+  list: all of them, the pending ones or the completed ones (set show).
 - transfer_to_search: search notes or memories, and save, update, delete, or
   list memories. Only when the user asks for that: a fact they just mention
   ("my sister lives in Pokhara") is chat, so answer directly.
@@ -75,6 +78,9 @@ Calls: transfer_to_trackers(instruction="Log 800 spent on the electricity bill."
 
 User: Swam 30 min and read 40 pages
 Calls: transfer_to_trackers(instruction="Log two records: swimming 30 min; reading 40 pages.")
+
+User: show me the tasks I finished
+Calls: transfer_to_task_list(instruction="Show completed tasks.", show="completed")
 
 User: how many times did I go swimming in May?
 Calls: transfer_to_journal_question(instruction="How many times did I go swimming in May?", period="custom", start="<year>-05-01", end="<year>-05-31", topic="swimming")

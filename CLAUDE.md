@@ -321,6 +321,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   so task questions use current data, not earlier replies. It lives on `TurnControl.task_snapshot`
   only (never state, history or a checkpoint), its ids count as listed, it is logged as `Tool
   list_tasks`, and a failed read gives the model "Could not load your tasks right now."
+- **Task list** (`transfer_to_task_list`, `show`: pending, completed or all;
+  [task_list.py](backend/llm/graph/task_list.py)): no model call. Code writes one sentence and
+  a `[[tasks:<show>]]` line; the browser strips it and draws a card from the live
+  `GET /api/tasks` (`TasksCard.jsx`, the sidebar's chips and groups), so an old reply shows the
+  tasks as they are now. The marker is removed from the history the model reads
+  (`without_task_cards`). Changes and questions about particular tasks stay with `tasks`.
 - **Web search** (`transfer_to_web`, at most once per turn;
   [web.py](backend/llm/graph/web.py), [web_search.py](backend/llm/web_search.py)):
   not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call

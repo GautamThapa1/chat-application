@@ -95,18 +95,20 @@ QUESTION = "journal_question"
 JOURNAL_AGENTS = ("journal", QUESTION)
 TRACKER_QUESTION = "tracker_question"  # code only: no model call (tracker_question.py)
 BOOK_QUESTION = "book_question"  # code only: no model call (book_question.py)
+TASK_LIST = "task_list"  # code only: no model call (task_list.py)
 BOOK_AGENTS = ("books", BOOK_QUESTION)  # offered only while records lists books
-ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION)
-ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION)
+ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST)
+ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST)
 _PAGE_WORDS = {"more", "show more", "next page"}
 # How a part that did not fit is named to the user.
 _LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question",
            TRACKER_QUESTION: "totals question", BOOK_QUESTION: "books question",
-           NEWS: "news search"}
+           NEWS: "news search", TASK_LIST: "task list"}
 _SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 _TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
 _BOOK_QUERY_FIELDS = ("period", "start", "end")
+_TASK_QUERY_FIELDS = ("show",)
 
 
 def prompt_sections(prompt: str) -> dict[str, str]:
@@ -157,6 +159,22 @@ TRANSFERS = [
     _transfer("journal", "draft, list, edit, or delete the user's journal entries"),
     _transfer("trackers", "log, correct or delete records of measured amounts: money "
                           "spent, distance, time, pages or counts"),
+    types.FunctionDeclaration(
+        name=f"transfer_to_{TASK_LIST}",
+        description=(
+            "Show the user's tasks on a card. Only for seeing the list as a whole; "
+            "code writes the answer."
+        ),
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "instruction": types.Schema(type="STRING"),
+                "show": types.Schema(type="STRING", description=(
+                    "pending (not done yet, the default), completed or all.")),
+            },
+            required=["instruction"],
+        ),
+    ),
     types.FunctionDeclaration(
         name=f"transfer_to_{QUESTION}",
         description=(
@@ -487,10 +505,11 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         elif agent in ROUTABLE:
             instruction = str((call.args or {}).get("instruction", "")).strip()
             step = {"agent": agent, "instruction": instruction}
-            if agent in (QUESTION, TRACKER_QUESTION, BOOK_QUESTION):
+            if agent in (QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST):
                 args = call.args or {}
                 fields = {QUESTION: _QUERY_FIELDS, TRACKER_QUESTION: _TRACKER_QUERY_FIELDS,
-                          BOOK_QUESTION: _BOOK_QUERY_FIELDS}[agent]
+                          BOOK_QUESTION: _BOOK_QUERY_FIELDS,
+                          TASK_LIST: _TASK_QUERY_FIELDS}[agent]
                 step["query"] = {name: args[name] for name in fields if name in args}
             route.append(step)
     if calls and not route:

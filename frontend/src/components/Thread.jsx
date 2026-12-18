@@ -11,6 +11,8 @@ import BookCard from "./BookCard.jsx";
 import { CardLabel } from "./draftParts.jsx";
 import ClearCard from "./ClearCard.jsx";
 import Markdown from "./Markdown.jsx";
+import TasksCard from "./TasksCard.jsx";
+import { splitTaskMarker } from "../tasksCard.js";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
 
@@ -128,6 +130,7 @@ function Message({ chat, message, busy, isLast, live = false }) {
   // disabled (never hidden or delayed) while a reply is being produced, or for
   // the instant before a just-saved message has its database id.
   const waiting = busy ? "Wait for the reply to finish" : "";
+  const reply = isUser ? null : splitTaskMarker(message.content);
 
   return (
     <div
@@ -147,7 +150,7 @@ function Message({ chat, message, busy, isLast, live = false }) {
             )}
             {(!isUser || message.content || !message.attachments?.length) && (
               <div className="bubble">
-                {isUser ? message.content : <Markdown text={message.content} />}
+                {isUser ? message.content : <Markdown text={reply.text} />}
               </div>
             )}
             <div className="actions">
@@ -164,7 +167,7 @@ function Message({ chat, message, busy, isLast, live = false }) {
                 </>
               ) : (
                 <>
-                  <CopyButton text={message.content} />
+                  <CopyButton text={reply.text} />
                   <ActionButton
                     label="Regenerate"
                     icon="regenerate"
@@ -175,6 +178,7 @@ function Message({ chat, message, busy, isLast, live = false }) {
                 </>
               )}
             </div>
+            {reply?.show && <TasksCard show={reply.show} />}
             {!isUser && Boolean(message.change_cards?.length) && <ChangeCards chat={chat} message={message} />}
           </>
         )}
@@ -189,7 +193,7 @@ function StreamingMessage({ gen }) {
       <div className="assistant-avatar">✳</div>
       <div className="message-body">
         <div className="bubble">
-          {gen.text ? <Markdown text={gen.text} /> : (
+          {gen.text ? <Markdown text={splitTaskMarker(gen.text).text} /> : (
             <div className="thinking" role="status">
               <span className="dots"><span /><span /><span /></span>
               <span>Thinking…</span>
@@ -347,7 +351,7 @@ function Draft({ chat, draft }) {
     <div className="draft" aria-label="Stopped draft">
       <div className="draft-title">Stopped draft</div>
       {draft.prompt && <div className="draft-prompt">Edited message: {draft.prompt}</div>}
-      <div className="draft-content"><Markdown text={draft.content} /></div>
+      <div className="draft-content"><Markdown text={splitTaskMarker(draft.content).text} /></div>
       <div className="actions">
         <CopyButton text={draft.content} />
         <button

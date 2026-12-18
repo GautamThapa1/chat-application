@@ -14,6 +14,7 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from backend.llm import ports, proposals
 from backend.llm.graph.confirm import CONFIRM
+from backend.llm.graph.task_list import MARKER
 from backend.llm.graph.graph import get_agent_graph
 from backend.llm.graph.supervisor import MAX_HANDOFFS
 from backend.llm.client import build_initial_contents_async
@@ -71,6 +72,12 @@ async def run_turn_async(
                 pass
 
 
+def without_task_cards(history: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The history as the model reads it: without card markers, which it would copy."""
+    return [{**item, "content": MARKER.sub("", item["content"])}
+            if item["role"] == "assistant" else item for item in history]
+
+
 async def _run_turn(message, gemini_client, gemini_aio, model, history, user_id, request_id,
                     *, control, images, data, checkpointer, thread_id):
     # Prepares user's message and conversation history.
@@ -78,7 +85,7 @@ async def _run_turn(message, gemini_client, gemini_aio, model, history, user_id,
         message,
         gemini_aio,
         model,
-        history,
+        without_task_cards(history),
         images,
     )
     # Image bytes live only in the Gemini contents, never in app_context.

@@ -4023,10 +4023,15 @@ test("editing a memory from the sidebar", async () => {
   assert.equal(page.$("#library-panel .library-item-title").textContent, "Food");
 });
 
+const taskChips = (page, scope = "#library-panel") =>
+  page.$$(`${scope} .news-chip`).map((c) => c.textContent);
+const chooseTaskChip = (page, label, scope = "#library-panel") =>
+  page.click(page.$$(`${scope} .news-chip`).find((c) => c.textContent.startsWith(label)));
+
 test("ticking a task completes it", async () => {
   const page = await boot({ db: libraryDb() });
   await openTab(page, "Tasks");
-  assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["Open", "Done"]);
+  assert.deepEqual(taskChips(page), ["Pending 1", "Completed 1", "All 2"]);
   const box = page.$("#library-panel input[type=checkbox][aria-label='Call mum']");
   assert.equal(box.checked, false);
   page.db.library.tasks[0].completed = true; // what the server holds afterwards
@@ -4035,13 +4040,14 @@ test("ticking a task completes it", async () => {
   await tick(20);
 
   assert.ok(page.db.library.sent.some((s) => s.complete && s.id === 5));
-  assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Call mum']").checked, true);
-  assert.equal(page.$$("#library-panel .library-group").length, 1, "only Done is left");
+  assert.deepEqual(taskChips(page), ["Pending 0", "Completed 2", "All 2"]);
+  assert.match(page.$("#library-panel").textContent, /No pending tasks\./);
 });
 
 test("unticking a done task opens it again", async () => {
   const page = await boot({ db: libraryDb() });
   await openTab(page, "Tasks");
+  chooseTaskChip(page, "Completed");
   const box = page.$("#library-panel input[type=checkbox][aria-label='Pay rent']");
   assert.equal(box.checked, true);
   assert.equal(box.disabled, false, "a done task can be unticked");
@@ -4053,8 +4059,8 @@ test("unticking a done task opens it again", async () => {
   const sent = page.db.library.sent.filter((s) => s.reopen);
   assert.deepEqual(sent.map((s) => [s.method, s.id]), [["POST", 4]]);
   assert.ok(sent[0].body.idempotency_key);
+  chooseTaskChip(page, "Pending");
   assert.equal(page.$("#library-panel input[type=checkbox][aria-label='Pay rent']").checked, false);
-  assert.deepEqual(page.$$("#library-panel .library-group").map((h) => h.textContent), ["Open"]);
 });
 
 test("a ticked task shows done at once, before the server answers, with no list reload", async () => {
@@ -4063,6 +4069,7 @@ test("a ticked task shows done at once, before the server answers, with no list 
   await tick(20);
   await openTab(page, "Tasks");
   const loads = libraryCalls(page, "GET /api/tasks").length;
+  chooseTaskChip(page, "All");
 
   page.click(page.$("#library-panel input[type=checkbox][aria-label='Call mum']"));
   await tick(5);
@@ -4286,6 +4293,9 @@ test("open tasks are sorted by due date, undated last", async () => {
   await openTab(page, "Tasks");
   assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent),
     ["Overdue", "Soon", "Later", "Undated"]);
+  const groups = page.$$("#library-panel .library-group").map((h) => h.textContent);
+  assert.equal(groups[0], "Overdue");
+  assert.equal(groups.at(-1), "No date");
   assert.doesNotMatch(page.$("#library-panel .due").textContent, /^Overdue: \w+,/);
 });
 
@@ -5126,4 +5136,44 @@ test("the usage page lists users and can change the period", async () => {
   page.click(page.$("#new-chat"));
   await tick(20);
   assert.equal(page.$(".admin-panel"), null); // back to chatting
+});
+
+// ---------- The task card under a reply that shows tasks ----------
+test("a reply that shows tasks draws a live card with filters and ticking", async () => {
+  const db = libraryDb();
+  db.messages[1] = [
+    { message_id: 1, role: "user", content: "show my tasks" },
+    { message_id: 2, role: "assistant", content: "You have 1 pending task.\n\n[[tasks:pending]]" },
+  ];
+  const page = await boot({ db });
+  await tick(20);
+  await page.open("Chat A");
+  await tick(30);
+  assert.match(page.threadText(), /1 pending task/);
+  assert.doesNotMatch(page.threadText(), /\[\[tasks/);
+  const card = () => page.$(".tasks-card");
+  assert.deepEqual(taskChips(page, ".tasks-card"), ["Pending 1", "Completed 1", "All 2"]);
+  assert.match(card().textContent, /Call mum/);
+  assert.doesNotMatch(card().textContent, /Pay rent/);
+
+  chooseTaskChip(page, "All", ".tasks-card");
+  assert.match(card().textContent, /Pay rent/);
+
+  page.db.library.tasks[0].completed = true;
+  page.click(page.$(".tasks-card input[aria-label='Call mum']"));
+  await tick(20);
+  assert.ok(page.db.library.sent.some((s) => s.complete && s.id === 5));
+  assert.equal(page.$(".tasks-card input[aria-label='Call mum']").checked, true);
+});
+
+test("an ordinary reply has no task card and loads no tasks", async () => {
+  const db = libraryDb();
+  db.messages[1] = [{ message_id: 2, role: "assistant", content: "Hello." }];
+  const page = await boot({ db });
+  await tick(20);
+  await page.open("Chat A");
+  await tick(30);
+  assert.match(page.threadText(), /Hello\./);
+  assert.equal(page.$(".tasks-card"), null);
+  assert.equal(libraryCalls(page, "GET /api/tasks").length, 0);
 });
