@@ -221,6 +221,7 @@ function emptySection() {
     expanded: null, editing: null, editError: "", busyId: null,
     month: "", monthTotals: [], // trackers only
     status: null, // news only: { feeds, indexed, lastRun }
+    sources: [], source: "", // news only: [{ name, count }] and the chosen one
   };
 }
 
@@ -601,7 +602,8 @@ export function createChatStore() {
     section.error = "";
     emit();
     try {
-      const query = spec.paged ? `?limit=${LIBRARY_PAGE}&offset=${offset}` : "";
+      let query = spec.paged ? `?limit=${LIBRARY_PAGE}&offset=${offset}` : "";
+      if (section.source) query += `&source=${encodeURIComponent(section.source)}`;
       const response = await api(spec.list + query);
       if (generation !== userStateGeneration || seq !== section.seq) return;
       if (response.status === 401) {
@@ -615,6 +617,12 @@ export function createChatStore() {
       if (name === "books") state.library.booksEnabled = Boolean(response.data.enabled);
       if (name === "news") {
         state.library.newsEnabled = Boolean(response.data.enabled);
+        section.sources = response.data.sources || [];
+        // The chosen source was purged: show everything again.
+        if (section.source && !section.sources.some((s) => s.name === section.source)) {
+          void chooseNewsSource("");
+          return;
+        }
         section.status = {
           // The sources' names; an older server sends only the joined `feed`.
           feeds: response.data.feeds?.length ? response.data.feeds
@@ -637,6 +645,13 @@ export function createChatStore() {
         emit();
       }
     }
+  }
+
+  /** Show the news of one source, or of all with "". */
+  function chooseNewsSource(source) {
+    const section = state.library.news;
+    Object.assign(section, { source, items: [], total: 0, loaded: false, expanded: null });
+    return loadSection("news");
   }
 
   /** The sections' lists are out of date: reload the open one, the rest when opened. */
@@ -3030,6 +3045,7 @@ export function createChatStore() {
       reloadConversation,
       openSection,
       loadSection,
+      chooseNewsSource,
       toggleLibraryItem,
       editLibraryItem,
       deleteLibraryItem,

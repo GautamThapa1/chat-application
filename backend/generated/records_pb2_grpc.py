@@ -270,7 +270,7 @@ class RecordsServiceStub:
                 _registered_method=True)
         self.ListNews = channel.unary_unary(
                 '/records.RecordsService/ListNews',
-                request_serializer=records__pb2.Page.SerializeToString,
+                request_serializer=records__pb2.NewsRequest.SerializeToString,
                 response_deserializer=records__pb2.NewsList.FromString,
                 _registered_method=True)
         self.TurnCreate = channel.unary_unary(
@@ -978,7 +978,7 @@ def add_RecordsServiceServicer_to_server(servicer, server):
             ),
             'ListNews': grpc.unary_unary_rpc_method_handler(
                     servicer.ListNews,
-                    request_deserializer=records__pb2.Page.FromString,
+                    request_deserializer=records__pb2.NewsRequest.FromString,
                     response_serializer=records__pb2.NewsList.SerializeToString,
             ),
             'TurnCreate': grpc.unary_unary_rpc_method_handler(
@@ -2323,7 +2323,7 @@ class RecordsService:
             request,
             target,
             '/records.RecordsService/ListNews',
-            records__pb2.Page.SerializeToString,
+            records__pb2.NewsRequest.SerializeToString,
             records__pb2.NewsList.FromString,
             options,
             channel_credentials,

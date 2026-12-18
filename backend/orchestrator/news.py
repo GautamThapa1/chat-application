@@ -15,18 +15,21 @@ router = APIRouter(prefix="/api", tags=["news"])
 
 @router.get("/news")
 async def list_news(request: Request, limit: int = Query(20, ge=1, le=100),
-                    offset: int = Query(0, ge=0)):
+                    offset: int = Query(0, ge=0),
+                    source: str = Query("", max_length=200)):
     """{"enabled": false} while news is switched off, so the sidebar hides the tab."""
     who = await records.identity(request)
     if not supervisor.news_enabled():
-        return {"enabled": False, "feed": "", "feeds": [], "articles": [], "total": 0, "indexed": 0,
-                "last_run": ""}
+        return {"enabled": False, "feed": "", "feeds": [], "articles": [], "sources": [],
+                "total": 0, "indexed": 0, "last_run": ""}
     found = await records.call(request, "ListNews",
-                               records_pb2.Page(limit=limit, offset=offset), who)
+                               records_pb2.NewsRequest(limit=limit, offset=offset,
+                                                       source=source), who)
     return {
         "enabled": True, "feed": supervisor.news_subject(),
         "feeds": supervisor.news_subjects(),
-        "articles": [{"id": a.id, "title": a.title, "url": a.url, "text": a.text,
+        "sources": [{"name": s.name, "count": s.count} for s in found.sources],
+        "articles": [{"id": a.id, "source": a.source, "title": a.title, "url": a.url, "text": a.text,
                       "published_at": a.published_at, "has_vector": a.has_vector}
                      for a in found.articles],
         "total": found.total, "indexed": found.indexed, "last_run": found.last_run_day,

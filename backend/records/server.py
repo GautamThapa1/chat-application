@@ -274,10 +274,12 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
         return records_pb2.Stored(stored=await _call(context, news.claim_run, request.day))
 
     async def ListNews(self, request, context):
-        listed = await _call(context, news.list_articles, request.limit, request.offset)
+        listed = await _call(context, news.list_articles, request.limit, request.offset,
+                             request.source)
         return records_pb2.NewsList(
             articles=[records_pb2.NewsArticleOut(**a) for a in listed["articles"]],
             total=listed["total"], indexed=listed["indexed"],
+            sources=[records_pb2.NewsSourceCount(**s) for s in listed["sources"]],
             last_run_day=listed["last_run_day"])
 
     async def PurgeNews(self, request, context):

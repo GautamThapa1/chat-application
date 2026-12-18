@@ -79,7 +79,7 @@ service RecordsService {
   rpc ClaimNewsRun(ClaimNewsRunRequest) returns (Stored);
   rpc PurgeNews(PurgeNewsRequest) returns (Deleted);
   // The sidebar's News tab: stored articles and how many are indexed (user-called).
-  rpc ListNews(Page) returns (NewsList);
+  rpc ListNews(NewsRequest) returns (NewsList);
 
   // Creates keyed on a chat turn, and the lasting Undo cards (plan 2b).
   rpc TurnCreate(TurnCreateRequest) returns (TurnCreateResponse);
@@ -594,9 +594,21 @@ message NewsArticleOut {
   bool has_vector     = 7;  // a vector made from the article's current text
 }
 
+message NewsRequest {
+  int32 limit   = 1;  // as Page
+  int32 offset  = 2;
+  string source = 3;  // one stored source; empty: all
+}
+
+message NewsSourceCount {
+  string name = 1;
+  int64 count = 2;
+}
+
 message NewsList {
   repeated NewsArticleOut articles = 1;
   int64 total          = 2;
   int64 indexed        = 3;
   string last_run_day  = 4;  // YYYY-MM-DD of the newest claimed run, or empty
+  repeated NewsSourceCount sources = 5;  // every stored source, whatever was asked for
 }

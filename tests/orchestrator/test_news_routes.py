@@ -16,7 +16,8 @@ LISTED = records_pb2.NewsList(
         id=3, source="Release notes from fastapi", url="https://github.com/fastapi/fastapi/releases/tag/1",
         title="Release notes from fastapi: 0.168.1", text="Fixes caching.",
         published_at=1765700000, has_vector=True)],
-    total=7, indexed=6, last_run_day="2026-12-17")
+    total=7, indexed=6, last_run_day="2026-12-17",
+    sources=[records_pb2.NewsSourceCount(name="Release notes from fastapi", count=7)])
 
 
 def client():
@@ -36,7 +37,8 @@ def test_news_is_listed_for_the_user(monkeypatch):
     assert api.get("/api/news?limit=5&offset=10").json() == {
         "enabled": True, "feed": "fastapi/fastapi", "feeds": ["fastapi/fastapi"], "total": 7, "indexed": 6,
         "last_run": "2026-12-17",
-        "articles": [{"id": 3, "title": "Release notes from fastapi: 0.168.1",
+        "sources": [{"name": "Release notes from fastapi", "count": 7}],
+        "articles": [{"id": 3, "source": "Release notes from fastapi", "title": "Release notes from fastapi: 0.168.1",
                       "url": "https://github.com/fastapi/fastapi/releases/tag/1",
                       "text": "Fixes caching.", "published_at": 1765700000,
                       "has_vector": True}]}
@@ -57,7 +59,7 @@ def test_switched_off_news_says_so_without_listing(monkeypatch):
     monkeypatch.setenv("NEWS_FEEDS", "")
     api, stub = client()
     assert api.get("/api/news").json() == {
-        "enabled": False, "feed": "", "feeds": [], "articles": [], "total": 0, "indexed": 0, "last_run": ""}
+        "enabled": False, "feed": "", "feeds": [], "articles": [], "sources": [], "total": 0, "indexed": 0, "last_run": ""}
     stub.ListNews.assert_not_awaited()
 
 
@@ -77,3 +79,11 @@ def test_the_raw_feed_address_is_never_sent(monkeypatch):
     api, _ = client()
     assert "secret" not in api.get("/api/news").text
     assert "token=abc" not in api.get("/api/news").text
+
+
+def test_the_route_passes_the_chosen_source_on(monkeypatch):
+    monkeypatch.setenv("NEWS_FEEDS", FEED)
+    api, stub = client()
+    assert api.get("/api/news", params={"source": "DEV Community"}).status_code == 200
+    assert stub.ListNews.await_args.args[0].source == "DEV Community"
+    assert api.get("/api/news", params={"source": "x" * 201}).status_code == 422

@@ -207,9 +207,11 @@ def search_articles(query: str, vector: list[float] | None, model: str, limit: i
     return [result for _, result in ranked[:limit]]
 
 
-def list_articles(limit: int, offset: int) -> dict:
-    """The newest stored articles, a page of them, with how many are indexed
-    (have a vector made from their current text) and the last claimed run day."""
+def list_articles(limit: int, offset: int, source: str = "") -> dict:
+    """The newest stored articles, a page of them, from one `source` or from all.
+    `total` counts that choice; `sources` (each with its count), how many are
+    indexed (have a vector made from their current text) and the last claimed
+    run day cover the whole store."""
     limit = min(max(limit or 20, 1), 100)
     offset = max(offset, 0)
 
@@ -220,15 +222,19 @@ def list_articles(limit: int, offset: int) -> dict:
             f"""SELECT a.id, a.source, a.url, a.title, a.text, a.published_at,
                        {current} AS has_vector
                   FROM news_articles AS a
+                 WHERE ? = '' OR a.source = ?
               ORDER BY CASE WHEN a.published_at > 0 THEN a.published_at ELSE a.fetched_at END DESC,
                        a.id DESC
-                 LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
-        total, indexed = conn.execute(
-            f"SELECT COUNT(*), COALESCE(SUM({current}), 0) FROM news_articles AS a").fetchone()
+                 LIMIT ? OFFSET ?""", (source, source, limit, offset)).fetchall()
+        indexed = conn.execute(
+            f"SELECT COALESCE(SUM({current}), 0) FROM news_articles AS a").fetchone()[0]
+        sources = [{"name": name, "count": count} for name, count in conn.execute(
+            "SELECT source, COUNT(*) FROM news_articles GROUP BY source ORDER BY source")]
+        total = sum(s["count"] for s in sources if not source or s["name"] == source)
         last = conn.execute("SELECT MAX(day) FROM news_runs").fetchone()[0]
         return {"articles": [{**dict(row), "has_vector": bool(row["has_vector"])}
                              for row in rows],
-                "total": total, "indexed": indexed, "last_run_day": last or ""}
+                "total": total, "sources": sources, "indexed": indexed, "last_run_day": last or ""}
 
     return store.read(work)
 

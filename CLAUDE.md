@@ -467,9 +467,14 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   missing item is 404. These routes are
   the user's own action; the model still cannot reach them.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
-  `enabled`, like books): the stored articles newest first, paged, each row opening to its text
-  (plain text nodes, never HTML or Markdown) and an "Open article" link for `http`/`https` URLs,
-  under a status strip (the sources' names from `feeds`, last run day, stored and indexed counts; `ListNews` counts a
+  `enabled`, like books): the stored articles newest first, paged, each row (title and preview on
+  up to two lines, source name and day) opening to its text
+  (plain text nodes, never HTML or Markdown) and an "Open article" link for `http`/`https` URLs.
+  With two or more stored sources, chips (All and each, with counts) filter the list
+  (`?source=`, the article's `source`, which is the feed's own title; "Release notes from x" shows
+  as `x`; filtered and counted in `ListNews`), and a chosen source that was purged falls back to
+  All. The status line shows the last run day and indexed count (with one source also the
+  sources' names from `feeds` and the stored count; `ListNews` counts a
   vector as indexed only if it matches the article's current text). The route sends the sources'
   short names (`news_subjects`, and `feed`, the same joined, for older browsers), never a feed address. No edit, delete or refetch, and no
   `SECTION_FOR_TOOL` entry: the chat only reads news.

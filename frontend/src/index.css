@@ -1688,6 +1688,27 @@ a.attachment-file:hover { border-color: var(--muted); }
 .library-note { margin: 0; color: var(--text-soft); font-size: 13.5px; }
 /* The News status strip lines up with the heading above it. */
 .news-status { padding: 0 8px 8px; }
+.news-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 10px; }
+.news-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+.news-chip:hover { color: var(--text); background: var(--hover); }
+.news-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--surface); }
+.news-chip-count { color: var(--muted); }
+.news-item + .news-item { border-top: 1px solid var(--line); }
+.news-item .library-item-toggle { gap: 4px; padding-block: 12px; }
+/* News headlines are long: two lines before they are cut off. */
+.news-item .library-item-title {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.news-item.open .library-item-title { display: block; }
 
 .library-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .library-actions .button { padding: 6px 12px; font-size: 13px; box-shadow: none; }

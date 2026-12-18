@@ -201,10 +201,15 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
     }
     if (path.startsWith("/api/news") && method === "GET") {
       const news = db.news;
+      const wanted = new URL(path, "http://test").searchParams.get("source");
+      const shown = news?.articles.filter((a) => !wanted || a.source === wanted);
+      const names = [...new Set((news?.articles ?? []).map((a) => a.source).filter(Boolean))];
       return news
         ? json({ enabled: true, feed: news.feed ?? "fastapi/fastapi",
-                 ...(news.feeds ? { feeds: news.feeds } : {}), articles: structuredClone(news.articles),
-                 total: news.articles.length, indexed: news.indexed ?? 0, last_run: news.last_run ?? "" })
+                 ...(news.feeds ? { feeds: news.feeds } : {}), articles: structuredClone(shown),
+                 sources: names.map((name) => ({
+                   name, count: news.articles.filter((a) => a.source === name).length })),
+                 total: shown.length, indexed: news.indexed ?? 0, last_run: news.last_run ?? "" })
         : json({ enabled: false, feed: "", articles: [], total: 0, indexed: 0, last_run: "" });
     }
     if (path.startsWith("/api/books") && method === "GET") {
@@ -4734,6 +4739,54 @@ test("an open news row shows plain text and a safe link", async () => {
   assert.match(link.getAttribute("rel"), /noopener/);
   page.click(second.querySelector(".library-item-toggle"));
   assert.equal(second.querySelector("a"), null);
+});
+
+const twoSources = () => [
+  article({ id: 1, title: "A post", source: "DEV Community", text: "**Bold** [link](https://x.example) words" }),
+  article({ id: 2, title: "A release", source: "Release notes from fastapi" }),
+];
+
+test("source chips count and filter the news", async () => {
+  const page = await newsPage({ articles: twoSources(), indexed: 2, last_run: "2026-12-17" });
+  const chips = () => page.$$("#library-panel .news-chip");
+  assert.deepEqual(chips().map((c) => c.textContent), ["All 2", "DEV Community 1", "fastapi 1"]);
+  assert.equal(chips()[0].getAttribute("aria-pressed"), "true");
+  const strip = page.$("#library-panel .news-status").textContent;
+  assert.match(strip, /Last run/);
+  assert.match(strip, /2 indexed/);
+  assert.doesNotMatch(strip, /stored|fastapi/); // the chips say that
+  page.click(chips()[2]);
+  await tick(20);
+  assert.equal(chips()[2].getAttribute("aria-pressed"), "true");
+  assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent), ["A release"]);
+  assert.equal(page.$("#library-panel .library-count").textContent, "1");
+  page.click(chips()[0]);
+  await tick(20);
+  assert.equal(page.$$("#library-panel .library-item").length, 2);
+});
+
+test("a news row previews its text and names its source", async () => {
+  const page = await newsPage({ articles: twoSources() });
+  const [post, release] = page.$$("#library-panel .library-item");
+  assert.equal(post.querySelector(".library-preview").textContent, "Bold link words");
+  assert.match(post.querySelector(".library-date").textContent, /^DEV Community · /);
+  assert.match(release.querySelector(".library-date").textContent, /^fastapi · /);
+});
+
+test("one source needs no chips", async () => {
+  const page = await newsPage({ articles: [article({ source: "DEV Community" })] });
+  assert.equal(page.$("#library-panel .news-chip"), null);
+  assert.match(page.$("#library-panel .news-status").textContent, /1 stored/);
+});
+
+test("a chosen source that is gone falls back to all", async () => {
+  const articles = twoSources();
+  const page = await newsPage({ articles });
+  articles.splice(1, 1); // purged
+  page.click(page.$$("#library-panel .news-chip")[2]);
+  await tick(40);
+  assert.equal(page.store.state.library.news.source, "");
+  assert.equal(page.$$("#library-panel .library-item").length, 1);
 });
 
 test("an empty news store says so", async () => {

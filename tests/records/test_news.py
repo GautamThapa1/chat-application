@@ -200,16 +200,44 @@ def test_list_articles_reports_the_last_run_day(records_db):
     assert news.list_articles(20, 0)["last_run_day"] == "2026-12-18"
 
 
+def test_list_articles_can_be_narrowed_to_one_source(records_db):
+    news.upsert_articles([
+        article("https://example.com/a", "A", source="DEV Community", published_at=NOW - DAY),
+        article("https://example.com/b", "B", source="DEV Community", published_at=NOW),
+        article("https://example.com/c", "C", source="Release notes from fastapi"),
+    ])
+    counts = [{"name": "DEV Community", "count": 2},
+              {"name": "Release notes from fastapi", "count": 1}]
+    everything = news.list_articles(20, 0)
+    assert everything["total"] == 3 and everything["sources"] == counts
+    one = news.list_articles(1, 1, "DEV Community")
+    assert [a["title"] for a in one["articles"]] == ["A"]  # paged within the source
+    assert one["total"] == 2 and one["sources"] == counts  # every source stays listed
+    gone = news.list_articles(20, 0, "Nothing")
+    assert gone["articles"] == [] and gone["total"] == 0 and gone["sources"] == counts
+
+
+def test_list_news_rpc_takes_a_source(run_records):
+    async def scenario(stub, meta):
+        news.upsert_articles([article("https://example.com/a", "A", source="One"),
+                              article("https://example.com/b", "B", source="Two")])
+        listed = await stub.ListNews(
+            records_pb2.NewsRequest(limit=5, source="Two"), metadata=meta(1))
+        assert [a.title for a in listed.articles] == ["B"] and listed.total == 1
+        assert [(c.name, c.count) for c in listed.sources] == [("One", 1), ("Two", 1)]
+    run_records(scenario)
+
+
 def test_list_news_rpc_needs_a_user_and_is_not_token_only(run_records):
     assert "/records.RecordsService/ListNews" not in server.TOKEN_ONLY_METHODS
 
     async def scenario(stub, meta):
-        assert await code_of(stub.ListNews(records_pb2.Page(limit=5))) \
+        assert await code_of(stub.ListNews(records_pb2.NewsRequest(limit=5))) \
             == grpc.StatusCode.UNAUTHENTICATED
-        assert await code_of(stub.ListNews(records_pb2.Page(limit=5), metadata=meta(1)[:1])) \
+        assert await code_of(stub.ListNews(records_pb2.NewsRequest(limit=5), metadata=meta(1)[:1])) \
             == grpc.StatusCode.UNAUTHENTICATED  # the token alone is not a user
         news.upsert_articles([article()])
-        listed = await stub.ListNews(records_pb2.Page(limit=5), metadata=meta(1))
+        listed = await stub.ListNews(records_pb2.NewsRequest(limit=5), metadata=meta(1))
         assert [a.title for a in listed.articles] == ["Release 1.0"]
         assert listed.total == 1 and listed.indexed == 0 and listed.last_run_day == ""
     run_records(scenario)
