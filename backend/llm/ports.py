@@ -129,7 +129,8 @@ class RecordsPort(Protocol):
 
     # News: shared public articles (no user_id on the rows; the call still names the user).
     def search_news(self, user_id: int, query: str, query_vector: list[float] | None,
-                    model: str, days: int, limit: int = 10) -> list[dict]: ...
+                    model: str, days: int, limit: int = 10,
+                    latest: bool = False) -> list[dict]: ...
 
     # Trackers
     def tracker_get_record(self, user_id: int, record_id: int) -> dict | None: ...

@@ -170,10 +170,10 @@ class RecordsClient:
         return [_entry(e) for e in found.entries]
 
     def news_search(self, user_id: int, query: str, vector: list[float] | None, model: str,
-                    days: int, limit: int) -> list[dict]:
+                    days: int, limit: int, latest: bool = False) -> list[dict]:
         found = self._call("SearchNews", records_pb2.SearchNewsRequest(
-            query=query, vector=vector or [], model=model or "", days=days, limit=limit),
-            user_id)
+            query=query, vector=vector or [], model=model or "", days=days, limit=limit,
+            latest=latest), user_id)
         return [{"article_id": r.article_id, "source": r.source, "url": r.url,
                  "title": r.title, "text": r.text, "published_at": r.published_at,
                  "score": r.score} for r in found.results]

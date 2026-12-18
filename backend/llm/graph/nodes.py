@@ -248,6 +248,19 @@ def _release(held: list[str], separator: str, control, writer) -> str:
     return separator + body
 
 
+NEWS_SOURCE_NOTE = 'From your stored feeds, not live. Say "search the web" for live news.'
+
+
+def _source_note(agent: str, streamed_text: str, writer) -> str:
+    """Under a stored-news answer, where it came from: written by code, so the
+    model cannot drop or reword it."""
+    if agent != "news" or not streamed_text.strip():
+        return ""
+    note = f"\n\n{NEWS_SOURCE_NOTE}"
+    writer({"kind": "chunk", "text": note})
+    return note
+
+
 def make_agent_node(spec: AgentSpec):
     """A Gemini node for one agent: stream its first call, then loop with tools."""
 
@@ -319,6 +332,8 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                 writer({"kind": "chunk", "text": note})
                 streamed_text += note
                 emitted_text = True
+            if not empty:
+                streamed_text += _source_note(spec.name, streamed_text, writer)
             return {
                 "messages": [AIMessage(content=streamed_text)],
                 "agent_contents": contents,
@@ -355,6 +370,8 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                 extra = f"\n\n{note}"
                 writer({"kind": "chunk", "text": extra})
                 streamed_text += extra
+            if not empty:
+                streamed_text += _source_note(spec.name, streamed_text, writer)
             return {
                 "messages": [AIMessage(content=streamed_text)],
                 "agent_contents": contents,

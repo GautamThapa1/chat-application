@@ -156,8 +156,11 @@ def upsert_vector(article_id: int, content_hash: str, model: str, vector: list[f
 
 
 def search_articles(query: str, vector: list[float] | None, model: str, limit: int,
-                    days: int) -> list[dict]:
+                    days: int, latest: bool = False) -> list[dict]:
     """Articles from the last `days` days, best first, each once (its best chunk).
+
+    With `latest`, the newest stored ones instead, whatever their age, the
+    sources taking turns so a busy feed does not bury a quiet one.
 
     Meaning (a current vector of the same model and size) and words are blended
     like the journal's; with no usable vector, words alone decide.
@@ -166,6 +169,8 @@ def search_articles(query: str, vector: list[float] | None, model: str, limit: i
     days = min(max(days or 7, 1), 365)
     cutoff = int(time.time()) - days * _SECONDS_PER_DAY
     query_vector = search.clean_vector(vector) if vector else None
+    if latest:
+        return _latest(limit)
 
     def work(conn):
         rows = conn.execute(
@@ -199,12 +204,28 @@ def search_articles(query: str, vector: list[float] | None, model: str, limit: i
             continue
         meaning = (similarity + 1) / 2 if similarity is not None else 0
         score = 0.7 * meaning + 0.3 * word if similarity is not None else word
-        ranked.append((score, {
-            "article_id": row["id"], "source": row["source"], "url": row["url"],
-            "title": row["title"], "text": row["text"][:RESULT_TEXT_CHARS],
-            "published_at": row["published_at"], "score": score, "chunk_no": chunk_no}))
+        ranked.append((score, _result(row, score, chunk_no)))
     ranked.sort(key=lambda pair: -pair[0])  # stable: equal scores stay newest first
     return [result for _, result in ranked[:limit]]
+
+
+def _result(row, score: float = 0.0, chunk_no: int = 0) -> dict:
+    return {"article_id": row["id"], "source": row["source"], "url": row["url"],
+            "title": row["title"], "text": row["text"][:RESULT_TEXT_CHARS],
+            "published_at": row["published_at"], "score": score, "chunk_no": chunk_no}
+
+
+def _latest(limit: int) -> list[dict]:
+    rows = store.read(lambda conn: conn.execute(
+        """SELECT * FROM (
+               SELECT *, CASE WHEN published_at > 0 THEN published_at ELSE fetched_at END AS at,
+                      ROW_NUMBER() OVER (
+                          PARTITION BY source
+                          ORDER BY CASE WHEN published_at > 0 THEN published_at
+                                        ELSE fetched_at END DESC, id DESC) AS turn
+                 FROM news_articles)
+         ORDER BY turn, at DESC, id DESC LIMIT ?""", (limit,)).fetchall())
+    return [_result(row) for row in rows]
 
 
 def list_articles(limit: int, offset: int, source: str = "") -> dict:

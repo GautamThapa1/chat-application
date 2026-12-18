@@ -360,6 +360,10 @@ FUNCTION_DECLARATIONS += [
                 "days": types.Schema(
                     type="INTEGER", minimum=1, maximum=30,
                     description="How many days back to look (1 to 30). Default 7."),
+                "latest": _schema(
+                    "BOOLEAN", description=(
+                        "True for a general request for the latest news with no topic: "
+                        "returns the newest articles of each source.")),
             },
             required=["query"],
         ),
@@ -584,7 +588,7 @@ _TOOL_FIELDS = {
     ),
     "search_notes": ({"keyword"}, {"keyword"}),
     "search_memories": ({"keyword"}, {"keyword"}),
-    "search_news": ({"query"}, {"query", "days"}),
+    "search_news": ({"query"}, {"query", "days", "latest"}),
     "list_notes": (set(), set()),
     "list_memories": (set(), set()),
     "clear_memories": (set(), set()),
@@ -880,7 +884,10 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
         days = arguments.get("days", 7)
         if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 30:
             raise ValueError("The days must be a whole number from 1 to 30.")
-        arguments = {**arguments, "query": query.strip()[:300], "days": days}
+        latest = arguments.get("latest", False)
+        if not isinstance(latest, bool):
+            raise ValueError("latest must be true or false.")
+        arguments = {**arguments, "query": query.strip()[:300], "days": days, "latest": latest}
     elif name == "create_tasks":
         # Each task is validated on its own later, so one bad entry is reported.
         tasks = arguments.get("tasks")
@@ -1395,7 +1402,8 @@ def _dispatch_tool_call(
         from backend.llm import news_tools
 
         response, browser = news_tools.search(
-            user_id, args["query"], args["days"], gemini_client, control)
+            user_id, args["query"], args["days"], gemini_client, control,
+            latest=args["latest"])
         return ToolExecutionResult(response, browser=browser)
 
     if name in {"search_notes", "list_notes", "search_memories", "list_memories"}:

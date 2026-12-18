@@ -157,6 +157,26 @@ def test_news_rpcs_need_token_and_writes_are_token_only(run_records):
 
 
 # ---- ListNews: what the sidebar's News tab shows --------------------------------
+def test_latest_takes_the_newest_of_each_source_in_turn(records_db):
+    news.upsert_articles(
+        [article(f"https://example.com/d{i}", f"D{i}", source="Dev", published_at=NOW - i * 60)
+         for i in range(5)]
+        + [article("https://example.com/r1", "R1", source="Rel", published_at=NOW - 20 * DAY),
+           article("https://example.com/r2", "R2", source="Rel", published_at=NOW - 30 * DAY)])
+    found = news.search_articles("latest news", None, "", 5, 7, latest=True)
+    # Newest first within a source, sources taking turns, however old the quiet one is.
+    assert [a["title"] for a in found] == ["D0", "R1", "D1", "R2", "D2"]
+    assert news.search_articles("zzz", None, "", 2, 1, latest=True)[1]["title"] == "R1"
+
+
+def test_search_news_rpc_takes_latest(run_records):
+    async def scenario(stub, meta):
+        news.upsert_articles([article("https://example.com/a", "A", text="docs only")])
+        ask = records_pb2.SearchNewsRequest(query="zzz", limit=5, days=7, latest=True)
+        assert [r.title for r in (await stub.SearchNews(ask, metadata=meta(1))).results] == ["A"]
+    run_records(scenario)
+
+
 def test_list_articles_newest_first_and_paged(records_db):
     news.upsert_articles([
         article("https://example.com/old", "Old", published_at=NOW - 5 * DAY),

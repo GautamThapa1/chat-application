@@ -292,9 +292,13 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **News** (only while `NEWS_FEEDS` is set: the router is offered `transfer_to_news` and
   `news_router_lines`, built from one phrase that names each feed read from its URL: a GitHub
   releases feed as releases, versions and announcements of `owner/repo`, any other feed as
-  recent programming news and articles from its host; other news or current-events questions
-  stay with `transfer_to_web`): `transfer_to_news` is a tool
+  recent programming news and articles from its host. A request for the latest news or headlines
+  with no topic also goes to news; other news or current-events questions, and anything asking
+  to search the web, go to `transfer_to_web`): `transfer_to_news` is a tool
   specialist whose one tool, `search_news` ([news_tools.py](backend/llm/news_tools.py)), only reads.
+  `latest=true` (the topic-less request) skips the query embedding and returns the newest stored
+  articles whatever their age, the sources taking turns. Every news answer ends with a line code
+  adds (`NEWS_SOURCE_NOTE` in `nodes.py`): from stored feeds, not live, say "search the web".
   Results are numbered across the turn (`TurnControl.news_sources`); the model cites `[n]` and
   never sees or writes a link. The news agent's text is **held** (`nodes._held`) and shown once,
   after `citations.render_citations` turned each known `[n]` into a link, dropped unknown ones
@@ -796,11 +800,13 @@ on it, and remove it once fixed.
   hold more articles than `NEWS_MAX_EMBEDS_PER_DAY` embeds, so the rest wait for the next day.
 - Multi-feed routing, live 2026-12-17 (`gemini-3.5-flash-lite`, with both feeds set; `.env`'s
   own `NEWS_FEEDS` is kept by the scripts, so export it): a question that names the articles,
-  digest or a feed's project reaches news (`news-articles` 3/3, `news-two-sources` 2/2); a bare
-  "latest tech news" or a topic question ("anything new about Rust?") goes to web **by design**
-  (the router sends ambiguous news to web, and news has no fallback to it), so
-  `news-ambiguous-tech` expects web. Full core sets after this change, 2026-12-18 (books on): routing
-  46/46 (2 repeats), agents 15/15 (1 repeat).
+  digest or a feed's project reaches news (`news-articles`, `news-two-sources`), and since
+  2026-12-18 so does a topic-less "latest news" (`news-latest-bare`, `news-latest-tech`); a named
+  topic ("anything new about Rust?") or "search the web" goes to web **by design**, and news has
+  no fallback to it. Live 2026-12-18 (books on): routing core 44/46 (both misses `journal-event`
+  answered directly; 6/6 on rerun, old and new router text alike), news routing cases 18/18,
+  agent core 15/15, agent news cases 7/7. `news-latest-bare` needs its own records database:
+  other cases' seeded articles count as latest.
   The httpx library logs each feed request URL at INFO, so a feed address with a token would
   reach the logs.
 - News live evaluations of 2026-12-17 (`gemini-3.5-flash-lite`, one repeat): routing core 21/23 (the

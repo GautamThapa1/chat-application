@@ -309,9 +309,10 @@ class RecordsAdapter:
 
     # News
     def search_news(self, user_id: int, query: str, query_vector: list[float] | None,
-                    model: str, days: int, limit: int = 10) -> list[dict]:
+                    model: str, days: int, limit: int = 10,
+                    latest: bool = False) -> list[dict]:
         return records_client.client().news_search(user_id, query, query_vector, model,
-                                                   days, limit)
+                                                   days, limit, latest)
 
     # Books
     def books_enabled(self, user_id: int) -> bool:

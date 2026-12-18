@@ -71,6 +71,34 @@ def test_numbers_continue_across_searches_in_one_turn(user):
     assert [s.n for s in control.news_sources] == [1, 2]
 
 
+def test_latest_returns_the_newest_without_embedding_the_query(user):
+    seed({"text": "docs only"}, {"text": "more docs"})
+
+    class NoEmbedding:
+        class models:
+            @staticmethod
+            def embed_content(**_):
+                raise AssertionError("latest needs no embedding")
+
+    result = gemini_chat.dispatch_tool_call(
+        "search_news", {"query": "latest news", "latest": True}, user, user_message="",
+        history=[], confirmation_token="", gemini_client=NoEmbedding(),
+        control=TurnControl()).response
+    assert result["count"] == 2
+    assert "error" in dispatch(user, {"query": "x", "latest": "yes"}).response
+
+
+def test_router_sends_a_bare_latest_news_to_the_feeds(monkeypatch):
+    monkeypatch.setenv("NEWS_FEEDS", "https://dev.to/feed")
+    section = " ".join(supervisor.router_lines(False, True).split("# News")[1].split())
+    assert '"latest news"' in section and '"search the web"' in section.lower()
+    assert "anything ambiguous" not in section
+
+
+def test_news_prompt_asks_for_latest_on_a_general_request():
+    assert "latest=true" in supervisor.agent_prompt("news")
+
+
 def test_search_news_falls_back_to_keywords_when_embedding_fails(user):
     seed({})
 
@@ -214,6 +242,10 @@ def test_reply_with_invented_link_is_cleaned_in_the_turn(user, monkeypatch):
     assert "evil" not in reply and "[9]" not in reply
     assert "[tool: 1](https://github.com/acme/tool/releases/tag/1)" in reply
     assert not any("evil" in str(e) for e in events)
+    # Code, not the model, says where a stored-news answer came from.
+    note = 'From your stored feeds, not live. Say "search the web" for live news.'
+    assert reply.endswith(f"\n\n{note}") and reply.count(note) == 1
+    assert "".join(e[1] for e in events if e[0] == "chunk") == reply
 
 
 def test_render_citations_keeps_ordinary_words_that_end_in_a_colon():

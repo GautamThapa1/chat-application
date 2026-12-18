@@ -39,10 +39,12 @@ def _query_vector(gemini_client, query: str) -> tuple[list[float], str]:
         return [], ""
 
 
-def search(user_id: int, query: str, days: int, gemini_client, control) -> tuple[dict, dict]:
+def search(user_id: int, query: str, days: int, gemini_client, control,
+           latest: bool = False) -> tuple[dict, dict]:
     """(what the model reads, what only the browser gets)."""
-    vector, model = _query_vector(gemini_client, query)
-    found = ports.records().search_news(user_id, query, vector, model, days, MAX_RESULTS)
+    vector, model = ([], "") if latest else _query_vector(gemini_client, query)
+    found = ports.records().search_news(user_id, query, vector, model, days, MAX_RESULTS,
+                                        latest=latest)
     found = list(found)[:MAX_RESULTS]
     start = (control.news_sources[-1].n if control is not None and control.news_sources else 0) + 1
     sources = number_sources(found, start=start)

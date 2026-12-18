@@ -267,7 +267,8 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
 
     async def SearchNews(self, request, context):
         found = await _call(context, news.search_articles, request.query,
-                            list(request.vector), request.model, request.limit, request.days)
+                            list(request.vector), request.model, request.limit, request.days,
+                            request.latest)
         return records_pb2.NewsResults(results=[records_pb2.NewsResult(**r) for r in found])
 
     async def ClaimNewsRun(self, request, context):

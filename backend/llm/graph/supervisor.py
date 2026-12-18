@@ -271,9 +271,14 @@ def news_router_lines() -> str:
     if articles:
         bullets.append(f"""- Questions about {articles} (what is new, what
   people are writing about), or about {ask}: transfer_to_news.""")
+    bullets.append("""- A general request for the latest news or headlines that names no topic
+  ("latest news", "news today", "latest tech news"): transfer_to_news.""")
     return "# News\n" + "\n".join(bullets) + """
-- Every other news or current-events question, and anything ambiguous:
-  transfer_to_web, not transfer_to_news."""
+- Every other news or current-events question, such as one about an election,
+  a match, the weather or anything else these sources do not cover:
+  transfer_to_web, not transfer_to_news.
+- "Search the web" always means transfer_to_web, even for these sources'
+  subjects. Right after a news answer, search for what was asked before it."""
 
 
 def _specialist_spec(name: str) -> AgentSpec:
