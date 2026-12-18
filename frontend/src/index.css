@@ -1277,46 +1277,27 @@ svg.icon {
   background: var(--bg);
 }
 
-.auth::before,
-.auth::after {
-  content: "";
-  position: absolute;
-  width: 520px;
-  height: 520px;
-  border-radius: var(--radius-pill);
-  filter: blur(80px);
-  opacity: 0.35;
-  pointer-events: none;
+.auth-card { width: min(100%, 320px); }
+
+/* One heading on screen: the name. "Log in" / "Create account" is read out by
+   screen readers, and sighted users see it on the button. */
+.auth-card .brand {
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 32px;
+  font-size: 40px;
 }
-
-.auth::before { top: -180px; left: -140px; background: var(--glow-from); }
-.auth::after { right: -160px; bottom: -200px; background: var(--glow-to); opacity: 0.25; }
-
-.auth-card {
-  position: relative;
-  z-index: 1;
-  width: min(100%, 400px);
-  padding: 34px 32px 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--shadow-lg);
-}
-
-.auth-card .brand { font-size: 26px; }
-
+.auth-card .brand-mark { width: 48px; height: 48px; border-radius: var(--radius-md); font-size: 24px; }
 .auth-card h2 {
-  margin: 26px 0 0;
-  font-family: var(--font-display);
-  font-size: 34px;
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.auth-card form { display: flex; flex-direction: column; gap: 14px; margin-top: 20px; }
+.auth-card form { display: flex; flex-direction: column; gap: 14px; }
 
 .auth-card label {
   display: flex;
@@ -1328,9 +1309,9 @@ svg.icon {
 }
 
 .auth-card input {
-  padding: 11px 14px;
+  padding: 11px 12px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -1341,10 +1322,11 @@ svg.icon {
 .auth-card input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.auth-card .button.primary { margin-top: 2px; padding: 11px 16px; font-size: 15px; }
+.auth-card .button.primary { margin-top: 6px; padding: 11px 16px; font-size: 15px; box-shadow: none; }
+.auth-card .button.primary:hover:not(:disabled) { transform: none; }
 
 /* While submitting, the button stays solid and shows a spinner. */
 .auth-card form[aria-busy="true"] .button.primary {
@@ -1376,7 +1358,8 @@ svg.icon {
   font-size: 14px;
 }
 
-.auth-error { min-height: 18px; margin: 0; font-size: 13px; }
+.auth-error { margin: 0; font-size: 13px; }
+.auth-error:empty { margin-top: -14px; } /* no gap, but still announced when filled */
 .auth-error:not(:empty) { padding: 8px 12px; border-radius: var(--radius-md); }
 .auth-switch { margin: 18px 0 0; color: var(--muted); font-size: 14px; text-align: center; }
 .link-button { color: var(--accent); font-weight: 600; }
@@ -1423,7 +1406,6 @@ svg.icon {
   .empty-state p { margin-bottom: 20px; }
   .prompt-hints { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .hint-button { padding: 11px 12px; font-size: 13px; }
-  .auth-card { padding: 28px 22px 22px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
