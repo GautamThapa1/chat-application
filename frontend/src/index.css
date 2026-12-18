@@ -1686,6 +1686,8 @@ a.attachment-file:hover { border-color: var(--muted); }
 
 .library-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 0; }
 .library-note { margin: 0; color: var(--text-soft); font-size: 13.5px; }
+/* The News status strip lines up with the heading above it. */
+.news-status { padding: 0 8px 8px; }
 
 .library-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .library-actions .button { padding: 6px 12px; font-size: 13px; box-shadow: none; }
