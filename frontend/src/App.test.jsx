@@ -5047,3 +5047,56 @@ test("API requests never use the browser's cache", async () => {
   assert.ok(page.db.cacheModes.length > 0);
   assert.ok(page.db.cacheModes.every((mode) => mode === "no-store"), String(page.db.cacheModes));
 });
+
+// ---------- Admin (only for accounts the server marks) ----------
+const usageReply = (days) => ({
+  days, calls_today: 12,
+  users: [
+    { user_id: 8, username: "ram", created_at: 1_790_000_000, last_seen: Math.floor(Date.now() / 1000),
+      messages: 2, model_calls: 5, tokens_in: 95_400, tokens_out: 600, web_searches: 1 },
+    { user_id: 7, username: "boss", created_at: 1_790_000_000, last_seen: 0,
+      messages: 0, model_calls: 0, tokens_in: 0, tokens_out: 0, web_searches: 0 },
+  ],
+});
+
+async function adminPage(isAdmin) {
+  const page = await boot();
+  const real = globalThis.fetch;
+  const asked = [];
+  vi.stubGlobal("fetch", (path, options) => {
+    if (!String(path).startsWith("/api/admin/usage")) return real(path, options);
+    asked.push(String(path));
+    const days = Number(new URL(path, "http://t").searchParams.get("days"));
+    return Promise.resolve(new Response(JSON.stringify(usageReply(days)),
+      { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  page.store.state.isAdmin = isAdmin;
+  page.click(page.$("#library-tab-notes"));
+  page.click(page.$("#library-tab-chats"));
+  await tick(20);
+  return { page, asked };
+}
+
+test("only an admin is offered the usage page", async () => {
+  const { page } = await adminPage(false);
+  assert.equal(page.$("#open-admin"), null);
+});
+
+test("the usage page lists users and can change the period", async () => {
+  const { page, asked } = await adminPage(true);
+  page.click(page.$("#open-admin"));
+  await tick(20);
+  assert.equal(page.$("#chat-title").textContent, "Usage");
+  assert.equal(page.$("#input"), null); // no composer here
+  assert.match(page.$(".admin-summary").textContent, /2 users.*1 active today.*12 model calls today/);
+  const cells = [...page.$$(".admin-table tbody tr")[0].querySelectorAll("th, td")].map((c) => c.textContent);
+  assert.equal(cells[0], "ram");
+  assert.deepEqual(cells.slice(2), ["Today", "2", "5", "96k", "1"]);
+  assert.match(page.$$(".admin-table tbody tr")[1].textContent, /boss.*—/);
+  page.click(page.$$(".admin-panel .news-chip")[2]);
+  await tick(20);
+  assert.deepEqual(asked, ["/api/admin/usage?days=7", "/api/admin/usage?days=30"]);
+  page.click(page.$("#new-chat"));
+  await tick(20);
+  assert.equal(page.$(".admin-panel"), null); // back to chatting
+});

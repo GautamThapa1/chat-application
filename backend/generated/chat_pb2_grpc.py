@@ -169,6 +169,16 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.DataCallRequest.SerializeToString,
                 response_deserializer=chat__pb2.DataCallResponse.FromString,
                 _registered_method=True)
+        self.RecordTurnUsage = channel.unary_unary(
+                '/chat.ChatService/RecordTurnUsage',
+                request_serializer=chat__pb2.TurnUsageRequest.SerializeToString,
+                response_deserializer=chat__pb2.TurnUsageResponse.FromString,
+                _registered_method=True)
+        self.GetUsageReport = channel.unary_unary(
+                '/chat.ChatService/GetUsageReport',
+                request_serializer=chat__pb2.UsageReportRequest.SerializeToString,
+                response_deserializer=chat__pb2.UsageReport.FromString,
+                _registered_method=True)
         self.GetJournalQuestion = channel.unary_unary(
                 '/chat.ChatService/GetJournalQuestion',
                 request_serializer=chat__pb2.GetJournalQuestionRequest.SerializeToString,
@@ -376,6 +386,19 @@ class ChatServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RecordTurnUsage(self, request, context):
+        """Numbers only, for the admin page. GetUsageReport spans users (token only).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetUsageReport(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetJournalQuestion(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -562,6 +585,16 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.CallData,
                     request_deserializer=chat__pb2.DataCallRequest.FromString,
                     response_serializer=chat__pb2.DataCallResponse.SerializeToString,
+            ),
+            'RecordTurnUsage': grpc.unary_unary_rpc_method_handler(
+                    servicer.RecordTurnUsage,
+                    request_deserializer=chat__pb2.TurnUsageRequest.FromString,
+                    response_serializer=chat__pb2.TurnUsageResponse.SerializeToString,
+            ),
+            'GetUsageReport': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetUsageReport,
+                    request_deserializer=chat__pb2.UsageReportRequest.FromString,
+                    response_serializer=chat__pb2.UsageReport.SerializeToString,
             ),
             'GetJournalQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.GetJournalQuestion,
@@ -1333,6 +1366,60 @@ class ChatService:
             '/chat.ChatService/CallData',
             chat__pb2.DataCallRequest.SerializeToString,
             chat__pb2.DataCallResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RecordTurnUsage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/RecordTurnUsage',
+            chat__pb2.TurnUsageRequest.SerializeToString,
+            chat__pb2.TurnUsageResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetUsageReport(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/GetUsageReport',
+            chat__pb2.UsageReportRequest.SerializeToString,
+            chat__pb2.UsageReport.FromString,
             options,
             channel_credentials,
             insecure,

@@ -20,6 +20,7 @@ PUBLIC_METHODS = frozenset({
 })
 # AuthenticateSession and SetUserTimezone need the internal token, no user id.
 TOKEN_ONLY_METHODS = frozenset({
+    "/auth.AuthService/ListUsers",
     "/auth.AuthService/AuthenticateSession",
     "/auth.AuthService/SetUserTimezone",
 })
@@ -76,6 +77,10 @@ class AuthServicer(auth_pb2_grpc.AuthServiceServicer):
             await context.abort(grpc.StatusCode.UNAUTHENTICATED, "Missing or invalid session.")
         timezone = await asyncio.to_thread(store.get_user_timezone, user_id)
         return auth_pb2.AuthenticatedUser(user_id=user_id, timezone=timezone)
+
+    async def ListUsers(self, request, context):
+        users = await asyncio.to_thread(store.list_users)
+        return auth_pb2.ListUsersResponse(users=[auth_pb2.UserSummary(**u) for u in users])
 
     async def SetUserTimezone(self, request, context):
         try:

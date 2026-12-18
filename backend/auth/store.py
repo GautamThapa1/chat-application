@@ -48,9 +48,12 @@ def create_tables(conn) -> None:
             username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
             password_hash TEXT NOT NULL,
             timezone      TEXT NOT NULL DEFAULT 'UTC',
-            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            last_seen     INTEGER NOT NULL DEFAULT 0
         )
     """)
+    if "last_seen" not in {row[1] for row in conn.execute("PRAGMA table_info(users)")}:
+        conn.execute("ALTER TABLE users ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS sessions (
             token_hash TEXT PRIMARY KEY,
@@ -162,6 +165,18 @@ def authenticate(username: str, password: str) -> int | None:
     return row["id"] if verify_password(password, row["password_hash"]) else None
 
 
+def list_users() -> list[dict]:
+    """Every account, for the admin page: never a password hash or a session."""
+    conn = get_connection()
+    try:
+        return [dict(row) for row in conn.execute(
+            "SELECT id AS user_id, username, "
+            "CAST(strftime('%s', created_at) AS INTEGER) AS created_at, last_seen "
+            "FROM users ORDER BY username")]
+    finally:
+        conn.close()
+
+
 def get_user_timezone(user_id: int) -> str:
     conn = get_connection()
     try:
@@ -209,6 +224,7 @@ def create_session(user_id: int, ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
                 " VALUES (?, ?, ?, ?)",
                 (_hash_token(token), user_id, now, now + ttl_seconds),
             )
+            conn.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now, user_id))
     finally:
         conn.close()
     return token
@@ -244,6 +260,8 @@ def get_session_user(token: str) -> int | None:
                     "UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at < ?",
                     (new_end, _hash_token(token), new_end),
                 )
+                conn.execute("UPDATE users SET last_seen = ? WHERE id = ?",
+                             (now, row["user_id"]))
         return row["user_id"]
     finally:
         conn.close()

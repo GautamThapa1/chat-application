@@ -118,7 +118,10 @@ async def login(body: LoginBody, request: Request, response: Response):
         secure=COOKIE_SECURE,
         path="/",
     )
-    return {"user_id": result.user_id}
+    from backend.orchestrator.admin import is_admin  # it imports the records helpers
+
+    return {"user_id": result.user_id,
+            **({"is_admin": True} if is_admin(result.user_id) else {})}
 
 
 @router.post("/logout")
@@ -150,7 +153,10 @@ async def me(request: Request):
         raise _http_error(exc, "ValidateSession") from exc
     if not result.valid:
         raise HTTPException(status_code=401, detail="Not logged in.")
-    return {"user_id": result.user_id, "username": result.username}
+    from backend.orchestrator.admin import is_admin  # it imports the records helpers
+
+    return {"user_id": result.user_id, "username": result.username,
+            **({"is_admin": True} if is_admin(result.user_id) else {})}
 
 # ---------- WebSocket tickets ----------
 # When the frontend is on another site (e.g. *.vercel.app -> *.onrender.com),

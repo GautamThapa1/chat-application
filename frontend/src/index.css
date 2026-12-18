@@ -1828,3 +1828,13 @@ a.attachment-file:hover { border-color: var(--muted); }
   line-height: 1.15;
   white-space: nowrap;
 }
+
+/* ---------- The admin usage page ---------- */
+.admin-panel { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; }
+.admin-panel .news-chips { padding: 0 0 12px; }
+.admin-summary { margin: 0 0 12px; color: var(--text-soft); }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+.admin-table th, .admin-table td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: right; }
+.admin-table th:first-child, .admin-table td:nth-child(-n+3), .admin-table th:nth-child(-n+3) { text-align: left; }
+.admin-table thead th { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.admin-table tbody th { font-weight: 550; }

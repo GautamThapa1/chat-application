@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nauth.proto\x12\x04\x61uth\"5\n\x0fRegisterRequest\x12\x10\n\x08username\x18\x01 \x01(\t\x12\x10\n\x08password\x18\x02 \x01(\t\"#\n\x10RegisterResponse\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\"2\n\x0cLoginRequest\x12\x10\n\x08username\x18\x01 \x01(\t\x12\x10\n\x08password\x18\x02 \x01(\t\"7\n\rLoginResponse\x12\x15\n\rsession_token\x18\x01 \x01(\t\x12\x0f\n\x07user_id\x18\x02 \x01(\x03\"&\n\rLogoutRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"\x10\n\x0eLogoutResponse\"/\n\x16ValidateSessionRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"K\n\x17ValidateSessionResponse\x12\r\n\x05valid\x18\x01 \x01(\x08\x12\x0f\n\x07user_id\x18\x02 \x01(\x03\x12\x10\n\x08username\x18\x03 \x01(\t\"3\n\x1a\x41uthenticateSessionRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"6\n\x11\x41uthenticatedUser\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\x12\x10\n\x08timezone\x18\x02 \x01(\t\";\n\x16SetUserTimezoneRequest\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\x12\x10\n\x08timezone\x18\x02 \x01(\t\"\x19\n\x17SetUserTimezoneResponse2\xa1\x03\n\x0b\x41uthService\x12\x39\n\x08Register\x12\x15.auth.RegisterRequest\x1a\x16.auth.RegisterResponse\x12\x30\n\x05Login\x12\x12.auth.LoginRequest\x1a\x13.auth.LoginResponse\x12\x33\n\x06Logout\x12\x13.auth.LogoutRequest\x1a\x14.auth.LogoutResponse\x12N\n\x0fValidateSession\x12\x1c.auth.ValidateSessionRequest\x1a\x1d.auth.ValidateSessionResponse\x12P\n\x13\x41uthenticateSession\x12 .auth.AuthenticateSessionRequest\x1a\x17.auth.AuthenticatedUser\x12N\n\x0fSetUserTimezone\x12\x1c.auth.SetUserTimezoneRequest\x1a\x1d.auth.SetUserTimezoneResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nauth.proto\x12\x04\x61uth\"5\n\x0fRegisterRequest\x12\x10\n\x08username\x18\x01 \x01(\t\x12\x10\n\x08password\x18\x02 \x01(\t\"#\n\x10RegisterResponse\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\"2\n\x0cLoginRequest\x12\x10\n\x08username\x18\x01 \x01(\t\x12\x10\n\x08password\x18\x02 \x01(\t\"7\n\rLoginResponse\x12\x15\n\rsession_token\x18\x01 \x01(\t\x12\x0f\n\x07user_id\x18\x02 \x01(\x03\"&\n\rLogoutRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"\x10\n\x0eLogoutResponse\"/\n\x16ValidateSessionRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"K\n\x17ValidateSessionResponse\x12\r\n\x05valid\x18\x01 \x01(\x08\x12\x0f\n\x07user_id\x18\x02 \x01(\x03\x12\x10\n\x08username\x18\x03 \x01(\t\"3\n\x1a\x41uthenticateSessionRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"6\n\x11\x41uthenticatedUser\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\x12\x10\n\x08timezone\x18\x02 \x01(\t\";\n\x16SetUserTimezoneRequest\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\x12\x10\n\x08timezone\x18\x02 \x01(\t\"\x19\n\x17SetUserTimezoneResponse\"\x12\n\x10ListUsersRequest\"W\n\x0bUserSummary\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\x12\x10\n\x08username\x18\x02 \x01(\t\x12\x12\n\ncreated_at\x18\x03 \x01(\x03\x12\x11\n\tlast_seen\x18\x04 \x01(\x03\"5\n\x11ListUsersResponse\x12 \n\x05users\x18\x01 \x03(\x0b\x32\x11.auth.UserSummary2\xdf\x03\n\x0b\x41uthService\x12\x39\n\x08Register\x12\x15.auth.RegisterRequest\x1a\x16.auth.RegisterResponse\x12\x30\n\x05Login\x12\x12.auth.LoginRequest\x1a\x13.auth.LoginResponse\x12\x33\n\x06Logout\x12\x13.auth.LogoutRequest\x1a\x14.auth.LogoutResponse\x12N\n\x0fValidateSession\x12\x1c.auth.ValidateSessionRequest\x1a\x1d.auth.ValidateSessionResponse\x12P\n\x13\x41uthenticateSession\x12 .auth.AuthenticateSessionRequest\x1a\x17.auth.AuthenticatedUser\x12N\n\x0fSetUserTimezone\x12\x1c.auth.SetUserTimezoneRequest\x1a\x1d.auth.SetUserTimezoneResponse\x12<\n\tListUsers\x12\x16.auth.ListUsersRequest\x1a\x17.auth.ListUsersResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -55,6 +55,12 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SETUSERTIMEZONEREQUEST']._serialized_end=573
   _globals['_SETUSERTIMEZONERESPONSE']._serialized_start=575
   _globals['_SETUSERTIMEZONERESPONSE']._serialized_end=600
-  _globals['_AUTHSERVICE']._serialized_start=603
-  _globals['_AUTHSERVICE']._serialized_end=1020
+  _globals['_LISTUSERSREQUEST']._serialized_start=602
+  _globals['_LISTUSERSREQUEST']._serialized_end=620
+  _globals['_USERSUMMARY']._serialized_start=622
+  _globals['_USERSUMMARY']._serialized_end=709
+  _globals['_LISTUSERSRESPONSE']._serialized_start=711
+  _globals['_LISTUSERSRESPONSE']._serialized_end=764
+  _globals['_AUTHSERVICE']._serialized_start=767
+  _globals['_AUTHSERVICE']._serialized_end=1246
 # @@protoc_insertion_point(module_scope)

@@ -27,7 +27,7 @@ from shared_common.common.log import setup_logging  # noqa: E402
 setup_logging("orchestrator")
 
 from backend.llm import ports
-from backend.orchestrator import turns
+from backend.orchestrator import admin, turns
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator import proposals, records_client
 from backend.orchestrator.llm_ports import RecordsAdapter
@@ -204,6 +204,7 @@ async def health():
 
 
 app.include_router(auth.router)  # must come BEFORE the "/" static mount
+app.include_router(admin.router)
 app.include_router(attachments.router)
 app.include_router(conversations.router)
 app.include_router(journal.router)

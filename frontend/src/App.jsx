@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { DEFAULT_TITLE } from "./chatStore.js";
 import { useStore } from "./StoreContext.js";
+import AdminPanel from "./components/AdminPanel.jsx";
 import AuthScreen from "./components/AuthScreen.jsx";
 import Composer from "./components/Composer.jsx";
 import ConfirmDialog from "./components/ConfirmDialog.jsx";
@@ -38,10 +39,9 @@ function ChatApp() {
           <button id="menu" className="icon-button" type="button" aria-label="Open conversations" onClick={actions.openSidebar}>
             <Icon name="menu" />
           </button>
-          <h1 id="chat-title">{title || DEFAULT_TITLE}</h1>
+          <h1 id="chat-title">{state.admin.open ? "Usage" : title || DEFAULT_TITLE}</h1>
         </header>
-        <Thread />
-        <Composer />
+        {state.admin.open ? <AdminPanel /> : <><Thread /><Composer /></>}
       </section>
       {state.confirm && <ConfirmDialog />}
     </div>

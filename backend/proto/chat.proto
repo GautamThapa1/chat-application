@@ -457,6 +457,29 @@ message TurnContext {
   repeated TurnAttachment attachments = 8;
 }
 
+message TurnUsageRequest {
+  int64 model_calls = 1;
+  int64 tokens_in = 2;
+  int64 tokens_out = 3;
+}
+message TurnUsageResponse {}
+
+message UsageReportRequest {
+  int32 days = 1;  // 1-31, today included
+}
+message UserUsage {
+  int64 user_id = 1;
+  int64 messages = 2;
+  int64 model_calls = 3;
+  int64 tokens_in = 4;
+  int64 tokens_out = 5;
+  int64 web_searches = 6;
+}
+message UsageReport {
+  repeated UserUsage users = 1;  // only those who used something
+  int64 calls_today = 2;
+}
+
 service ChatService {
   rpc SendMessage(ChatMessage) returns (ChatResponse);
   rpc CreateConversation(CreateConversationRequest) returns (CreateConversationResponse);
@@ -485,6 +508,9 @@ service ChatService {
   rpc ClearJournalQuestions(ClearJournalQuestionsRequest) returns (ClearJournalQuestionsResponse);
   rpc ForgetUnparked(ForgetUnparkedRequest) returns (ForgetUnparkedResponse);
   rpc CallData(DataCallRequest) returns (DataCallResponse);
+  // Numbers only, for the admin page. GetUsageReport spans users (token only).
+  rpc RecordTurnUsage(TurnUsageRequest) returns (TurnUsageResponse);
+  rpc GetUsageReport(UsageReportRequest) returns (UsageReport);
   rpc GetJournalQuestion(GetJournalQuestionRequest) returns (GetJournalQuestionResponse);
   rpc PutJournalQuestion(PutJournalQuestionRequest) returns (PutJournalQuestionResponse);
   rpc DeleteStoppedDraft(DeleteStoppedDraftRequest) returns (DeleteStoppedDraftResponse);

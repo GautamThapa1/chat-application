@@ -49,6 +49,7 @@ CHAT_STREAM_ERROR_MESSAGE = "Something went wrong. Please try again."
 # A rate limit (429) or an overload that outlived the SDK retry (503): waiting helps.
 _GEMINI_BUSY = (429, 503)
 _RPC_TIMEOUT_SECONDS = 30
+_USAGE_TIMEOUT_SECONDS = 2  # a count is not worth holding the end of a turn
 REQUEST_TIMEOUT_MS = 60_000  # per attempt; the SDK retries only 503, stream_model_call a timeout
 REQUEST_ATTEMPTS = 2
 
@@ -257,6 +258,25 @@ class TurnRunner:
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
+    async def _record_usage(self, who: Identity, usage: TurnUsage) -> None:
+        """Count the turn for the admin page. Losing the count never loses the
+        reply, and a cancel does not stop the write."""
+        async def record():
+            try:
+                await self.chat_aio.RecordTurnUsage(
+                    chat_pb2.TurnUsageRequest(
+                        model_calls=usage.model_calls, tokens_in=usage.tokens_in,
+                        tokens_out=usage.tokens_out),
+                    metadata=internal_metadata(who.user_id, who.timezone),
+                    timeout=_USAGE_TIMEOUT_SECONDS)
+            except Exception as exc:
+                logger.warning("Could not record the turn's usage: %s", type(exc).__name__)
+
+        task = asyncio.ensure_future(record())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        await asyncio.shield(task)
+
     async def stream(self, request, who: Identity,
                      cancelled: threading.Event | None = None) -> AsyncIterator:
         """Run one turn and yield chat_pb2.ChatEvent messages."""
@@ -300,6 +320,8 @@ class TurnRunner:
                 # A failed or stopped turn leaves no journal or tracker card.
                 self._end_turn(who, request, forget=bool(turn_log.get("graph_ran")))
             log_turn(turn_log, usage)
+            if usage.model_calls:  # a failed or stopped turn used quota too
+                await self._record_usage(who, usage)
 
     async def _generate(self, request, who, mode, context, images, cancelled, usage,
                         turn_log):

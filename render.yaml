@@ -56,6 +56,9 @@ services:
         value: "5"
       - key: WEB_SEARCH_TRUSTED_DOMAINS
         value: ""            # empty: the built-in list
+      # Accounts that may see the Usage page: their user ids (from /api/me), space separated
+      - key: ADMIN_USER_IDS
+        value: ""
       # News from up to three feeds (off while NEWS_FEEDS is empty)
       - key: NEWS_FEEDS
         value: ""            # feed URLs, space separated (a GitHub releases.atom, https://dev.to/feed)

@@ -4,7 +4,7 @@ package auth;
 
 // The auth service: users, passwords, sessions and timezones. Only the
 // orchestrator calls it. Register, Login, Logout and ValidateSession are public;
-// AuthenticateSession and SetUserTimezone need the internal token.
+// AuthenticateSession, SetUserTimezone and ListUsers need the internal token.
 service AuthService {
   rpc Register(RegisterRequest) returns (RegisterResponse);
   rpc Login(LoginRequest) returns (LoginResponse);
@@ -15,6 +15,8 @@ service AuthService {
   // the session is not live.
   rpc AuthenticateSession(AuthenticateSessionRequest) returns (AuthenticatedUser);
   rpc SetUserTimezone(SetUserTimezoneRequest) returns (SetUserTimezoneResponse);
+  // Every account, for the web app's admin page.
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
 }
 
 message RegisterRequest {
@@ -59,3 +61,14 @@ message SetUserTimezoneRequest {
   string timezone = 2;
 }
 message SetUserTimezoneResponse {}
+
+message ListUsersRequest {}
+message UserSummary {
+  int64  user_id    = 1;
+  string username   = 2;
+  int64  created_at = 3;  // unix seconds
+  int64  last_seen  = 4;  // unix seconds, 0 = not since this was recorded
+}
+message ListUsersResponse {
+  repeated UserSummary users = 1;
+}

@@ -475,6 +475,13 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   HTTP 409, and the browser reloads the list), an edit already applied succeeds (safe retry), a
   missing item is 404. These routes are
   the user's own action; the model still cannot reach them.
+- **Usage page** (admin only, view only): `ADMIN_USER_IDS` (web app; ids from `/api/me`, which also
+  adds `is_admin: true` for them, as does login) shows a sidebar button and `GET /api/admin/usage?days=` (404
+  to anyone else). It joins auth's `ListUsers` (token only; `users.last_seen` moves with session
+  activity) with chat's `GetUsageReport` (token only, the one chat read that spans users): counts
+  per user per Pacific day from `turn_usage`, which `TurnRunner` writes with `RecordTurnUsage`
+  after every turn that made a model call (failed and stopped too), plus `web_searches`. Embedding
+  calls are not counted. No message or title ever reaches it.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
   `enabled`, like books): the stored articles newest first, paged, each row (title and preview on
   up to two lines, source name and day) opening to its text
@@ -590,7 +597,8 @@ Preserve these when changing code:
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
   client's type or file name. A PDF is only ever served as an `attachment` download under a name the
   server generates, with `Content-Security-Policy: sandbox`, never inline from our origin.
-- Scope every user-data query and vector search by `user_id`. The news tables are the one exception
+- Scope every user-data query and vector search by `user_id`. The exceptions: the admin usage
+  report (counts only, token-only RPCs behind `ADMIN_USER_IDS`), and the news tables
   (public, shared articles): only token-only RPCs write them, the model's tool only reads. Tool calls take it from server
   context, never from model arguments.
 - RPC access is default-deny ([internal_auth.py](backend/internal_auth.py)). Services trust only

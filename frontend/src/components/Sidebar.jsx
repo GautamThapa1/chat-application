@@ -200,6 +200,12 @@ export default function Sidebar() {
       </div>
       <SectionTabs />
       {state.library.section === "chats" ? <ChatsPanel /> : <LibraryPanel section={state.library.section} />}
+      {state.isAdmin && (
+        <button id="open-admin" className="button secondary" type="button"
+          aria-pressed={state.admin.open} onClick={() => void actions.openAdmin()}>
+          Usage
+        </button>
+      )}
       <button
         id="enable-task-reminders"
         className="button secondary"

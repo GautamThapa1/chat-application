@@ -215,6 +215,11 @@ const LIBRARY = {
 
 export const libraryId = (section, item) => item[LIBRARY[section].id];
 
+// The usage page, for accounts the server marks as admin.
+function emptyAdmin() {
+  return { open: false, days: 7, loading: false, error: "", data: null, seq: 0 };
+}
+
 function emptySection() {
   return {
     items: [], total: 0, loading: false, error: "", notice: "", loaded: false, seq: 0,
@@ -469,6 +474,8 @@ export function createChatStore() {
     inputFocusSeq: 0,
     blankError: "", // an error shown on the blank "new chat" screen
     sidebarOpen: false,
+    isAdmin: false,
+    admin: emptyAdmin(),
     confirm: null, // {message, action} while a dialog is open
     reminders: { visible: false, enabled: false, busy: false, status: "" },
     library: emptyLibrary(),
@@ -577,6 +584,31 @@ export function createChatStore() {
     state.confirm = null;
     emit();
     resolve(answer);
+  }
+
+  // ---------- The admin usage page ----------
+  async function openAdmin(days = state.admin.days) {
+    const admin = state.admin;
+    const seq = ++admin.seq;
+    const generation = userStateGeneration;
+    Object.assign(admin, { open: true, days, loading: true, error: "" });
+    state.sidebarOpen = false;
+    emit();
+    try {
+      const response = await api(`/api/admin/usage?days=${days}`);
+      if (generation !== userStateGeneration || seq !== admin.seq) return;
+      if (response.status === 401) {
+        showAuth("Your session has ended. Please log in again.");
+        return;
+      }
+      if (!response.ok) throw new Error(errorMessage(response.data));
+      admin.data = response.data;
+    } catch (error) {
+      if (generation !== userStateGeneration || seq !== admin.seq) return;
+      admin.error = error instanceof Error ? error.message : "The request failed.";
+    }
+    admin.loading = false;
+    emit();
   }
 
   // ---------- The sidebar library ----------
@@ -978,6 +1010,8 @@ export function createChatStore() {
 
   function clearUserState() {
     userStateGeneration += 1;
+    state.isAdmin = false;
+    state.admin = emptyAdmin();
     shownFailures.clear();
     answerConfirm(false);
     closeSocket();
@@ -1072,6 +1106,7 @@ export function createChatStore() {
       clearUserState();
       state.authMode = "login";
       state.authError = "";
+      state.isAdmin = Boolean(login.data.is_admin);
       setCurrentUser(name);
       showChat();
       startSession();
@@ -1134,6 +1169,7 @@ export function createChatStore() {
       if (check !== sessionCheck) return;
       if (me?.ok) {
         clearUserState();
+        state.isAdmin = Boolean(me.data.is_admin);
         setCurrentUser(me.data.username);
         showChat();
         startSession();
@@ -1794,6 +1830,7 @@ export function createChatStore() {
   // Switching only changes which conversation is DISPLAYED. It does not touch
   // the socket and does not cancel anything: the other chat keeps generating.
   function selectConversation(conversationId) {
+    state.admin.open = false;
     closeSidebar();
     resetSearch();
     if (conversationId === state.activeConversationId) {
@@ -1820,6 +1857,7 @@ export function createChatStore() {
   // "New chat" is lazy: it shows a blank screen and the conversation is only
   // created on the server when the first message is sent. Nothing is cleared.
   function startNewChat() {
+    state.admin.open = false;
     closeSidebar();
     resetSearch();
     focusInput();
@@ -3004,6 +3042,7 @@ export function createChatStore() {
       logout,
       toggleTaskReminders,
       selectConversation,
+      openAdmin,
       startNewChat,
       deleteConversation,
       loadMoreConversations,

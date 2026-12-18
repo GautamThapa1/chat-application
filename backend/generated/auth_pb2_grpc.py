@@ -28,7 +28,7 @@ if _version_not_supported:
 class AuthServiceStub:
     """The auth service: users, passwords, sessions and timezones. Only the
     orchestrator calls it. Register, Login, Logout and ValidateSession are public;
-    AuthenticateSession and SetUserTimezone need the internal token.
+    AuthenticateSession, SetUserTimezone and ListUsers need the internal token.
     """
 
     def __init__(self, channel):
@@ -67,12 +67,17 @@ class AuthServiceStub:
                 request_serializer=auth__pb2.SetUserTimezoneRequest.SerializeToString,
                 response_deserializer=auth__pb2.SetUserTimezoneResponse.FromString,
                 _registered_method=True)
+        self.ListUsers = channel.unary_unary(
+                '/auth.AuthService/ListUsers',
+                request_serializer=auth__pb2.ListUsersRequest.SerializeToString,
+                response_deserializer=auth__pb2.ListUsersResponse.FromString,
+                _registered_method=True)
 
 
 class AuthServiceServicer:
     """The auth service: users, passwords, sessions and timezones. Only the
     orchestrator calls it. Register, Login, Logout and ValidateSession are public;
-    AuthenticateSession and SetUserTimezone need the internal token.
+    AuthenticateSession, SetUserTimezone and ListUsers need the internal token.
     """
 
     def Register(self, request, context):
@@ -114,6 +119,13 @@ class AuthServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListUsers(self, request, context):
+        """Every account, for the web app's admin page.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AuthServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -147,6 +159,11 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     request_deserializer=auth__pb2.SetUserTimezoneRequest.FromString,
                     response_serializer=auth__pb2.SetUserTimezoneResponse.SerializeToString,
             ),
+            'ListUsers': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListUsers,
+                    request_deserializer=auth__pb2.ListUsersRequest.FromString,
+                    response_serializer=auth__pb2.ListUsersResponse.SerializeToString,
+            ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
             'auth.AuthService', rpc_method_handlers)
@@ -158,7 +175,7 @@ def add_AuthServiceServicer_to_server(servicer, server):
 class AuthService:
     """The auth service: users, passwords, sessions and timezones. Only the
     orchestrator calls it. Register, Login, Logout and ValidateSession are public;
-    AuthenticateSession and SetUserTimezone need the internal token.
+    AuthenticateSession, SetUserTimezone and ListUsers need the internal token.
     """
 
     @staticmethod
@@ -313,6 +330,33 @@ class AuthService:
             '/auth.AuthService/SetUserTimezone',
             auth__pb2.SetUserTimezoneRequest.SerializeToString,
             auth__pb2.SetUserTimezoneResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListUsers(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/ListUsers',
+            auth__pb2.ListUsersRequest.SerializeToString,
+            auth__pb2.ListUsersResponse.FromString,
             options,
             channel_credentials,
             insecure,

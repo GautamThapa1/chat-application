@@ -501,6 +501,8 @@ def init_db():
                     created_at INTEGER NOT NULL
                 )
             """)
+            from backend.chat import usage_store  # it imports this module
+            usage_store.create_tables(conn)
             _purge_expired(conn)
     finally:
         conn.close()

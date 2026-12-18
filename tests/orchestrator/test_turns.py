@@ -221,3 +221,12 @@ def test_edit_moves_cards_and_regenerate_drops_removed_replies_cards(
              assistant_message_id=first_reply)
     assert turn_creates.list_reply_changes(user_id, conversation) == {
         first_reply: [_note_card(note_id)]}
+
+
+def test_a_turns_model_calls_are_counted_for_the_user(chat):
+    from backend.chat import usage_store
+
+    user_id = chat[0]
+    run_turn(chat, _Client([_chunk("Hi.")]))
+    [mine] = usage_store.report(1)["users"]
+    assert (mine["user_id"], mine["messages"], mine["model_calls"]) == (user_id, 1, 1)

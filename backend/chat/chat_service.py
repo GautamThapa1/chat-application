@@ -9,6 +9,7 @@ import grpc
 
 from backend.generated import chat_pb2, chat_pb2_grpc
 from backend.chat import clear_cards, journal, record_proposals
+from backend.chat import usage_store
 from backend.chat import attachments, db
 from backend.chat import checkpoint_store, data_rpc
 from backend.chat import local_users
@@ -610,6 +611,17 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await asyncio.to_thread(forget)
         return chat_pb2.ForgetUnparkedResponse()
 
+    async def RecordTurnUsage(self, request, context):
+        await asyncio.to_thread(usage_store.record, current_user_id(), request.model_calls,
+                                request.tokens_in, request.tokens_out)
+        return chat_pb2.TurnUsageResponse()
+
+    async def GetUsageReport(self, request, context):
+        report = await asyncio.to_thread(usage_store.report, request.days)
+        return chat_pb2.UsageReport(
+            users=[chat_pb2.UserUsage(**u) for u in report["users"]],
+            calls_today=report["calls_today"])
+
     async def CallData(self, request, context):
         try:
             args = json.loads(request.args_json or "{}")
@@ -868,8 +880,8 @@ GRPC_MESSAGE_OPTIONS = [
 ]
 
 
-# Chat serves no background jobs that span users (plan 2b moved them to records).
-TOKEN_ONLY_METHODS: frozenset[str] = frozenset()
+# The one call that spans users: the admin page's usage report (numbers only).
+TOKEN_ONLY_METHODS: frozenset[str] = frozenset({"/chat.ChatService/GetUsageReport"})
 
 
 def create_server(port: int = 50051, host: str | None = None) -> grpc.aio.Server:

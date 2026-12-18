@@ -1,0 +1,70 @@
+import { useStore } from "../StoreContext.js";
+import Notice from "./Notice.jsx";
+import Spinner from "./Spinner.jsx";
+
+const PERIODS = [[1, "Today"], [7, "7 days"], [30, "30 days"]];
+
+const dayStart = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+/** "Today", "3 days ago", or a dash for a time that was never recorded. */
+function ago(seconds) {
+  if (!seconds) return "—";
+  const days = Math.round((dayStart(new Date()) - dayStart(new Date(seconds * 1000))) / 86_400_000);
+  if (days <= 0) return "Today";
+  return days === 1 ? "Yesterday" : `${days} days ago`;
+}
+
+const joined = (seconds) => new Date(seconds * 1000)
+  .toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+const short = (n) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`);
+
+/** Who the users are and how much of the AI each used. Numbers only. */
+export default function AdminPanel() {
+  const { state, actions } = useStore();
+  const { data, days, loading, error } = state.admin;
+  const users = data?.users ?? [];
+  const activeToday = users.filter((user) => ago(user.last_seen) === "Today").length;
+  return (
+    <div className="admin-panel" aria-busy={loading}>
+      <div className="news-chips" role="group" aria-label="Period">
+        {PERIODS.map(([value, label]) => (
+          <button key={value} type="button" className="news-chip" aria-pressed={days === value}
+            onClick={() => void actions.openAdmin(value)}>{label}</button>
+        ))}
+      </div>
+      {error && <Notice error onRetry={() => void actions.openAdmin()}>{error}</Notice>}
+      {loading && !data && <p role="status"><Spinner /> Loading…</p>}
+      {data && (
+        <>
+          <p className="admin-summary">
+            {`${users.length} users · ${activeToday} active today · ${data.calls_today} model call${data.calls_today === 1 ? "" : "s"} today`}
+          </p>
+          <div className="table-scroll">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Web searches"]
+                    .map((heading) => <th key={heading} scope="col">{heading}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr key={user.user_id}>
+                    <th scope="row">{user.username}</th>
+                    <td>{joined(user.created_at)}</td>
+                    <td>{ago(user.last_seen)}</td>
+                    <td>{user.messages}</td>
+                    <td>{user.model_calls}</td>
+                    <td>{short(user.tokens_in + user.tokens_out)}</td>
+                    <td>{user.web_searches}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
