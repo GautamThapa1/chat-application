@@ -402,6 +402,16 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   proposal, no delete card) ends with a fixed note (`closing_text`: `NO_CARD_NOTE`, or
   `NO_CARD_ON_REGENERATE`, since Regenerate cannot change or delete). Seen live on a
   regenerated book change. The claim itself has already streamed, so it stays.
+- **Change lines:** the model cannot see a card, only a tool's result, so code writes what each
+  write tool did ([change_lines.py](backend/llm/change_lines.py), `for_tool`): `dispatch_tool_call`
+  adds `changes` to the result of every add, update, complete and draft for notes, memories, tasks,
+  journal entries, books and tracker records (old value to new: `Task "Pay rent": deadline … → …`;
+  a note's text is never copied, only "text changed") and keeps them on `TurnControl.changes`;
+  `closing_text` ends the reply with them as a `- line` list (repeats once, at most 8 then "and N
+  more changes", written only when a reply finishes, so a failed turn adds none). Deleting a note,
+  memory or task and every delete-all add no line (their fixed reply names what the card removes).
+  The shared prompt says to write one short sentence, not to list them, and never to answer only
+  "updated". A new write tool needs a branch in `for_tool`.
 - A router or agent call that brings no text and no tool call is made once more
   (`stream_model_call` in `nodes.py`; not for a blocked prompt, not after Stop). If it is still
   empty, that part answers with the fixed `EMPTY_REPLY`, which is saved like any reply, instead of
