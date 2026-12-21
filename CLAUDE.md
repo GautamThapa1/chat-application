@@ -265,9 +265,15 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   proposes. `propose_tracker_record` (one per record; "5 km in 28 min" is one record with two
   amounts) and `correct_tracker_record` (changes what was logged last in the chat: the pending
   proposals of the newest message that made one, or a record saved after them as an edit
-  proposal; several matches go back to the model to ask)
+  proposal; several matches go back to the model to ask; `match`, a word of a record's note, names one of the records the newest message made, and `all_from_message` changes all of them, never with amounts)
   ([tracker_tools.py](backend/llm/tracker_tools.py)). Every amount must be a number written
-  in the user's message (`numbers_in`), so values are never filled in. Units and categories are
+  in the user's message (`numbers_in`), so values are never filled in. A record's day comes from the user's words in code (`dates.in_message`: today, yesterday,
+  a weekday, `last <weekday>`, YYYY-MM-DD; one day named wins over the model's `date`, also in a
+  correction); a message with a stretch of time ("this week") and no day is refused with "Which
+  day was it?", and a reply that is only a day joins the earlier message so its amounts count.
+  The trackers specialist's text is held, and if it claims a card after every call was refused
+  it is replaced by "Nothing was changed." and the refusal. Every currency word (`$`, `usd`,
+  `inr`, `npr`) is the one `money` unit, shown with `TRACKER_CURRENCY`. Units and categories are
   fixed ([tracker_units.py](backend/llm/tracker_units.py): money, km, min, pages, count; hours
   become minutes and metres km). The same message in the same chat returns its still-pending proposal
   (any age) or a record saved from it within 10 minutes; within one reply, identical records are
