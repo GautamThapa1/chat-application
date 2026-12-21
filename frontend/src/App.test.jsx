@@ -2992,10 +2992,26 @@ test("a tracker card shows exactly what will be saved", async () => {
   assert.equal(page.$(".tracker-card img"), null);
 });
 
-test("money is shown with the currency label, not a unit name", async () => {
-  const page = await trackerPage(trackerDraft({ category: "food", amounts: [{ unit: "money", amount: 1250.5 }] }));
+test("npr and usd are shown with their currency label, not a unit name", async () => {
+  const page = await trackerPage(trackerDraft({ category: "food", amounts: [{ unit: "npr", amount: 1250.5 }] }));
   assert.ok(page.$(".tracker-card").textContent.includes("Rs 1,250.5"));
-  assert.ok(!page.$(".tracker-card").textContent.includes("money"));
+  assert.ok(!page.$(".tracker-card").textContent.includes("npr"));
+});
+
+test("dollars are shown with the dollar sign, not a unit name", async () => {
+  const page = await trackerPage(trackerDraft({ category: "entertainment", amounts: [{ unit: "usd", amount: 5 }] }));
+  assert.ok(page.$(".tracker-card").textContent.includes("$5"));
+  assert.ok(!page.$(".tracker-card").textContent.includes("usd"));
+});
+
+test("the tracker editor labels each amount by its currency", async () => {
+  const page = await trackerPage(trackerDraft({
+    amounts: [{ unit: "npr", amount: 500 }, { unit: "usd", amount: 5 }] }));
+  trackerButton(page, "Edit").click();
+  await tick(20);
+  const labels = [...page.$$(".tracker-card .journal-form label")].map((l) => l.textContent);
+  assert.ok(labels.some((t) => t.startsWith("Amount (Rs)")));
+  assert.ok(labels.some((t) => t.startsWith("Amount ($)")));
 });
 
 test("saving a tracker draft confirms it once", async () => {
@@ -3042,8 +3058,8 @@ test("a refused tracker draft shows why and keeps the card", async () => {
 test("a tracker correction shows the old and new values", async () => {
   const page = await trackerPage(trackerDraft({
     action: "edit", record_id: 3, category: "food", note: "coffee",
-    amounts: [{ unit: "money", amount: 350 }],
-    before: { category: "food", event_date: "2026-12-07", note: "coffee", amounts: [{ unit: "money", amount: 300 }] },
+    amounts: [{ unit: "npr", amount: 350 }],
+    before: { category: "food", event_date: "2026-12-07", note: "coffee", amounts: [{ unit: "npr", amount: 300 }] },
   }));
   const text = page.$(".tracker-card").textContent;
   assert.ok(text.includes("Change record") && text.includes("300") && text.includes("350"));
