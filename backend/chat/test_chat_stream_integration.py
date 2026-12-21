@@ -257,7 +257,7 @@ def test_real_grpc_stream_executes_save_note_tool_in_database(grpc_runtime):
     assert [(note["title"], note["content"]) for note in notes] == [
         ("Plan", "Ship chat")
     ]
-    assert events[-1].completed.full_text == "I saved the plan."
+    assert events[-1].completed.full_text == 'I saved the plan.\n\n- Note "Plan" added'
 
 
 def test_real_grpc_stream_executes_multiple_tools_sequentially(grpc_runtime):
@@ -287,7 +287,8 @@ def test_real_grpc_stream_executes_multiple_tools_sequentially(grpc_runtime):
         (note["title"], note["content"])
         for note in rec.notes(user_id)
     ] == [("First", "One"), ("Second", "Two")]
-    assert events[-1].completed.full_text == "Both notes are saved."
+    assert events[-1].completed.full_text == (
+        'Both notes are saved.\n\n- Note "First" added\n- Note "Second" added')
 
 
 def test_invalid_api_key_is_reported_as_an_in_band_grpc_error(grpc_runtime):

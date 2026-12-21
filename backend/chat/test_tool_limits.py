@@ -35,7 +35,9 @@ def test_calls_over_the_limit_are_not_run_and_can_be_sent_again(user):
         user_id=user,
     )
     assert stored(user) == 20
-    assert reply == "Saved 20."
+    # 20 notes: the first eight are listed, the rest counted
+    assert reply.startswith('Saved 20.\n\n- Note "N00" added\n- Note "N01" added')
+    assert reply.endswith('- Note "N07" added\n- and 12 more changes')
     assert len([e for e in events if e[0] == "tool_result"]) == 20
 
 
@@ -86,4 +88,5 @@ def test_a_delete_all_beside_too_many_calls_adds_only_the_warning(user):
     calls = [part_call("clear_notes"), *notes(0, 9)]
     _, reply, _ = run([response(*calls)], [response(part_text("Careful."))], user_id=user)
     assert stored(user) == 7
-    assert reply.split("\n\n")[-1].startswith(NOT_ALL_RUN) and "confirm" not in reply.lower()
+    assert any(part.startswith(NOT_ALL_RUN) for part in reply.split("\n\n"))
+    assert "confirm" not in reply.lower()

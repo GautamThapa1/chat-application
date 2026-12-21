@@ -16,7 +16,7 @@ from backend.llm.journal_dates import format_day
 from backend.llm.tracker_units import format_amount
 
 MAX_TITLE = 80
-MAX_TASK_LINES = 10
+MAX_TASK_LINES = 5
 NOT_NEW = ("Already drafted", "Already saved")
 DELETE_CARD = "delete card ready"
 
@@ -26,8 +26,6 @@ _KIND = {
     "create_task": "Task", "create_tasks": "Task", "update_task": "Task",
     "complete_task": "Task", "delete_task": "Task",
 }
-_CLEARS = {"clear_notes": "notes", "clear_memories": "memories", "clear_tasks": "tasks",
-           "clear_journal": "journal entries", "clear_tracker_records": "tracker records"}
 
 
 def _title(text) -> str:
@@ -141,12 +139,8 @@ def for_tool(name: str, args: dict, response: dict, browser: dict | None,
     kind = _KIND.get(name)
     undo = browser.get("undo") or {}
     revised = "updated" in str(response.get("status", "")).lower()
-    if name in _CLEARS:
-        scope = f" ({args['category']})" if name == "clear_tracker_records" and args.get(
-            "category") else ""
-        return [f"All {_CLEARS[name]}{scope}: delete-all card ready"]
-    if name in ("delete_note", "delete_memory", "delete_task"):
-        return [f'{kind} "{_title(response.get("title"))}": {DELETE_CARD}']
+    # Deleting a note, memory or task, and every delete-all, already has a fixed
+    # reply that names what the card removes: no line repeats it.
     if name == "create_tasks":
         return _tasks(response, due_display)
     if name == "complete_task":

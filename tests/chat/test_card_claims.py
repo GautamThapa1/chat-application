@@ -52,3 +52,31 @@ def test_a_proposal_carried_from_earlier_but_not_touched_does_not_count():
 
 def test_a_reply_that_claims_no_card_gets_no_note():
     assert TurnControl().closing_text("You finished 2 books this year.") == ""
+
+
+def test_the_reply_ends_with_what_the_tools_changed():
+    control = TurnControl(changes=['Task "Pay rent": deadline a → b', 'Note "Boiler" added'])
+    assert control.closing_text("Done.") == (
+        '- Task "Pay rent": deadline a → b\n- Note "Boiler" added')
+
+
+def test_a_repeated_line_is_shown_once():
+    control = TurnControl(changes=["same", "same"])
+    assert control.closing_text("Done.") == "- same"
+
+
+def test_the_changes_come_after_the_no_card_note_and_before_the_offer():
+    control = TurnControl(changes=["x"], skipped=["the rest"])
+    text = control.closing_text("Your record is ready to save on the card.")
+    assert text.index("I can only handle") < text.index(NO_CARD_NOTE) < text.index("- x")
+
+
+def test_no_changes_adds_nothing():
+    assert TurnControl().closing_text("Hello.") == ""
+
+
+def test_a_long_list_of_changes_is_cut_with_a_count():
+    control = TurnControl(changes=[f"line {n}" for n in range(11)])
+    lines = control.closing_text("Done.").split("\n")
+    assert lines[0] == "- line 0" and len(lines) == 9
+    assert lines[-1] == "- and 3 more changes"

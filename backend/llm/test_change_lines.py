@@ -20,8 +20,8 @@ def test_notes_and_memories():
                      "after": {"title": "A", "content": "y"}}}
     assert lines("update_memory", {"title": "A"}, same) == ['Memory "A": text changed']
     assert lines("update_note", {"title": "A", "status": "📝 Note updated"}) == []  # no change
-    assert lines("delete_note", {"title": "Boiler", "status": "🗑️ Delete card ready"}) == [
-        'Note "Boiler": delete card ready']
+    # the tool's own reply names what the delete card removes
+    assert lines("delete_note", {"title": "Boiler", "status": "🗑️ Delete card ready"}) == []
 
 
 def test_a_long_title_is_cut_and_text_is_never_copied():
@@ -44,13 +44,12 @@ def test_tasks():
     assert lines("complete_task", {"success": True}) == []
     many = {"added": [{"title": f"t{n}", "due_at_local_display": ""} for n in range(13)]}
     out = lines("create_tasks", many)
-    assert len(out) == 11 and out[0] == 'Task "t0" added' and out[-1] == "and 3 more tasks added"
+    assert len(out) == 6 and out[0] == 'Task "t0" added' and out[-1] == "and 8 more tasks added"
 
 
-def test_clears_name_what_they_remove():
-    assert lines("clear_notes", {"status": "x"}) == ["All notes: delete-all card ready"]
-    assert lines("clear_tracker_records", {"status": "x"}, args={"category": "food"}) == [
-        "All tracker records (food): delete-all card ready"]
+def test_clears_add_no_line():
+    assert lines("clear_notes", {"status": "x"}) == []
+    assert lines("clear_tracker_records", {"status": "x"}, args={"category": "food"}) == []
 
 
 def test_journal():

@@ -55,16 +55,18 @@ def test_propose_saves_no_entry(user, chat):
     assert result["event_date"]
     assert entries(user) == []
     assert [p["proposal_id"] for p in control.proposals] == [result["proposal_id"]]
-    assert control.closing_text() == (
-        'Journal draft "Proposal done" is waiting: reply "yes" to save it '
-        'or "no" to dismiss it.')
+    text = control.closing_text()
+    assert text.startswith('- Journal draft "Proposal done" (work), ')  # what was drafted
+    assert text.endswith('Journal draft "Proposal done" is waiting: reply "yes" to save it '
+                         'or "no" to dismiss it.')
 
 
 def test_two_drafts_offer_no_typed_answer(user, chat):
     control = TurnControl(conversation_id=chat)
     call(user, "propose_journal_entry", ENTRY, control)
     call(user, "propose_journal_entry", {**ENTRY, "title": "Other"}, control)
-    assert control.closing_text() == ""
+    text = control.closing_text()
+    assert text.count("- Journal draft") == 2 and "waiting" not in text  # no typed answer
 
 
 def test_sixth_draft_is_refused(user, chat):
@@ -292,7 +294,7 @@ def test_prompts_offer_drafts_only_for_the_users_own_experiences():
 def test_the_offer_line_names_the_entry_not_a_number(user, chat):
     control = TurnControl(conversation_id=chat)
     call(user, "propose_journal_entry", {**ENTRY, "title": "5km run"}, control)
-    assert control.closing_text() == (
+    assert control.closing_text().endswith(
         'Journal draft "5km run" is waiting: reply "yes" to save it or "no" to dismiss it.')
 
 

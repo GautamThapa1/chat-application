@@ -171,7 +171,7 @@ def test_a_tool_call_writes_to_records(chat, records_runtime):
     results = [e.tool_result for e in events if e.WhichOneof("payload") == "tool_result"]
     assert [r.tool for r in results] == ["save_note"]
     assert json.loads(results[0].result_json)["title"] == "Plan"
-    assert events[-1].completed.full_text == "I saved the plan."
+    assert events[-1].completed.full_text == 'I saved the plan.\n\n- Note "Plan" added'
     assert [n["title"] for n in items.search("note", user_id, "")] == ["Plan"]
 
 

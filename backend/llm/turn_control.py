@@ -28,6 +28,7 @@ def claims_a_card(reply: str) -> bool:
     return bool(_CARD_CLAIM.search(reply))
 
 
+MAX_CHANGE_LINES = 8
 NO_CARD_NOTE = "No card was made for this reply, so there is nothing to press. Please ask again."
 NO_CARD_ON_REGENERATE = (
     "A regenerated answer cannot change or delete anything, so no card was made "
@@ -125,6 +126,11 @@ class TurnControl:
                 "Some actions were not run because there were too many at once. "
                 "Check what was saved and ask me again for anything missing."
             ))
+        if self.changes:
+            lines = list(dict.fromkeys(self.changes))
+            if len(lines) > MAX_CHANGE_LINES:
+                lines = [*lines[:MAX_CHANGE_LINES], f"and {len(lines) - MAX_CHANGE_LINES} more changes"]
+            parts.append("\n".join(f"- {line}" for line in lines))
         made = self.touched_proposals("journal")
         if len(made) == 1 and not made[0].get("opened"):
             parts.append(journal_offer(made[0]["fields"]["title"], made[0]["action"]))

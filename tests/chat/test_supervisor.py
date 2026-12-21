@@ -125,7 +125,7 @@ def test_router_hands_a_task_request_to_the_tasks_agent(user):
 
     reply, events = turn(user, models, "remind me to buy milk tomorrow")
 
-    assert reply == "Added buy milk."
+    assert reply.startswith("Added buy milk.\n\n- Task \"buy milk\" added, due ")
     assert [e[1] for e in events if e[0] == "tool_result"] == ["create_task"]
     tasks_config = models.stream_configs[1]
     assert tool_names(tasks_config) == sorted(supervisor.AGENTS["tasks"][1])
@@ -145,7 +145,8 @@ def test_the_tasks_agent_adds_a_whole_list(user):
 
     reply, _ = turn(user, models, "add these tasks")
 
-    assert reply == "Added 12 tasks."
+    assert reply.startswith("Added 12 tasks.\n\n- Task \"Task 00\" added")
+    assert reply.endswith("and 7 more tasks added")
     assert len(records_data.get_tasks(user)) == 12
 
 
@@ -501,4 +502,26 @@ def test_a_tracker_reply_is_kept_when_a_card_was_made(user):
         {"category": "entertainment", "note": "netflix",
          "amounts": [{"amount": 5, "unit": "$"}]},
         "Your Netflix record is ready to save on the card.")
-    assert reply == "Your Netflix record is ready to save on the card."
+    assert reply.startswith("Your Netflix record is ready to save on the card.\n\n- Record draft: netflix (entertainment), $5, ")
+
+
+def test_the_reply_lists_what_a_tool_changed(user):
+    models = Models(
+        streams=[[response(call("transfer_to_notes", instruction="save it"))],
+                 [response(call("save_note", title="Boiler", content="serviced"))]],
+        replies=[response(text("📝 Note added."))],
+    )
+    chat = db.create_conversation(user, "A")["id"]
+    reply, _ = turn(user, models, "note: boiler serviced", conversation_id=chat)
+    assert reply.endswith('📝 Note added.\n\n- Note "Boiler" added')
+
+
+def test_a_failed_turn_lists_no_changes(user):
+    models = Models(
+        streams=[[response(call("transfer_to_notes", instruction="save it"))],
+                 [response(call("save_note", title="Boiler", content="serviced"))]],
+        replies=[],  # the next model call fails
+    )
+    chat = db.create_conversation(user, "A")["id"]
+    with pytest.raises(Exception):
+        turn(user, models, "note: boiler serviced", conversation_id=chat)

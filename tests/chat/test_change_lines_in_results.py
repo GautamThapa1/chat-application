@@ -32,8 +32,8 @@ def test_a_note_added_changed_and_deleted(user, chat):
     assert edited["changes"] == ['Note "Boiler service": title "Boiler" → "Boiler service"; '
                                  "text changed"]
     deleted = call(user, "delete_note", {"note_id": note_id}, control)
-    assert deleted["changes"] == ['Note "Boiler service": delete card ready']
-    assert control.changes == [*added["changes"], *edited["changes"], *deleted["changes"]]
+    assert "changes" not in deleted  # its fixed reply already names the note
+    assert control.changes == [*added["changes"], *edited["changes"]]
 
 
 def test_a_task_added_and_its_deadline_changed(user, chat):
@@ -49,10 +49,10 @@ def test_a_task_added_and_its_deadline_changed(user, chat):
     assert line.startswith('Task "Pay rent": deadline ') and "→" in line and "26" in line
 
 
-def test_clearing_names_what_it_will_remove(user, chat):
+def test_clearing_adds_no_line(user, chat):
     control = TurnControl(conversation_id=chat)
     cleared = call(user, "clear_notes", {}, control)
-    assert cleared["changes"] == ["All notes: delete-all card ready"]
+    assert "changes" not in cleared and control.changes == []
 
 
 def test_a_blocked_write_has_no_changes(user, chat):
