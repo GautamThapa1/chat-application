@@ -76,6 +76,23 @@ def _journal_result(proposal: dict, before: dict | None) -> dict:
     return result
 
 
+_ASKED = {"title": "title", "category": "category", "date": "date"}
+
+
+def _already_has(before: dict, asked: dict) -> str:
+    """The refusal for an edit the saved entry already matches: the first
+    sentence is for the user (the reply puts "Nothing was changed." before it),
+    the last for the model (nodes._TO_THE_MODEL)."""
+    shown = {"title": before["title"], "category": before["category"], "date": before["event_date"]}
+    same = [f"{_ASKED[key]} {shown[key]}" for key in asked if key in _ASKED]
+    if "content" in asked:
+        same.append("the same text")
+    if "tags" in asked:
+        same.append("the same tags")
+    return (f'"{before["title"]}" already has {", ".join(same) or "those details"}. '
+            "Ask the user what to change instead.")
+
+
 def _draft(user_id: int, name: str, args: dict, control, message: str = "") -> dict:
     if control is None or control.conversation_id is None:
         raise ports.InvalidInput("Journal changes need a saved chat.")
@@ -107,9 +124,7 @@ def _draft(user_id: int, name: str, args: dict, control, message: str = "") -> d
             user_id, "journal", action, {**(before or {}), **changes})
         opened = action == "edit" and not changes  # the user edits it on the card
         if action == "edit" and not opened and fields == before:
-            raise ports.InvalidInput(
-                "Nothing to change: ask the user what to change. For a draft that "
-                "is not saved yet, tell them to use its Edit button.")
+            raise ports.InvalidInput(_already_has(before, changes))
     regenerating = not control.allow_writes
     if action == "create":
         key = proposals.event_key(fields["event_date"], fields["title"])
@@ -134,7 +149,7 @@ def _draft(user_id: int, name: str, args: dict, control, message: str = "") -> d
         if key in control.dismissed:
             if not regenerating:
                 raise ports.InvalidInput(
-                    "The user already dismissed this entry. Do not offer it again.")
+                    "You dismissed this entry earlier. Do not offer it again.")
             control.dismissed.remove(key)
     proposal = control.touch(proposals.new(
         "journal", action, fields, record_id=entry_id, base_version=version,
@@ -152,6 +167,9 @@ def run(name: str, args: dict, user_id: int, control, gemini_client,
     try:
         if name == "list_journal_entries":
             return _list(user_id, args, gemini_client)
-        return _draft(user_id, name, args, control, message)
+        result = _draft(user_id, name, args, control, message)
     except ports.InvalidInput as exc:
-        return {"error": str(exc)}
+        result = {"error": str(exc)}
+    if "error" in result and control is not None and name != "list_journal_entries":
+        control.journal_errors.append(result["error"])  # for the reply (nodes.py)
+    return result

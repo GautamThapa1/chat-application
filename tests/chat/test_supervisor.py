@@ -579,3 +579,54 @@ def test_a_real_book_change_keeps_the_models_sentence(user, books_on):
 def test_a_book_reply_that_claims_no_card_is_left_alone(user, books_on):
     reply = _book_turn(user, rating=4, asked=4, claim="Dune already has 4 stars.")
     assert reply == "Dune already has 4 stars."
+
+
+def _journal_turn(user, claim, **update):
+    from backend.llm.journal_tools import today_for
+    from tests.proposal_testing import add_journal_entry
+
+    chat = db.create_conversation(user, "A")["id"]
+    entry = add_journal_entry(user, {
+        "title": "Hike to Nagarkot", "content": "Walked 8 km at sunrise.",
+        "category": "personal", "tags": [], "event_date": today_for(user).isoformat()})
+    models = Models(
+        streams=[
+            [response(call("transfer_to_journal", instruction="rename the entry"))],
+            [response(call("list_journal_entries"),
+                      call("update_journal_entry", entry_id=entry, **update))],
+        ],
+        replies=[response(text(claim))],
+    )
+    return turn(user, models, "rename my Nagarkot entry", conversation_id=chat)[0]
+
+
+JOURNAL_CLAIM = "Done. Your entry is ready to confirm on the card."
+
+
+def test_a_journal_edit_that_changes_nothing_does_not_claim_a_card(user):
+    # The books bug, in the journal: a refused edit, then a claim of a card.
+    from backend.llm.turn_control import NO_CARD_NOTE
+
+    reply = _journal_turn(user, JOURNAL_CLAIM, title="Hike to Nagarkot")
+    assert reply.startswith('Nothing was changed. "Hike to Nagarkot" already has title '
+                            "Hike to Nagarkot.")
+    assert reply.count("Nothing was changed") == 1
+    assert "ready to confirm" not in reply and "Ask the user" not in reply
+    assert NO_CARD_NOTE not in reply and 'reply "yes"' not in reply
+
+
+def test_a_real_journal_edit_keeps_the_models_sentence_and_the_offer(user):
+    reply = _journal_turn(user, JOURNAL_CLAIM, title="Nagarkot sunrise hike")
+    assert reply.startswith(JOURNAL_CLAIM)
+    assert reply.endswith('reply "yes" to apply the change or "no" to keep the entry as it is.')
+    assert '- Journal draft "Nagarkot sunrise hike": title "Hike to Nagarkot"' in reply
+
+
+def test_a_journal_reply_that_claims_no_card_is_left_alone(user):
+    reply = _journal_turn(user, "That entry already has that title.", title="Hike to Nagarkot")
+    assert reply == "That entry already has that title."
+
+
+def test_opening_an_entry_to_edit_yourself_keeps_its_sentence(user):
+    sentence = "The entry is open on the card for you to edit and save."
+    assert _journal_turn(user, sentence).startswith(sentence)

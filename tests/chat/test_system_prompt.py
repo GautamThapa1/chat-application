@@ -132,3 +132,11 @@ def test_the_books_agent_never_claims_a_card_after_a_refused_call():
     prompt = " ".join(agent_prompt("books").split())
     assert "If a call is refused or says the book already has it" in prompt
     assert "never write a status label, Apply, Save or a card" in prompt
+
+
+def test_the_journal_agent_never_claims_a_card_after_a_refused_call():
+    from backend.llm.graph.supervisor import agent_prompt
+
+    prompt = " ".join(agent_prompt("journal").split())
+    assert "If a call is refused or says the entry already has it" in prompt
+    assert "never say an entry is ready to confirm or point at a card" in prompt

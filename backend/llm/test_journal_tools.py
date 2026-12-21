@@ -303,7 +303,7 @@ def test_an_edit_that_changes_nothing_makes_no_card(user, chat, changes):
     entry = add(user)
     result = call(user, "update_journal_entry", {"entry_id": entry, **changes},
                   TurnControl(conversation_id=chat))
-    assert "Nothing to change" in result["error"]
+    assert " already has " in result["error"]
 
 
 def test_an_entry_id_alone_opens_the_entry_for_the_user_to_edit(user, chat):
@@ -357,3 +357,50 @@ def test_correcting_an_unsaved_draft_updates_it(user, chat):
     assert (draft["fields"]["title"], draft["fields"]["content"]) == (
         "5KM Run", "Ran 5km in 25 minutes.")
     assert draft["fields"]["tags"] == ["run"]  # kept when the correction names none
+
+
+def test_an_edit_the_entry_already_matches_says_what_it_has(user, chat):
+    entry = add(user)
+    control = TurnControl(conversation_id=chat)
+    result = call(user, "update_journal_entry", {"entry_id": entry, "title": "Proposal done"},
+                  control)
+    assert result["error"].startswith('"Proposal done" already has title Proposal done.')
+    assert control.journal_errors == [result["error"]]
+    assert control.touched_proposals("journal") == []
+
+
+def test_an_edit_that_is_only_partly_new_still_makes_a_card(user, chat):
+    entry = add(user)
+    control = TurnControl(conversation_id=chat)
+    result = call(user, "update_journal_entry",
+                  {"entry_id": entry, "title": "Proposal done", "category": "personal"}, control)
+    assert result["status"] == "📔 Journal draft ready" and control.journal_errors == []
+
+
+def test_every_refusal_has_a_user_sentence_first_and_a_model_sentence_last(user, chat):
+    from backend.llm.graph.nodes import _TO_THE_MODEL
+
+    key = proposals.event_key(
+        call(user, "propose_journal_entry", ENTRY, TurnControl(conversation_id=chat))[
+            "event_date"], ENTRY["title"])
+    dismissed = TurnControl(conversation_id=chat, dismissed=[key])
+    call(user, "propose_journal_entry", ENTRY, dismissed)
+    add(user, event_date=today_for(user).isoformat())
+    saved = regenerating(chat)
+    call(user, "propose_journal_entry", {**ENTRY, "date": ""}, saved)
+    capped = TurnControl(conversation_id=chat)
+    for n in range(6):
+        call(user, "propose_journal_entry", {**ENTRY, "title": f"T{n}"}, capped)
+    gone = TurnControl(conversation_id=chat)
+    call(user, "update_journal_entry", {"entry_id": 999999, "title": "x"}, gone)
+    for control in (dismissed, saved, capped, gone):
+        [reason] = control.journal_errors
+        shown = _TO_THE_MODEL.sub("", reason).strip()
+        for words in ("The user", "Do not", "Say so", "Tell the user", "Ask the user"):
+            assert words not in shown, (words, reason)
+    assert _TO_THE_MODEL.sub("", dismissed.journal_errors[0]).startswith(
+        "You dismissed this entry earlier.")
+    assert _TO_THE_MODEL.sub("", saved.journal_errors[0]).startswith(
+        "This entry is already saved.")
+    assert "5 journal drafts" in _TO_THE_MODEL.sub("", capped.journal_errors[0])
+    assert gone.journal_errors == ["Journal entry not found."]

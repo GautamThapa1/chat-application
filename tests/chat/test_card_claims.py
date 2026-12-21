@@ -80,3 +80,11 @@ def test_a_long_list_of_changes_is_cut_with_a_count():
     lines = control.closing_text("Done.").split("\n")
     assert lines[0] == "- line 0" and len(lines) == 9
     assert lines[-1] == "- and 3 more changes"
+
+
+def test_a_journal_reply_that_says_the_entry_is_ready_to_confirm_is_a_claim():
+    from backend.llm.turn_control import claims_a_card
+
+    assert claims_a_card("Nice work. Your entry is ready to confirm.")
+    assert claims_a_card("Your entry is waiting for you to confirm.")
+    assert not claims_a_card("I confirmed the date with you earlier.")

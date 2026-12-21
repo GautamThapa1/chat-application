@@ -19,7 +19,8 @@ class TurnTimedOut(Exception):
 # Regenerate, which may not change or delete), so code checks it.
 _CARD_CLAIM = re.compile(
     r"\bon (?:the|each|both|your|these) cards?\b|\b(?:draft|change|card) ready\b"
-    r"|\bcheck (?:the|each|both|your|these) cards?\b|\bready to save\b",
+    r"|\bcheck (?:the|each|both|your|these) cards?\b|\bready to save\b"
+    r"|\bready to confirm\b|\bwaiting for you to confirm\b",
     re.IGNORECASE)
 
 
@@ -92,6 +93,8 @@ class TurnControl:
     tracker_errors: list = field(default_factory=list)
     # The same for book calls (book_tools.run), for the books reply.
     book_errors: list = field(default_factory=list)
+    # And for journal draft calls (journal_tools.run).
+    journal_errors: list = field(default_factory=list)
     # One plain line per thing this turn's tools changed (change_lines.py);
     # written under the reply by closing_text.
     changes: list = field(default_factory=list)

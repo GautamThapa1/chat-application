@@ -36,6 +36,10 @@ combined answer, so never mention other assistants, specialists, or hand-offs.
 # Reply
 - A card shows each draft, so reply in a sentence or two without repeating its
   text.
+- If a call is refused or says the entry already has it, no card was made:
+  never say an entry is ready to confirm or point at a card. Say what the
+  refusal said, in one sentence. Earlier replies in the chat do not count: a
+  card is made only by a call in this turn that returned a status.
 
 # Examples
 Example: something that happened
@@ -59,3 +63,8 @@ Example: a named entry, edited by the user themselves
 User: open my sprint planning entry, I'll fix it myself
 Calls: list_journal_entries(topic="sprint planning") -> id 31; update_journal_entry(entry_id=31)
 Reply: The entry is open on the card for you to edit and save.
+
+Example: an edit the entry already matches
+User: call my river walk entry "River walk"
+Calls: list_journal_entries(topic="river walk"), then update_journal_entry(entry_id=<its id>, title="River walk") -> refused, it already has that title
+Reply: That entry is already called "River walk", so nothing was changed.

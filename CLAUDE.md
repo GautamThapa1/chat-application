@@ -261,6 +261,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   again. Entries saved before the column existed fall back to the old check (same title, same
   day).
   In a journal turn `save_memory` is refused unless the message says "remember" or "memory".
+  The journal specialist's text is held like trackers' and books' (`HELD_AGENTS`): a refused draft
+  call (an edit the entry already matches, already saved, dismissed, the draft cap, an entry
+  that is gone) keeps its reason on the turn (`TurnControl.journal_errors`), and if the held text
+  still claims a card ("ready to confirm", "on the card") code shows "Nothing was changed.
+  <reason>" instead (`nodes._release_card_text`). A Stop during that call saves no partial text.
 - **Trackers** (records with numbers): `transfer_to_trackers` is a tool specialist that only
   proposes. `propose_tracker_record` (one per record; "5 km in 28 min" is one record with two
   amounts) and `correct_tracker_record` (changes what was logged last in the chat: the pending

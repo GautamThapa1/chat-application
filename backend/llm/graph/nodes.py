@@ -224,7 +224,7 @@ async def stream_model_call(
 
 
 # Agents whose text is shown once, after code has checked it.
-HELD_AGENTS = ("news", "trackers", "books")
+HELD_AGENTS = ("news", "trackers", "books", "journal")
 
 
 def _held(writer):
@@ -253,7 +253,7 @@ def _release(held: list[str], separator: str, control, writer) -> str:
     return separator + body
 
 
-_TO_THE_MODEL = re.compile(r"\s+(?:Ask|Make no call|Tell)\b.*", re.DOTALL)
+_TO_THE_MODEL = re.compile(r"\s+(?:Ask|Make no call|Tell|Say|Do not)\b.*", re.DOTALL)
 
 
 def _release_card_text(kind: str, errors: list, held: list[str], separator: str,
@@ -280,6 +280,9 @@ def _release_held(agent: str, held: list[str], separator: str, control, writer) 
                                   control, writer)
     if agent == "books":
         return _release_card_text("book", control.book_errors, held, separator,
+                                  control, writer)
+    if agent == "journal":
+        return _release_card_text("journal", control.journal_errors, held, separator,
                                   control, writer)
     return _release(held, separator, control, writer)
 
