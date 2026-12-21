@@ -20,7 +20,13 @@ def normalize(type_name: str, action: str, fields: dict, source_text: str,
     if type_name == "journal":
         return journal.validate_fields({**rest, "event_date": _day(fields, timezone)}, timezone)
     if type_name == "tracker":
-        return trackers.validate({**rest, "event_date": _day(fields, timezone),
+        said = None
+        if action in ("create", "edit"):
+            if action == "create" and dates.needs_a_day(source_text, timezone):
+                raise store.InvalidInput(dates.ASK_DAY)
+            said = dates.in_message(source_text, timezone)
+        day = said.isoformat() if said else _day(fields, timezone)
+        return trackers.validate({**rest, "event_date": day,
                                   "amounts": units.said(fields.get("amounts"), source_text)},
                                  timezone)
     if type_name == "book":

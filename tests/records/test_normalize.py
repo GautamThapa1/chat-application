@@ -192,3 +192,97 @@ def test_web_app_cleans_tracker_card_edits_as_records_does(fields):
     from backend.orchestrator import record_logic
 
     assert record_logic.validate_tracker(fields) == trackers.validate(fields)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("spent 450 on lunch", None),
+    ("spent 450 on lunch today", "2026-12-04"),
+    ("spent 450 on lunch Yesterday", "2026-12-03"),
+    ("spent 450 on lunch on sunday", "2026-11-29"),
+    ("spent 450 on lunch last sunday", "2026-11-29"),
+    ("spent 450 on lunch on friday", "2026-12-04"),
+    ("spent 450 on lunch last friday", "2026-11-27"),
+    ("spent 450 on lunch this thursday", "2026-12-03"),
+    ("spent 450 on lunch on 2026-11-02", "2026-11-02"),
+    ("spent 450 on lunch this week", None),
+    ("spent 450 on momo yesterday and 3 on netflix today", None),
+    ("momo yesterday, netflix yesterday", "2026-12-03"),
+    ("sundaes cost 450", None),
+])
+def test_day_named_in_the_message(at, text, expected):
+    at("2026-12-04T12:00Z")  # a Friday
+    day = dates.in_message(text, "UTC")
+    assert (day.isoformat() if day else None) == expected
+
+
+def test_day_in_message_is_read_in_the_users_timezone(at):
+    at("2026-12-11T18:30Z")  # already 12 December in Kathmandu
+    assert dates.in_message("lunch yesterday", "Asia/Kathmandu").isoformat() == "2026-12-11"
+
+
+def test_future_day_in_message_is_refused(at):
+    at("2026-12-04T12:00Z")
+    with pytest.raises(store.InvalidInput):
+        dates.in_message("lunch on 2026-12-05", "UTC")
+
+
+def test_tracker_day_comes_from_the_message_not_the_model(at):
+    at("2026-12-04T12:00Z")  # a Friday
+    said = normalize.normalize("tracker", "create", {**LUNCH, "date": "yesterday"},
+                               "450 on lunch on sunday", "UTC")
+    assert said["event_date"] == "2026-11-29"
+    # no day in the message: the model's date still stands, then today
+    kept = normalize.normalize("tracker", "create", {**LUNCH, "date": "yesterday"},
+                               "450 on lunch", "UTC")
+    assert kept["event_date"] == "2026-12-03"
+    assert normalize.normalize("tracker", "create", LUNCH, "450 on lunch",
+                               "UTC")["event_date"] == "2026-12-04"
+    # two different days: the message cannot decide, the model's date stands
+    both = normalize.normalize("tracker", "create", {**LUNCH, "date": "yesterday"},
+                               "450 on lunch today and 450 on lunch on sunday", "UTC")
+    assert both["event_date"] == "2026-12-03"
+
+
+def test_a_card_edit_keeps_its_day_whatever_the_message_says(at):
+    at("2026-12-04T12:00Z")
+    edited = normalize.normalize("tracker", "update", {**LUNCH, "event_date": "2026-11-02"},
+                                 "450 on lunch yesterday", "UTC")
+    assert edited["event_date"] == "2026-11-02"
+
+
+@pytest.mark.parametrize("text", [
+    "spent 500 on momo this week", "spent 500 on momo last week", "paid 90 recently",
+    "paid 90 the other day", "paid 90 a few days ago", "paid 90 earlier this month",
+])
+def test_tracker_vague_period_asks_which_day(at, text):
+    at("2026-12-04T12:00Z")
+    with pytest.raises(store.InvalidInput, match="Which day was it"):
+        normalize.normalize("tracker", "create", LUNCH, text, "UTC")
+
+
+def test_vague_period_with_a_named_day_is_not_asked(at):
+    at("2026-12-04T12:00Z")
+    fields = normalize.normalize("tracker", "create", LUNCH,
+                                 "450 on lunch this week, on sunday", "UTC")
+    assert fields["event_date"] == "2026-11-29"
+
+
+def test_a_correction_takes_its_day_from_the_message(at):
+    at("2026-12-21T12:00Z")  # a Monday
+    saved = {**LUNCH, "event_date": "2026-12-20",
+             "amounts": [{"unit": "money", "amount_x100": 45000}]}
+    # the model passes "monday", which is not a date word records accepts
+    fixed = normalize.normalize("tracker", "edit", {**saved, "date": "monday"},
+                                "wait it was on monday", "UTC")
+    assert fixed["event_date"] == "2026-12-21"
+    earlier = normalize.normalize("tracker", "edit", {**saved, "date": "last monday"},
+                                  "wait it was on last monday", "UTC")
+    assert earlier["event_date"] == "2026-12-14"
+
+
+def test_a_correction_that_names_no_day_keeps_the_day(at):
+    at("2026-12-21T12:00Z")
+    saved = {**LUNCH, "event_date": "2026-12-20",
+             "amounts": [{"unit": "money", "amount_x100": 35000}]}
+    kept = normalize.normalize("tracker", "edit", saved, "sorry, it was 350", "UTC")
+    assert kept["event_date"] == "2026-12-20"

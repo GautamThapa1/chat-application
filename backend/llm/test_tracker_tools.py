@@ -283,3 +283,54 @@ def test_trackers_prompt_asks_instead_of_guessing():
 def test_router_sends_logs_to_trackers_not_the_journal():
     prompt = " ".join(agent_prompt("router").split())
     assert "transfer_to_trackers" in prompt and "not to the journal" in prompt
+
+
+def call_with_history(user_id, args, control, user_message, history):
+    return dispatch_tool_call(
+        "propose_tracker_record", args, user_id, user_message=user_message,
+        history=history, confirmation_token="t", control=control).response
+
+
+ASKED = [
+    {"role": "user", "content": "spent 300 on coffee this week"},
+    {"role": "assistant", "content": "Which day was it? For example today, yesterday, "
+                                     "sunday, last sunday or 2026-12-14."},
+]
+
+
+def test_vague_period_is_sent_back_to_ask_which_day(user, chat):
+    result = call(user, "propose_tracker_record", COFFEE, TurnControl(conversation_id=chat),
+                  "spent 300 on coffee this week")
+    assert "Which day was it" in result["error"]
+
+
+def test_a_day_alone_answers_the_question_with_the_earlier_amounts(user, chat):
+    control = TurnControl(conversation_id=chat)
+    result = call_with_history(user, {**COFFEE, "date": "last sunday"}, control,
+                               "last sunday", ASKED)
+    assert "error" not in result
+    assert len(control.touched_proposals("tracker")) == 1
+
+
+def test_a_day_alone_is_not_an_answer_unless_the_day_was_asked(user, chat):
+    history = [ASKED[0], {"role": "assistant", "content": "Noted."}]
+    result = call_with_history(user, COFFEE, TurnControl(conversation_id=chat),
+                               "sunday", history)
+    assert "error" in result
+
+
+def test_a_day_alone_with_no_earlier_message_makes_nothing(user, chat):
+    result = call_with_history(user, COFFEE, TurnControl(conversation_id=chat), "sunday",
+                               [ASKED[1]])
+    assert "error" in result
+
+
+@pytest.mark.parametrize("text, only", [
+    ("sunday", True), ("last sunday", True), ("on Sunday.", True), ("it was yesterday", True),
+    ("2026-11-29", True), ("today", True), ("last week", False),
+    ("sunday lunch cost 450", False), ("450 on lunch", False), ("", False),
+])
+def test_message_that_only_answers_which_day(text, only):
+    from backend.llm import tracker_tools
+    joined = tracker_tools._with_earlier_amounts(text, ASKED)
+    assert (joined != text) is only

@@ -1320,7 +1320,7 @@ def _dispatch_tool_call(
 
     if name in TRACKER_TOOLS:
         return ToolExecutionResult(
-            tracker_tools.run(name, args, user_id, control, user_message))
+            tracker_tools.run(name, args, user_id, control, user_message, history))
 
     if name == "save_note":
         outcome, note = _run_create(name, args, user_id, idempotency_key, control)

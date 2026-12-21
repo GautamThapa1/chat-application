@@ -196,7 +196,32 @@ def _delete(user_id: int, args: dict, control) -> dict:
                             "on the card. Say so in one short sentence."}
 
 
-def run(name: str, args: dict, user_id: int, control, user_message: str) -> dict:
+# The question the trackers prompt tells the model to ask, and a message that is
+# nothing but a day in answer to it.
+_ASKED_DAY = re.compile(r"\bwhich day\b", re.IGNORECASE)
+_DAY = (r"(?:(?:last|this|on)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+        r"|today|yesterday|\d{4}-\d{2}-\d{2}")
+_ONLY_A_DAY = re.compile(
+    rf"^\W*(?:(?:it|that)(?:\s+was|'s)?\s+|i\s+(?:said|meant)\s+|please\s+)?(?:the\s+day\s+)?"
+    rf"(?:{_DAY})\W*$", re.IGNORECASE)
+
+
+def _with_earlier_amounts(message: str, history: list[dict] | None) -> str:
+    """The message the amounts are read from. A bare day ("last sunday") that
+    answers the question "Which day was it?" joins the user message before
+    it, so the amounts it wrote still count; anything else stands alone."""
+    if not history or history[-1].get("role") != "assistant":
+        return message
+    if not _ASKED_DAY.search(history[-1].get("content", "")):
+        return message
+    if not _ONLY_A_DAY.match(message):
+        return message
+    earlier = [item for item in history[:-1] if item.get("role") == "user"]
+    return f"{earlier[-1]['content']} {message}" if earlier else message
+
+
+def run(name: str, args: dict, user_id: int, control, user_message: str,
+        history: list[dict] | None = None) -> dict:
     try:
         if name == "list_tracker_records":
             return _list(user_id, args)
@@ -207,7 +232,8 @@ def run(name: str, args: dict, user_id: int, control, user_message: str) -> dict
                 f"Only {MAX_DRAFTS_PER_REPLY} records can be drafted in one reply. "
                 "Tell the user which were left out.")
         if name == "propose_tracker_record":
-            return _propose(user_id, args, control, user_message)
+            message = _with_earlier_amounts(user_message, history)
+            return _propose(user_id, args, control, message)
         if name == "delete_tracker_record":
             return _delete(user_id, args, control)
         return _correct(user_id, args, control, user_message)
