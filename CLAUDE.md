@@ -270,11 +270,17 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   in the user's message (`numbers_in`), so values are never filled in. A record's day comes from the user's words in code (`dates.in_message`: today, yesterday,
   a weekday, `last <weekday>`, YYYY-MM-DD; one day named wins over the model's `date`, also in a
   correction); a message with a stretch of time ("this week") and no day is refused with "Which
-  day was it?", and a reply that is only a day joins the earlier message so its amounts count.
+  day was it?". An answer to one of the trackers' questions ("Which day was it?", "What was the N
+  for?", "How much was it?") joins the user messages that led to it (up to four, stopping at any
+  other reply; one with an amount of its own stands alone), so a record can be built from
+  several short answers (`_with_earlier_answers`).
   The trackers specialist's text is held, and if it claims a card after every call was refused
-  it is replaced by "Nothing was changed." and the refusal. Every currency word (`$`, `usd`,
-  `inr`, `npr`) is the one `money` unit, shown with `TRACKER_CURRENCY`. Units and categories are
-  fixed ([tracker_units.py](backend/llm/tracker_units.py): money, km, min, pages, count; hours
+  it is replaced by "Nothing was changed." and the refusal. Money is two units, `npr`
+  (`rs`, `rupee(s)`, `npr`; shown "Rs 1,250") and `usd` (`$`, `dollar(s)`, `usd`; shown "$5"),
+  never added together; any other currency word (`inr`, `eur`, `money`, ...) is refused with
+  `CURRENCIES_ONLY`, and the prompt uses npr when none is named. A totals question may say unit
+  `money` for both. Units and categories are
+  fixed ([tracker_units.py](backend/llm/tracker_units.py): npr, usd, km, min, pages, count; hours
   become minutes and metres km). The same message in the same chat returns its still-pending proposal
   (any age) or a record saved from it within 10 minutes; within one reply, identical records are
   kept apart only as often as the message writes the amount (a split hand-off may draft twice).
@@ -809,8 +815,6 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   (4000). Web app only. The news evaluation cases are written for
   `https://github.com/fastapi/fastapi/releases.atom` and `https://dev.to/feed`; the scripts set
   `NEWS_FEEDS` to both when a case needs news.
-- **Trackers:** `TRACKER_CURRENCY` (`Rs`; the label before money in totals, empty for none) and
-  `VITE_TRACKER_CURRENCY` (the same for the card, fixed at build time: a Docker build arg).
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
 - **Logs:** `LOG_LEVEL` (`INFO`), `LOG_FORMAT` (`text`, or `json`: one object per line with
