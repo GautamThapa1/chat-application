@@ -42,6 +42,19 @@ def _book(user_id: int, book_id: int) -> dict:
     return book
 
 
+_LABELS = {"title": "title", "author": "author", "rating": "rating", "date": "finish date"}
+
+
+def _already_has(before: dict, asked: dict) -> str:
+    """The refusal for a change the saved book already matches: its first part
+    is for the user (the reply puts "Nothing was changed." before it), the last
+    sentence for the model (nodes._TO_THE_MODEL)."""
+    shown = {"title": before["title"], "author": before["author"],
+             "rating": before["rating"], "date": before["finished_on"]}
+    same = ", ".join(f"{_LABELS[key]} {shown[key]}" for key in asked) or "those details"
+    return f'"{before["title"]}" already has {same}. Ask the user what to change instead.'
+
+
 def _change(name: str, args: dict, user_id: int, control) -> dict:
     """An edit or delete card for a saved book; nothing changes until it is confirmed."""
     book = _book(user_id, args["book_id"])
@@ -52,9 +65,7 @@ def _change(name: str, args: dict, user_id: int, control) -> dict:
         changes = {key: args[key] for key in ("title", "author", "rating", "date") if key in args}
         fields = ports.records().normalize(user_id, "book", "create", {**before, **changes})
         if fields == before:
-            raise ports.InvalidInput(
-                "Nothing to change: ask the user what to change. For a draft that is "
-                "not saved yet, tell them to use its Edit button.")
+            raise ports.InvalidInput(_already_has(before, changes))
         action, status = "edit", CHANGE_READY
     proposal = control.touch(proposals.new(
         "book", action, fields, record_id=book["id"], base_version=book["version"],
@@ -95,6 +106,8 @@ def run(name: str, args: dict, user_id: int, control, message: str = "") -> dict
                                     "Make nothing new; say it is already saved."}
     except (ports.InvalidInput, ports.RecordsUnavailable) as exc:
         message = str(exc) or "Books cannot be drafted right now."
+        if control is not None:
+            control.book_errors.append(message)
         return {"error": message}
     for earlier in control.proposals:
         if earlier["type"] == "book" and earlier["action"] == "create" and (

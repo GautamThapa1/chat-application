@@ -54,7 +54,7 @@ def test_update_book_makes_an_edit_card(user, chat, book):
 def test_update_book_with_nothing_new_is_an_error(user, chat, book):
     control, _ = listed(user, chat)
     result = call(user, "update_book", {"book_id": book["id"], "title": "Dune"}, control)
-    assert "Nothing to change" in result["error"]
+    assert result["error"].startswith('"Dune" already has title Dune.')
     assert control.touched_proposals("book") == []
 
 
@@ -193,3 +193,30 @@ def test_regenerating_a_later_reread_still_offers_the_book(user, chat, on):
     reread = turn_of(chat, regenerate=True, anchor=12, seed="s2")
     result = call(user, "propose_book_record", {"title": "Dune"}, reread, "reread dune")
     assert result["status"] == "📚 Book draft ready"
+
+
+def test_asking_for_what_the_book_already_has_says_so(user, chat, on):
+    saved = client().book_create(user, {**DUNE, "rating": 4}, "seed", chat)
+    control, _ = listed(user, chat)
+    result = call(user, "update_book", {"book_id": saved["id"], "rating": 4}, control)
+    assert result["error"].startswith('"Dune" already has rating 4.')
+    assert control.book_errors == [result["error"]]
+    assert control.touched_proposals("book") == []
+
+
+def test_a_change_that_is_only_partly_new_still_makes_a_card(user, chat, on):
+    saved = client().book_create(user, {**DUNE, "rating": 4}, "seed", chat)
+    control, _ = listed(user, chat)
+    result = call(user, "update_book",
+                  {"book_id": saved["id"], "rating": 4, "author": "F. Herbert"}, control)
+    assert result["status"] == "📚 Book change ready" and control.book_errors == []
+    assert result["before"]["author"] == "Frank Herbert"
+
+
+def test_a_refused_book_call_is_remembered_for_the_reply(user, chat, on):
+    saved = client().book_create(user, DUNE, "seed", chat)
+    control, _ = listed(user, chat)
+    client().book_delete(user, saved["id"], saved["version"], "gone")  # removed since listed
+    result = call(user, "delete_book", {"book_id": saved["id"]}, control)
+    assert result["error"] == "That book was not found."
+    assert control.book_errors == ["That book was not found."]

@@ -224,7 +224,7 @@ async def stream_model_call(
 
 
 # Agents whose text is shown once, after code has checked it.
-HELD_AGENTS = ("news", "trackers")
+HELD_AGENTS = ("news", "trackers", "books")
 
 
 def _held(writer):
@@ -256,16 +256,17 @@ def _release(held: list[str], separator: str, control, writer) -> str:
 _TO_THE_MODEL = re.compile(r"\s+(?:Ask|Make no call|Tell)\b.*", re.DOTALL)
 
 
-def _release_tracker_text(held: list[str], separator: str, control, writer) -> str:
-    """Show the trackers specialist's held text once. If it points at a card
-    but every tracker call this turn was refused, show what was refused
-    instead (the model's instructions to itself cut off), so the user is never
-    told a card is waiting that was not made."""
+def _release_card_text(kind: str, errors: list, held: list[str], separator: str,
+                       control, writer) -> str:
+    """Show a card specialist's held text once (trackers, books). If it points
+    at a card but every call of that kind this turn was refused, show what was
+    refused instead (the model's instructions to itself cut off), so the user
+    is never told a card is waiting that was not made."""
     raw = "".join(held)
     raw = raw[len(separator):] if separator and raw.startswith(separator) else raw
-    if (raw and control.tracker_errors and claims_a_card(raw)
-            and not control.touched_proposals("tracker") and not control.clear_cards):
-        reason = _TO_THE_MODEL.sub("", control.tracker_errors[-1]).strip()
+    if (raw and errors and claims_a_card(raw)
+            and not control.touched_proposals(kind) and not control.clear_cards):
+        reason = _TO_THE_MODEL.sub("", errors[-1]).strip()
         raw = f"Nothing was changed. {reason}"
     if not raw:
         return ""
@@ -275,7 +276,11 @@ def _release_tracker_text(held: list[str], separator: str, control, writer) -> s
 
 def _release_held(agent: str, held: list[str], separator: str, control, writer) -> str:
     if agent == "trackers":
-        return _release_tracker_text(held, separator, control, writer)
+        return _release_card_text("tracker", control.tracker_errors, held, separator,
+                                  control, writer)
+    if agent == "books":
+        return _release_card_text("book", control.book_errors, held, separator,
+                                  control, writer)
     return _release(held, separator, control, writer)
 
 

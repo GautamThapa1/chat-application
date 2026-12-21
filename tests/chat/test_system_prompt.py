@@ -124,3 +124,11 @@ def test_every_tool_agent_is_told_what_to_say_when_a_named_item_is_missing():
         prompt = " ".join(agent_prompt(name).split())
         assert "names an item and nothing matches" in prompt, name
         assert "never change or delete a different item" in prompt.lower(), name
+
+
+def test_the_books_agent_never_claims_a_card_after_a_refused_call():
+    from backend.llm.graph.supervisor import agent_prompt
+
+    prompt = " ".join(agent_prompt("books").split())
+    assert "If a call is refused or says the book already has it" in prompt
+    assert "never write a status label, Apply, Save or a card" in prompt

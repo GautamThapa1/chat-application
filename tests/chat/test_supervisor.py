@@ -525,3 +525,57 @@ def test_a_failed_turn_lists_no_changes(user):
     chat = db.create_conversation(user, "A")["id"]
     with pytest.raises(Exception):
         turn(user, models, "note: boiler serviced", conversation_id=chat)
+
+
+@pytest.fixture
+def books_on(monkeypatch):
+    """Books switched on, with the library's one-minute "are books on" cache empty."""
+    from backend.llm.graph import book_question
+
+    monkeypatch.setenv("RECORDS_BOOKS_ENABLED", "1")
+    book_question._cache.clear()
+    yield
+    book_question._cache.clear()
+
+
+def _book_turn(user, rating, asked, claim):
+    from backend.orchestrator.records_client import client
+
+    chat = db.create_conversation(user, "A")["id"]
+    saved = client().book_create(user, {"title": "Dune", "author": "Frank Herbert",
+                                        "finished_on": "2026-12-10", "rating": rating},
+                                 "seed", chat)
+    models = Models(
+        streams=[
+            [response(call("transfer_to_books", instruction="change the rating"))],
+            [response(call("list_books"),
+                      call("update_book", book_id=saved["id"], rating=asked))],
+        ],
+        replies=[response(text(claim))],
+    )
+    return turn(user, models, f"change the rating to {asked} stars", conversation_id=chat)[0]
+
+
+CHANGE_CLAIM = "📚 Book change ready. Press Apply on the card to change it."
+
+
+def test_a_book_change_that_changes_nothing_does_not_claim_a_card(user, books_on):
+    # Seen live: the same request after it was applied said "Book change ready".
+    from backend.llm.turn_control import NO_CARD_NOTE
+
+    reply = _book_turn(user, rating=4, asked=4, claim=CHANGE_CLAIM)
+    assert reply.startswith('Nothing was changed. "Dune" already has rating 4.')
+    assert reply.count("Nothing was changed") == 1
+    assert "Book change ready" not in reply and "Press Apply" not in reply
+    assert NO_CARD_NOTE not in reply
+    assert "Ask the user" not in reply  # the model's instructions are not shown
+
+
+def test_a_real_book_change_keeps_the_models_sentence(user, books_on):
+    reply = _book_turn(user, rating=5, asked=3, claim=CHANGE_CLAIM)
+    assert reply.startswith(CHANGE_CLAIM)
+
+
+def test_a_book_reply_that_claims_no_card_is_left_alone(user, books_on):
+    reply = _book_turn(user, rating=4, asked=4, claim="Dune already has 4 stars.")
+    assert reply == "Dune already has 4 stars."
