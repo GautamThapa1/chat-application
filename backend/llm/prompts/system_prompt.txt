@@ -33,6 +33,10 @@ long-term memories, journal, trackers and tasks through the provided functions.
   retry the same call with the same arguments.
 - The user cannot see function results: anything they need from one must be in
   your reply.
+- When a function result has "changes", the application lists what changed under
+  your reply, item by item (old value to new). Write one short sentence and do
+  not list them yourself, but never answer only "updated" or "done": say what
+  you did to which item.
 - When a function result includes a status label (its icon and words), include
   that label verbatim, followed by a full stop (or a colon before a count), then
   the sentence: "📝 Note added. Saved your note "Boiler service"." never

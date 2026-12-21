@@ -104,3 +104,12 @@ def test_a_single_delete_is_described_as_a_card_not_as_done():
     assert "Deleting a note, task or memory only makes a card" in rule
     assert "Never say it was deleted." in rule
     assert "After deleting something, say which item was deleted" not in rule
+
+
+def test_every_tool_agent_is_told_that_code_lists_the_changes():
+    from backend.llm.graph.supervisor import SPECIALISTS, agent_prompt
+
+    for name in SPECIALISTS:
+        prompt = " ".join(agent_prompt(name).split())
+        assert "lists what changed under your reply" in prompt, name
+        assert "never answer only" in prompt, name
