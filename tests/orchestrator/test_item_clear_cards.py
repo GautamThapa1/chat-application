@@ -153,7 +153,7 @@ def test_journal_and_tracker_category_cards(api, caplog):
     record_journal.create(user_id, {**entry, "title": "Other"}, "j2")
     for key, category in (("t1", "food"), ("t2", "workout")):
         record_trackers.create(user_id, {"category": category, "event_date": "2026-12-06",
-                                         "note": "", "amounts": [{"unit": "money",
+                                         "note": "", "amounts": [{"unit": "npr",
                                                                   "amount_x100": 100}]}, key)
     clear_cards.request(user_id, conversation, "clear_journal")
     clear_cards.request(user_id, conversation, "clear_trackers", "food")

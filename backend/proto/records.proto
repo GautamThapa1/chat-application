@@ -423,7 +423,7 @@ message Stored {
 
 // ---- Trackers --------------------------------------------------------------
 message TrackerAmount {
-  string unit       = 1;  // "money", "km", "min", "pages" or "count"
+  string unit       = 1;  // "npr", "usd", "km", "min", "pages" or "count" (a totals query may also say "money": both currencies)
   int64 amount_x100 = 2;  // exact hundredths
 }
 

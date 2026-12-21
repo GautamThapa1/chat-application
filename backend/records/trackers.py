@@ -17,7 +17,9 @@ from zoneinfo import ZoneInfo
 from backend.records import store
 
 # Kept in step with backend/llm/tracker_units.py, which records may not import.
-UNITS = ("money", "km", "min", "pages", "count")
+UNITS = ("npr", "usd", "km", "min", "pages", "count")
+# A query-only name for both currencies (a "how much did I spend" question).
+MONEY_UNITS = ("npr", "usd")
 CATEGORIES = (
     "food", "transport", "shopping", "bills", "health", "entertainment",
     "workout", "reading", "other",
@@ -46,6 +48,13 @@ def create_tables(conn) -> None:
             created_at      INTEGER NOT NULL
         )
     """)
+    # The unit CHECK cannot be altered in place: a table made before npr and usd
+    # (it allowed "money") is rebuilt, its rows kept, "money" read as npr.
+    old = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' "
+                       "AND name = 'tracker_amounts'").fetchone()
+    migrate = old is not None and "'npr'" not in old[0]
+    if migrate:
+        conn.execute("ALTER TABLE tracker_amounts RENAME TO tracker_amounts_old")
     conn.execute(f"""
         CREATE TABLE IF NOT EXISTS tracker_amounts (
             record_id   INTEGER NOT NULL
@@ -55,6 +64,11 @@ def create_tables(conn) -> None:
             PRIMARY KEY (record_id, unit)
         )
     """)
+    if migrate:
+        conn.execute("""INSERT INTO tracker_amounts (record_id, unit, amount_x100)
+                        SELECT record_id, CASE unit WHEN 'money' THEN 'npr' ELSE unit END,
+                               amount_x100 FROM tracker_amounts_old""")
+        conn.execute("DROP TABLE tracker_amounts_old")
     conn.execute("""CREATE INDEX IF NOT EXISTS tracker_records_by_date
                     ON tracker_records(user_id, event_date)""")
 
@@ -215,12 +229,14 @@ def totals(user_id: int, start: date | None, end: date | None, category: str = "
     """Sums per unit and per category, the count and the newest records (at most
     10). Amounts of different units are never added."""
     match, params = _where(user_id, start, end, category)
-    if unit:
-        match += """ AND EXISTS (SELECT 1 FROM tracker_amounts u
-                                  WHERE u.record_id = r.record_id AND u.unit = ?)"""
-        params.append(unit)
-    only_unit = "AND a.unit = ?" if unit else ""
-    unit_param = [unit] if unit else []
+    wanted = MONEY_UNITS if unit == "money" else ((unit,) if unit else ())
+    marks = ", ".join("?" for _ in wanted)
+    if wanted:
+        match += f""" AND EXISTS (SELECT 1 FROM tracker_amounts u
+                                  WHERE u.record_id = r.record_id AND u.unit IN ({marks}))"""
+        params.extend(wanted)
+    only_unit = f"AND a.unit IN ({marks})" if wanted else ""
+    unit_param = list(wanted)
 
     def work(conn):
         joined = f"""FROM tracker_records r JOIN tracker_amounts a ON a.record_id = r.record_id

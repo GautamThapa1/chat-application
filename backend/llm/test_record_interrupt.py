@@ -215,11 +215,11 @@ def test_forgetting_stored_text_keeps_a_parked_thread(user, chat):
 def test_tracker_proposal_saves_a_record(user, chat):
     propose(user, chat, sup.call(
         "propose_tracker_record", category="food", date="2026-01-01",
-        amounts=[{"amount": 300, "unit": "money"}]),
+        amounts=[{"amount": 300, "unit": "npr"}]),
         message="spent 300 on lunch")
     [card] = pending(user, chat)
     assert card["type"] == "tracker" and card["fields"]["amounts"] == [
-        {"unit": "money", "amount_x100": 30000}]
+        {"unit": "npr", "amount_x100": 30000}]
     assert tracker_records(user) == []
     assert resolve(user, chat, card["proposal_id"])["status"] == "saved"
     assert [r["category"] for r in tracker_records(user)] == ["food"]

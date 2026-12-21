@@ -16,7 +16,7 @@ from backend.llm import proposals
 from backend.llm.tracker_units import format_amount
 
 LUNCH = {"category": "food", "event_date": "2026-12-07", "note": "lunch",
-         "amounts": [{"unit": "money", "amount_x100": 45000}]}
+         "amounts": [{"unit": "npr", "amount_x100": 45000}]}
 
 
 @pytest.fixture
@@ -44,8 +44,8 @@ def saved(user_id, conversation_id, source_hash="", **changes):
 
 
 def test_amounts_are_shown_in_their_unit(monkeypatch):
-    monkeypatch.delenv("TRACKER_CURRENCY", raising=False)
-    assert format_amount(125000, "money") == "Rs 1,250"  # the default label
+    assert format_amount(125000, "npr") == "Rs 1,250"
+    assert format_amount(125050, "usd") == "$1,250.5"
     assert format_amount(2350, "km") == "23.5 km"
     assert format_amount(14000, "min") == "140 min"
     assert format_amount(300, "count") == "3 times"
@@ -56,7 +56,7 @@ def test_a_proposal_saves_nothing_until_saved(user, chat):
     assert tracker_totals(user, None, None)["count"] == 0
     done = save(user, chat, draft)
     assert done["action"] == "create"
-    assert tracker_totals(user, None, None)["by_unit"] == {"money": 45000}
+    assert tracker_totals(user, None, None)["by_unit"] == {"npr": 45000}
     assert save(user, chat, draft) is None  # once only
 
 
@@ -80,13 +80,13 @@ def test_bad_fields_are_refused(user, chat):
 
 def test_totals_filter_by_period_category_and_user(user, other_user, chat):
     saved(user, chat, event_date="2026-11-30")
-    saved(user, chat, event_date="2026-12-06", amounts=[{"unit": "money", "amount_x100": 80000}])
+    saved(user, chat, event_date="2026-12-06", amounts=[{"unit": "npr", "amount_x100": 80000}])
     saved(user, chat, event_date="2026-12-06", category="transport")
     other_chat = db.create_conversation(other_user, "B")["id"]
     saved(other_user, other_chat, event_date="2026-12-06")
 
     week = tracker_totals(user, date(2026, 12, 1), date(2026, 12, 7), "food")
-    assert week["by_unit"] == {"money": 80000} and week["count"] == 1
+    assert week["by_unit"] == {"npr": 80000} and week["count"] == 1
     assert [r["category"] for r in week["records"]] == ["food"]
     assert tracker_totals(user, None, None, unit="money")["count"] == 3
 
@@ -94,14 +94,14 @@ def test_totals_filter_by_period_category_and_user(user, other_user, chat):
 def test_an_edit_draft_replaces_the_record_and_changes_nothing_before(user, chat):
     record = saved(user, chat)
     edit = tracker(
-        user, chat, "edit", {**LUNCH, "amounts": [{"unit": "money", "amount_x100": 35000}]},
+        user, chat, "edit", {**LUNCH, "amounts": [{"unit": "npr", "amount_x100": 35000}]},
         record_id=record["record_id"])
     [listed] = pending(user, chat)
-    assert listed["before"]["amounts"] == [{"unit": "money", "amount_x100": 45000}]
-    assert tracker_totals(user, None, None)["by_unit"] == {"money": 45000}
+    assert listed["before"]["amounts"] == [{"unit": "npr", "amount_x100": 45000}]
+    assert tracker_totals(user, None, None)["by_unit"] == {"npr": 45000}
     save(user, chat, edit)
     totals = tracker_totals(user, None, None)
-    assert totals["by_unit"] == {"money": 35000} and totals["count"] == 1
+    assert totals["by_unit"] == {"npr": 35000} and totals["count"] == 1
 
 
 def test_confirm_applies_card_edits(user, chat):
@@ -143,11 +143,3 @@ def test_records_from_the_same_message_are_found(user, chat):
     [found] = client().tracker_recent(user, chat, "abc", since=0)
     assert found["category"] == "food"
     assert client().tracker_recent(user, chat, "other", since=0) == []
-
-
-def test_the_currency_label_is_a_setting(monkeypatch):
-    monkeypatch.setenv("TRACKER_CURRENCY", "$")
-    assert format_amount(125050, "money") == "$ 1,250.5"
-    monkeypatch.setenv("TRACKER_CURRENCY", "")
-    assert format_amount(125000, "money") == "1,250"
-    assert format_amount(2350, "km") == "23.5 km"

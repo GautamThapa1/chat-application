@@ -272,7 +272,7 @@ def _park_card(user_id, conversation):
 
     return proposal_testing.tracker(user_id, conversation, "create", {
         "category": "food", "event_date": "2026-12-10", "note": "",
-        "amounts": [{"unit": "money", "amount_x100": 45000}]})
+        "amounts": [{"unit": "npr", "amount_x100": 45000}]})
 
 
 def _cards(stub, metadata, conversation):

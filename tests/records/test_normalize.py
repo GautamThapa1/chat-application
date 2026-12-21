@@ -75,7 +75,7 @@ def test_tracker_units_and_amounts_become_exact_hundredths(at):
 def test_tracker_amounts_already_in_hundredths_are_kept(at):
     at("2026-12-11T12:00Z")
     saved = {"category": "food", "event_date": "2026-12-10", "note": "lunch",
-             "amounts": [{"unit": "money", "amount_x100": 45000}]}
+             "amounts": [{"unit": "npr", "amount_x100": 45000}]}
     assert normalize.normalize("tracker", "edit", saved, "", "UTC") == saved
 
 
@@ -84,7 +84,7 @@ def test_create_with_unnormalised_fields_is_refused(records_db):
         journal.create(7, {**ENTRY, "title": "  Hike  ", "event_date": "2026-12-01"}, "k1")
     with pytest.raises(store.InvalidInput, match="normalised"):
         trackers.create(7, {"category": "Food", "event_date": "2026-12-01", "note": "lunch",
-                            "amounts": [{"unit": "money", "amount_x100": 45000}]}, "k2")
+                            "amounts": [{"unit": "npr", "amount_x100": 45000}]}, "k2")
     assert journal.create(7, {**ENTRY, "event_date": "2026-12-01"}, "k3")["title"] == "Hike"
 
 
@@ -95,7 +95,7 @@ def test_normalize_over_grpc(run_records, at):
         ok = await stub.Normalize(records_pb2.NormalizeRequest(
             type="tracker", action="create", fields_json=json.dumps(LUNCH),
             source_text="450 on lunch"), metadata=meta(7, "UTC"))
-        assert json.loads(ok.fields_json)["amounts"] == [{"unit": "money", "amount_x100": 45000}]
+        assert json.loads(ok.fields_json)["amounts"] == [{"unit": "npr", "amount_x100": 45000}]
         with pytest.raises(grpc.aio.AioRpcError) as refused:
             await stub.Normalize(records_pb2.NormalizeRequest(
                 type="tracker", action="create", fields_json=json.dumps(LUNCH),
@@ -139,7 +139,7 @@ def test_future_or_vague_dates_are_refused(at, text):
 
 
 def test_aliases_map_to_units_with_their_factor():
-    assert units.unit("Rupees") == ("money", Decimal(1))
+    assert units.unit("Rupees") == ("npr", Decimal(1))
     assert units.unit("hours") == ("min", Decimal(60))
     assert units.unit("m") == ("km", Decimal("0.001"))
     with pytest.raises(store.InvalidInput):
@@ -186,7 +186,7 @@ def test_web_app_cleans_journal_card_edits_as_records_does(fields):
 
 @pytest.mark.parametrize("fields", [
     {"category": " Food ", "event_date": "2026-12-01", "note": "  hot   lunch ",
-     "amounts": [{"unit": "min", "amount_x100": 100}, {"unit": "money", "amount_x100": 5}]},
+     "amounts": [{"unit": "min", "amount_x100": 100}, {"unit": "npr", "amount_x100": 5}]},
 ])
 def test_web_app_cleans_tracker_card_edits_as_records_does(fields):
     from backend.orchestrator import record_logic
@@ -270,7 +270,7 @@ def test_vague_period_with_a_named_day_is_not_asked(at):
 def test_a_correction_takes_its_day_from_the_message(at):
     at("2026-12-21T12:00Z")  # a Monday
     saved = {**LUNCH, "event_date": "2026-12-20",
-             "amounts": [{"unit": "money", "amount_x100": 45000}]}
+             "amounts": [{"unit": "npr", "amount_x100": 45000}]}
     # the model passes "monday", which is not a date word records accepts
     fixed = normalize.normalize("tracker", "edit", {**saved, "date": "monday"},
                                 "wait it was on monday", "UTC")
@@ -283,7 +283,7 @@ def test_a_correction_takes_its_day_from_the_message(at):
 def test_a_correction_that_names_no_day_keeps_the_day(at):
     at("2026-12-21T12:00Z")
     saved = {**LUNCH, "event_date": "2026-12-20",
-             "amounts": [{"unit": "money", "amount_x100": 35000}]}
+             "amounts": [{"unit": "npr", "amount_x100": 35000}]}
     kept = normalize.normalize("tracker", "edit", saved, "sorry, it was 350", "UTC")
     assert kept["event_date"] == "2026-12-20"
 
@@ -294,3 +294,41 @@ def test_last_week_weekday_reads_as_last_weekday(at, today_at):
     assert (dates.in_message("last week sunday", "UTC")
             == dates.in_message("last sunday", "UTC"))
     assert dates.in_message("last week", "UTC") is None
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("npr", "npr"), ("NPR", "npr"), ("rs", "npr"), ("Rs.", "npr"), ("rupee", "npr"),
+    ("rupees", "npr"), ("usd", "usd"), ("$", "usd"), ("dollar", "usd"), ("Dollars", "usd"),
+])
+def test_money_is_npr_or_usd(text, expected):
+    assert units.unit(text) == (expected, Decimal(1))
+
+
+@pytest.mark.parametrize("text", [
+    "inr", "eur", "euro", "gbp", "pounds", "yen", "money", "currency", "\u20b9", "\u20ac"])
+def test_other_currencies_are_refused_with_the_format_to_use(text):
+    with pytest.raises(store.InvalidInput) as refused:
+        units.unit(text)
+    assert str(refused.value) == units.CURRENCIES_ONLY
+    assert units.CURRENCIES_ONLY == (
+        'Only npr and usd amounts can be logged. Ask the user for the amount like '
+        '"100 npr" or "5 usd".')
+
+
+def test_an_unknown_unit_lists_the_units():
+    with pytest.raises(store.InvalidInput, match="npr, usd, km, min, pages, count"):
+        units.unit("parsecs")
+
+
+def test_a_message_with_inr_makes_no_record(at):
+    at("2026-12-04T12:00Z")
+    with pytest.raises(store.InvalidInput, match="npr"):
+        normalize.normalize(
+            "tracker", "create",
+            {"category": "other", "note": "tape", "amounts": [{"amount": 100, "unit": "inr"}]},
+            "100 inr on tape", "UTC")
+    fields = normalize.normalize(
+        "tracker", "create",
+        {"category": "other", "note": "tape", "amounts": [{"amount": 5, "unit": "$"}]},
+        "5 $ on tape", "UTC")
+    assert fields["amounts"] == [{"unit": "usd", "amount_x100": 500}]

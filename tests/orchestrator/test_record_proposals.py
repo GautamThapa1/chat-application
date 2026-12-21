@@ -14,9 +14,9 @@ from tests.proposal_testing import (
 )
 
 LUNCH = {"category": "food", "event_date": "2026-12-01", "note": "lunch",
-         "amounts": [{"unit": "money", "amount_x100": 45050}]}
+         "amounts": [{"unit": "npr", "amount_x100": 45050}]}
 TRACKER_EDITS = {"category": "food", "event_date": "2026-12-01", "note": "dinner",
-                 "amounts": [{"unit": "money", "amount": 500.25}]}
+                 "amounts": [{"unit": "npr", "amount": 500.25}]}
 
 
 @pytest.fixture
@@ -55,14 +55,14 @@ def test_list_save_with_edits_and_dismiss(setup):
                                             "tags": ["a"]})
     listed = api.get(f"/api/conversations/{chat}/record-proposals").json()
     assert [c["category"] for c in listed["trackers"]] == ["food", "transport"]
-    assert listed["trackers"][0]["amounts"] == [{"unit": "money", "amount": 450.5}]
+    assert listed["trackers"][0]["amounts"] == [{"unit": "npr", "amount": 450.5}]
     [card] = listed["journal"]
     assert card["tags"] == ["a"] and card["before"] is None and card["unchanged"] is False
 
     done = _post(api, chat, first["proposal_id"],
                  {"decision": "save", "tracker_edits": TRACKER_EDITS}).json()
     assert done["status"] == "saved" and done["action"] == "create" and done["record_id"] > 0
-    assert tracker_totals(user_id)["by_unit"] == {"money": 50025}
+    assert tracker_totals(user_id)["by_unit"] == {"npr": 50025}
     assert _post(api, chat, second["proposal_id"],
                  {"decision": "dismiss"}).json()["status"] == "dismissed"
     for proposal in (first, second):  # saved once, dismissed: both gone
@@ -85,7 +85,7 @@ def test_another_users_proposal_is_not_pending(setup):
 
 @pytest.mark.parametrize("edit", [
     {"event_date": "2999-01-01"},
-    {"amounts": [{"unit": "money", "amount": 1.234}]},
+    {"amounts": [{"unit": "npr", "amount": 1.234}]},
     {"amounts": [{"unit": "parsec", "amount": 1}]},
 ])
 def test_bad_card_edits_are_refused_and_keep_the_proposal(setup, edit):

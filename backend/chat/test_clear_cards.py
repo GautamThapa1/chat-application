@@ -16,7 +16,7 @@ from backend.llm.turn_control import TurnControl
 from tests.chat import test_supervisor as sup
 
 LUNCH = {"category": "food", "event_date": "2026-12-06", "note": "lunch",
-         "amounts": [{"unit": "money", "amount_x100": 45000}]}
+         "amounts": [{"unit": "npr", "amount_x100": 45000}]}
 WALK = {"category": "workout", "event_date": "2026-12-07", "note": "walk",
         "amounts": [{"unit": "min", "amount_x100": 2000}]}
 

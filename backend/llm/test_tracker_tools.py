@@ -124,7 +124,7 @@ def test_a_correction_updates_the_pending_draft(user, turns):
                   turns.next(), "sorry, it was 350")
     assert "error" not in result
     [draft] = turns.drafts()
-    assert amounts(draft) == [("money", 35000)] and draft["note"] == "coffee"
+    assert amounts(draft) == [("npr", 35000)] and draft["note"] == "coffee"
 
 
 def test_a_correction_after_saving_makes_an_edit_draft(user, turns):
@@ -134,8 +134,8 @@ def test_a_correction_after_saving_makes_an_edit_draft(user, turns):
          turns.next(), "sorry, it was 350")
     [draft] = turns.drafts()
     assert draft["action"] == "edit"
-    assert amounts(draft) == [("money", 35000)]
-    assert tracker_totals(user, None, None)["by_unit"] == {"money": 30000}  # until saved
+    assert amounts(draft) == [("npr", 35000)]
+    assert tracker_totals(user, None, None)["by_unit"] == {"npr": 30000}  # until saved
 
 
 def test_an_ambiguous_correction_changes_nothing(user, turns):
@@ -196,7 +196,7 @@ def test_a_repeat_after_a_correction_makes_nothing_new(user, turns):
     again = turns.next()
     results = [call(user, "propose_tracker_record", args, again, message) for args in (run, COFFEE)]
     assert [r["status"] for r in results] == ["🔢 Record draft ready", "Already drafted"]
-    assert sorted(amounts(d)[0] for d in turns.drafts()) == [("km", 500), ("money", 35000)]
+    assert sorted(amounts(d)[0] for d in turns.drafts()) == [("km", 500), ("npr", 35000)]
 
 
 def test_two_like_records_repeated_match_two_items(user, turns):
@@ -244,7 +244,7 @@ def test_a_correction_fixes_what_was_logged_last_not_an_older_draft(user, turns,
     [edit] = turns.drafts()
     assert edit["action"] == "edit" and edit["note"] == "coffee"
     [untouched] = [p for p in correction.proposals if p["proposal_id"] == lunch["proposal_id"]]
-    assert amounts(untouched["fields"]) == [("money", 45000)]
+    assert amounts(untouched["fields"]) == [("npr", 45000)]
 
 
 def test_a_pending_draft_is_a_repeat_whatever_its_age(user, turns, monkeypatch):

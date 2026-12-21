@@ -1,16 +1,15 @@
 """Units, categories and exact amounts for tracker records.
 
-Pure functions, except that money reads its label from TRACKER_CURRENCY.
+Pure functions. Money is npr or usd; any other currency is refused.
 """
 
-import os
 import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from backend.llm import ports
 
-UNITS = ("money", "km", "min", "pages", "count")
+UNITS = ("npr", "usd", "km", "min", "pages", "count")
 CATEGORIES = (
     "food", "transport", "shopping", "bills", "health", "entertainment",
     "workout", "reading", "other",
@@ -21,9 +20,8 @@ MAX_NOTE_CHARS = 200
 
 # What the user may write -> (canonical unit, factor to that unit).
 ALIASES = {
-    **{name: ("money", Decimal(1)) for name in (
-        "money", "rs", "rs.", "rupee", "rupees", "npr", "inr", "$", "usd", "dollar",
-        "dollars", "currency")},
+    **{name: ("npr", Decimal(1)) for name in ("npr", "rs", "rs.", "rupee", "rupees")},
+    **{name: ("usd", Decimal(1)) for name in ("usd", "$", "dollar", "dollars")},
     **{name: ("km", Decimal(1)) for name in (
         "km", "kms", "kilometer", "kilometers", "kilometre", "kilometres")},
     **{name: ("km", Decimal("0.001")) for name in (
@@ -38,10 +36,20 @@ _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 _SUFFIX = {"km": " km", "min": " min", "pages": " pages", "count": " times"}
 
 
+CURRENCIES_ONLY = ('Only npr and usd amounts can be logged. Ask the user for the amount like '
+                   '"100 npr" or "5 usd".')
+OTHER_MONEY = {
+    "inr", "eur", "euro", "euros", "gbp", "pound", "pounds", "jpy", "yen", "aud", "cad", "cny",
+    "yuan", "chf", "money", "currency", "cash", "\u20b9", "\u20ac", "\u00a3", "\u00a5"}
+
+
 def normalize_unit(text: str) -> tuple[str, Decimal]:
     """The canonical unit and the factor that converts an amount into it."""
-    found = ALIASES.get(" ".join(str(text or "").lower().split()))
+    name = " ".join(str(text or "").lower().split())
+    found = ALIASES.get(name)
     if found is None:
+        if name in OTHER_MONEY:
+            raise ports.InvalidInput(CURRENCIES_ONLY)
         raise ports.InvalidInput(f"Unit must be one of: {', '.join(UNITS)}.")
     return found
 
@@ -60,20 +68,14 @@ def to_x100(amount) -> int:
     return int(hundredths)
 
 
-DEFAULT_CURRENCY = "Rs"
-
-
 def format_amount(x100: int, unit: str) -> str:
-    """How an amount is shown: "Rs 1,250", "23.5 km", "140 min", "3 times".
-
-    Records store "money" without a currency, so money gets one label from
-    TRACKER_CURRENCY (default "Rs"; empty shows the bare number).
-    """
+    """How an amount is shown: "Rs 1,250", "$5", "23.5 km", "140 min", "3 times"."""
     value = Decimal(x100) / 100
     text = f"{value:,.2f}".rstrip("0").rstrip(".")
-    if unit == "money":
-        label = os.getenv("TRACKER_CURRENCY", DEFAULT_CURRENCY).strip()
-        return f"{label} {text}" if label else text
+    if unit == "npr":
+        return f"Rs {text}"
+    if unit == "usd":
+        return f"${text}"
     return text + _SUFFIX.get(unit, "")
 
 

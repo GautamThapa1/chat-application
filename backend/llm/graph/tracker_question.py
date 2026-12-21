@@ -40,7 +40,9 @@ _CATEGORY_WORDS = {
     "transport": r"transport|taxi|bus|fuel|petrol",
 }
 _UNIT_WORDS = {
-    "money": r"spent|spend|spending|paid|pay|cost|costs|money|rupees?|rs|npr|dollars?|expenses?",
+    "money": r"spent|spend|spending|paid|pay|cost|costs|money|expenses?",
+    "npr": r"rupees?|rs|npr",
+    "usd": r"dollars?|usd",
     "km": r"km|kms|kilomet(?:er|re)s?|far|distance",
     "min": r"mins?|minutes?|hours?|hrs?|long|time",
     "pages": r"pages?",
@@ -55,9 +57,11 @@ def _named(words: dict[str, str], message: str) -> list[str]:
 
 def _unit_for(router_unit: str, message: str) -> str:
     """The router's unit if the message speaks of it; else the one unit it names."""
-    named = _named(_UNIT_WORDS, message) + (["money"] if "$" in message else [])
+    named = _named(_UNIT_WORDS, message) + (["usd"] if "$" in message else [])
     if router_unit and router_unit in named:
         return router_unit
+    if "npr" in named or "usd" in named:  # a currency named beats "spent"
+        named = [n for n in named if n != "money"]
     return named[0] if len(named) == 1 else ""
 
 
@@ -84,9 +88,12 @@ def _overview(label: str, found: dict) -> list[str]:
     lines = [f"{label}: {_records(found['count'])}.", ""]
     lines += [f"- {name.capitalize()}: {_sums(part['by_unit'])} ({_records(part['count'])})"
               for name, part in found["by_category"].items()]
-    spending = [part for part in found["by_category"].values() if "money" in part["by_unit"]]
+    spending = [part for part in found["by_category"].values()
+                if "npr" in part["by_unit"] or "usd" in part["by_unit"]]
     if len(spending) > 1:
-        lines += ["", f"Total spent: {format_amount(found['by_unit']['money'], 'money')}"]
+        total = " and ".join(format_amount(found["by_unit"][u], u)
+                             for u in ("npr", "usd") if u in found["by_unit"])
+        lines += ["", f"Total spent: {total}"]
     return lines + [""]
 
 
@@ -104,7 +111,8 @@ def answer(user_id: int, query: dict, message: str = "") -> str:
         return f"I can only total these categories: {', '.join(CATEGORIES)}."
     if unit:
         try:
-            unit, _ = normalize_unit(unit)  # "rupees" -> money
+            if unit != "money":  # "money" asks for both currencies
+                unit, _ = normalize_unit(unit)  # "rupees" -> npr
         except ports.InvalidInput:
             return f"I can only total these units: {', '.join(UNITS)}."
     if not category:

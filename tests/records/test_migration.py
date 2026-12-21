@@ -49,7 +49,7 @@ def test_migration_copies_everything_once_keeping_ids(chat_db, tmp_path, monkeyp
     assert (entry["title"], entry["tags"], entry["event_date"]) == ("Run", ["run"], "2026-12-01")
     assert journal.get_entries(1, [5]) == []  # notes stay in chat
     record = trackers.get(2, 42)
-    assert record["amounts"] == [{"unit": "money", "amount_x100": 45000}]
+    assert record["amounts"] == [{"unit": "npr", "amount_x100": 45000}]
     assert record["conversation_id"] == 3
     # New ids come after the copied ones.
     assert trackers.create(2, {**{k: record[k] for k in ("category", "event_date", "note")},
@@ -66,3 +66,34 @@ def test_migration_refuses_a_second_run(chat_db, tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DB_PATH", target)
     assert trackers.list_records(2)[1] == 1  # copied once
     assert legacy_import.import_from_chat_db(chat_db) is None
+
+
+def test_an_old_records_file_with_money_rows_reads_them_as_npr(tmp_path, monkeypatch):
+    """The CHECK on tracker_amounts.unit cannot be altered: the table is rebuilt."""
+    monkeypatch.setenv("DATABASE_KEY", "migration-key")
+    path = str(tmp_path / "records.db")
+    conn = sqlcipher.connect(path)
+    with conn:
+        conn.executescript("""
+            CREATE TABLE tracker_records (record_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL, category TEXT NOT NULL, event_date TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '', conversation_id INTEGER,
+                source_hash TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+            CREATE TABLE tracker_amounts (record_id INTEGER NOT NULL
+                REFERENCES tracker_records(record_id) ON DELETE CASCADE,
+                unit TEXT NOT NULL CHECK (unit IN ('money', 'km', 'min', 'pages', 'count')),
+                amount_x100 INTEGER NOT NULL CHECK (amount_x100 > 0),
+                PRIMARY KEY (record_id, unit));
+            INSERT INTO tracker_records VALUES (9, 2, 'food', '2026-12-02', 'lunch', 3, 's', 1);
+            INSERT INTO tracker_amounts VALUES (9, 'money', 45000), (9, 'km', 500);
+        """)
+    conn.close()
+    monkeypatch.setattr(store, "DB_PATH", path)
+    store.init_db()
+    store.init_db()  # a second start changes nothing
+    record = trackers.get(2, 9)
+    assert record["amounts"] == [{"unit": "npr", "amount_x100": 45000},
+                                 {"unit": "km", "amount_x100": 500}]
+    created = trackers.create(2, {"category": "food", "event_date": "2026-12-03", "note": "tea",
+                                  "amounts": [{"unit": "usd", "amount_x100": 500}]}, "k1")
+    assert created["record_id"] > 9 and created["amounts"][0]["unit"] == "usd"

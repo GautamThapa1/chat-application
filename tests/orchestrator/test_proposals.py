@@ -11,7 +11,7 @@ from backend.orchestrator.grpc_session import Identity
 from tests.proposal_testing import pending, tracker, tracker_records
 
 LUNCH = {"category": "food", "event_date": "2026-12-01", "note": "lunch",
-         "amounts": [{"unit": "money", "amount_x100": 45050}]}
+         "amounts": [{"unit": "npr", "amount_x100": 45050}]}
 
 
 @pytest.fixture

@@ -28,7 +28,7 @@ _TRACKER_FIELDS = {
         "items": {"type": "object", "properties": {
             "amount": {"type": "number", "description": "Exactly as the user wrote it."},
             "unit": {"type": "string", "description": (
-                "The user's unit: rs, $, km, m, min, hours, pages, times...")},
+                "The user's unit: npr (Rs) or usd ($) for money, km, m, min, hours, pages, times...")},
         }, "required": ["amount", "unit"]},
     },
     "date": _DATE,
@@ -72,7 +72,7 @@ TYPES = {
     },
     "tracker": {
         "prompt_section": "Tracker records: amounts the user wrote in digits, with a unit "
-                          "(money, km, min, pages, count), a category and a day.",
+                          "(npr, usd, km, min, pages, count), a category and a day.",
         "tool_declarations": [
             _tool("propose_tracker_record",
                   "Draft one record of something measured (money spent, distance, time, "

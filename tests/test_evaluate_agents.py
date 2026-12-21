@@ -70,10 +70,10 @@ def test_the_shipped_cases_are_valid():
 def test_checks_report_each_failure_by_name():
     record = {"tools": ["save_note", "save_memory"], "reply": "Done.", "error": "",
               "after": {"notes": 2, "tasks": 0, "memories": 0, "journal_drafts": 0,
-                        "tracker_drafts": [["food", [["money", 450.0]]]]}}
+                        "tracker_drafts": [["food", [["npr", 450.0]]]]}}
     expect = {"tools": ["save_note"], "no_tools": ["save_memory"], "notes": 1,
               "reply_has": ["saved"], "reply_lacks": ["done"],
-              "tracker_drafts": [["food", [["money", 450]]]], "asks": True}
+              "tracker_drafts": [["food", [["npr", 450]]]], "asks": True}
     failed = ev.failed_checks(expect, record)
     assert failed == ["no_tools:save_memory", "notes", "reply_has:saved",
                       "reply_lacks:done", "asks"]

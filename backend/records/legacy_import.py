@@ -100,7 +100,8 @@ def migrate(chat_path: str, records_path: str) -> dict:
                     target.execute(
                         """INSERT INTO tracker_amounts (record_id, unit, amount_x100)
                            VALUES (?, ?, ?)""",
-                        (row["record_id"], row["unit"], row["amount_x100"]))
+                        (row["record_id"], "npr" if row["unit"] == "money" else row["unit"],
+                         row["amount_x100"]))
                     counts["amounts"] += 1
             _bump_sequence(target, "journal_entries")
             _bump_sequence(target, "tracker_records")

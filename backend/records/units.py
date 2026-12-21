@@ -13,9 +13,8 @@ from backend.records import store
 from backend.records.trackers import MAX_AMOUNT_X100, UNITS
 
 ALIASES = {
-    **{name: ("money", Decimal(1)) for name in (
-        "money", "rs", "rs.", "rupee", "rupees", "npr", "inr", "$", "usd", "dollar",
-        "dollars", "currency")},
+    **{name: ("npr", Decimal(1)) for name in ("npr", "rs", "rs.", "rupee", "rupees")},
+    **{name: ("usd", Decimal(1)) for name in ("usd", "$", "dollar", "dollars")},
     **{name: ("km", Decimal(1)) for name in (
         "km", "kms", "kilometer", "kilometers", "kilometre", "kilometres")},
     **{name: ("km", Decimal("0.001")) for name in (
@@ -34,9 +33,20 @@ def numbers_in(text: str) -> set[Decimal]:
     return {Decimal(match.replace(",", "")) for match in _NUMBER.findall(text or "")}
 
 
+CURRENCIES_ONLY = ('Only npr and usd amounts can be logged. Ask the user for the amount like '
+                   '"100 npr" or "5 usd".')
+# Money in any other currency, or with no currency named: refused, not guessed.
+OTHER_MONEY = {
+    "inr", "eur", "euro", "euros", "gbp", "pound", "pounds", "jpy", "yen", "aud", "cad", "cny",
+    "yuan", "chf", "money", "currency", "cash", "\u20b9", "\u20ac", "\u00a3", "\u00a5"}
+
+
 def unit(text: str) -> tuple[str, Decimal]:
-    found = ALIASES.get(" ".join(str(text or "").lower().split()))
+    name = " ".join(str(text or "").lower().split())
+    found = ALIASES.get(name)
     if found is None:
+        if name in OTHER_MONEY:
+            raise store.InvalidInput(CURRENCIES_ONLY)
         raise store.InvalidInput(f"Unit must be one of: {', '.join(UNITS)}.")
     return found
 

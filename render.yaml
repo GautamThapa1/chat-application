@@ -77,8 +77,6 @@ services:
         value: "60"
       - key: NEWS_MAX_TEXT_CHARS
         value: "4000"
-      - key: TRACKER_CURRENCY
-        value: Rs            # label for money totals; the card's is VITE_TRACKER_CURRENCY
       - key: LOG_LEVEL
         value: INFO
       - key: LOG_FORMAT

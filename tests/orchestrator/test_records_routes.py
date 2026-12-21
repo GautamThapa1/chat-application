@@ -22,7 +22,7 @@ RECORD = records_pb2.TrackerRecord(
 JOURNAL_EDIT = {"title": "N", "content": "C", "event_date": "2026-12-01",
                 "category": "work", "tags": []}
 TRACKER_EDIT = {"category": "food", "event_date": "2026-12-01", "note": "",
-                "amounts": [{"unit": "money", "amount": 350.25}]}
+                "amounts": [{"unit": "npr", "amount": 350.25}]}
 
 
 def client(timezone="Asia/Kathmandu", **overrides):
@@ -119,7 +119,7 @@ def test_tracker_edits_send_exact_hundredths():
     api.put("/api/trackers/3", json={"fields": TRACKER_EDIT, "version": "v1"})
     sent = stub.UpdateTrackerRecord.await_args.args[0]
     assert sent.fields.amounts[0].amount_x100 == 35025 and sent.version == "v1" and sent.key
-    bad = {**TRACKER_EDIT, "amounts": [{"unit": "money", "amount": 1.234}]}
+    bad = {**TRACKER_EDIT, "amounts": [{"unit": "npr", "amount": 1.234}]}
     assert api.put("/api/trackers/3", json={"fields": bad, "version": "v1"}).status_code == 400
     for wrong in ({"amounts": []}, {"note": "x" * 201}):
         assert api.put("/api/trackers/3", json={"fields": {**TRACKER_EDIT, **wrong},

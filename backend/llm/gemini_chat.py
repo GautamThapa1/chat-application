@@ -434,7 +434,7 @@ _TRACKER_FIELDS = {
         items=types.Schema(type="OBJECT", properties={
             "amount": _schema("NUMBER", description="Exactly as the user wrote it."),
             "unit": _schema("STRING", description=(
-                "The user's unit: rs, $, km, m, min, hours, pages, times...")),
+                "The user's unit: npr (Rs) or usd ($) for money, km, m, min, hours, pages, times...")),
         }, required=["amount", "unit"]),
     ),
     "date": _schema(

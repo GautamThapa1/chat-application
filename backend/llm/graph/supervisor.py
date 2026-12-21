@@ -217,7 +217,7 @@ TRANSFERS = [
                     "food, transport, shopping, bills, health, entertainment, workout, "
                     "reading or other. Omit for every category.")),
                 "unit": types.Schema(type="STRING", description=(
-                    "money, km, min, pages or count. Omit for every unit.")),
+                    "npr, usd, money (both), km, min, pages or count. Omit for every unit.")),
             },
             required=["instruction"],
         ),

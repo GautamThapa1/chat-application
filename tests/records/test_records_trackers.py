@@ -10,7 +10,7 @@ from backend.records import store, trackers
 from tests.records.conftest import code_of
 
 LUNCH = {"category": "food", "event_date": "2026-12-07", "note": "lunch",
-         "amounts": [{"unit": "money", "amount_x100": 45000}]}
+         "amounts": [{"unit": "npr", "amount_x100": 45000}]}
 RUN = {"category": "workout", "event_date": "2026-12-07", "note": "run",
        "amounts": [{"unit": "km", "amount_x100": 500}, {"unit": "min", "amount_x100": 2800}]}
 USER, OTHER = 7, 8
@@ -31,7 +31,7 @@ def test_one_record_holds_amounts_in_different_units(records_db):
 @pytest.mark.parametrize("change", [
     {"category": "snacks"}, {"amounts": []}, {"note": "x" * 201},
     {"amounts": [{"unit": "parsec", "amount_x100": 1}]},
-    {"amounts": [{"unit": "money", "amount_x100": 1.5}]},
+    {"amounts": [{"unit": "npr", "amount_x100": 1.5}]},
 ])
 def test_bad_fields_are_refused(change):
     with pytest.raises(store.InvalidInput):
@@ -48,7 +48,7 @@ def test_totals_never_add_units_together(records_db):
     add(fields={**RUN, "amounts": [{"unit": "km", "amount_x100": 300}]})
     add()
     found = trackers.totals(USER, None, None)
-    assert found["by_unit"] == {"money": 45000, "km": 800, "min": 2800}
+    assert found["by_unit"] == {"npr": 45000, "km": 800, "min": 2800}
     assert found["by_category"]["workout"] == {"count": 2, "by_unit": {"km": 800, "min": 2800}}
     assert trackers.totals(USER, None, None, unit="km")["by_unit"] == {"km": 800}
 
@@ -56,11 +56,11 @@ def test_totals_never_add_units_together(records_db):
 def test_totals_filter_by_period_category_and_user(records_db):
     add(fields={**LUNCH, "event_date": "2026-11-30"})
     add(fields={**LUNCH, "event_date": "2026-12-06",
-                "amounts": [{"unit": "money", "amount_x100": 80000}]})
+                "amounts": [{"unit": "npr", "amount_x100": 80000}]})
     add(fields={**LUNCH, "event_date": "2026-12-06", "category": "transport"})
     add(user=OTHER)
     week = trackers.totals(USER, date(2026, 12, 1), date(2026, 12, 7), "food")
-    assert week["by_unit"] == {"money": 80000} and week["count"] == 1
+    assert week["by_unit"] == {"npr": 80000} and week["count"] == 1
     assert trackers.totals(USER, None, None, unit="money")["count"] == 3
 
 
@@ -116,3 +116,19 @@ def test_rpcs_create_total_and_refuse_stale(run_records):
         assert await code_of(stub.ListTrackerRecords(records_pb2.ListTrackerRecordsRequest(
             start="soon"), metadata=meta(USER))) == grpc.StatusCode.INVALID_ARGUMENT
     run_records(scenario)
+
+
+def test_npr_and_usd_totals_are_kept_apart(records_db):
+    add()
+    add(fields={**LUNCH, "amounts": [{"unit": "usd", "amount_x100": 500}]})
+    found = trackers.totals(USER, None, None)
+    assert found["by_unit"] == {"npr": 45000, "usd": 500}
+
+
+def test_totals_for_money_cover_both_currencies_and_nothing_else(records_db):
+    add()
+    add(fields={**LUNCH, "amounts": [{"unit": "usd", "amount_x100": 500}]})
+    add(fields=RUN)
+    found = trackers.totals(USER, None, None, unit="money")
+    assert found["by_unit"] == {"npr": 45000, "usd": 500}
+    assert trackers.totals(USER, None, None, unit="usd")["by_unit"] == {"usd": 500}

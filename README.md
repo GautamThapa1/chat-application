@@ -188,8 +188,6 @@ Open [http://localhost:8000](http://localhost:8000).
 | `RECORDS_DB_PATH` | records | Records database file (default `records.db`; `/data/records.db` in Compose and Render) |
 | `RECORDS_BOOKS_ENABLED` | records | `1` turns on books read (default `0`); only records reads it |
 | `RECORDS_IMPORT_FROM` | records | Chat's database file: on start, copies its notes, memories, tasks, journal entries and tracker records once (each batch once; or run `scripts/migrate_records.py` for the journal and trackers) |
-| `TRACKER_CURRENCY` | service | Label before money in tracker totals (default `Rs`; empty for none) |
-| `VITE_TRACKER_CURRENCY` | frontend build | The same label on tracker cards (default `Rs`), fixed when the frontend is built: a Docker build arg or a Vercel variable |
 
 ## 🔎 Web search
 
