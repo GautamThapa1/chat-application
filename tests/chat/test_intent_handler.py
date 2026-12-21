@@ -482,7 +482,7 @@ def test_every_tool_that_changes_data_is_blocked_without_write_permission():
         "note_id": 1, "memory_id": 1, "task_id": 1, "tasks": [{"title": "t"}],
         "entry_id": 1, "category": "work", "date": "", "tags": [],
         "amounts": [{"amount": 1, "unit": "km"}], "note": "", "record_id": 1,
-        "book_id": 1, "author": "a", "rating": 3,
+        "book_id": 1, "author": "a", "rating": 3, "match": "m", "all_from_message": False,
     }
     # A proposal only makes a draft, so regenerate may offer it again.
     for name in sorted(gemini_chat.WRITE_TOOLS

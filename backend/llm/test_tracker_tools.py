@@ -334,3 +334,76 @@ def test_message_that_only_answers_which_day(text, only):
     from backend.llm import tracker_tools
     joined = tracker_tools._with_earlier_amounts(text, ASKED)
     assert (joined != text) is only
+
+
+MOMO = {"category": "food", "note": "momo", "amounts": [{"amount": 500, "unit": "rs"}]}
+NETFLIX = {"category": "entertainment", "note": "netflix",
+           "amounts": [{"amount": 3, "unit": "rs"}]}
+TWO = "500 on momo and 3 on netflix"
+
+
+def two_records(user, turns, save=True):
+    control = turns.next()
+    call(user, "propose_tracker_record", MOMO, control, TWO)
+    call(user, "propose_tracker_record", NETFLIX, control, TWO)
+    if save:
+        for draft in turns.drafts():
+            turns.save(draft["proposal_id"])
+
+
+def days(turns):
+    return {d["note"]: d["event_date"] for d in turns.drafts()}
+
+
+def test_a_correction_can_name_the_record_by_a_word_of_its_note(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"match": "netflix", "date": "2026-12-01"},
+                  turns.next(), "the netflix was on 2026-12-01")
+    assert "error" not in result
+    assert days(turns) == {"netflix": "2026-12-01"}
+    assert [d["action"] for d in turns.drafts()] == ["edit"]
+
+
+def test_a_correction_can_change_every_record_of_the_message(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"all_from_message": True},
+                  turns.next(), "both were on 2026-12-01")
+    assert "error" not in result
+    assert days(turns) == {"momo": "2026-12-01", "netflix": "2026-12-01"}
+
+
+def test_a_pending_draft_can_also_be_named(user, turns):
+    two_records(user, turns, save=False)
+    control = turns.next()
+    call(user, "correct_tracker_record", {"match": "momo"}, control,
+         "the momo was on 2026-12-01")
+    assert days(turns) == {"momo": "2026-12-01"}  # only the named draft was touched
+    assert len(control.proposals) == 2 and len(control.touched_proposals()) == 1
+
+
+def test_a_word_that_matches_no_record_asks(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"match": "uber"}, turns.next(),
+                  "the uber was on 2026-12-01")
+    assert "No record matched" in result["error"]
+    assert turns.drafts() == []
+
+
+def test_a_word_that_matches_two_records_asks(user, turns):
+    control = turns.next()
+    message = "10 on tea and 20 on tea snack"
+    for note, amount in (("tea", 10), ("tea snack", 20)):
+        call(user, "propose_tracker_record",
+             {"category": "food", "note": note, "amounts": [{"amount": amount, "unit": "rs"}]},
+             control, message)
+    result = call(user, "correct_tracker_record", {"match": "tea"}, turns.next(),
+                  "the tea was on 2026-12-01")
+    assert "Several records match" in result["error"]
+
+
+def test_amounts_cannot_change_for_all_records_at_once(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record",
+                  {"all_from_message": True, "amounts": [{"amount": 5, "unit": "rs"}]},
+                  turns.next(), "both were 5")
+    assert "error" in result and turns.drafts() == []

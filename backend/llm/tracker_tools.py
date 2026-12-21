@@ -135,8 +135,22 @@ def _describe(item: dict) -> str:
     return f"{item['category']} {amounts} ({item['event_date']})"
 
 
+def _saved_with(user_id: int, control, record: dict) -> list[dict]:
+    """The saved records made from the same message as `record`, it first."""
+    if not record.get("source_hash"):
+        return [record]
+    same = ports.records().tracker_records_from_message(
+        user_id, control.conversation_id, record["source_hash"], 0)
+    return [record] + [r for r in same if r["record_id"] != record["record_id"]]
+
+
 def _correct(user_id: int, args: dict, control, message: str) -> dict:
     category = str(args.get("category") or "").strip().lower()
+    match = str(args.get("match") or "").strip().lower()
+    everyone = args.get("all_from_message") is True
+    if everyone and "amounts" in args:
+        return {"error": "Amounts cannot change for several records at once. "
+                         "Correct one record by naming it."}
     pending = [d for d in _pending(control)
                if d["action"] != "delete" and (not category or d["category"] == category)]
     record = ports.records().tracker_newest_record_from(user_id, control.conversation_id)
@@ -144,18 +158,47 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
         record = None
     # What was logged last: a record saved after every pending proposal, else
     # the proposals of the newest message that made one.
-    if pending and (record is None or max(d["created_at"] for d in pending)
-                    >= record["created_at"]):
+    from_pending = bool(pending) and (
+        record is None or max(d["created_at"] for d in pending) >= record["created_at"])
+    if from_pending:
         newest = max(reversed(pending), key=lambda d: d["created_at"])
-        pending = [d for d in pending if d["source_hash"] == newest["source_hash"]]
-        if len(pending) > 1:
-            return {"error": "Several records match: "
-                    + "; ".join(_describe(d) for d in pending) + ". Ask which one."}
-        target = pending[0]
+        group = [d for d in pending if d["source_hash"] == newest["source_hash"]]
     else:
-        pending, target = [], record
-    if target is None:
+        group = _saved_with(user_id, control, record) if record else []
+        if category:
+            group = [r for r in group if r["category"] == category]
+    if not group:
         return {"error": "No record from this chat to correct. Ask the user what to log."}
+    if everyone:
+        targets = group
+    elif match:
+        targets = [t for t in group if match in t["note"].lower()]
+        if not targets:
+            return {"error": f"No record matched \"{match}\". "
+                             "Ask the user which record they mean."}
+    elif from_pending:
+        targets = group
+    else:
+        targets = group[:1]  # the newest saved record, as before
+    if len(targets) > 1 and not everyone:
+        return {"error": "Several records match: "
+                + "; ".join(_describe(d) for d in targets) + ". Ask which one."}
+    made, refused = [], []
+    for target in targets:
+        try:
+            made.append(_correct_one(user_id, control, target, from_pending, args, message))
+        except ports.InvalidInput as exc:
+            refused.append(str(exc))
+    if not made:
+        raise ports.InvalidInput(refused[0])
+    return made[0] if len(made) == 1 and not everyone else {
+        "status": DRAFT_READY, "drafts": made}
+
+
+def _correct_one(user_id: int, control, target: dict, pending: bool, args: dict,
+                 message: str) -> dict:
+    """The correction of one record: its pending proposal updated, or an edit
+    proposal made for a saved record."""
     fields = {
         "category": target["category"], "event_date": target["event_date"],
         "note": target["note"], "amounts": target["amounts"],
@@ -169,7 +212,7 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
         fields["note"] = args["note"]
     fields = _normalize(user_id, "edit", fields, message)
     if _same(target, fields) and fields["note"] == target["note"]:
-        return {"error": "Nothing to change. Ask the user what to correct."}
+        raise ports.InvalidInput("Nothing to change. Ask the user what to correct.")
     if pending:
         proposal = _proposal(control, target["proposal_id"])
         proposal["fields"] = fields

@@ -43,6 +43,16 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
     return {"name": name, "description": description, "parameters": parameters}
 
 
+_TRACKER_TARGET_FIELDS = {
+    "match": {"type": "string", "description": (
+        "A word of the note of the one record to change (\"netflix\"), when the "
+        "user names which one.")},
+    "all_from_message": {"type": "boolean", "description": (
+        "True to change every record the last message made (\"both\", \"all of "
+        "them\"). Not with amounts.")},
+}
+
+
 TYPES = {
     "journal": {
         "prompt_section": "Journal entries: something that happened to the user, "
@@ -71,7 +81,7 @@ TYPES = {
             _tool("correct_tracker_record",
                   "Correct the record the user just logged in this chat (\"sorry, it was "
                   "350\"). Give only what changes; category only picks which record.",
-                  _TRACKER_FIELDS, []),
+                  {**_TRACKER_FIELDS, **_TRACKER_TARGET_FIELDS}, []),
         ],
     },
     "book": {

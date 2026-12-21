@@ -443,6 +443,14 @@ _TRACKER_FIELDS = {
     ),
     "note": _schema("STRING", description="A word or two the user used, e.g. lunch."),
 }
+_TRACKER_TARGET_FIELDS = {
+    "match": _schema("STRING", description=(
+        "A word of the note of the one record to change (\"netflix\"), when the "
+        "user names which one.")),
+    "all_from_message": _schema("BOOLEAN", description=(
+        "True to change every record the last message made (\"both\", \"all of "
+        "them\"). Not with amounts.")),
+}
 FUNCTION_DECLARATIONS += [
     types.FunctionDeclaration(
         name="propose_tracker_record",
@@ -458,7 +466,8 @@ FUNCTION_DECLARATIONS += [
             "Correct the record the user just logged in this chat (\"sorry, it was "
             "350\"). Give only what changes; category only picks which record."
         ),
-        parameters=_object_schema(_TRACKER_FIELDS, required=[]),
+        parameters=_object_schema(
+            {**_TRACKER_FIELDS, **_TRACKER_TARGET_FIELDS}, required=[]),
     ),
     types.FunctionDeclaration(
         name="list_tracker_records",
@@ -612,7 +621,8 @@ _TOOL_FIELDS = {
     "clear_journal": (set(), set()),
     "propose_tracker_record": (
         {"category", "amounts"}, {"category", "amounts", "date", "note"}),
-    "correct_tracker_record": (set(), {"category", "amounts", "date", "note"}),
+    "correct_tracker_record": (
+        set(), {"category", "amounts", "date", "note", "match", "all_from_message"}),
     "list_tracker_records": (set(), {"period", "start", "end", "category"}),
     "delete_tracker_record": ({"record_id"}, {"record_id"}),
     "clear_tracker_records": (set(), {"category"}),
@@ -888,6 +898,15 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
         if not isinstance(latest, bool):
             raise ValueError("latest must be true or false.")
         arguments = {**arguments, "query": query.strip()[:300], "days": days, "latest": latest}
+    elif name == "correct_tracker_record":
+        match = arguments.get("match", "")
+        if not isinstance(match, str):
+            raise ValueError("The match must be a string.")
+        if not isinstance(arguments.get("all_from_message", False), bool):
+            raise ValueError("all_from_message must be true or false.")
+        arguments = {**arguments, "match": match.strip()[:100]}
+        if not arguments["match"]:
+            arguments.pop("match")
     elif name == "create_tasks":
         # Each task is validated on its own later, so one bad entry is reported.
         tasks = arguments.get("tasks")
