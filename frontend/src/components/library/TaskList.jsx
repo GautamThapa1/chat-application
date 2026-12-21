@@ -143,12 +143,12 @@ function groupTasks(tasks, show) {
   const today = new Date().toDateString();
   const when = (task) => {
     const time = dueTime(task);
-    if (time === Infinity) return "No date";
+    if (time === Infinity) return "No deadline";
     if (time < now) return "Overdue";
     return new Date(time).toDateString() === today ? "Today" : "Upcoming";
   };
   const pending = tasks.filter((task) => !task.completed).sort((a, b) => dueTime(a) - dueTime(b));
-  const groups = show === "completed" ? [] : ["Overdue", "Today", "Upcoming", "No date"]
+  const groups = show === "completed" ? [] : ["Overdue", "Today", "Upcoming", "No deadline"]
     .map((label) => [label, pending.filter((task) => when(task) === label)]);
   if (show !== "pending") groups.push(["Completed", tasks.filter((task) => task.completed)]);
   return groups.filter(([, found]) => found.length);

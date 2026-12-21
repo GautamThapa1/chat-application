@@ -4361,7 +4361,7 @@ test("open tasks are sorted by due date, undated last", async () => {
     ["Overdue", "Soon", "Later", "Undated"]);
   const groups = page.$$("#library-panel .library-group").map((h) => h.textContent);
   assert.equal(groups[0], "Overdue");
-  assert.equal(groups.at(-1), "No date");
+  assert.equal(groups.at(-1), "No deadline");
   assert.doesNotMatch(page.$("#library-panel .due").textContent, /^Overdue: \w+,/);
 });
 
