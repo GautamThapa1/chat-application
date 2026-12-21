@@ -78,6 +78,7 @@ def test_run_turn_streams_text_and_dispatches_tools_in_process(monkeypatch):
                 "note_id": 4,
                 "title": "Plan",
                 "status": "📝 Note added",
+                "changes": ['Note "Plan" added'],
             },
         ),
         ("final", "The note is saved."),
@@ -302,6 +303,7 @@ def test_create_task_formats_due_at_utc_in_the_users_timezone(monkeypatch):
         "due_at_local_display": "Dec 1, 2099 at 9:00 AM (no time given)",
         "timezone": "America/Los_Angeles",
         "status": "📌 Task added",
+        "changes": ['Task "Review" added, due Dec 1, 2099 at 9:00 AM (no time given)'],
     }
     assert calls == [(5, "Review", "2099-12-01", "create-task-key")]
 

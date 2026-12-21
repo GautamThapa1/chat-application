@@ -513,7 +513,8 @@ def test_note_and_memory_updates_carry_what_they_replaced(user):
     edited = _result(user, "update_note", {"note_id": note["note_id"], "title": "Pets",
                                            "content": "Dog and cat"}, idempotency_key="u1")
     assert edited.response == {"note_id": note["note_id"], "title": "Pets",
-                               "status": "📝 Note updated"}
+                               "status": "📝 Note updated",
+                               "changes": ['Note "Pets": title "Pet" → "Pets"; text changed']}
     assert edited.undo == {"before": {"title": "Pet", "content": "Dog"},
                            "after": {"title": "Pets", "content": "Dog and cat"}}
     # A retry with the same key answers what the first call replaced.
@@ -573,7 +574,8 @@ def test_marking_a_task_done_shows_its_title_to_the_browser_for_an_undo(user):
                     idempotency_key="make")["task_id"]
     done = _result(user, "complete_task", {"task_id": task}, control=control,
                    idempotency_key="done")
-    assert done.response == {"task_id": task, "success": True, "status": "✅ Task completed"}
+    assert done.response == {"task_id": task, "success": True, "status": "✅ Task completed",
+                             "changes": ['Task "Pay rent" marked done']}
     assert done.browser == {"title": "Pay rent"}
 
     # Already done before this call: nothing for an Undo to reopen.

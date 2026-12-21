@@ -8,6 +8,7 @@ import re
 import secrets
 from collections.abc import Iterator
 from contextlib import closing
+import dataclasses
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +18,7 @@ from zoneinfo import ZoneInfo
 from google.genai import types
 
 from backend.llm.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.llm import book_tools, journal_tools, ports, tracker_tools, tracker_units
+from backend.llm import book_tools, change_lines, journal_tools, ports, tracker_tools, tracker_units
 from backend.llm.turn_control import TurnControl
 
 logger = logging.getLogger(__name__)
@@ -1289,7 +1290,27 @@ def dispatch_tool_call(
         idempotency_key=idempotency_key, control=control,
     )
     _remember_ids(name, result.response, control)
-    return result
+    return _with_changes(name, arguments, result, control)
+
+
+def _task_due_display(fields: dict) -> str:
+    """A task's deadline as the user reads it, from its stored fields."""
+    due = fields.get("due_at_utc") or fields.get("legacy_due_date") or ""
+    return _deadline_fields(due, fields.get("timezone"))["due_at_local_display"]
+
+
+def _with_changes(name: str | None, arguments: Any, result: ToolExecutionResult,
+                  control: TurnControl | None) -> ToolExecutionResult:
+    """Say what the call changed, in plain lines (change_lines.py): the model
+    cannot see the card, so the result and the reply carry the facts."""
+    lines = change_lines.for_tool(
+        name or "", arguments if isinstance(arguments, dict) else {},
+        result.response, result.browser, _task_due_display)
+    if not lines:
+        return result
+    if control is not None:
+        control.changes.extend(line for line in lines if line not in control.changes)
+    return dataclasses.replace(result, response={**result.response, "changes": lines})
 
 
 def _dispatch_tool_call(

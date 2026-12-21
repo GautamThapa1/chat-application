@@ -89,6 +89,9 @@ class TurnControl:
     # What each refused tracker call told the model this turn (for the reply
     # the application writes when the model claims a card none of them made).
     tracker_errors: list = field(default_factory=list)
+    # One plain line per thing this turn's tools changed (change_lines.py);
+    # written under the reply by closing_text.
+    changes: list = field(default_factory=list)
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
 

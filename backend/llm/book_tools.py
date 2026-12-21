@@ -61,6 +61,8 @@ def _change(name: str, args: dict, user_id: int, control) -> dict:
         summary=fields["title"]))
     result = {"proposal_id": proposal["proposal_id"], "action": action,
               "book_id": book["id"], **fields, "status": status}
+    if action == "edit":
+        result["before"] = before  # so the reply can say what changes
     if action == "delete":
         result["note_for_you"] = ("Nothing is deleted until the user presses Delete book "
                                   "on the card. Say so in one short sentence.")

@@ -136,6 +136,7 @@ def test_save_and_update_tools_use_in_process_storage(monkeypatch):
         "note_id": 4,
         "title": "Plan",
         "status": "📝 Note added",
+        "changes": ['Note "Plan" added'],
     }
     assert updated_note.response["status"] == "📝 Note updated"
     assert updated_memory.response["status"] == "🧠 Memory updated"
@@ -186,6 +187,7 @@ def test_memory_save_and_delete_use_the_memory_store(monkeypatch):
         "title": "Style",
         "content": "Concise replies",
         "status": "🧠 Memory saved",
+        "changes": ['Memory "Style" added'],
     }
     # The tool never deletes: in a chat it makes a card, outside one it cannot.
     assert deleted.response["error"] == "Deleting needs a saved chat."
