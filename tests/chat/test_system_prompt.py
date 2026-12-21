@@ -113,3 +113,14 @@ def test_every_tool_agent_is_told_that_code_lists_the_changes():
         prompt = " ".join(agent_prompt(name).split())
         assert "lists what changed under your reply" in prompt, name
         assert "never answer only" in prompt, name
+
+
+def test_every_tool_agent_is_told_what_to_say_when_a_named_item_is_missing():
+    from backend.llm.graph.supervisor import SPECIALISTS, agent_prompt
+
+    for name in SPECIALISTS:
+        if name == "news":
+            continue  # it only reads
+        prompt = " ".join(agent_prompt(name).split())
+        assert "names an item and nothing matches" in prompt, name
+        assert "never change or delete a different item" in prompt.lower(), name
