@@ -10,6 +10,7 @@ import { afterEach, test, vi } from "vitest";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import App from "./App.jsx";
+import { addedText } from "./components/library/TaskList.jsx";
 import { SECTION_FOR_TOOL, attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
 import { StoreContext } from "./StoreContext.js";
 
@@ -4232,6 +4233,55 @@ test("an overdue task says so", async () => {
   const page = await boot({ db: libraryDb({ tasks: [{ ...TASKS[0], due_at_utc: past }] }) });
   await openTab(page, "Tasks");
   assert.match(page.$("#library-panel .due.overdue").textContent, /Overdue/);
+});
+
+test("a task's added day is read as UTC and shown in its own timezone", () => {
+  const year = new Date().getFullYear();
+  assert.match(addedText({ created_at: `${year}-06-15 10:00:00`, timezone: "UTC" }), /^\w{3} 15 Jun$/);
+  assert.match(addedText({ created_at: "2020-06-15 10:00:00", timezone: "UTC" }), /15 Jun 2020$/);
+  // 23:30 UTC is already the next morning in Kathmandu (+05:45).
+  assert.match(addedText({ created_at: `${year}-12-21 23:30:00`, timezone: "Asia/Kathmandu" }), /22 Dec/);
+  assert.match(addedText({ created_at: `${year}-12-21 23:30:00`, timezone: "UTC" }), /21 Dec/);
+  assert.match(addedText({ created_at: `${year}-12-21 23:30:00`, timezone: "Not/AZone" }), /Dec/);
+  for (const created_at of ["c", "", undefined]) {
+    assert.equal(addedText({ created_at, timezone: "UTC" }), "");
+  }
+});
+
+test("every task row says when it was added, with or without a deadline", async () => {
+  const year = new Date().getFullYear();
+  const tasks = [
+    { ...TASKS[0], task_id: 5, title: "Call mum", created_at: `${year}-06-15 10:00:00` },
+    { ...TASKS[0], task_id: 6, title: "Pay bills", created_at: `${year}-06-16 10:00:00`,
+      due_at_utc: new Date(Date.now() - 86400000).toISOString() },
+    { ...TASKS[1], task_id: 4, title: "Pay rent", created_at: `${year}-06-14 10:00:00` },
+    { ...TASKS[0], task_id: 7, title: "Odd row", created_at: "c" },
+  ];
+  const page = await boot({ db: libraryDb({ tasks }) });
+  await openTab(page, "Tasks");
+  chooseTaskChip(page, "All", "#library-panel");
+  const row = (title) => page.$$("#library-panel .library-item")
+    .find((li) => li.querySelector(".library-item-title").textContent === title);
+  assert.match(row("Call mum").querySelector(".library-date").textContent, /^Added \w{3} 15 Jun$/);
+  assert.equal(row("Call mum").querySelector(".due"), null);
+  assert.match(row("Pay bills").querySelector(".library-date").textContent, /^Added \w{3} 16 Jun$/);
+  assert.match(row("Pay bills").querySelector(".due.overdue").textContent, /Overdue/);
+  assert.match(row("Pay rent").querySelector(".library-date").textContent, /Added/); // done: still shown
+  assert.equal(row("Odd row").querySelector(".library-date"), null);
+});
+
+test("the tasks card in a reply shows the added day too", async () => {
+  const year = new Date().getFullYear();
+  const db = libraryDb({ tasks: [{ ...TASKS[0], created_at: `${year}-06-15 10:00:00` }] });
+  db.messages[1] = [
+    { message_id: 1, role: "user", content: "show my tasks" },
+    { message_id: 2, role: "assistant", content: "You have 1 pending task.\n\n[[tasks:pending]]" },
+  ];
+  const page = await boot({ db });
+  await tick(20);
+  await page.open("Chat A");
+  await tick(30);
+  assert.match(page.$(".tasks-card .library-date").textContent, /^Added \w{3} 15 Jun$/);
 });
 
 test("journal entries group by month", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../StoreContext.js";
-import { Due, TaskBox, TaskGroups } from "./library/TaskList.jsx";
+import { Added, Due, TaskBox, TaskGroups } from "./library/TaskList.jsx";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
 
@@ -30,7 +30,7 @@ export default function TasksCard({ show: first }) {
               <TaskBox task={task} />
               <span className="tasks-card-text">
                 <span className="library-item-title">{task.title}</span>
-                <span className="library-item-meta"><Due task={task} /></span>
+                <span className="library-item-meta"><Added task={task} /><Due task={task} /></span>
               </span>
             </div>
           </li>

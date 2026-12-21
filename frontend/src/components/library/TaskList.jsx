@@ -25,6 +25,30 @@ export function dueText(task) {
   return task.legacy_due_date ? formatDay(task.legacy_due_date) : "";
 }
 
+/** "Mon 21 Dec": the day a task was added. `created_at` is UTC ("2026-12-21 10:00:00"); the day
+ * is the one in the task's own timezone. Empty when it cannot be read. */
+export function addedText(task) {
+  const added = new Date(`${String(task.created_at || "").replace(" ", "T")}Z`);
+  if (Number.isNaN(added.getTime())) return "";
+  let timeZone = task.timezone || undefined;
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone });
+  } catch {
+    timeZone = undefined; // an unknown zone: show the browser's day
+  }
+  const year = (date) => new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric" }).format(date);
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone, weekday: "short", day: "numeric", month: "short",
+    ...(year(added) === year(new Date()) ? {} : { year: "numeric" }),
+  }).format(added).replace(/^(\w+),/, "$1");
+}
+
+/** When a task was added, muted like a note's date; nothing if it is unknown. */
+export function Added({ task }) {
+  const text = addedText(task);
+  return text ? <span className="library-date">Added {text}</span> : null;
+}
+
 export function Due({ task }) {
   const text = dueText(task);
   if (!text) return null;
@@ -95,7 +119,7 @@ function Task({ task }) {
       className={`task${task.completed ? " done" : ""}`}
       lead={<TaskBox task={task} />}
       title={task.title}
-      meta={<Due task={task} />}
+      meta={<><Added task={task} /><Due task={task} /></>}
       onDelete={() => void actions.deleteTask(task.task_id)}
     >
       {editing ? <Editing task={task} /> : <ItemActions section="tasks" id={task.task_id} />}

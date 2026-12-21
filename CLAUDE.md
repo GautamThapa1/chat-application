@@ -508,7 +508,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   confirmed card (`SECTION_FOR_CLEAR_CARD` for delete-all cards), and after its own writes. Notes,
   journal, tracker and book lists are paged (20, "Show more"). Every row has the same shape (`ItemRow`):
   its title opens it, a trash button on the row deletes (after a dialog), and Edit is inside the
-  open item; a task's checkbox sits in front. Notes, memories and tasks can be edited
+  open item; a task's checkbox sits in front, and its meta lines are `Added <day>` (`created_at`, UTC, shown in the task's timezone) and, if it has one, `Due …`. Notes, memories and tasks can be edited
   and deleted with no version, so the last write wins (`PUT /api/notes|memories|tasks/{id}`). A task
   edit sends its deadline only if the user changed it (`UpdateTask` `keep_deadline`; the model's
   `update_task` tool changes only deadlines). Ticking a task marks it done; unticking reopens it
