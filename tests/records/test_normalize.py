@@ -286,3 +286,11 @@ def test_a_correction_that_names_no_day_keeps_the_day(at):
              "amounts": [{"unit": "money", "amount_x100": 35000}]}
     kept = normalize.normalize("tracker", "edit", saved, "sorry, it was 350", "UTC")
     assert kept["event_date"] == "2026-12-20"
+
+
+@pytest.mark.parametrize("today_at", ["2026-12-21T12:00Z", "2026-12-20T12:00Z"])  # Monday, Sunday
+def test_last_week_weekday_reads_as_last_weekday(at, today_at):
+    at(today_at)
+    assert (dates.in_message("last week sunday", "UTC")
+            == dates.in_message("last sunday", "UTC"))
+    assert dates.in_message("last week", "UTC") is None

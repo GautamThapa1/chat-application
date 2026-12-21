@@ -50,7 +50,8 @@ def resolve(text: str, timezone: str) -> date:
 
 
 _DAY_WORDS = re.compile(
-    r"\b(?:(?:last|this|on)\s+)?(?:" + "|".join(_WEEKDAYS) + r")\b"
+    r"\blast\s+week\s+(?:" + "|".join(_WEEKDAYS) + r")\b"
+    r"|\b(?:(?:last|this|on)\s+)?(?:" + "|".join(_WEEKDAYS) + r")\b"
     r"|\btoday\b|\byesterday\b|\b\d{4}-\d{2}-\d{2}\b",
     re.IGNORECASE)
 
@@ -71,7 +72,9 @@ def days_named(text: str, timezone: str) -> set[date]:
     days = set()
     for found in _DAY_WORDS.findall(str(text or "")):
         words = found.lower().split()
-        if len(words) == 2 and words[0] == "last":
+        if len(words) == 3:  # "last week sunday" is "last sunday"
+            days.add(resolve(f"last {words[2]}", timezone))
+        elif len(words) == 2 and words[0] == "last":
             days.add(resolve(found, timezone))
         elif words[-1] in _WEEKDAYS:
             now = today(timezone)

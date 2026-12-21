@@ -239,28 +239,31 @@ def _delete(user_id: int, args: dict, control) -> dict:
                             "on the card. Say so in one short sentence."}
 
 
-# The question the trackers prompt tells the model to ask, and a message that is
-# nothing but a day in answer to it.
-_ASKED_DAY = re.compile(r"\bwhich day\b", re.IGNORECASE)
-_DAY = (r"(?:(?:last|this|on)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
-        r"|today|yesterday|\d{4}-\d{2}-\d{2}")
-_ONLY_A_DAY = re.compile(
-    rf"^\W*(?:(?:it|that)(?:\s+was|'s)?\s+|i\s+(?:said|meant)\s+|please\s+)?(?:the\s+day\s+)?"
-    rf"(?:{_DAY})\W*$", re.IGNORECASE)
+# The questions the trackers prompt tells the model to ask ("Which day was it?",
+# "What was the 100 for?", "How much was it?"). An answer to one joins the
+# messages before it, so a record can be built from several short answers.
+_ASKED = re.compile(r"\bwhich day\b|\bwhat was the .{1,40}? for\b"
+                    r"|\bhow much was (?:it|the [^?]{1,40})\?",
+                    re.IGNORECASE)
+_NUMBER_NOT_A_DATE = re.compile(r"(?<![\d-])\d+(?![\d]*-\d)")
+MAX_JOINED = 4
 
 
-def _with_earlier_amounts(message: str, history: list[dict] | None) -> str:
-    """The message the amounts are read from. A bare day ("last sunday") that
-    answers the question "Which day was it?" joins the user message before
-    it, so the amounts it wrote still count; anything else stands alone."""
-    if not history or history[-1].get("role") != "assistant":
+def _with_earlier_answers(message: str, history: list[dict] | None) -> str:
+    """The message a record is read from. If the reply before it was one of
+    the trackers' questions, the user messages that led to it (up to four,
+    stopping at any other reply) are joined in front, oldest first. A message
+    with an amount of its own ("100 npr on tape") stands alone."""
+    if not message.strip() or _NUMBER_NOT_A_DATE.search(message):
         return message
-    if not _ASKED_DAY.search(history[-1].get("content", "")):
-        return message
-    if not _ONLY_A_DAY.match(message):
-        return message
-    earlier = [item for item in history[:-1] if item.get("role") == "user"]
-    return f"{earlier[-1]['content']} {message}" if earlier else message
+    earlier, end = [], len(history or [])
+    while (end >= 2 and len(earlier) < MAX_JOINED
+           and history[end - 1].get("role") == "assistant"
+           and _ASKED.search(history[end - 1].get("content", ""))
+           and history[end - 2].get("role") == "user"):
+        earlier.insert(0, history[end - 2]["content"])
+        end -= 2
+    return " ".join([*earlier, message])
 
 
 def run(name: str, args: dict, user_id: int, control, user_message: str,
@@ -275,7 +278,7 @@ def run(name: str, args: dict, user_id: int, control, user_message: str,
                 f"Only {MAX_DRAFTS_PER_REPLY} records can be drafted in one reply. "
                 "Tell the user which were left out.")
         if name == "propose_tracker_record":
-            message = _with_earlier_amounts(user_message, history)
+            message = _with_earlier_answers(user_message, history)
             return _propose(user_id, args, control, message)
         if name == "delete_tracker_record":
             return _delete(user_id, args, control)
