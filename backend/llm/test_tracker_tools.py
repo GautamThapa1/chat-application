@@ -325,6 +325,79 @@ def test_a_day_alone_with_no_earlier_message_makes_nothing(user, chat):
     assert "error" in result
 
 
+MOMO = {"category": "food", "note": "momo", "amounts": [{"amount": 500, "unit": "rs"}]}
+NETFLIX = {"category": "entertainment", "note": "netflix",
+           "amounts": [{"amount": 3, "unit": "rs"}]}
+TWO = "500 on momo and 3 on netflix"
+
+
+def two_records(user, turns, save=True):
+    control = turns.next()
+    call(user, "propose_tracker_record", MOMO, control, TWO)
+    call(user, "propose_tracker_record", NETFLIX, control, TWO)
+    if save:
+        for draft in turns.drafts():
+            turns.save(draft["proposal_id"])
+
+
+def days(turns):
+    return {d["note"]: d["event_date"] for d in turns.drafts()}
+
+
+def test_a_correction_can_name_the_record_by_a_word_of_its_note(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"match": "netflix", "date": "2026-12-01"},
+                  turns.next(), "the netflix was on 2026-12-01")
+    assert "error" not in result
+    assert days(turns) == {"netflix": "2026-12-01"}
+    assert [d["action"] for d in turns.drafts()] == ["edit"]
+
+
+def test_a_correction_can_change_every_record_of_the_message(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"all_from_message": True},
+                  turns.next(), "both were on 2026-12-01")
+    assert "error" not in result
+    assert days(turns) == {"momo": "2026-12-01", "netflix": "2026-12-01"}
+
+
+def test_a_pending_draft_can_also_be_named(user, turns):
+    two_records(user, turns, save=False)
+    control = turns.next()
+    call(user, "correct_tracker_record", {"match": "momo"}, control,
+         "the momo was on 2026-12-01")
+    assert days(turns) == {"momo": "2026-12-01"}  # only the named draft was touched
+    assert len(control.proposals) == 2 and len(control.touched_proposals()) == 1
+
+
+def test_a_word_that_matches_no_record_asks(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"match": "uber"}, turns.next(),
+                  "the uber was on 2026-12-01")
+    assert "No record matched" in result["error"]
+    assert turns.drafts() == []
+
+
+def test_a_word_that_matches_two_records_asks(user, turns):
+    control = turns.next()
+    message = "10 on tea and 20 on tea snack"
+    for note, amount in (("tea", 10), ("tea snack", 20)):
+        call(user, "propose_tracker_record",
+             {"category": "food", "note": note, "amounts": [{"amount": amount, "unit": "rs"}]},
+             control, message)
+    result = call(user, "correct_tracker_record", {"match": "tea"}, turns.next(),
+                  "the tea was on 2026-12-01")
+    assert "Several records match" in result["error"]
+
+
+def test_amounts_cannot_change_for_all_records_at_once(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record",
+                  {"all_from_message": True, "amounts": [{"amount": 5, "unit": "rs"}]},
+                  turns.next(), "both were 5")
+    assert "error" in result and turns.drafts() == []
+
+
 def q(text):
     return {"role": "assistant", "content": text}
 
@@ -397,3 +470,28 @@ def test_nothing_is_joined_without_a_question_or_an_answer(user, chat):
     assert tracker_tools._with_earlier_answers("sunday", []) == "sunday"
     assert tracker_tools._with_earlier_answers("", TAPE_CHAT) == ""
     assert tracker_tools._with_earlier_answers("sunday", [q("Which day was it?")]) == "sunday"
+
+
+def test_a_correction_tells_the_model_what_changed(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"match": "netflix", "date": "2026-12-01"},
+                  turns.next(), "the netflix was on 2026-12-01")
+    [change] = result["changes"]
+    assert change.startswith("netflix (entertainment): ")
+    assert "day" in change and "1 December 2026" in change and "→" in change
+    assert "Rs 3" not in change  # the amount did not change
+
+
+def test_a_correction_of_amounts_names_the_old_and_new_amount(user, turns):
+    call(user, "propose_tracker_record", COFFEE, turns.next(), "spent 300 on coffee")
+    result = call(user, "correct_tracker_record", {"amounts": [{"amount": 350, "unit": "rs"}]},
+                  turns.next(), "sorry, it was 350")
+    assert result["changes"] == ["coffee (food): amount Rs 300 → Rs 350"]
+
+
+def test_every_record_of_a_correction_lists_its_change(user, turns):
+    two_records(user, turns)
+    result = call(user, "correct_tracker_record", {"all_from_message": True},
+                  turns.next(), "both were on 2026-12-01")
+    names = [c.split(" (")[0] for d in result["drafts"] for c in d["changes"]]
+    assert sorted(names) == ["momo", "netflix"]

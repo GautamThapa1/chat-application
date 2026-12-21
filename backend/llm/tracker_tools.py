@@ -8,12 +8,13 @@ correction picks the obvious record or asks.
 import hashlib
 import re
 import time
+from datetime import date
 from decimal import Decimal
 
 from backend.llm import ports, proposals
-from backend.llm.journal_dates import period_range
+from backend.llm.journal_dates import format_day, period_range
 from backend.llm.journal_tools import today_for
-from backend.llm.tracker_units import ALIASES, number_counts
+from backend.llm.tracker_units import ALIASES, format_amount, number_counts
 
 MAX_DRAFTS_PER_REPLY = 5
 REPEAT_WINDOW_SECONDS = 600
@@ -195,6 +196,25 @@ def _correct(user_id: int, args: dict, control, message: str) -> dict:
         "status": DRAFT_READY, "drafts": made}
 
 
+def _what_changed(before: dict, after: dict) -> list[str]:
+    """One line per record that says what a correction changed, for the model
+    to repeat: it cannot see the card, so without this it can only say "updated"."""
+    name = f"{after['note'] or after['category']} ({after['category']})"
+    parts = []
+    if before["category"] != after["category"]:
+        parts.append(f"category {before['category']} → {after['category']}")
+    if before["event_date"] != after["event_date"]:
+        parts.append("day " + " → ".join(
+            format_day(date.fromisoformat(d)) for d in (before["event_date"], after["event_date"])))
+    if before["note"] != after["note"]:
+        parts.append(f"note \"{before['note']}\" → \"{after['note']}\"")
+    shown = lambda item: ", ".join(format_amount(a["amount_x100"], a["unit"])  # noqa: E731
+                                   for a in item["amounts"])
+    if shown(before) != shown(after):
+        parts.append(f"amount {shown(before)} → {shown(after)}")
+    return [f"{name}: {'; '.join(parts)}"] if parts else []
+
+
 def _correct_one(user_id: int, control, target: dict, pending: bool, args: dict,
                  message: str) -> dict:
     """The correction of one record: its pending proposal updated, or an edit
@@ -213,11 +233,13 @@ def _correct_one(user_id: int, control, target: dict, pending: bool, args: dict,
     fields = _normalize(user_id, "edit", fields, message)
     if _same(target, fields) and fields["note"] == target["note"]:
         raise ports.InvalidInput("Nothing to change. Ask the user what to correct.")
+    changes = _what_changed(target, fields)
     if pending:
         proposal = _proposal(control, target["proposal_id"])
         proposal["fields"] = fields
-        return _remember(control, proposal)
-    return _remember(control, _new(control, "edit", fields, target, _source_hash(message)))
+        return {**_remember(control, proposal), "changes": changes}
+    drafted = _remember(control, _new(control, "edit", fields, target, _source_hash(message)))
+    return {**drafted, "changes": changes}
 
 
 def _list(user_id: int, args: dict) -> dict:
