@@ -22,6 +22,7 @@ from backend.llm import flow
 from backend.llm.citations import render_citations
 from backend.llm.graph import task_snapshot
 from backend.llm.graph.state import AgentState
+from backend.llm.turn_control import claims_a_card
 from backend.llm.config import (
     MAX_TOOL_ROUNDS,
 )
@@ -222,6 +223,10 @@ async def stream_model_call(
     return content, calls, text, finish_reason, True
 
 
+# Agents whose text is shown once, after code has checked it.
+HELD_AGENTS = ("news", "trackers")
+
+
 def _held(writer):
     """A writer that keeps the model's text instead of streaming it, so code can
     write the citations first (the news specialist), and the text so far."""
@@ -246,6 +251,32 @@ def _release(held: list[str], separator: str, control, writer) -> str:
         return ""
     writer({"kind": "chunk", "text": separator + body})
     return separator + body
+
+
+_TO_THE_MODEL = re.compile(r"\s+(?:Ask|Make no call|Tell)\b.*", re.DOTALL)
+
+
+def _release_tracker_text(held: list[str], separator: str, control, writer) -> str:
+    """Show the trackers specialist's held text once. If it points at a card
+    but every tracker call this turn was refused, show what was refused
+    instead (the model's instructions to itself cut off), so the user is never
+    told a card is waiting that was not made."""
+    raw = "".join(held)
+    raw = raw[len(separator):] if separator and raw.startswith(separator) else raw
+    if (raw and control.tracker_errors and claims_a_card(raw)
+            and not control.touched_proposals("tracker") and not control.clear_cards):
+        reason = _TO_THE_MODEL.sub("", control.tracker_errors[-1]).strip()
+        raw = f"Nothing was changed. {reason}"
+    if not raw:
+        return ""
+    writer({"kind": "chunk", "text": separator + raw})
+    return separator + raw
+
+
+def _release_held(agent: str, held: list[str], separator: str, control, writer) -> str:
+    if agent == "trackers":
+        return _release_tracker_text(held, separator, control, writer)
+    return _release(held, separator, control, writer)
 
 
 NEWS_SOURCE_NOTE = 'From your stored feeds, not live. Say "search the web" for live news.'
@@ -313,13 +344,13 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
     pending_tools = _pending_tool_messages(messages)
     if agent_calls == 0:  # this agent's first call of the turn streams
         separator = "\n\n" if emitted_text else ""
-        model_writer, held = _held(writer) if spec.name == "news" else (writer, None)
+        model_writer, held = _held(writer) if spec.name in HELD_AGENTS else (writer, None)
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
             app_context, contents=sent(contents), config=configured(spec.tool_config),
             writer=model_writer, separator=separator, agent=spec.name,
         )
         if held is not None and not empty:
-            streamed_text = _release(held, separator, control, writer)
+            streamed_text = _release_held(spec.name, held, separator, control, writer)
             empty = not (calls or streamed_text)
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
@@ -352,13 +383,13 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
         no_tools = round_index > MAX_TOOL_ROUNDS
         generation_config = spec.final_config if no_tools else spec.tool_config
         separator = "\n\n" if emitted_text else ""
-        model_writer, held = _held(writer) if spec.name == "news" else (writer, None)
+        model_writer, held = _held(writer) if spec.name in HELD_AGENTS else (writer, None)
         content, calls, streamed_text, finish_reason, empty = await stream_model_call(
             app_context, contents=sent(contents), config=configured(generation_config),
             writer=model_writer, separator=separator, agent=spec.name,
         )
         if held is not None and not empty:
-            streamed_text = _release(held, separator, control, writer)
+            streamed_text = _release_held(spec.name, held, separator, control, writer)
             empty = not (calls or streamed_text)
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None

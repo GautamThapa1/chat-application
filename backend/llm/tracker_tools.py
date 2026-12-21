@@ -238,4 +238,6 @@ def run(name: str, args: dict, user_id: int, control, user_message: str,
             return _delete(user_id, args, control)
         return _correct(user_id, args, control, user_message)
     except ports.InvalidInput as exc:
+        if control is not None:
+            control.tracker_errors.append(str(exc))
         return {"error": str(exc)}

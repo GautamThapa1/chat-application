@@ -26,7 +26,10 @@ def test_on_regenerate_the_note_says_why():
 def test_other_wordings_of_a_card_claim_are_caught():
     for reply in ("Your lunch and run records are ready to save on the cards.",
                   "🗑️ Delete card ready. Press Delete book on the card to delete it.",
-                  "📔 Journal draft ready."):
+                  "📔 Journal draft ready.",
+                  "Updated to Monday; check the cards to save them.",
+                  "Updated to Monday; check the card to save it.",
+                  "Updated to Monday; ready to save."):
         assert TurnControl().closing_text(reply) == NO_CARD_NOTE, reply
 
 

@@ -460,3 +460,45 @@ def test_a_call_past_the_round_limit_is_logged_as_refused(user, caplog):
     assert tools.count("Tool list_tasks refused ms=0 reason=no_rounds_left") == 1
     # Five rounds ran, after the snapshot read before the first call (Task 6b).
     assert len([t for t in tools if " ok " in t]) == 1 + 5
+
+
+def _tracker_turn(user, message, args, claim):
+    chat = db.create_conversation(user, "A")["id"]
+    models = Models(
+        streams=[
+            [response(call("transfer_to_trackers", instruction="log it"))],
+            [response(call("propose_tracker_record", **args))],
+        ],
+        replies=[response(text(claim))],
+    )
+    return turn(user, models, message, conversation_id=chat)[0]
+
+
+def test_a_tracker_reply_after_only_refused_calls_does_not_claim_a_card(user):
+    # Seen live: both tool calls were refused and the reply said "ready to save".
+    from backend.llm.turn_control import NO_CARD_NOTE
+
+    reply = _tracker_turn(
+        user, "5$",
+        {"category": "entertainment", "amounts": [{"amount": 5, "unit": "$"}]},
+        "Your Netflix record is ready to save on the card.")
+    assert reply.startswith("Nothing was changed. ")
+    assert "ready to save" not in reply and NO_CARD_NOTE not in reply
+    assert "Ask the user" not in reply  # the model's instructions are not shown
+
+
+def test_a_tracker_question_after_a_refused_call_is_kept(user):
+    reply = _tracker_turn(
+        user, "5$",
+        {"category": "entertainment", "amounts": [{"amount": 5, "unit": "$"}]},
+        "What was the 5 for?")
+    assert reply == "What was the 5 for?"
+
+
+def test_a_tracker_reply_is_kept_when_a_card_was_made(user):
+    reply = _tracker_turn(
+        user, "spent 5 dollars on netflix",
+        {"category": "entertainment", "note": "netflix",
+         "amounts": [{"amount": 5, "unit": "$"}]},
+        "Your Netflix record is ready to save on the card.")
+    assert reply == "Your Netflix record is ready to save on the card."

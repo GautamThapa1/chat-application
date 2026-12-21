@@ -18,8 +18,16 @@ class TurnTimedOut(Exception):
 # change ready"). The model can write that without making one (seen live on
 # Regenerate, which may not change or delete), so code checks it.
 _CARD_CLAIM = re.compile(
-    r"\bon (?:the|each|both|your|these) cards?\b|\b(?:draft|change|card) ready\b",
+    r"\bon (?:the|each|both|your|these) cards?\b|\b(?:draft|change|card) ready\b"
+    r"|\bcheck (?:the|each|both|your|these) cards?\b|\bready to save\b",
     re.IGNORECASE)
+
+
+def claims_a_card(reply: str) -> bool:
+    """True if the reply points the user at a card or says one is ready."""
+    return bool(_CARD_CLAIM.search(reply))
+
+
 NO_CARD_NOTE = "No card was made for this reply, so there is nothing to press. Please ask again."
 NO_CARD_ON_REGENERATE = (
     "A regenerated answer cannot change or delete anything, so no card was made "
@@ -78,6 +86,9 @@ class TurnControl:
     dismissed: list = field(default_factory=list)
     # ("proposal" | "record", id) this reply already made or matched as a repeat.
     tracker_seen: set = field(default_factory=set)
+    # What each refused tracker call told the model this turn (for the reply
+    # the application writes when the model claims a card none of them made).
+    tracker_errors: list = field(default_factory=list)
     # {"block_memory": True} in a journal turn that did not ask to remember.
     journal_turn: dict = field(default_factory=dict)
 
@@ -99,7 +110,7 @@ class TurnControl:
         """What the application itself adds at the very end of the reply,
         whose text so far is `reply`."""
         parts = []
-        if _CARD_CLAIM.search(reply) and not (self.touched or self.clear_cards):
+        if claims_a_card(reply) and not (self.touched or self.clear_cards):
             parts.append(NO_CARD_NOTE if self.allow_writes else NO_CARD_ON_REGENERATE)
         if self.skipped:
             parts.insert(0, (
