@@ -1120,7 +1120,7 @@ svg.icon {
 .dialog.passage { display: flex; flex-direction: column; width: min(100%, 620px); max-height: min(80vh, 720px); }
 .dialog.passage h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .dialog.passage .library-note { margin: 4px 0 0; }
-.dialog.passage .passage-text { overflow: auto; margin: 14px 0 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dialog.passage .passage-text { overflow: auto; margin: 14px 0 16px; padding: 14px 0; border-block: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- Empty state ---------- */
@@ -1862,33 +1862,53 @@ a.attachment-file:hover { border-color: var(--muted); }
 /* ---------- The Documents screen ---------- */
 .documents-panel { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; }
 .documents-column { display: grid; gap: 14px; width: min(100%, 780px); margin: 0 auto; }
-.documents-upload { display: flex; align-items: center; gap: 14px; }
-.documents-upload .button { flex: none; }
+.documents-upload { display: flex; justify-content: flex-end; gap: 8px; }
+.documents-upload .button { flex: none; box-shadow: none; }
 .documents-column > .notice { margin: 0; }
 #document-search {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
-.document-status { color: var(--text-soft); }
+.documents-panel .library-empty { margin: 0; padding: 32px 20px; font-size: 14px; }
+.documents-panel .library-empty p { max-width: 44ch; margin: 0 auto 16px; }
+.documents-panel .library-empty .button { box-shadow: none; }
+/* Title and details on the left, the status in its own column on the right. */
+.documents-panel .library-item + .library-item:not(.open) { border-top: 1px solid var(--line); border-radius: 0; }
+.documents-panel .library-item.open + .library-item { border-top-color: transparent; }
+.documents-panel .library-item-toggle {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 20px;
+  padding-block: 11px;
+}
+.documents-panel .library-item-title { grid-column: 1; }
+.documents-panel .library-date { grid-column: 1; }
+.documents-panel div.library-item-toggle { margin-right: 32px; } /* on its way: no trash button yet */
+.documents-panel div.library-item-toggle .document-status { grid-row: 1; }
+.documents-panel .library-item-delete { margin-top: 13px; }
+.document-status { grid-row: 1 / span 2; grid-column: 2; color: var(--text-soft); font-size: 13px; }
+.document-status.is-ready { color: var(--muted); }
 .document-status.is-failed { color: var(--danger); }
-.document-status.is-ready { color: var(--success); }
+.documents-about { max-width: 68ch; margin: 0; padding: 0 10px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 @media (max-width: 520px) {
   .documents-panel { padding: 16px 12px; }
-  .documents-upload { align-items: flex-start; }
+  .documents-panel .library-item-toggle { column-gap: 12px; }
 }
 
 /* The attach button's menu, and the line above the input for a document added there. */
 .attach { position: relative; flex: none; }
 .attach-menu {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 16px); /* clear of the input's box */
   left: -8px;
   z-index: 5;
   display: grid;
-  min-width: 210px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -1896,6 +1916,7 @@ a.attachment-file:hover { border-color: var(--muted); }
   box-shadow: var(--shadow-lg);
 }
 .attach-menu button { padding: 9px 12px; border-radius: var(--radius-sm); font-size: 14px; text-align: left; }
+.attach-menu small { display: block; margin-top: 1px; color: var(--muted); font-size: 12.5px; }
 .attach-menu button:hover:not(:disabled),
 .attach-menu button:focus-visible { background: var(--hover); }
 .document-line {

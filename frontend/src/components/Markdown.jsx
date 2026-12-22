@@ -57,12 +57,15 @@ function Link({ node, children, ...props }) {
 function SourceRow({ source }) {
   const { actions } = useContext(StoreContext);
   const passage = passageOf(source.url);
+  // A passage's title is "Lease.pdf · page 3" (no page for a text file).
+  const [, title, page] = (passage && source.title.match(/^(.*) · page (\d+)$/)) || [null, source.title];
   const text = (
     <>
       <span className="source-n" aria-hidden="true">{source.n}</span>
       <span className="source-text">
-        <span className="source-site">{passage ? "Your documents" : siteOf(source.url)}</span>
-        <span className="source-title">{source.title}</span>
+        {!passage && <span className="source-site">{siteOf(source.url)}</span>}
+        <span className="source-title">{title}</span>
+        {passage && <span className="source-site">{page ? `Page ${page} of your document` : "Your document"}</span>}
       </span>
     </>
   );

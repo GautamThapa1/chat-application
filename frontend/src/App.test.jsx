@@ -5495,7 +5495,8 @@ test("documents screen lists each document with its pages and status", async () 
   assert.match(rows[0], /Lease\.pdf.*12 pages.*20 Dec.*Ready/);
   assert.match(rows[1], /Indexing 40 of 120/);
   assert.doesNotMatch(rows[1], /page/);
-  assert.match(rows[2], /1 page ·.*No text/);
+  assert.match(rows[2], /1 page, added .*No text/);
+  assert.ok(!rows.some((row) => row.includes("·")));
   assert.match(page.$(".documents-panel").textContent, /Passages are sent to Google Gemini, which may use them to improve its products\./);
   page.click(page.$("#library-tab-chats"));
   page.click(page.$("#new-chat"));
@@ -5507,8 +5508,10 @@ test("documents screen lists each document with its pages and status", async () 
 test("documents upload adds a row marked Uploaded", async () => {
   const page = await openDocs(docsDb([]));
   assert.match(page.$(".documents-panel").textContent, /No documents yet/);
+  assert.ok(page.$(".library-empty .button.primary")); // the one thing to do is in the empty box
+  assert.equal(page.$$(".documents-panel .button.primary").length, 1);
   pickDocument(page);
-  assert.match(page.$(".documents-panel").textContent, /Uploading plan\.md/);
+  assert.match(docRows(page)[0].textContent, /plan\.md.*Uploading/); // already in its place in the list
   await tick(30);
   assert.equal(docRows(page).length, 1);
   assert.match(docRows(page)[0].textContent, /plan\.md.*Uploaded/);
@@ -5611,7 +5614,10 @@ test("documents from chat: no menu while documents are off", async () => {
 test("documents from chat: Attach to this message still attaches", async () => {
   const page = await boot({ db: docsDb([]) });
   page.click(attachButton(page));
-  assert.deepEqual(menuItems(page).map((item) => item.textContent), ["Attach to this message", "Add to Documents"]);
+  assert.deepEqual(menuItems(page).map((item) => item.textContent), [
+    "Attach to this messageLuma reads it for this reply",
+    "Add to DocumentsKept, so you can ask about it in any chat",
+  ]);
   const input = page.$('[aria-label="Attach files"]');
   const picked = vi.spyOn(input, "click");
   page.click(menuItems(page)[0]);
@@ -5726,7 +5732,7 @@ test("a document source opens its passage as plain text", async () => {
 test("a document source in the Sources list opens it too", async () => {
   const page = await passagePage({ "7/0": { title: "notes.txt", page: 0, text: "Hello" } });
   const [row] = page.$$("details.sources li button");
-  assert.match(row.textContent, /Your documents.*Lease\.pdf · page 3/);
+  assert.match(row.textContent, /Lease\.pdf.*Page 3 of your document/);
   page.click(row);
   await tick(20);
   assert.doesNotMatch(page.$(".dialog").textContent, /Page/); // a file without pages

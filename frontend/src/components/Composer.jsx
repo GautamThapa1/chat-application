@@ -83,10 +83,12 @@ function AttachButton({ onAttach }) {
         <div className="attach-menu" role="menu" aria-label="Add files" onKeyDown={onKeyDown}>
           <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onAttach)}>
             Attach to this message
+            <small>Luma reads it for this reply</small>
           </button>
           <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(uploading)}
             onClick={() => choose(() => documentRef.current?.click())}>
             Add to Documents
+            <small>Kept, so you can ask about it in any chat</small>
           </button>
         </div>
       )}
@@ -105,7 +107,7 @@ function DocumentLine() {
       <span className="document-line-title">{added.title}</span>
       <span className="document-line-status">{added.error || documentStatus(added)}</span>
       {!added.error && (
-        <button type="button" className="link-button" onClick={() => void actions.openDocuments()}>Open Documents</button>
+        <button type="button" className="link-button" onClick={() => void actions.openDocuments()}>Open</button>
       )}
       <button type="button" className="icon-button" title="Dismiss" aria-label="Dismiss" onClick={actions.dismissAdded}>
         <Icon name="failed" />
