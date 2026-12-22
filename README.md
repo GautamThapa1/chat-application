@@ -263,15 +263,17 @@ into passages, asks Gemini for an embedding of each and keeps the vectors in
 - Passages are sent to Gemini. On its free tier Google may use them to improve its products.
 - Qdrant holds vectors and ids, never text. If it is down, search uses keywords; if it is emptied, it is
   refilled from `rag.db` without new Gemini calls. Every result is checked in `rag.db` first.
-- Without Compose, run `make rag` and a Qdrant server, and set `QDRANT_URL`. On Render, create a Qdrant
-  Cloud cluster and set `QDRANT_URL` and `QDRANT_API_KEY`.
+- Without Compose, run `make rag` and a Qdrant server, and set `QDRANT_URL`.
+- With `QDRANT_URL=:memory:` there is no Qdrant: searches compare the vectors `rag.db` keeps. Render uses
+  this, as it needs no account and little memory. To move to Qdrant Cloud, set `QDRANT_URL` and
+  `QDRANT_API_KEY`; it is filled from `rag.db` without new Gemini calls.
 - Replies keep what they quoted from a document that is deleted later.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `DOCUMENTS_ENABLED` | `0` | `1` shows Documents and lets the assistant search them (app; on Render it also starts the service) |
 | `RAG_TARGET` / `RAG_BIND` / `RAG_DB_PATH` | `127.0.0.1:50054` / same / `rag.db` | Where the app finds the service, where it listens, its database file |
-| `QDRANT_URL`, `QDRANT_API_KEY` | none | The Qdrant server (the key only for Qdrant Cloud) |
+| `QDRANT_URL`, `QDRANT_API_KEY` | none | The Qdrant server (the key only for Qdrant Cloud), or `:memory:` for none |
 | `DOCUMENT_MAX_BYTES`, `DOCUMENT_MAX_PAGES`, `DOCUMENT_MAX_CHUNKS` | `4000000`, `50`, `300` | One file: size, PDF pages, passages |
 | `DOCUMENT_MAX_PER_USER`, `DOCUMENT_MAX_CHUNKS_PER_USER`, `DOCUMENT_MAX_TOTAL_CHUNKS` | `50`, `2000`, `10000` | Stored per user, and passages of all users |
 | `DOCUMENT_USER_EMBEDS_PER_DAY`, `DOCUMENT_MAX_EMBEDS_PER_DAY` | `300`, `700` | Passages indexed a day (Pacific time) per user and in all; the rest wait for the next day |

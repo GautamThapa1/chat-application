@@ -19,7 +19,8 @@ from backend.llm.embeddings import (
     embed_text,
     embedding_model,
 )
-from backend.rag import store, vector_index
+from backend.rag import index as vectors
+from backend.rag import store
 from backend.rag.server import create_server
 from backend.rag.worker import IndexWorker
 
@@ -51,7 +52,7 @@ async def main() -> None:
     gemini = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
                           http_options=types.HttpOptions(timeout=20_000))
     model = embedding_model()
-    index = vector_index.from_env()
+    index = vectors.from_env(model)
     worker = IndexWorker(index, lambda text: embed_text(
         gemini, text, task_type=DOCUMENT_TASK_TYPE, model=model), model)
     server = create_server(port=int(port), host=host or "127.0.0.1", index=index, worker=worker,

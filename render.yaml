@@ -23,14 +23,13 @@ services:
         value: /data/records.db   # the records service's own file (backed up as records.db.enc)
       # Documents: 1 starts the RAG service and shows the Documents screen
       - key: DOCUMENTS_ENABLED
-        value: "0"
+        value: "1"
       - key: RAG_DB_PATH
         value: /data/rag.db   # the RAG service's own file (backed up as rag.db.enc)
-      # Qdrant Cloud, needed once DOCUMENTS_ENABLED is on.
+      # :memory: searches the vectors in rag.db, with no Qdrant. For Qdrant Cloud put its
+      # URL here instead and add QDRANT_API_KEY in the dashboard.
       - key: QDRANT_URL
-        sync: false
-      - key: QDRANT_API_KEY
-        sync: false
+        value: ":memory:"
       # Gemini embeddings a day for documents (the free tier gives 1,000 in all)
       - key: DOCUMENT_MAX_EMBEDS_PER_DAY
         value: "700"

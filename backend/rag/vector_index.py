@@ -8,15 +8,12 @@ import os
 from qdrant_client import QdrantClient, models
 
 from backend.llm.embeddings import EMBEDDING_DIMENSIONS
+from backend.rag.index import WrongSize
 
 COLLECTION = "document_chunks"
 _PAGE = 1000
 _BATCH = 100
 _PAYLOAD = ("user_id", "document_key", "chunk_no")
-
-
-class WrongSize(RuntimeError):
-    """The collection exists with another vector size."""
 
 
 def _match(key: str, value) -> models.FieldCondition:

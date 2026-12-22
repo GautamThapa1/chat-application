@@ -12,7 +12,7 @@ from typing import Callable
 
 from backend.llm.embeddings import note_embedding_text
 from backend.rag import documents
-from backend.rag.vector_index import VectorIndex, WrongSize
+from backend.rag.index import WrongSize
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ _INDEX_BATCH = 200
 
 
 class IndexWorker:
-    def __init__(self, index: VectorIndex, embed: Callable[[str], list[float]], model: str, *,
+    def __init__(self, index, embed: Callable[[str], list[float]], model: str, *,
                  clock: Callable[[], float] = time.time, poll_interval: float = 2) -> None:
         self._index, self._embed, self._model = index, embed, model
         self._clock, self._poll_interval = clock, poll_interval

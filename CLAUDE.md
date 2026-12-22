@@ -653,7 +653,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   HTTP API still treat them as separate.
 - **RAG's database** (`RAG_DB_PATH`) is the source of truth for documents: `documents`,
   `document_chunks` (text, a copy of the vector, whether Qdrant has it) and `embed_usage` (the daily
-  counts, so a restart keeps them). The uploaded file is not kept. Qdrant's collection
+  counts, so a restart keeps them). With `QDRANT_URL=:memory:` (Render) there is no
+  Qdrant: `StoredIndex` ([index.py](backend/rag/index.py)) compares the vectors in `rag.db`, and the Qdrant library
+  is not loaded. The uploaded file is not kept. Qdrant's collection
   `document_chunks` holds vectors, point ids, the user id and a random document key, never text or titles.
   `IndexWorker` embeds up to 15 passages every 20 s, users taking turns, within
   `DOCUMENT_USER_EMBEDS_PER_DAY` and `DOCUMENT_MAX_EMBEDS_PER_DAY`, and at start or after a Qdrant
@@ -864,7 +866,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   others, as `records.db.enc`.
 - **RAG service:** `DOCUMENTS_ENABLED` (`0`; the web app, and `deploy/start.sh`, which starts the service only
   then), `RAG_TARGET` (web app), `RAG_BIND` (`127.0.0.1:50054`), `RAG_DB_PATH` (`rag.db`), `QDRANT_URL`
-  (required by the service), `QDRANT_API_KEY`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` and the
+  (required by the service; `:memory:` for none), `QDRANT_API_KEY`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` and the
   `DOCUMENT_*` limits ([limits.py](backend/rag/limits.py), listed in README; `DOCUMENT_MAX_BYTES` is read by both,
   and 4,000,000 is also in `documentsStore.js`). Backed up as `rag.db.enc`.
 - **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
