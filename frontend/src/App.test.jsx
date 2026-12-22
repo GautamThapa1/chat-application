@@ -5440,14 +5440,14 @@ function pickDocument(page, name = "plan.md", selector = "#document-file") {
 
 test("documents button is hidden while documents are off", async () => {
   const page = await boot();
-  assert.equal(page.$("#open-documents"), null);
+  assert.ok(!page.$("#open-documents"));
 });
 
 test("documents button appears once a slow service answers", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const db = docsDb([], { documentsFail: [{ detail: "Service temporarily unavailable." }, 503] });
   const page = await boot({ db });
-  assert.equal(page.$("#open-documents"), null);
+  assert.ok(!page.$("#open-documents"));
   page.click(page.$("#new-chat")); // closing the panels must not stop the wait
   delete db.documentsFail;
   await act(() => vi.advanceTimersByTimeAsync(31_000));
@@ -5461,7 +5461,7 @@ test("documents screen lists each document with its pages and status", async () 
     documentRow({ id: 3, title: "Scan.pdf", pages: 1, status: "no_text" }),
   ]));
   assert.equal(page.$("#chat-title").textContent, "Documents");
-  assert.equal(page.$("#input"), null);
+  assert.ok(!page.$("#input"));
   const rows = docRows(page).map((row) => row.textContent);
   assert.match(rows[0], /Lease\.pdf.*12 pages.*20 Dec.*Ready/);
   assert.match(rows[1], /Indexing 40 of 120/);
@@ -5471,7 +5471,7 @@ test("documents screen lists each document with its pages and status", async () 
   page.click(page.$("#library-tab-chats"));
   page.click(page.$("#new-chat"));
   await tick(20);
-  assert.equal(page.$(".documents-panel"), null);
+  assert.ok(!page.$(".documents-panel"));
   assert.ok(page.$("#input"));
 });
 
@@ -5607,7 +5607,7 @@ test("documents from chat: Add to Documents attaches nothing and shows its statu
   await tick(30);
   assert.match(chatLine(page).textContent, /plan\.md.*Uploaded/);
   assert.equal(page.db.calls.filter((c) => c === "POST /api/documents").length, 1);
-  assert.equal(page.$(".attachment-chip"), null);
+  assert.ok(!page.$(".attachment-chip"));
   assert.ok(!page.db.calls.includes("POST /api/conversations"));
 
   Object.assign(page.db.documents[0], { status: "ready", chunks_done: 30 });
@@ -5621,7 +5621,7 @@ test("documents from chat: Add to Documents attaches nothing and shows its statu
   await tick(20);
   assert.ok(chatLine(page)); // stays until dismissed
   page.click(chatLine(page).querySelector('[aria-label="Dismiss"]'));
-  assert.equal(chatLine(page), null);
+  assert.ok(!chatLine(page));
 });
 
 test("documents from chat: a refusal shows its message", async () => {
@@ -5629,7 +5629,7 @@ test("documents from chat: a refusal shows its message", async () => {
   pickDocument(page, "plan.md", "#chat-document-file");
   await tick(30);
   assert.match(chatLine(page).textContent, /plan\.md.*Document storage is full\./);
-  assert.equal(chatLine(page).querySelector(".link-button"), null); // the room goes to the reason
+  assert.ok(!chatLine(page).querySelector(".link-button")); // the room goes to the reason
 });
 
 test("documents from chat: a document deleted on its screen leaves no line", async () => {
@@ -5643,7 +5643,7 @@ test("documents from chat: a document deleted on its screen leaves no line", asy
   await tick(30);
   page.click(page.$("#new-chat"));
   await tick(20);
-  assert.equal(chatLine(page), null);
+  assert.ok(!chatLine(page));
 });
 
 test("documents from chat: the menu works by keyboard and Escape closes it", async () => {
