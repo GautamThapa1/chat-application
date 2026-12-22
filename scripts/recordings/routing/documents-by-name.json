@@ -1,0 +1,84 @@
+{
+ "case": {
+  "id": "documents-by-name",
+  "message": "How much is a corner room at Juniper House?",
+  "expect": [
+   "documents"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797936544,
+ "passed": true,
+ "prompts": {
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
+ },
+ "calls": [
+  {
+   "request": "6be313f0b65f63cd4875659c71e15198be7f137c75178e8c3223ac1ba0f883f0",
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_11386966661499472518",
+           "args": {
+            "instruction": "How much is a corner room at Juniper House?"
+           },
+           "name": "transfer_to_documents"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 27,
+      "prompt_token_count": 4239,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4239
+       }
+      ],
+      "total_token_count": 4266
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 27,
+      "prompt_token_count": 4239,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4239
+       }
+      ],
+      "total_token_count": 4266
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

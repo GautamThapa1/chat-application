@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923854,
+ "recorded_at": 1797936701,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "23af5a96cc4b776110c17b65dc4cd093250624f32234e292d96b079146c98d4f",
+   "request": "684dacc5f136571a354550983f50686021f92101459a00782f2a6d4dda3cc32b",
    "chunks": [
     {
      "candidates": [
@@ -24,13 +24,13 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_13480768236000979323",
+           "id": "call_12380961748319839534",
            "args": {
             "period": "last_month",
-            "topic": "running",
             "start": "2026-11-01",
             "instruction": "How often did I go running last month?",
-            "end": "2026-11-30"
+            "end": "2026-11-30",
+            "topic": "running"
            },
            "name": "transfer_to_journal_question"
           }
@@ -44,14 +44,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 72,
-      "prompt_token_count": 4092,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4164
+      "total_token_count": 4310
      }
     },
     {
@@ -72,14 +72,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 72,
-      "prompt_token_count": 4092,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4164
+      "total_token_count": 4310
      }
     }
    ]

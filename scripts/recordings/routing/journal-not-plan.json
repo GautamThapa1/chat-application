@@ -6,14 +6,14 @@
   "expect": []
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923829,
+ "recorded_at": 1797936678,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "d6f855802b745b3d3e4bd2bcbc44468f7b48046f113cfcf204bc572067b05036",
+   "request": "ca28548c3aae7cb68c0af95dfee597230891488b5d86d5f3693dfadfc1dc03f5",
    "chunks": [
     {
      "candidates": [
@@ -32,14 +32,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 1,
-      "prompt_token_count": 4091,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4092
+      "total_token_count": 4238
      }
     },
     {
@@ -48,7 +48,7 @@
        "content": {
         "parts": [
          {
-          "text": " sounds like an amazing trip! Mustang has such a unique landscape and culture. \n\nSince"
+          "text": " sounds like an amazing trip! Mustang is incredible, especially with its dramatic landscapes, ancient"
          }
         ],
         "role": "model"
@@ -58,15 +58,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 19,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 18,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4110
+      "total_token_count": 4255
      }
     },
     {
@@ -75,7 +75,7 @@
        "content": {
         "parts": [
          {
-          "text": " you're planning for next month, are you looking for ideas on the best time to go, itinerary suggestions, or permit"
+          "text": " caves, and rich Tibetan culture. \n\nSince you're planning it for next month (January), just a heads-up that"
          }
         ],
         "role": "model"
@@ -85,15 +85,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 44,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 45,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4135
+      "total_token_count": 4282
      }
     },
     {
@@ -102,7 +102,7 @@
        "content": {
         "parts": [
          {
-          "text": " information to help you get started?"
+          "text": " it can get quite cold and windy in the mountains, and some high passes or lodges might have"
          }
         ],
         "role": "model"
@@ -112,15 +112,96 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 51,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 64,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4142
+      "total_token_count": 4301
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " limited services in"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 67,
+      "prompt_token_count": 4237,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4237
+       }
+      ],
+      "total_token_count": 4304
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " the winter. \n\nLet me know if you'd like me to help"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 83,
+      "prompt_token_count": 4237,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4237
+       }
+      ],
+      "total_token_count": 4320
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " you create a packing checklist, set a reminder for planning, or look up anything specific for your trip!"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 104,
+      "prompt_token_count": 4237,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4237
+       }
+      ],
+      "total_token_count": 4341
      }
     },
     {
@@ -140,15 +221,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 51,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 104,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4142
+      "total_token_count": 4341
      }
     }
    ]

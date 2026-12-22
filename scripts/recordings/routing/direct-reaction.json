@@ -16,14 +16,14 @@
   "expect": []
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923778,
+ "recorded_at": 1797936603,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "9d1e4952eda234d5904d8031afa06e06d7d9758d0db27edfa3c2496020997f86",
+   "request": "745287a7acdfbc1047e8f23a1f79d854697cca532f4e8a6000b98f4ec50dc053",
    "chunks": [
     {
      "candidates": [
@@ -42,14 +42,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 1,
-      "prompt_token_count": 4113,
+      "prompt_token_count": 4259,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4113
+        "token_count": 4259
        }
       ],
-      "total_token_count": 4114
+      "total_token_count": 4260
      }
     },
     {
@@ -58,7 +58,7 @@
        "content": {
         "parts": [
          {
-          "text": " really is heartbreaking. Natural disasters like that can be so devastating for the communities affected."
+          "text": " really is heartbreaking. Disasters like that happen so suddenly, leaving so many people needing"
          }
         ],
         "role": "model"
@@ -69,14 +69,41 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 18,
-      "prompt_token_count": 4113,
+      "prompt_token_count": 4259,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4113
+        "token_count": 4259
        }
       ],
-      "total_token_count": 4131
+      "total_token_count": 4277
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " shelter and support."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 22,
+      "prompt_token_count": 4259,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4259
+       }
+      ],
+      "total_token_count": 4281
      }
     },
     {
@@ -96,15 +123,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 18,
-      "prompt_token_count": 4113,
+      "candidates_token_count": 22,
+      "prompt_token_count": 4259,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4113
+        "token_count": 4259
        }
       ],
-      "total_token_count": 4131
+      "total_token_count": 4281
      }
     }
    ]

@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923868,
+ "recorded_at": 1797936713,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "372b28385cfee047fd156b3aa7c731db9245f3ca3b4f1ee0462e302c8c16de61",
+   "request": "45f1148bf47331205dfb40a4cdbc0b92df91e2ae41e4fcd51647b5bb10ae9d2e",
    "chunks": [
     {
      "candidates": [
@@ -24,7 +24,7 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_8154402517639482120",
+           "id": "call_14443965456145803248",
            "args": {
             "instruction": "Did Sudan Gurung get married?"
            },
@@ -40,14 +40,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 24,
-      "prompt_token_count": 4091,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4115
+      "total_token_count": 4261
      }
     },
     {
@@ -68,14 +68,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 24,
-      "prompt_token_count": 4091,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4115
+      "total_token_count": 4261
      }
     }
    ]

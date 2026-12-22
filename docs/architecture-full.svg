@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3400 3572" width="3400" height="3572" font-family="Liberation Sans, Arial, Helvetica, sans-serif"><title>Luma: the whole system</title><defs><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker><marker id="t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0f766e"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7c3aed"/></marker></defs><rect width="100%" height="100%" fill="#fff"/>
 <text x="50.0" y="66.0" font-size="44" fill="#0f172a" text-anchor="start" font-weight="700">Luma: the whole system</text>
-<text x="50.0" y="98.0" font-size="18" fill="#64748b" text-anchor="start">22 December 2026, commit a5a611a. Drawn from the source code.</text>
+<text x="50.0" y="98.0" font-size="18" fill="#64748b" text-anchor="start">22 December 2026. Drawn from the source code.</text>
 <text x="1040.0" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">5</text>
 <text x="1040.0" y="94.0" font-size="16" fill="#64748b" text-anchor="start">processes, plus Qdrant locally</text>
 <text x="1299.4" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">1 + 13</text>
@@ -340,7 +340,7 @@
 <text x="2774.7" y="2075.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Task list</text>
 <text x="2774.7" y="2097.0" font-size="14" fill="#64748b" text-anchor="start">task_list.py: no model call</text>
 <text x="2774.7" y="2121.0" font-size="16" fill="#0f172a" text-anchor="start">Shows a live card, so an old reply shows today&#x27;s tasks.</text>
-<text x="74.0" y="2198.0" font-size="16" fill="#64748b" text-anchor="start">* Offered only when switched on: books by RECORDS_BOOKS_ENABLED, news by NEWS_FEEDS, documents by DOCUMENTS_ENABLED and only to a user who has uploaded one. The router knows that documents exist, not their titles.</text>
+<text x="74.0" y="2198.0" font-size="16" fill="#64748b" text-anchor="start">* Offered only when switched on: books by RECORDS_BOOKS_ENABLED, news by NEWS_FEEDS, documents by DOCUMENTS_ENABLED and only to a user who has uploaded one. The router reads their titles, not what is in them.</text>
 <text x="50.0" y="2262.0" font-size="18" fill="#0f766e" text-anchor="start" font-weight="700">gRPC, from the web app and the agent inside it. Each call carries the internal token, the user&#x27;s id and timezone. Services trust only the web app and never call each other.</text>
 <rect x="50.0" y="2342.0" width="510.4" height="402.0" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.6"/>
 <text x="68.0" y="2381.0" font-size="25" fill="#0f766e" text-anchor="start" font-weight="700">Auth :50053</text>
@@ -465,7 +465,7 @@
 <text x="2099.1" y="3074.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">2.</text>
 <text x="2129.1" y="3074.0" font-size="16" fill="#0f172a" text-anchor="start">rag&#x27;s worker embeds the passages: Uploaded, Indexing, Ready.</text>
 <text x="2099.1" y="3099.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">3.</text>
-<text x="2129.1" y="3099.0" font-size="16" fill="#0f172a" text-anchor="start">You ask. The router picks Documents from your wording.</text>
+<text x="2129.1" y="3099.0" font-size="16" fill="#0f172a" text-anchor="start">You ask. The router picks Documents from your wording or a title you name.</text>
 <text x="2099.1" y="3124.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">4.</text>
 <text x="2129.1" y="3124.0" font-size="16" fill="#0f172a" text-anchor="start">search_documents embeds the question and finds the closest passages.</text>
 <text x="2099.1" y="3149.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">5.</text>
@@ -515,7 +515,7 @@
 <rect x="2747.0" y="3279.0" width="603.0" height="243.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
 <text x="2765.0" y="3313.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Testing</text>
 <text x="2765.0" y="3343.0" font-size="16" fill="#0f172a" text-anchor="start">122 backend test files with fake Gemini clients, and the frontend tests.</text>
-<text x="2765.0" y="3368.0" font-size="16" fill="#0f172a" text-anchor="start">Offline evals replay recorded Gemini answers in CI: 35 of 190 cases are</text>
+<text x="2765.0" y="3368.0" font-size="16" fill="#0f172a" text-anchor="start">Offline evals replay recorded Gemini answers in CI: 42 of 194 cases are</text>
 <text x="2765.0" y="3388.0" font-size="16" fill="#0f172a" text-anchor="start">recorded.</text>
 <text x="2765.0" y="3413.0" font-size="16" fill="#0f172a" text-anchor="start">Live evals for routing, agents, documents and web search are run by hand, as</text>
 <text x="2765.0" y="3433.0" font-size="16" fill="#0f172a" text-anchor="start">they use the Gemini quota.</text>

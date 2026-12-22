@@ -1,0 +1,84 @@
+{
+ "case": {
+  "id": "documents-asked-to-look",
+  "message": "From my documents, how many nights can a guest stay?",
+  "expect": [
+   "documents"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797936558,
+ "passed": true,
+ "prompts": {
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
+ },
+ "calls": [
+  {
+   "request": "140b0ea61f6677116284911d5c15dcc7448c43cf493f23ffd73a61aaefa525d9",
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_567600329226716118",
+           "args": {
+            "instruction": "How many nights can a guest stay according to the user's documents (such as the lease or juniper-house-handbook)?"
+           },
+           "name": "transfer_to_documents"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 8,
+      "prompt_token_count": 4241,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4241
+       }
+      ],
+      "total_token_count": 4249
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 45,
+      "prompt_token_count": 4241,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4241
+       }
+      ],
+      "total_token_count": 4286
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

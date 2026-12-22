@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923843,
+ "recorded_at": 1797936694,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "85f22fd17db92315b466ffd41f243d9220163d7e8f883c030e3d4409350283d5",
+   "request": "ab6e6485d2c51f8fab247c48108b2ef83433debae38715990915f365fbe024fe",
    "chunks": [
     {
      "candidates": [
@@ -24,9 +24,8 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_15054233246060869135",
+           "id": "call_6305336063840405817",
            "args": {
-            "topic": "tasks done and accomplishments",
             "period": "this_week",
             "instruction": "What did I get done this week?"
            },
@@ -41,15 +40,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 44,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 35,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4135
+      "total_token_count": 4272
      }
     },
     {
@@ -69,15 +68,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 45,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 35,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4136
+      "total_token_count": 4272
      }
     }
    ]

@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923785,
+ "recorded_at": 1797936614,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "9ee332b10f07073f4b875cf756ecbc589c611107e402dcc52f5cd8c68fb1aad8",
+   "request": "0140bbf8501b3b67c5cadac42c6bf1110165681f7615766a6e976169c7be289c",
    "chunks": [
     {
      "candidates": [
@@ -24,7 +24,7 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_156052264561629203",
+           "id": "call_5070879542404478734",
            "args": {
             "instruction": "Save a note: the wifi password is on the fridge."
            },
@@ -40,14 +40,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 29,
-      "prompt_token_count": 4095,
+      "prompt_token_count": 4241,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4095
+        "token_count": 4241
        }
       ],
-      "total_token_count": 4124
+      "total_token_count": 4270
      }
     },
     {
@@ -68,14 +68,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 29,
-      "prompt_token_count": 4095,
+      "prompt_token_count": 4241,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4095
+        "token_count": 4241
        }
       ],
-      "total_token_count": 4124
+      "total_token_count": 4270
      }
     }
    ]

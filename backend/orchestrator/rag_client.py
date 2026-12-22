@@ -56,6 +56,6 @@ class RagClient:
         return [{"document_id": d.id, "title": d.title, "pages": d.pages, "status": d.status}
                 for d in found.documents]
 
-    def has_documents(self, user_id: int) -> bool:
-        return self._call("HasDocuments", rag_pb2.HasDocumentsRequest(), user_id,
-                          CHECK_TIMEOUT_SECONDS).any
+    def document_titles(self, user_id: int) -> list[str]:
+        return list(self._call("HasDocuments", rag_pb2.HasDocumentsRequest(), user_id,
+                               CHECK_TIMEOUT_SECONDS).titles)

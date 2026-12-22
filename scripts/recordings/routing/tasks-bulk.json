@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923805,
+ "recorded_at": 1797936645,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "47bef6c97284917474430a24032138b73c9135e3aee00af0c741cd3bc9956ee1",
+   "request": "54e6d7d0fa96a83cb08c982a9962883e70a48271955ffa05786bb4ff3a73ffe1",
    "chunks": [
     {
      "candidates": [
@@ -24,9 +24,9 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_7838162903874896397",
+           "id": "call_12502844074535642366",
            "args": {
-            "instruction": "Add tasks: buy milk, pay electricity bill, book flights, email Sam"
+            "instruction": "Add these tasks: buy milk, pay electricity bill, book flights, email Sam"
            },
            "name": "transfer_to_tasks"
           }
@@ -39,15 +39,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 32,
-      "prompt_token_count": 4099,
+      "candidates_token_count": 33,
+      "prompt_token_count": 4245,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4099
+        "token_count": 4245
        }
       ],
-      "total_token_count": 4131
+      "total_token_count": 4278
      }
     },
     {
@@ -67,15 +67,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 32,
-      "prompt_token_count": 4099,
+      "candidates_token_count": 33,
+      "prompt_token_count": 4245,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4099
+        "token_count": 4245
        }
       ],
-      "total_token_count": 4131
+      "total_token_count": 4278
      }
     }
    ]

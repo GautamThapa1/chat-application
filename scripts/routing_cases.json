@@ -95,5 +95,9 @@
  {"id": "documents-then-task", "message": "Check in my insurance policy when the premium is due, and remind me tomorrow to pay it", "expect": ["documents", "tasks"]},
  {"id": "attached-file-not-documents", "message": "What is the total on the receipt attached to this message?", "expect": []},
  {"id": "notes-not-documents", "message": "Search my notes for the lease", "expect": ["search"]},
- {"id": "direct-not-documents", "message": "What is a lease?", "expect": []}
+ {"id": "direct-not-documents", "message": "What is a lease?", "expect": []},
+ {"id": "documents-by-name", "message": "How much is a corner room at Juniper House?", "expect": ["documents"]},
+ {"id": "documents-asked-to-look", "message": "From my documents, how many nights can a guest stay?", "expect": ["documents"]},
+ {"id": "document-title-word-general", "message": "How does a gas boiler work?", "expect": []},
+ {"id": "document-title-word-task", "message": "Remind me to call the boiler engineer tomorrow", "expect": ["tasks"]}
 ]

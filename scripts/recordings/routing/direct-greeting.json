@@ -6,14 +6,14 @@
   "expect": []
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923772,
+ "recorded_at": 1797936594,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "be03113b187f2ef0e635cd5aa12f433dc6d538a107716364c51d520a0e7907af",
+   "request": "b61f26b7835cfbba7f710500b88777107d0ddac8a9b31dbc0d42ab10532c47bb",
    "chunks": [
     {
      "candidates": [
@@ -32,14 +32,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 4,
-      "prompt_token_count": 4085,
+      "prompt_token_count": 4231,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4085
+        "token_count": 4231
        }
       ],
-      "total_token_count": 4089
+      "total_token_count": 4235
      }
     },
     {
@@ -59,14 +59,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 9,
-      "prompt_token_count": 4085,
+      "prompt_token_count": 4231,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4085
+        "token_count": 4231
        }
       ],
-      "total_token_count": 4094
+      "total_token_count": 4240
      }
     },
     {
@@ -87,14 +87,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 9,
-      "prompt_token_count": 4085,
+      "prompt_token_count": 4231,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4085
+        "token_count": 4231
        }
       ],
-      "total_token_count": 4094
+      "total_token_count": 4240
      }
     }
    ]

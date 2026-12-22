@@ -108,6 +108,7 @@ message HasDocumentsRequest {}
 
 message HasDocumentsResponse {
   bool any = 1;
+  repeated string titles = 2;  // newest first, at most 30
 }
 
 message DocumentUsageRequest {

@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923813,
+ "recorded_at": 1797936653,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "a52a3a3797cdc2aa07cbabfb43092a196a484f796143ef69e3d6ca0f6f8bbc47",
+   "request": "a2862ad856453348e164359856bbef18fb363aad2147d156e9a527d7184ce33d",
    "chunks": [
     {
      "candidates": [
@@ -24,9 +24,9 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_9667210220214986557",
+           "id": "call_555045176916796549",
            "args": {
-            "instruction": "Save a memory that the user is allergic to peanuts."
+            "instruction": "Save memory: I am allergic to peanuts."
            },
            "name": "transfer_to_search"
           }
@@ -39,15 +39,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 28,
-      "prompt_token_count": 4092,
+      "candidates_token_count": 26,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4120
+      "total_token_count": 4264
      }
     },
     {
@@ -67,15 +67,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 28,
-      "prompt_token_count": 4092,
+      "candidates_token_count": 26,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4120
+      "total_token_count": 4264
      }
     }
    ]

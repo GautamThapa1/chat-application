@@ -1,6 +1,6 @@
 # Luma: full architecture
 
-State of the code on 2026-12-22 (commit `a5a611a`). The big picture is
+State of the code on 2026-12-22. The big picture is
 [architecture-full.svg](architecture-full.svg) (sharp at any zoom) or
 [architecture-full.png](architecture-full.png). When this file and the source disagree, the
 source wins.
@@ -96,8 +96,8 @@ changes until the user presses its button.
 | Task list | 0 | Shows a live card of the tasks |
 
 \* Offered only when switched on: books by `RECORDS_BOOKS_ENABLED`, news by `NEWS_FEEDS`, documents
-by `DOCUMENTS_ENABLED` and only to a user who has uploaded one. The router knows that the user has
-documents, not what they are called.
+by `DOCUMENTS_ENABLED` and only to a user who has uploaded one. The router reads the titles of
+the newest 30, not what is in them.
 
 ## One chat message
 
@@ -130,7 +130,8 @@ A failed turn saves no message, but changes that tools already made stay.
 
 1. rag checks the file, takes out its text, cuts it into passages and drops the file.
 2. Its worker embeds up to 15 passages every 20 seconds, at most 300 a day for a user and 700 in all.
-3. A question reaches the documents specialist if the router sees it is about the user's files.
+3. A question reaches the documents specialist if the router sees it is about the user's files, from its
+   wording or because it names one of their titles.
 4. Search joins meaning and words. Locally Qdrant compares the vectors; live, with
    `QDRANT_URL=:memory:`, rag compares the ones in `rag.db`.
 5. The answer cites passages, and code turns each citation into a link that opens the passage. If

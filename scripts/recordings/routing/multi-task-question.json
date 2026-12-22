@@ -15,14 +15,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923904,
+ "recorded_at": 1797936750,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "e134c707e0cf35e0d8f0ebfdefdc63c7c60533a033776f082fb02452c6bbd5e6",
+   "request": "ead022b094970b94311ea66cfca964de910b3d8d671df3f5e1bc9a8e43dfc412",
    "chunks": [
     {
      "candidates": [
@@ -31,10 +31,10 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_7798559240973431133",
+           "id": "call_17903227654027128114",
            "args": {
-            "period": "last_week",
-            "instruction": "What did I do last week?"
+            "instruction": "What did I do last week?",
+            "period": "last_week"
            },
            "name": "transfer_to_journal_question"
           }
@@ -48,14 +48,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 34,
-      "prompt_token_count": 4099,
+      "prompt_token_count": 4245,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4099
+        "token_count": 4245
        }
       ],
-      "total_token_count": 4133
+      "total_token_count": 4279
      }
     },
     {
@@ -65,11 +65,11 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_7798559240973432902",
+           "id": "call_17903227654027128779",
            "args": {
-            "instruction": "Add a task to plan this week, due tonight."
+            "instruction": "Add task: Plan this week, due tonight."
            },
-           "name": "tasks"
+           "name": "transfer_to_tasks"
           }
          }
         ],
@@ -80,15 +80,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 58,
-      "prompt_token_count": 4099,
+      "candidates_token_count": 61,
+      "prompt_token_count": 4245,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4099
+        "token_count": 4245
        }
       ],
-      "total_token_count": 4157
+      "total_token_count": 4306
      }
     },
     {
@@ -108,15 +108,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 58,
-      "prompt_token_count": 4099,
+      "candidates_token_count": 61,
+      "prompt_token_count": 4245,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4099
+        "token_count": 4245
        }
       ],
-      "total_token_count": 4157
+      "total_token_count": 4306
      }
     }
    ]

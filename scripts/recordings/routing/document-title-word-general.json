@@ -1,0 +1,346 @@
+{
+ "case": {
+  "id": "document-title-word-general",
+  "message": "How does a gas boiler work?",
+  "expect": []
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797936589,
+ "passed": true,
+ "prompts": {
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
+ },
+ "calls": [
+  {
+   "request": "91ca581857356e72c31629e577e41d2db82fd91f4343d11593b04291af7739dd",
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "A gas boiler is"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 4,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4240
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " a system that heats water to provide central heating and hot water for a home. Here"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 21,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4257
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " is how it generally works:\n\n1. **Fuel Supply:** Natural gas (or LPG) flows into the boiler and"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 45,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4281
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " is ignited by a burner in the combustion chamber.\n2. **Heat Exchanger:** As the gas burns, it"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 69,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4305
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " generates heat. This heat passes through a metal component called a heat exchanger, which absorbs the thermal energy.\n3. **Water"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 95,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4331
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " Circulation:** Cold water from your taps or heating system is pumped through the heat exchanger. The metal absorbs the heat and warms"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 119,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4355
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " the water up quickly.\n4. **Distribution:** A pump then sends the heated water through pipes to your radiators or taps"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 144,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4380
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ". For hot water, a diverter valve directs it straight to your faucets when you turn them on.\n5. **V"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 170,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4406
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "enting Waste:** The combustion process creates exhaust gases, which are safely expelled outside your home via a flue pipe.\n\nMost"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 194,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4430
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " modern boilers are \"condensing\" boilers, meaning they also capture extra heat from the waste gases by condensing the water vapour inside them, making them much"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 224,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4460
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " more energy-efficient."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 229,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4465
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 229,
+      "prompt_token_count": 4236,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4236
+       }
+      ],
+      "total_token_count": 4465
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

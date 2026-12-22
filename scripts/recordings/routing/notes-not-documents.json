@@ -1,0 +1,84 @@
+{
+ "case": {
+  "id": "notes-not-documents",
+  "message": "Search my notes for the lease",
+  "expect": [
+   "search"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797936522,
+ "passed": true,
+ "prompts": {
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
+ },
+ "calls": [
+  {
+   "request": "d28599795a99e0405076205535e58a5e90a19fc2b63562e0de1981a562eaefb7",
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_12691808603820891516",
+           "args": {
+            "instruction": "Search notes for 'lease'."
+           },
+           "name": "transfer_to_search"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 23,
+      "prompt_token_count": 4235,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4235
+       }
+      ],
+      "total_token_count": 4258
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 23,
+      "prompt_token_count": 4235,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4235
+       }
+      ],
+      "total_token_count": 4258
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

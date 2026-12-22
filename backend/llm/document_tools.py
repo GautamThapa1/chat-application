@@ -86,17 +86,17 @@ def validate(name: str, args: dict) -> dict:
     return {}
 
 
-def offered(user_id: int) -> bool:
-    """Whether this user has documents to ask about (asked each turn). A
-    service that is down only means the hand-off is not offered."""
+def titles(user_id: int) -> list[str]:
+    """The titles of the user's documents, for the router (asked each turn).
+    None means the hand-off is not offered, also when the service is down."""
     documents = ports.documents()
     if documents is None:
-        return False
+        return []
     try:
-        return bool(documents.has_documents(user_id))
+        return list(documents.document_titles(user_id))
     except Exception as exc:
         logger.warning("Could not ask whether the user has documents: %s", type(exc).__name__)
-        return False
+        return []
 
 
 def _numbered(passages: list[dict], control) -> list[int]:

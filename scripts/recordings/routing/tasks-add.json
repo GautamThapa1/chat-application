@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923792,
+ "recorded_at": 1797936621,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "2cb735ff488f9acf148dece4072c4ccbb9976dd1f8f9b7dcbddb34f2752f2c37",
+   "request": "fb3d965660dc0b5c8088c63168296502041dd23d99aaec34b6a48dcb727d9d59",
    "chunks": [
     {
      "candidates": [
@@ -24,9 +24,9 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_10073181391561864171",
+           "id": "call_15882412571104384365",
            "args": {
-            "instruction": "Add task: Call mom, due tomorrow (2026-12-23) at 6pm."
+            "instruction": "Add a task to call mom tomorrow at 6pm (due 2026-12-23 18:00)."
            },
            "name": "transfer_to_tasks"
           }
@@ -39,15 +39,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 42,
-      "prompt_token_count": 4095,
+      "candidates_token_count": 48,
+      "prompt_token_count": 4241,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4095
+        "token_count": 4241
        }
       ],
-      "total_token_count": 4137
+      "total_token_count": 4289
      }
     },
     {
@@ -67,15 +67,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 42,
-      "prompt_token_count": 4095,
+      "candidates_token_count": 48,
+      "prompt_token_count": 4241,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4095
+        "token_count": 4241
        }
       ],
-      "total_token_count": 4137
+      "total_token_count": 4289
      }
     }
    ]

@@ -15,14 +15,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923889,
+ "recorded_at": 1797936732,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "286d05e7c1ac27a62d2c7d65ae20afd85b9b24e1219727ab460b455d88650ea4",
+   "request": "639b98d5a9ef7c3b3ff8ccc9b9ff37af171e721c059638758023f1203ec6b990",
    "chunks": [
     {
      "candidates": [
@@ -31,7 +31,7 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_14855248927330491480",
+           "id": "call_2381422404104575731",
            "args": {
             "instruction": "Offer a journal entry: went to the dentist today."
            },
@@ -47,14 +47,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 28,
-      "prompt_token_count": 4101,
+      "prompt_token_count": 4247,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4101
+        "token_count": 4247
        }
       ],
-      "total_token_count": 4129
+      "total_token_count": 4275
      }
     },
     {
@@ -64,11 +64,11 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_14855248927330491613",
+           "id": "call_2381422404104574392",
            "args": {
-            "instruction": "Add task: book the follow-up, due next week."
+            "instruction": "Add task to book the follow-up dentist appointment next week."
            },
-           "name": "transfer_to_tasks"
+           "name": "tasks"
           }
          }
         ],
@@ -79,15 +79,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 58,
-      "prompt_token_count": 4101,
+      "candidates_token_count": 54,
+      "prompt_token_count": 4247,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4101
+        "token_count": 4247
        }
       ],
-      "total_token_count": 4159
+      "total_token_count": 4301
      }
     },
     {
@@ -107,15 +107,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 58,
-      "prompt_token_count": 4101,
+      "candidates_token_count": 54,
+      "prompt_token_count": 4247,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4101
+        "token_count": 4247
        }
       ],
-      "total_token_count": 4159
+      "total_token_count": 4301
      }
     }
    ]

@@ -263,9 +263,11 @@ def pending(user_id: int, document_id: int = 0) -> int:
         (user_id, document_id, document_id)).fetchone()[0])
 
 
-def has_any(user_id: int) -> bool:
-    return store.read(lambda conn: conn.execute(
-        "SELECT 1 FROM documents WHERE user_id = ? LIMIT 1", (user_id,)).fetchone()) is not None
+def titles(user_id: int, limit: int = 30) -> list[str]:
+    """The user's document titles, newest first (the router reads them each turn)."""
+    return [row[0] for row in store.read(lambda conn: conn.execute(
+        "SELECT title FROM documents WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+        (user_id, limit)).fetchall())]
 
 
 def read_in_order(user_id: int, document_id: int, from_chunk: int, max_chars: int) -> dict:

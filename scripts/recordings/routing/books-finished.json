@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923952,
+ "recorded_at": 1797936808,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "540aad12d0aeefa6776aa88828995c613fa0483577fdf8804c95f28f5f70a7ad",
+   "request": "721c9a0493c9b755632b22cf1fe539498cedaa2624f4fe495c28e986895af782",
    "chunks": [
     {
      "candidates": [
@@ -24,9 +24,9 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_3208053257563200508",
+           "id": "call_15634284399147880672",
            "args": {
-            "instruction": "Draft a record of finishing the book 'The Hobbit' yesterday, which is 2026-12-21."
+            "instruction": "Draft a record for finishing the book 'The Hobbit' yesterday, which is Monday, 2026-12-21."
            },
            "name": "transfer_to_books"
           }
@@ -39,15 +39,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 44,
-      "prompt_token_count": 4089,
+      "candidates_token_count": 46,
+      "prompt_token_count": 4235,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4089
+        "token_count": 4235
        }
       ],
-      "total_token_count": 4133
+      "total_token_count": 4281
      }
     },
     {
@@ -67,15 +67,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 44,
-      "prompt_token_count": 4089,
+      "candidates_token_count": 46,
+      "prompt_token_count": 4235,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4089
+        "token_count": 4235
        }
       ],
-      "total_token_count": 4133
+      "total_token_count": 4281
      }
     }
    ]

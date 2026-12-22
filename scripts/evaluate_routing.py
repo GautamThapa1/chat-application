@@ -98,7 +98,7 @@ def documents_on_for(cases) -> None:
     """Offer documents for the whole run if a case expects them, so every other
     case is also routed by the longer prompt."""
     wanted = any("documents" in case["expect"] for case in cases)
-    eval_documents_port.use([{"title": "Lease", "pages": ["Rent."]}] if wanted else [])
+    eval_documents_port.use(eval_documents_port.FOR_ROUTING if wanted else [])
 
 
 def _router_graph():

@@ -26,7 +26,8 @@ def stub():
             title="Lease", pages=9, total_chunks=20, passages=[PASSAGE])),
         ListDocuments=Mock(return_value=rag_pb2.Documents(documents=[
             rag_pb2.Document(id=7, title="Lease", pages=9, status="ready")], total=1)),
-        HasDocuments=Mock(return_value=rag_pb2.HasDocumentsResponse(any=True)))
+        HasDocuments=Mock(return_value=rag_pb2.HasDocumentsResponse(
+            any=True, titles=["Lease"])))
 
 
 @pytest.fixture
@@ -46,14 +47,14 @@ def test_answers_are_plain_dicts_for_the_turns_user(stub, as_user):
         "title": "Lease", "pages": 9, "total_chunks": 20, "passages": [AS_DICT]}
     assert client.list_documents(5) == [
         {"document_id": 7, "title": "Lease", "pages": 9, "status": "ready"}]
-    assert client.has_documents(5) is True
+    assert client.document_titles(5) == ["Lease"]
     assert stub.HasDocuments.call_args.kwargs["timeout"] == 2
 
 
 def test_another_user_or_no_turn_is_refused_before_a_call(stub):
     client = RagClient(stub)
     with pytest.raises(PermissionError):
-        client.has_documents(5)
+        client.document_titles(5)
     with turn_identity(Identity(user_id=5, timezone="UTC")), pytest.raises(PermissionError):
         client.search_documents(6, "rent")
     stub.SearchDocuments.assert_not_called()

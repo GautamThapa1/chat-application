@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923971,
+ "recorded_at": 1797936841,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "8315cb4e1034f34146fe4bcf45acc79de2180f899035806dce2bd898a6ea1c80",
+   "request": "80dbb69ed9ab3d13cdea1cc3c3811c0dc982614c36e897896a9fac237ab46eae",
    "chunks": [
     {
      "candidates": [
@@ -24,9 +24,9 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_10409232754901509057",
+           "id": "call_11066179937714197276",
            "args": {
-            "instruction": "What changed in the latest FastAPI release?"
+            "instruction": "What changed in the latest fastapi release?"
            },
            "name": "transfer_to_news"
           }
@@ -39,15 +39,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 4,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 25,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4095
+      "total_token_count": 4262
      }
     },
     {
@@ -67,15 +67,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 26,
-      "prompt_token_count": 4091,
+      "candidates_token_count": 25,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4117
+      "total_token_count": 4262
      }
     }
    ]

@@ -10,14 +10,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923897,
+ "recorded_at": 1797936739,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "039f2ec6ac37ef6f868b2b2dabfdd3b57eaff8f9843b73833b406c96cf8947ef",
+   "request": "8b7da9dedadbc39269680b3c9d3cb338aeda07b1f3a9b80611ee6e4679f0edc4",
    "chunks": [
     {
      "candidates": [
@@ -26,9 +26,9 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_16435222590923276878",
+           "id": "call_18176251541845478967",
            "args": {
-            "instruction": "Save a memory: user prefers window seats."
+            "instruction": "Save memory: Prefers window seats."
            },
            "name": "transfer_to_search"
           }
@@ -41,15 +41,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 26,
-      "prompt_token_count": 4113,
+      "candidates_token_count": 25,
+      "prompt_token_count": 4259,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4113
+        "token_count": 4259
        }
       ],
-      "total_token_count": 4139
+      "total_token_count": 4284
      }
     },
     {
@@ -59,9 +59,9 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_16435222590923278593",
+           "id": "call_18176251541845478776",
            "args": {
-            "instruction": "Add task to book the Delhi flight."
+            "instruction": "Add task: book the Delhi flight."
            },
            "name": "transfer_to_tasks"
           }
@@ -74,15 +74,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 51,
-      "prompt_token_count": 4113,
+      "candidates_token_count": 50,
+      "prompt_token_count": 4259,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4113
+        "token_count": 4259
        }
       ],
-      "total_token_count": 4164
+      "total_token_count": 4309
      }
     },
     {
@@ -92,7 +92,7 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_16435222590923280308",
+           "id": "call_18176251541845478585",
            "args": {
             "instruction": "Create a note with the hotel address: 12 Ring Road."
            },
@@ -107,15 +107,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 82,
-      "prompt_token_count": 4113,
+      "candidates_token_count": 81,
+      "prompt_token_count": 4259,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4113
+        "token_count": 4259
        }
       ],
-      "total_token_count": 4195
+      "total_token_count": 4340
      }
     },
     {
@@ -135,15 +135,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 82,
-      "prompt_token_count": 4113,
+      "candidates_token_count": 81,
+      "prompt_token_count": 4259,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4113
+        "token_count": 4259
        }
       ],
-      "total_token_count": 4195
+      "total_token_count": 4340
      }
     }
    ]

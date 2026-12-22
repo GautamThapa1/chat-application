@@ -173,7 +173,7 @@ def isolated(folder: Path) -> Iterator[int]:
 
 def _route(case: dict, client: Any, user_id: int) -> tuple[str, list[str]]:
     # Offered in every case, as in a live run, so each is routed by the full prompt.
-    eval_documents_port.use([{"title": "Lease", "pages": ["Rent."]}])
+    eval_documents_port.use(eval_documents_port.FOR_ROUTING)
     record = asyncio.run(evaluate_routing.route_case(case, client.aio, MODEL, user_id))
     if evaluate_routing.passed(case, record):
         return record["error"], []

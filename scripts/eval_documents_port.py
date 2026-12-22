@@ -24,8 +24,8 @@ class EvalDocuments:
                  "title": document["title"], "text": text}
                 for n, text in enumerate(document["pages"])]
 
-    def has_documents(self, user_id: int) -> bool:
-        return bool(self._documents)
+    def document_titles(self, user_id: int) -> list[str]:
+        return [d["title"] for d in self._documents.values()]
 
     def list_documents(self, user_id: int) -> list[dict]:
         return [{"document_id": i, "title": d["title"], "pages": len(d["pages"]),
@@ -45,6 +45,11 @@ class EvalDocuments:
         return {"title": passages[0]["title"], "pages": len(passages),
                 "total_chunks": len(passages),
                 "passages": passages[from_chunk:from_chunk + _PASSAGES_PER_READ]}
+
+
+# What the routing cases' user has uploaded: the router reads only the titles.
+FOR_ROUTING = [{"title": title, "pages": ["Rent."]}
+               for title in ("Lease", "juniper-house-handbook.pdf", "Gas boiler manual.pdf")]
 
 
 def use(documents: list[dict]) -> None:

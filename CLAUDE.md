@@ -51,7 +51,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
   Gemini answers to the real code and fail CI when a case that passed when recorded fails now. They
   cannot judge a new prompt or model: a case shows as stale, and is not held against the build, when
   its text, the model, or the shipped prompt or tools of an agent it used changed (`shipped_prompts`).
-  Recorded so far: the core routing cases and ten agent cases; the rest show as not recorded. After changing a prompt, a tool declaration or the model, run the
+  Recorded so far: the core routing cases, seven documents ones and ten agent cases; the rest show as not recorded. After changing a prompt, a tool declaration or the model, run the
   live evaluation, then `record --stale`. Never record again only to make a failing case pass.
   Recordings are public: only made-up cases (web search is left out, it would hold page text).
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
@@ -359,7 +359,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `looks_like_instructions` only logs a count. No stored match gives the note "No stored news yet."
   There is no code fallback from news to web: a misroute answers that note.
 - **Documents** (only while `DOCUMENTS_ENABLED` is on and the user has at least one, asked each turn
-  with a 2 s timeout, `document_tools.offered`; a failure means not offered): `transfer_to_documents`
+  with a 2 s timeout, `document_tools.titles`; a failure means not offered). The router reads the
+  newest 30 titles (`document_titles_lines`: quoted, cut to 100 characters, last in its prompt), so a
+  question naming one goes there and not to the web. `transfer_to_documents`
   is a tool specialist with three read-only tools ([document_tools.py](backend/llm/document_tools.py)):
   `list_documents`, `search_documents` and `read_document` (in order, for summaries). An id must come
   from a result of this turn. Passages share the turn's numbering with news (`TurnControl.news_sources`);

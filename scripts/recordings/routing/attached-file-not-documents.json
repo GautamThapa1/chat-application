@@ -1,0 +1,130 @@
+{
+ "case": {
+  "id": "attached-file-not-documents",
+  "message": "What is the total on the receipt attached to this message?",
+  "expect": []
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797936510,
+ "passed": true,
+ "prompts": {
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
+ },
+ "calls": [
+  {
+   "request": "de4b3d39e462691686a0733db103c4319dd77f25b06d78ff370e9846d527bed4",
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "Please"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 1,
+      "prompt_token_count": 4241,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4241
+       }
+      ],
+      "total_token_count": 4242
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " attach the receipt or share its details so I can take a look and find the total for you"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 20,
+      "prompt_token_count": 4241,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4241
+       }
+      ],
+      "total_token_count": 4261
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "!"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 21,
+      "prompt_token_count": 4241,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4241
+       }
+      ],
+      "total_token_count": 4262
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 21,
+      "prompt_token_count": 4241,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4241
+       }
+      ],
+      "total_token_count": 4262
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

@@ -96,8 +96,8 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
             passages=map(_passage, read["passages"]))
 
     async def HasDocuments(self, request, context):
-        return rag_pb2.HasDocumentsResponse(
-            any=await _call(context, documents.has_any, current_user_id()))
+        titles = await _call(context, documents.titles, current_user_id())
+        return rag_pb2.HasDocumentsResponse(any=bool(titles), titles=titles)
 
     async def DocumentUsage(self, request, context):
         found = await _call(context, documents.usage, documents.quota_day(time.time()),

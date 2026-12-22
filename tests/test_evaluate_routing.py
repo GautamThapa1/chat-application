@@ -165,8 +165,8 @@ def test_documents_are_offered_for_a_run_that_expects_them():
 
     try:
         ev.documents_on_for([{"id": "a", "expect": ["tasks"]}])
-        assert ports.documents() is None and not document_tools.offered(1)
+        assert ports.documents() is None and not document_tools.titles(1)
         ev.documents_on_for([{"id": "a", "expect": ["documents"]}])
-        assert document_tools.offered(1)
+        assert document_tools.titles(1)
     finally:
         ports.set_default_documents(None)

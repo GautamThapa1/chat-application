@@ -1,0 +1,84 @@
+{
+ "case": {
+  "id": "document-title-word-task",
+  "message": "Remind me to call the boiler engineer tomorrow",
+  "expect": [
+   "tasks"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797936572,
+ "passed": true,
+ "prompts": {
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
+ },
+ "calls": [
+  {
+   "request": "ce015ec2fa555b1cba70be4e6de46353b5a3d4d7245a191f8301a20b210485ef",
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_12340976270421054281",
+           "args": {
+            "instruction": "Add task: call the boiler engineer, due tomorrow (Wednesday, 2026-12-23)."
+           },
+           "name": "transfer_to_tasks"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 42,
+      "prompt_token_count": 4238,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4238
+       }
+      ],
+      "total_token_count": 4280
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 42,
+      "prompt_token_count": 4238,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4238
+       }
+      ],
+      "total_token_count": 4280
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

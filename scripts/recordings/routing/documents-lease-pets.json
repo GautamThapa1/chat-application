@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923980,
+ "recorded_at": 1797936849,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "8af5be97a70fc61d99eda06098eb3b75261a7d2050f609c86bd012f0b2d3b750",
+   "request": "33475509a45efe0bd07f689846c5404336495d9abb087a8189180812e0b0ddfc",
    "chunks": [
     {
      "candidates": [
@@ -24,7 +24,7 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_16531548288482697297",
+           "id": "call_16883172252001440562",
            "args": {
             "instruction": "What does the lease say about keeping pets?"
            },
@@ -39,15 +39,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 23,
-      "prompt_token_count": 4092,
+      "candidates_token_count": 26,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4115
+      "total_token_count": 4264
      }
     },
     {
@@ -67,15 +67,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 27,
-      "prompt_token_count": 4092,
+      "candidates_token_count": 26,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4119
+      "total_token_count": 4264
      }
     }
    ]

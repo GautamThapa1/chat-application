@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923959,
+ "recorded_at": 1797936819,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "c3ad1732a96d3c62bac746fa03a01d9ffc0a15cbe18299838c6b38885541007f",
+   "request": "ae5e74a0b6a8b2312be05872220ee8ff9d566a03e8b7632488c20229c3369652",
    "chunks": [
     {
      "candidates": [
@@ -24,12 +24,12 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_6123195051789245656",
+           "id": "call_15432989578262140268",
            "args": {
-            "start": "2026-01-01",
             "period": "this_year",
             "instruction": "Which books did I finish this year?",
-            "end": "2026-12-22"
+            "start": "2026-01-01",
+            "end": "2026-12-31"
            },
            "name": "transfer_to_book_question"
           }
@@ -43,14 +43,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 65,
-      "prompt_token_count": 4091,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4156
+      "total_token_count": 4302
      }
     },
     {
@@ -71,14 +71,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 65,
-      "prompt_token_count": 4091,
+      "prompt_token_count": 4237,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4091
+        "token_count": 4237
        }
       ],
-      "total_token_count": 4156
+      "total_token_count": 4302
      }
     }
    ]

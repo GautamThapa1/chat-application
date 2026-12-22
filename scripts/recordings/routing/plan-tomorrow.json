@@ -11,14 +11,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923913,
+ "recorded_at": 1797936760,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "4f0b03b1799ffa169bb4b8b88eb9a88989122855f4b42cc965e5c6dea9082b5b",
+   "request": "d5cffeb4d0a96dc0d5620833cae5c608ce467bb393c90d4e71d50abcd48ef9db",
    "chunks": [
     {
      "candidates": [
@@ -37,14 +37,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 1,
-      "prompt_token_count": 4092,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4093
+      "total_token_count": 4239
      }
     },
     {
@@ -53,7 +53,7 @@
        "content": {
         "parts": [
          {
-          "text": " sounds like a big project! Cleaning out the garage is a great way to reclaim"
+          "text": " sounds like a big project! Good luck with getting the garage cleaned out tomorrow."
          }
         ],
         "role": "model"
@@ -64,14 +64,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 17,
-      "prompt_token_count": 4092,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4109
+      "total_token_count": 4255
      }
     },
     {
@@ -80,7 +80,7 @@
        "content": {
         "parts": [
          {
-          "text": " some space. Good luck with it tomorrow—let me know if you want me to add a reminder or task for it!"
+          "text": " Let me know if you need help organizing anything."
          }
         ],
         "role": "model"
@@ -90,15 +90,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 42,
-      "prompt_token_count": 4092,
+      "candidates_token_count": 27,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4134
+      "total_token_count": 4265
      }
     },
     {
@@ -118,15 +118,15 @@
      ],
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
-      "candidates_token_count": 42,
-      "prompt_token_count": 4092,
+      "candidates_token_count": 27,
+      "prompt_token_count": 4238,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4092
+        "token_count": 4238
        }
       ],
-      "total_token_count": 4134
+      "total_token_count": 4265
      }
     }
    ]

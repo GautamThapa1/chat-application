@@ -1,0 +1,211 @@
+{
+ "case": {
+  "id": "direct-not-documents",
+  "message": "What is a lease?",
+  "expect": []
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797936529,
+ "passed": true,
+ "prompts": {
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
+ },
+ "calls": [
+  {
+   "request": "6a68d90870a92338dfba4223c8cfe80d15aad342d90430d69f24b03753f43631",
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "A lease is a"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 4,
+      "prompt_token_count": 4234,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4234
+       }
+      ],
+      "total_token_count": 4238
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " legal contract between a property owner (the landlord) and a tenant that"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 4234,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4234
+       }
+      ],
+      "total_token_count": 4252
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " grants"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 19,
+      "prompt_token_count": 4234,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4234
+       }
+      ],
+      "total_token_count": 4253
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " the tenant the right to use and occupy a property for a specified period in exchange for regular"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 37,
+      "prompt_token_count": 4234,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4234
+       }
+      ],
+      "total_token_count": 4271
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " payments (rent). \n\nIt outlines the terms and conditions of the rental agreement, including the duration of the tenancy, the monthly"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 63,
+      "prompt_token_count": 4234,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4234
+       }
+      ],
+      "total_token_count": 4297
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " rent amount, security deposits, rules regarding pets or alterations, and the responsibilities of both parties for maintenance and utilities."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 87,
+      "prompt_token_count": 4234,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4234
+       }
+      ],
+      "total_token_count": 4321
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 87,
+      "prompt_token_count": 4234,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4234
+       }
+      ],
+      "total_token_count": 4321
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

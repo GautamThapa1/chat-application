@@ -13,14 +13,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923876,
+ "recorded_at": 1797936720,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "33d7d196fe52dee21915c40e64cdc3970afaf0fe777bfdae77200fc86364e5a2",
+   "request": "afb7b0b1b43a24dc45015448f39d38d54512e28fdf16820a4c29668c9b630a68",
    "chunks": [
     {
      "candidates": [
@@ -29,7 +29,7 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_1199909081902804837",
+           "id": "call_16441714465744296962",
            "args": {
             "instruction": "What are the latest treatments for type 2 diabetes?"
            },
@@ -45,14 +45,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 28,
-      "prompt_token_count": 4102,
+      "prompt_token_count": 4248,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4102
+        "token_count": 4248
        }
       ],
-      "total_token_count": 4130
+      "total_token_count": 4276
      }
     },
     {
@@ -73,14 +73,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 28,
-      "prompt_token_count": 4102,
+      "prompt_token_count": 4248,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4102
+        "token_count": 4248
        }
       ],
-      "total_token_count": 4130
+      "total_token_count": 4276
      }
     }
    ]

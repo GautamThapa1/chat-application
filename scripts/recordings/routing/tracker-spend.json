@@ -8,14 +8,14 @@
   ]
  },
  "model": "gemini-3.5-flash-lite",
- "recorded_at": 1797923924,
+ "recorded_at": 1797936768,
  "passed": true,
  "prompts": {
-  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+  "router with documents": "7593928d1b3fa83f1280a8f5e6d84f411232f21e188ce8680e89b4d48ea8042b"
  },
  "calls": [
   {
-   "request": "8f02cb97b2a41b8c93afeca950c2c57aee62af2b20df43cdfe048a29772de66b",
+   "request": "a1ede1792c85651be5c0738ba28e70da1f3aecda636616566e81cf2c3cc9a079",
    "chunks": [
     {
      "candidates": [
@@ -24,7 +24,7 @@
         "parts": [
          {
           "function_call": {
-           "id": "call_16129868589567196283",
+           "id": "call_6091856553622736307",
            "args": {
             "instruction": "Log 450 spent on lunch."
            },
@@ -40,14 +40,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 27,
-      "prompt_token_count": 4090,
+      "prompt_token_count": 4236,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4090
+        "token_count": 4236
        }
       ],
-      "total_token_count": 4117
+      "total_token_count": 4263
      }
     },
     {
@@ -68,14 +68,14 @@
      "model_version": "gemini-3.5-flash-lite",
      "usage_metadata": {
       "candidates_token_count": 27,
-      "prompt_token_count": 4090,
+      "prompt_token_count": 4236,
       "prompt_tokens_details": [
        {
         "modality": "TEXT",
-        "token_count": 4090
+        "token_count": 4236
        }
       ],
-      "total_token_count": 4117
+      "total_token_count": 4263
      }
     }
    ]

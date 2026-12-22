@@ -153,9 +153,9 @@ def test_no_rpc_gives_a_user_anothers_text(index, run_rag, monkeypatch):
         read = await stub.ReadDocument(rag_pb2.ReadDocumentRequest(document_id=doc),
                                        metadata=meta(1))
         assert (read.title, read.total_chunks, len(read.passages)) == ("a.txt", 1, 1)
-        for user, expected in ((1, True), (2, False)):
-            assert (await stub.HasDocuments(rag_pb2.HasDocumentsRequest(),
-                                            metadata=meta(user))).any is expected
+        for user, expected in ((1, ["a.txt"]), (2, [])):
+            has = await stub.HasDocuments(rag_pb2.HasDocumentsRequest(), metadata=meta(user))
+            assert (has.any, list(has.titles)) == (bool(expected), expected)
 
     run_rag(scenario)
 
@@ -203,3 +203,11 @@ def test_a_failed_count_does_not_fail_the_search(index, monkeypatch, caplog):
     monkeypatch.setattr(documents, "count_question", broken)
     assert texts(search(1, "lodging cost", 0, 6, index, embed)) == ["The rent is due monthly."]
     assert "MARKER" not in caplog.text
+
+
+def test_titles_are_the_users_newest_first():
+    for user, name in ((1, "old.txt"), (2, "theirs.txt"), (1, "new.txt")):
+        documents.add(user, name, name.encode())
+    assert documents.titles(1) == ["new.txt", "old.txt"]
+    assert documents.titles(1, limit=1) == ["new.txt"]
+    assert documents.titles(3) == []

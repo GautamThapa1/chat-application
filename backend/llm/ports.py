@@ -175,7 +175,7 @@ class DocumentsPort(Protocol):
     def read_document(self, user_id: int, document_id: int, from_chunk: int = 0,
                       max_chars: int = 12000) -> dict: ...
     def list_documents(self, user_id: int) -> list[dict]: ...  # document_id, title, pages, status
-    def has_documents(self, user_id: int) -> bool: ...
+    def document_titles(self, user_id: int) -> list[str]: ...  # newest first; empty: none
 
 
 _documents: DocumentsPort | None = None
