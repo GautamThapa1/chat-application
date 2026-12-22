@@ -73,16 +73,18 @@ ALLOWED = {
     "backend.llm": (),
     "backend.sqlcipher": (),
     "backend.internal_auth": (),
+    "backend.text_match": (),
     "backend.db_backup": ("backend.sqlcipher",),
     "backend.auth": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
                      "backend.generated"),
     "backend.chat": ("backend.llm", "backend.sqlcipher", "backend.internal_auth",
                      "backend.db_backup", "backend.generated"),
     "backend.records": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
-                        "backend.generated"),
+                        "backend.generated", "backend.text_match"),
     # RAG makes its own embeddings, so it may use those two parts of the library.
     "backend.rag": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
-                    "backend.generated", "backend.llm.embeddings", "backend.llm.chunking"),
+                    "backend.generated", "backend.llm.embeddings", "backend.llm.chunking",
+                    "backend.text_match"),
     "backend.orchestrator": ("backend.generated", "backend.llm"),
 }
 

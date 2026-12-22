@@ -1,25 +1,18 @@
 """Word and meaning matching for journal search.
 
-Kept in step with chat's search_text.py and vectors.py, which records may not
-import (tests/test_layout.py). The caller embeds the topic (records calls no
-outside API) and passes the vector in.
+The caller embeds the topic (records calls no outside API) and passes the
+vector in. Keyword scoring is shared with the RAG service (backend/text_match.py).
 """
 
 import hashlib
 import math
-import re
 
 import numpy as np
 
+from backend.text_match import keyword_score
+
 MIN_SIMILARITY: float | None = None
 _FORMAT = "<f4"
-_STOPWORDS = frozenset(
-    "a about all am an and any are as at be been but by can could did do does for "
-    "from had has have how i if in is it its me my no not of on or our should so "
-    "tell that the their them there these they this those to was we were what when "
-    "where which who why will with would you your".split()
-)
-
 
 def content_hash(title: str, content: str) -> str:
     """The same hash chat's embeddings use (title, blank line, content)."""
@@ -49,33 +42,6 @@ def cosine_similarities(query: list[float], blobs: list[bytes]) -> list[float]:
     scores = np.divide(matrix @ target, lengths, out=np.zeros(len(blobs), dtype=_FORMAT),
                        where=lengths > 0)
     return scores.tolist()
-
-
-def _words(text: str) -> list[str]:
-    return re.findall(r"\w+", text.casefold())
-
-
-def _forms(word: str) -> set[str]:
-    forms = {word}
-    if len(word) > 3 and word.endswith("s"):
-        forms.add(word[:-1])
-        if word.endswith("es"):
-            forms.add(word[:-2])
-    return forms
-
-
-def keyword_score(query: str, title: str, content: str) -> float:
-    """1.0 if the whole query appears, else the share of its words that do."""
-    phrase = query.strip().casefold()
-    if not phrase:
-        return 0.0
-    if phrase in title.casefold() or phrase in content.casefold():
-        return 1.0
-    terms = [w for w in dict.fromkeys(_words(query)) if w not in _STOPWORDS]
-    if not terms:
-        return 0.0
-    present = set().union(*(_forms(word) for word in _words(f"{title}\n{content}")))
-    return sum(bool(_forms(term) & present) for term in terms) / len(terms)
 
 
 def is_relevant(similarity: float | None, score: float) -> bool:
