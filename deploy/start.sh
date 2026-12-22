@@ -44,6 +44,7 @@ run_rag() {
   trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; exit 0' TERM INT
   while true; do
     RAG_BIND=127.0.0.1:50054 RAG_DB_PATH="${RAG_DB_PATH:-/data/rag.db}" \
+      RAG_FILES_DB_PATH="${RAG_FILES_DB_PATH:-/data/rag-files.db}" \
       python -m backend.rag.main &
     child=$!
     wait "$child" || true

@@ -4,7 +4,7 @@ holds the documents; while it is down only these routes answer 503."""
 import os
 
 import grpc
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from backend.generated import rag_pb2
@@ -19,6 +19,7 @@ DEFAULT_RAG_TARGET = "127.0.0.1:50054"
 DEFAULT_MAX_BYTES = 4_000_000  # as in the RAG service, which checks it again
 MAX_FILENAME_CHARS = 255
 TIMEOUT_SECONDS = 10
+FILE_TIMEOUT_SECONDS = 30
 UPLOAD_TIMEOUT_SECONDS = 120  # reading a long PDF on a small host
 
 
@@ -55,7 +56,7 @@ def _document(doc) -> dict:
     return {"id": doc.id, "title": doc.title, "kind": doc.kind, "pages": doc.pages,
             "size_bytes": doc.size_bytes, "status": doc.status, "chunks": doc.chunks,
             "chunks_done": doc.chunks_done, "created_at": doc.created_at,
-            "embed_calls": doc.embed_calls}
+            "embed_calls": doc.embed_calls, "has_file": doc.has_file}
 
 
 @router.get("")
@@ -117,6 +118,20 @@ async def retry_document(request: Request, document_id: int = Path(gt=0)):
         request, "RetryDocument", rag_pb2.DocumentRef(document_id=document_id), who))
 
 
+@router.get("/{document_id}/file")
+async def get_file(request: Request, document_id: int = Path(gt=0)):
+    """The PDF, for the browser's own viewer to draw. Never inline: opened
+    directly it downloads, under a name we make."""
+    who = await _identity(request)
+    found = await _call(request, "GetDocumentFile", rag_pb2.DocumentRef(document_id=document_id),
+                        who, FILE_TIMEOUT_SECONDS)
+    return Response(content=found.data, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="document-{document_id}.pdf"',
+        "Content-Security-Policy": "sandbox",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store"})
+
+
 @router.get("/{document_id}/passages/{chunk_no}")
 async def get_passage(request: Request, document_id: int = Path(gt=0),
                       chunk_no: int = Path(ge=0, le=1_000_000)):
@@ -124,4 +139,5 @@ async def get_passage(request: Request, document_id: int = Path(gt=0),
     who = await _identity(request)
     found = await _call(request, "GetDocumentPassage", rag_pb2.GetDocumentPassageRequest(
         document_id=document_id, chunk_no=chunk_no), who)
-    return {"title": found.title, "page": found.page, "text": found.text}
+    return {"title": found.title, "page": found.page, "text": found.text,
+            "has_file": found.has_file}

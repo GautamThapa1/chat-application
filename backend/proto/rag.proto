@@ -16,6 +16,8 @@ service RagService {
   // Index a failed document again; any other is returned as it is.
   rpc RetryDocument(DocumentRef) returns (Document);
   rpc GetDocumentPassage(GetDocumentPassageRequest) returns (Passage);
+  // The PDF as it was uploaded. NOT_FOUND if it was not kept.
+  rpc GetDocumentFile(DocumentRef) returns (DocumentFile);
 
   // Answering: passages by meaning and keywords, a document in order, and
   // whether the user has any document at all. Read-only.
@@ -29,7 +31,7 @@ service RagService {
 
 message AddDocumentRequest {
   string filename = 1;
-  bytes data = 2;  // read once for its text, never stored
+  bytes data = 2;  // a PDF is kept, for GetDocumentFile; of a text file only its text
 }
 
 message Document {
@@ -43,6 +45,12 @@ message Document {
   int32 chunks_done = 8;
   string created_at = 9;  // UTC, YYYY-MM-DD HH:MM:SS
   int32 embed_calls = 10;  // embedding calls Gemini answered for it
+  bool has_file = 11;  // GetDocumentFile can answer
+}
+
+message DocumentFile {
+  bytes data = 1;
+  string title = 2;
 }
 
 message ListDocumentsRequest {
@@ -78,6 +86,7 @@ message Passage {
   int32 page = 3;  // 0 for text files
   string title = 4;
   string text = 5;
+  bool has_file = 6;  // set by GetDocumentPassage only
 }
 
 message SearchDocumentsRequest {

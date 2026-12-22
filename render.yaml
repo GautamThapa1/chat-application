@@ -26,6 +26,8 @@ services:
         value: "1"
       - key: RAG_DB_PATH
         value: /data/rag.db   # the RAG service's own file (backed up as rag.db.enc)
+      - key: RAG_FILES_DB_PATH
+        value: /data/rag-files.db   # the uploaded PDFs (backed up as rag-files.db.enc)
       # :memory: searches the vectors in rag.db, with no Qdrant. For Qdrant Cloud put its
       # URL here instead and add QDRANT_API_KEY in the dashboard.
       - key: QDRANT_URL

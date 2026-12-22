@@ -10,7 +10,7 @@ import grpc
 
 from backend.generated import rag_pb2, rag_pb2_grpc
 from backend.internal_auth import InternalInterceptor, current_user_id
-from backend.rag import documents, limits, search, store
+from backend.rag import documents, files, limits, search, store
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +33,42 @@ def _passage(row: dict) -> rag_pb2.Passage:
                               ("document_id", "chunk_no", "page", "title", "text")})
 
 
+def _documents(found: list[dict]) -> list[rag_pb2.Document]:
+    """As sent: whether each has a file, not the key it is kept under."""
+    kept = files.kept([doc["document_key"] for doc in found])
+    return [rag_pb2.Document(has_file=doc["document_key"] in kept, **{
+        name: value for name, value in doc.items() if name != "document_key"}) for doc in found]
+
+
+def _add(user_id: int, filename: str, data: bytes) -> rag_pb2.Document:
+    doc = documents.add(user_id, filename, data)
+    if doc["kind"] == "pdf":  # also one added before files were kept
+        files.keep(user_id, doc["document_key"], data)
+    return _documents([doc])[0]
+
+
+def _file(user_id: int, document_id: int) -> rag_pb2.DocumentFile:
+    key, title = documents.file_ref(user_id, document_id)
+    data = files.read(user_id, key)
+    if data is None:
+        raise store.NotFound("This document's file was not kept.")
+    return rag_pb2.DocumentFile(data=data, title=title)
+
+
+def _one(work):
+    """`work` answers one document: the same, ready to send."""
+    return lambda *args: _documents([work(*args)])[0]
+
+
 class RagServicer(rag_pb2_grpc.RagServiceServicer):
     def __init__(self, index=None, worker=None, embed_query=None):
         self._index, self._worker, self._embed_query = index, worker, embed_query
 
     def _forget_points(self, document_key: str) -> None:
         """The document is gone from rag.db already, so a failure here only
-        leaves points that no search uses, until the next reconcile."""
+        leaves points that no search uses, until the next reconcile, and a file
+        nobody can ask for, until the next start."""
+        files.forget(document_key)
         if self._index is None:
             return
         try:
@@ -50,18 +79,19 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
                 self._worker.request_reconcile()
 
     async def AddDocument(self, request, context):
-        return rag_pb2.Document(**await _call(
-            context, documents.add, current_user_id(), request.filename, request.data))
+        return await _call(context, _add, current_user_id(), request.filename, request.data)
 
     async def ListDocuments(self, request, context):
-        found, total = await _call(
-            context, documents.list_documents, current_user_id(), request.query,
-            request.limit or documents.PAGE, request.offset)
-        return rag_pb2.Documents(documents=[rag_pb2.Document(**d) for d in found], total=total)
+        def page(*args):
+            found, total = documents.list_documents(*args)
+            return rag_pb2.Documents(documents=_documents(found), total=total)
+
+        return await _call(context, page, current_user_id(), request.query,
+                           request.limit or documents.PAGE, request.offset)
 
     async def RenameDocument(self, request, context):
-        return rag_pb2.Document(**await _call(
-            context, documents.rename, current_user_id(), request.document_id, request.title))
+        return await _call(context, _one(documents.rename), current_user_id(),
+                           request.document_id, request.title)
 
     async def DeleteDocument(self, request, context):
         key = await _call(context, documents.delete, current_user_id(), request.document_id)
@@ -69,13 +99,20 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
         return rag_pb2.Deleted()
 
     async def RetryDocument(self, request, context):
-        return rag_pb2.Document(**await _call(
-            context, documents.retry, current_user_id(), request.document_id))
+        return await _call(context, _one(documents.retry), current_user_id(),
+                           request.document_id)
+
+    async def GetDocumentFile(self, request, context):
+        return await _call(context, _file, current_user_id(), request.document_id)
 
     async def GetDocumentPassage(self, request, context):
-        return rag_pb2.Passage(**await _call(
-            context, documents.passage, current_user_id(), request.document_id,
-            request.chunk_no))
+        def find(*args):
+            row = documents.passage(*args)
+            key = row.pop("document_key")
+            return rag_pb2.Passage(has_file=key in files.kept([key]), **row)
+
+        return await _call(context, find, current_user_id(), request.document_id,
+                           request.chunk_no)
 
     async def SearchDocuments(self, request, context):
         def find(user_id):

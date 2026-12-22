@@ -20,7 +20,7 @@ from backend.llm.embeddings import (
     embedding_model,
 )
 from backend.rag import index as vectors
-from backend.rag import store
+from backend.rag import documents, files, store
 from backend.rag.server import create_server
 from backend.rag.worker import IndexWorker
 
@@ -35,9 +35,34 @@ def rag_backup(objects, prefix, interval):
         connect=store.get_connection)
 
 
+def files_backup(objects, prefix, interval):
+    """Snapshots of the kept PDFs, apart: they change far less often."""
+    return db_backup.DatabaseBackup(
+        objects, prefix=prefix, interval=interval, name="rag-files.db",
+        owner_name="rag-files-owner.json", path=lambda: files.DB_PATH,
+        connect=files.get_connection)
+
+
+def _open_files():
+    """The file store's backup, or None. Its failure leaves the PDFs out, never
+    the service: without its snapshot it is not backed up, so the good one stays."""
+    backup = db_backup.from_env(files_backup)
+    if backup is not None:
+        try:
+            backup.restore_and_claim()
+        except Exception as exc:
+            logger.error("Could not restore the kept PDFs (%s); they are not backed up "
+                         "until the next start.", type(exc).__name__)
+            backup = None
+    files.init_db()
+    files.purge(documents.keys())
+    return backup
+
+
 async def main() -> None:
     load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     store.DB_PATH = os.getenv("RAG_DB_PATH", store.DB_PATH)
+    files.DB_PATH = os.getenv("RAG_FILES_DB_PATH", files.DB_PATH)
     from shared_common.common.log import setup_logging
 
     setup_logging("rag-service")
@@ -48,6 +73,7 @@ async def main() -> None:
     if backup is not None:
         await asyncio.to_thread(backup.restore_and_claim)
     await asyncio.to_thread(store.init_db)
+    backups = [backup, await asyncio.to_thread(_open_files)]
     host, _, port = os.getenv("RAG_BIND", "127.0.0.1:50054").rpartition(":")
     gemini = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
                           http_options=types.HttpOptions(timeout=20_000))
@@ -67,8 +93,9 @@ async def main() -> None:
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, _on_sigterm)
     await server.start()
     worker.start()
-    if backup is not None:
-        backup.start()
+    for each in backups:
+        if each is not None:
+            each.start()
     logger.info("RagService listening on %s:%s", host, port)
     try:
         await server.wait_for_termination()
@@ -77,8 +104,9 @@ async def main() -> None:
             await task
         await server.stop(grace=1)
         await asyncio.to_thread(worker.stop)
-        if backup is not None:  # Render wipes the disk: keep the last changes
-            await asyncio.to_thread(backup.stop)
+        for each in backups:  # Render wipes the disk: keep the last changes
+            if each is not None:
+                await asyncio.to_thread(each.stop)
 
 
 if __name__ == "__main__":

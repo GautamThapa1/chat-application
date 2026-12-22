@@ -8,14 +8,16 @@ import pytest
 
 from backend.chat.grpc_test_support import internal_metadata
 from backend.rag import server as rag_server
-from backend.rag import store
+from backend.rag import files, store
 
 
 @pytest.fixture
 def rag_db(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_KEY", "rag-test-key")
     monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "rag.db"))
+    monkeypatch.setattr(files, "DB_PATH", str(tmp_path / "rag-files.db"))
     store.init_db()
+    files.init_db()
     return tmp_path / "rag.db"
 
 

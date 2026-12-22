@@ -23,6 +23,7 @@ plain file or volume).
 import json
 import logging
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -77,15 +78,25 @@ class S3Store:
         self._client.put_object(Bucket=self._bucket, Key=key, Body=data)
 
     def download_file(self, key: str, path: str) -> bool:
-        data = self.get_bytes(key)
-        if data is None:
-            return False
+        """In pieces: a file of kept PDFs is too large to hold in memory."""
+        from botocore.exceptions import ClientError
+
+        try:
+            body = self._client.get_object(Bucket=self._bucket, Key=key)["Body"]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                return False
+            raise
         with open(path, "wb") as file:
-            file.write(data)
+            shutil.copyfileobj(body, file, 1024 * 1024)
         return True
 
     def upload_file(self, path: str, key: str) -> None:
-        self._client.upload_file(path, self._bucket, key)
+        from boto3.s3.transfer import TransferConfig
+
+        # Two 8 MB parts at a time (ten by default), for a host with little memory.
+        self._client.upload_file(path, self._bucket, key,
+                                 Config=TransferConfig(max_concurrency=2))
 
 
 class DatabaseBackup:

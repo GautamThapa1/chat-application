@@ -66,7 +66,7 @@ _SELECT = """SELECT d.*,
       WHERE c.document_id = d.id AND c.indexed = 1) AS chunks_done
     FROM documents d"""
 _FIELDS = ("id", "title", "kind", "pages", "size_bytes", "status", "chunks", "chunks_done",
-           "created_at", "embed_calls")
+           "created_at", "embed_calls", "document_key")
 
 
 def create_tables(conn) -> None:
@@ -223,7 +223,7 @@ def retry(user_id: int, document_id: int) -> dict:
 
 def passage(user_id: int, document_id: int, chunk_no: int) -> dict:
     row = store.read(lambda conn: conn.execute(
-        """SELECT c.document_id, c.chunk_no, c.page, d.title, c.text
+        """SELECT c.document_id, c.chunk_no, c.page, d.title, c.text, d.document_key
            FROM document_chunks c JOIN documents d ON d.id = c.document_id
            WHERE c.document_id = ? AND c.chunk_no = ? AND d.user_id = ?""",
         (document_id, chunk_no, user_id)).fetchone())
@@ -245,6 +245,18 @@ def document_key(user_id: int, document_id: int) -> str:
     if row is None:
         raise store.NotFound("Document not found.")
     return row["document_key"]
+
+
+def file_ref(user_id: int, document_id: int) -> tuple[str, str]:
+    """(key, title) of the user's document."""
+    doc = store.read(lambda conn: _get(conn, user_id, document_id))
+    return doc["document_key"], doc["title"]
+
+
+def keys() -> set[str]:
+    """The key of every document, of all users (to clean the file store)."""
+    return {row[0] for row in store.read(
+        lambda conn: conn.execute("SELECT document_key FROM documents").fetchall())}
 
 
 def ready_passages(user_id: int, document_id: int = 0) -> list[dict]:

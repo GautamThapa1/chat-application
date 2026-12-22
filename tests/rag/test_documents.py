@@ -69,7 +69,7 @@ def test_a_pdf_keeps_its_page_numbers(rag_db):
     assert (doc["kind"], doc["pages"], doc["chunks"]) == ("pdf", 3, 2)
     assert documents.passage(1, doc["id"], 1) == {
         "document_id": doc["id"], "chunk_no": 1, "page": 3, "title": "lease.pdf",
-        "text": "Third page"}
+        "text": "Third page", "document_key": doc["document_key"]}
 
 
 def test_a_pdf_is_told_by_its_content_not_its_name(rag_db):

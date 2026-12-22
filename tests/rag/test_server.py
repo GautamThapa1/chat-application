@@ -68,6 +68,7 @@ def test_usage_and_documents_carry_the_embedding_counts(run_rag):
 def test_refuses_to_start_without_the_token(rag_db, monkeypatch):
     monkeypatch.setattr(rag_main, "load_dotenv", lambda *args: None)
     monkeypatch.setenv("RAG_DB_PATH", str(rag_db))
+    monkeypatch.setenv("RAG_FILES_DB_PATH", str(rag_db.parent / "rag-files.db"))
     monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
     with pytest.raises(RuntimeError, match="INTERNAL_SERVICE_TOKEN"):
         asyncio.run(rag_main.main())
@@ -78,6 +79,7 @@ def test_sigterm_takes_a_final_backup_after_the_server_stopped(rag_db, monkeypat
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     monkeypatch.setenv("RAG_DB_PATH", str(rag_db))
+    monkeypatch.setenv("RAG_FILES_DB_PATH", str(rag_db.parent / "rag-files.db"))
     monkeypatch.setenv("RAG_BIND", f"127.0.0.1:{port}")
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-token")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -112,7 +114,14 @@ def test_sigterm_takes_a_final_backup_after_the_server_stopped(rag_db, monkeypat
         asyncio.run(scenario())
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    assert events == ["restore", "start", ("stop", True)]
+    # rag.db and rag-files.db each have one
+    assert events == ["restore"] * 2 + ["start"] * 2 + [("stop", True)] * 2
+
+
+def test_the_two_databases_are_backed_up_under_their_own_names(rag_db):
+    made = [make(None, "p/", 60) for make in (rag_main.rag_backup, rag_main.files_backup)]
+    assert [(b._db_key, b._owner_key) for b in made] == [
+        ("p/rag.db.enc", "p/rag-owner.json"), ("p/rag-files.db.enc", "p/rag-files-owner.json")]
 
 
 def test_deleting_a_document_removes_its_points(rag_db):

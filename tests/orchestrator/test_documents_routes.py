@@ -17,7 +17,7 @@ from backend.generated import rag_pb2_grpc
 from backend.orchestrator import documents, notes
 from backend.orchestrator.rate_limit import limiter
 from backend.rag import server as rag_server
-from backend.rag import store
+from backend.rag import files, store
 from tests.orchestrator.fake_auth import FakeAuth
 
 
@@ -44,7 +44,9 @@ def _free_port() -> int:
 @pytest.fixture
 def rag_port(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "rag.db"))
+    monkeypatch.setattr(files, "DB_PATH", str(tmp_path / "rag-files.db"))
     store.init_db()
+    files.init_db()
     port = _free_port()
     server = ThreadedServer(lambda: rag_server.create_server(port=port, host="127.0.0.1"))
     channel = grpc.insecure_channel(f"127.0.0.1:{port}")
@@ -109,7 +111,7 @@ def test_upload_list_rename_read_and_delete(on, rag_port):
     assert api.patch(f"/api/documents/{doc['id']}", json={"title": "Lease"}).json()["title"] \
         == "Lease"
     assert api.get(f"/api/documents/{doc['id']}/passages/0").json() \
-        == {"title": "Lease", "page": 0, "text": "hello words"}
+        == {"title": "Lease", "page": 0, "text": "hello words", "has_file": False}
     assert api.post(f"/api/documents/{doc['id']}/retry").status_code == 200
     chat.ForgetUnparked.assert_not_awaited()
     assert api.delete(f"/api/documents/{doc['id']}").json() == {"deleted": doc["id"]}
@@ -178,3 +180,30 @@ def test_the_app_serves_the_routes():
     from backend.orchestrator import main
 
     assert "/api/documents" in main.app.openapi()["paths"]
+
+
+def test_a_pdf_is_only_ever_downloaded_never_shown_inline(on, rag_port):
+    from tests.rag.pdfs import make_pdf
+
+    api, _ = client(rag_port)
+    data = make_pdf("Rent is due.")
+    doc = upload(api, data, 'evil".pdf').json()
+    assert doc["has_file"] is True
+    assert api.get(f"/api/documents/{doc['id']}/passages/0").json()["has_file"] is True
+    answer = api.get(f"/api/documents/{doc['id']}/file")
+    assert (answer.status_code, answer.content) == (200, data)
+    assert {name: answer.headers[name] for name in (
+        "content-type", "content-disposition", "content-security-policy",
+        "x-content-type-options", "cache-control")} == {
+        "content-type": "application/pdf",
+        "content-disposition": f'attachment; filename="document-{doc["id"]}.pdf"',
+        "content-security-policy": "sandbox", "x-content-type-options": "nosniff",
+        "cache-control": "private, no-store"}
+    text = upload(api).json()
+    missing = api.get(f"/api/documents/{text['id']}/file")
+    assert (missing.status_code, missing.json()["detail"]) \
+        == (404, "This document's file was not kept.")
+    other, _ = client(rag_port, user_id=8)
+    assert other.get(f"/api/documents/{doc['id']}/file").status_code == 404
+    api.cookies.clear()
+    assert api.get(f"/api/documents/{doc['id']}/file").status_code == 401

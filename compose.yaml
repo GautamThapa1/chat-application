@@ -81,6 +81,9 @@ services:
       DATABASE_KEY: ${DATABASE_KEY:?Set DATABASE_KEY in .env}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
       RAG_DB_PATH: /data/rag.db
+      RAG_FILES_DB_PATH: /data/rag-files.db   # the uploaded PDFs, to open them again
+      DOCUMENT_FILES_USER_BYTES: ${DOCUMENT_FILES_USER_BYTES:-25000000}
+      DOCUMENT_FILES_TOTAL_BYTES: ${DOCUMENT_FILES_TOTAL_BYTES:-100000000}
       QDRANT_URL: http://qdrant:6333
       GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}   # embeddings only
       GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}

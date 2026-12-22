@@ -67,6 +67,11 @@ class RagServiceStub:
                 request_serializer=rag__pb2.GetDocumentPassageRequest.SerializeToString,
                 response_deserializer=rag__pb2.Passage.FromString,
                 _registered_method=True)
+        self.GetDocumentFile = channel.unary_unary(
+                '/rag.RagService/GetDocumentFile',
+                request_serializer=rag__pb2.DocumentRef.SerializeToString,
+                response_deserializer=rag__pb2.DocumentFile.FromString,
+                _registered_method=True)
         self.SearchDocuments = channel.unary_unary(
                 '/rag.RagService/SearchDocuments',
                 request_serializer=rag__pb2.SearchDocumentsRequest.SerializeToString,
@@ -135,6 +140,13 @@ class RagServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetDocumentFile(self, request, context):
+        """The PDF as it was uploaded. NOT_FOUND if it was not kept.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def SearchDocuments(self, request, context):
         """Answering: passages by meaning and keywords, a document in order, and
         whether the user has any document at all. Read-only.
@@ -194,6 +206,11 @@ def add_RagServiceServicer_to_server(servicer, server):
                     servicer.GetDocumentPassage,
                     request_deserializer=rag__pb2.GetDocumentPassageRequest.FromString,
                     response_serializer=rag__pb2.Passage.SerializeToString,
+            ),
+            'GetDocumentFile': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetDocumentFile,
+                    request_deserializer=rag__pb2.DocumentRef.FromString,
+                    response_serializer=rag__pb2.DocumentFile.SerializeToString,
             ),
             'SearchDocuments': grpc.unary_unary_rpc_method_handler(
                     servicer.SearchDocuments,
@@ -381,6 +398,33 @@ class RagService:
             '/rag.RagService/GetDocumentPassage',
             rag__pb2.GetDocumentPassageRequest.SerializeToString,
             rag__pb2.Passage.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetDocumentFile(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/GetDocumentFile',
+            rag__pb2.DocumentRef.SerializeToString,
+            rag__pb2.DocumentFile.FromString,
             options,
             channel_credentials,
             insecure,
