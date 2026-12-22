@@ -1873,3 +1873,39 @@ a.attachment-file:hover { border-color: var(--muted); }
   .documents-panel { padding: 16px 12px; }
   .documents-upload { align-items: flex-start; }
 }
+
+/* The attach button's menu, and the line above the input for a document added there. */
+.attach { position: relative; flex: none; }
+.attach-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: -8px;
+  z-index: 5;
+  display: grid;
+  min-width: 210px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.attach-menu button { padding: 9px 12px; border-radius: var(--radius-sm); font-size: 14px; text-align: left; }
+.attach-menu button:hover:not(:disabled),
+.attach-menu button:focus-visible { background: var(--hover); }
+.document-line {
+  position: relative; /* above the composer's fade */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 4px 6px 4px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: 13px;
+}
+.document-line svg.icon { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.document-line-title { min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.document-line-status { flex: 1; min-width: 72px; color: var(--muted); }
+.document-line.is-error .document-line-status { color: var(--danger); }
+.document-line .link-button { flex: none; }

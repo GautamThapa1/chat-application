@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { attachmentUrl, isPdf, pagesLabel } from "../chatStore.js";
+import { DOCUMENT_TYPES, documentStatus } from "../documentsStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 
@@ -17,6 +18,98 @@ function PendingImage({ item }) {
   }
   if (expired) return <span className="attachment-expired">Image expired</span>;
   return <img src={attachmentUrl(item.id)} alt={item.filename} onError={() => setExpired(true)} />;
+}
+
+/** The attach button; while documents are on, it asks what the file is for. */
+function AttachButton({ onAttach }) {
+  const { state, actions } = useStore();
+  const { enabled, uploading } = state.documents;
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+  const buttonRef = useRef(null);
+  const documentRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    boxRef.current?.querySelector('[role="menuitem"]')?.focus();
+    const outside = (event) => {
+      if (!boxRef.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+
+  if (!enabled) {
+    return (
+      <button type="button" className="attach-button" title="Attach files" aria-label="Add files" onClick={onAttach}>
+        <Icon name="paperclip" />
+      </button>
+    );
+  }
+
+  const choose = (action) => {
+    setOpen(false);
+    buttonRef.current?.focus();
+    action();
+  };
+  const onKeyDown = (event) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      choose(() => {});
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const items = [...boxRef.current.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+      const at = items.indexOf(document.activeElement);
+      const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
+      items.at(next % items.length).focus();
+    }
+  };
+  return (
+    <div className="attach" ref={boxRef}>
+      <input id="chat-document-file" ref={documentRef} type="file" className="visually-hidden"
+        accept={DOCUMENT_TYPES} tabIndex={-1} aria-label="Document to add"
+        onChange={(event) => {
+          const [file] = event.target.files;
+          event.target.value = "";
+          void actions.addDocumentFromChat(file);
+        }} />
+      <button ref={buttonRef} type="button" className="attach-button" title="Add files" aria-label="Add files"
+        aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="paperclip" />
+      </button>
+      {open && (
+        <div className="attach-menu" role="menu" aria-label="Add files" onKeyDown={onKeyDown}>
+          <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onAttach)}>
+            Attach to this message
+          </button>
+          <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(uploading)}
+            onClick={() => choose(() => documentRef.current?.click())}>
+            Add to Documents
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The document added from the chat, and how far it is. */
+function DocumentLine() {
+  const { state, actions } = useStore();
+  const { added } = state.documents;
+  if (!added) return null;
+  return (
+    <div className={`document-line${added.error ? " is-error" : ""}`} role={added.error ? "alert" : "status"}>
+      <Icon name="file" />
+      <span className="document-line-title">{added.title}</span>
+      <span className="document-line-status">{added.error || documentStatus(added)}</span>
+      <button type="button" className="link-button" onClick={() => void actions.openDocuments()}>Open Documents</button>
+      <button type="button" className="icon-button" title="Dismiss" aria-label="Dismiss" onClick={actions.dismissAdded}>
+        <Icon name="failed" />
+      </button>
+    </div>
+  );
 }
 
 export default function Composer() {
@@ -52,6 +145,7 @@ export default function Composer() {
         void actions.submitComposer();
       }}
     >
+      <DocumentLine />
       <div className="composer-box">
         <input
           ref={fileRef}
@@ -67,15 +161,7 @@ export default function Composer() {
             void actions.uploadAttachments(files);
           }}
         />
-        <button
-          type="button"
-          className="attach-button"
-          title="Attach files"
-          aria-label="Add files"
-          onClick={() => fileRef.current?.click()}
-        >
-          <Icon name="paperclip" />
-        </button>
+        <AttachButton onAttach={() => fileRef.current?.click()} />
         <div className="composer-main">
           {pending.length > 0 && (
             <ul className="attachment-chips" aria-label="Attached files">

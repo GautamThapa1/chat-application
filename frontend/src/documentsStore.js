@@ -15,6 +15,7 @@ export function emptyDocuments() {
     notice: "", // an upload or a change was refused
     uploading: "", // the name of the file on its way
     expanded: null, renaming: null, busyId: null, seq: 0,
+    added: null, // {id, title, status, ...} or {title, error}: added from the chat
   };
 }
 
@@ -22,6 +23,7 @@ const STATUS = { uploaded: "Uploaded", ready: "Ready", failed: "Failed", no_text
 
 /** A document's status in words. */
 export function documentStatus(doc) {
+  if (doc.status === "uploading") return "Uploading…";
   if (doc.status === "indexing") return `Indexing ${doc.chunks_done} of ${doc.chunks}`;
   return STATUS[doc.status] || doc.status;
 }
@@ -50,6 +52,7 @@ export function createDocuments({
     clearTimeout(pollTimer);
     const docs = state.documents;
     const shown = docs.open ? docs.items.map((doc) => doc.status) : [];
+    if (docs.added?.id) shown.push(docs.added.status);
     let delay = 0;
     if (unavailable) delay = WAITING_POLL_MS;
     else if (shown.includes("indexing")) delay = INDEXING_POLL_MS;
@@ -65,7 +68,9 @@ export function createDocuments({
     const started = generation();
     const current = () => started === generation() && seq === docs.seq;
     const offset = more ? docs.items.length : 0;
-    const limit = more ? PAGE : Math.min(Math.max(PAGE, docs.items.length), ALL);
+    // Behind the chat, ask for all of them: the one added there may be an old one.
+    const reach = docs.added?.id && !docs.open ? ALL : Math.max(PAGE, docs.items.length);
+    const limit = more ? PAGE : Math.min(reach, ALL);
     if (!quiet) {
       docs.loading = true;
       docs.error = "";
@@ -86,6 +91,11 @@ export function createDocuments({
         docs.items = more ? [...docs.items, ...found] : found;
         docs.total = response.data.total || 0;
         docs.loaded = true;
+        if (docs.added?.id) {
+          const now = docs.items.find((doc) => doc.id === docs.added.id);
+          if (now) docs.added = now;
+          else if (!query && docs.items.length === docs.total) docs.added = null; // deleted
+        }
         docs.error = "";
       } else {
         if (!quiet) docs.error = errorMessage(response.data);
@@ -163,6 +173,27 @@ export function createDocuments({
     if (answer.data) await load({ quiet: true });
   }
 
+  /** From the chat's attach button: the line above the input follows it. */
+  async function addDocumentFromChat(file) {
+    if (!file) return;
+    const line = { title: file.name, status: "uploading" };
+    state.documents.added = line;
+    const answer = await send(file);
+    if (!answer) return;
+    // Dismissed meanwhile: the file is saved, but the line stays away.
+    if (state.documents.added === line) {
+      state.documents.added = answer.data || { title: file.name, error: answer.error };
+    }
+    emit();
+    if (answer.data) await load({ quiet: true });
+  }
+
+  function dismissAdded() {
+    state.documents.added = null;
+    emit();
+    schedule();
+  }
+
   /** Change one document, then reload the list. Resolves to true if it worked. */
   async function change(id, path, method, body) {
     const docs = state.documents;
@@ -208,6 +239,7 @@ export function createDocuments({
     load, close, reset, stop,
     actions: {
       openDocuments, searchDocuments, uploadDocument, renameDocument, deleteDocument,
+      addDocumentFromChat, dismissAdded,
       retryDocument, toggleDocument, editDocument,
       loadDocuments: load,
     },

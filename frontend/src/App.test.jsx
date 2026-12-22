@@ -5564,3 +5564,100 @@ test("documents return to sign-in when the session has ended", async () => {
   assert.equal(page.store.state.documents.enabled, false);
   assert.deepEqual(page.store.state.documents.items, []);
 });
+
+// ---------- Documents from the chat's attach button ----------
+const attachButton = (page) => page.$(".attach-button");
+const menuItems = (page) => page.$$('[role="menuitem"]');
+const chatLine = (page) => page.$(".document-line");
+
+test("documents from chat: no menu while documents are off", async () => {
+  const page = await boot();
+  assert.equal(attachButton(page).getAttribute("aria-haspopup"), null);
+  const picked = vi.spyOn(page.$(".composer input[type=file]"), "click");
+  page.click(attachButton(page));
+  assert.equal(menuItems(page).length, 0);
+  assert.equal(picked.mock.calls.length, 1);
+});
+
+test("documents from chat: Attach to this message still attaches", async () => {
+  const page = await boot({ db: docsDb([]) });
+  page.click(attachButton(page));
+  assert.deepEqual(menuItems(page).map((item) => item.textContent), ["Attach to this message", "Add to Documents"]);
+  const input = page.$('[aria-label="Attach files"]');
+  const picked = vi.spyOn(input, "click");
+  page.click(menuItems(page)[0]);
+  assert.equal(picked.mock.calls.length, 1);
+  assert.equal(menuItems(page).length, 0);
+  const file = new File(["%PDF-"], "bill.pdf", { type: "application/pdf" });
+  act(() => { fireEvent.change(input, { target: { files: [file] } }); });
+  await tick(30);
+  assert.equal(page.db.uploads.length, 1);
+  assert.ok(!page.db.calls.includes("POST /api/documents"));
+});
+
+test("documents from chat: Add to Documents attaches nothing and shows its status until Ready", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const page = await boot({ db: docsDb([]) });
+  page.click(attachButton(page));
+  const picked = vi.spyOn(page.$("#chat-document-file"), "click");
+  page.click(menuItems(page)[1]);
+  assert.equal(picked.mock.calls.length, 1);
+  pickDocument(page, "plan.md", "#chat-document-file");
+  assert.match(chatLine(page).textContent, /plan\.md.*Uploading/);
+  await tick(30);
+  assert.match(chatLine(page).textContent, /plan\.md.*Uploaded/);
+  assert.equal(page.db.calls.filter((c) => c === "POST /api/documents").length, 1);
+  assert.equal(page.$(".attachment-chip"), null);
+  assert.ok(!page.db.calls.includes("POST /api/conversations"));
+
+  Object.assign(page.db.documents[0], { status: "ready", chunks_done: 30 });
+  await act(() => vi.advanceTimersByTimeAsync(31_000));
+  assert.match(chatLine(page).textContent, /plan\.md.*Ready/);
+
+  page.click(chatLine(page).querySelector(".link-button"));
+  await tick(20);
+  assert.equal(docRows(page).length, 1);
+  page.click(page.$("#new-chat"));
+  await tick(20);
+  assert.ok(chatLine(page)); // stays until dismissed
+  page.click(chatLine(page).querySelector('[aria-label="Dismiss"]'));
+  assert.equal(chatLine(page), null);
+});
+
+test("documents from chat: a refusal shows its message", async () => {
+  const page = await boot({ db: docsDb([], { documentError: [{ detail: "Document storage is full." }, 400] }) });
+  pickDocument(page, "plan.md", "#chat-document-file");
+  await tick(30);
+  assert.match(chatLine(page).textContent, /plan\.md.*Document storage is full\./);
+});
+
+test("documents from chat: a document deleted on its screen leaves no line", async () => {
+  const page = await boot({ db: docsDb([]) });
+  pickDocument(page, "plan.md", "#chat-document-file");
+  await tick(30);
+  page.click(page.$("#open-documents"));
+  await tick(20);
+  page.click(page.$('.documents-panel [aria-label="Delete plan.md"]'));
+  page.click(page.$(".dialog .confirm"));
+  await tick(30);
+  page.click(page.$("#new-chat"));
+  await tick(20);
+  assert.equal(chatLine(page), null);
+});
+
+test("documents from chat: the menu works by keyboard and Escape closes it", async () => {
+  const page = await boot({ db: docsDb([]) });
+  page.click(attachButton(page));
+  assert.equal(attachButton(page).getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement, menuItems(page)[0]);
+  fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
+  assert.equal(document.activeElement, menuItems(page)[1]);
+  fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
+  assert.equal(document.activeElement, menuItems(page)[0]);
+  fireEvent.keyDown(document.activeElement, { key: "Escape" });
+  assert.equal(menuItems(page).length, 0);
+  assert.equal(document.activeElement, attachButton(page));
+  page.click(attachButton(page));
+  fireEvent.pointerDown(document.body);
+  assert.equal(menuItems(page).length, 0);
+});
