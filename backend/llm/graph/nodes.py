@@ -18,7 +18,7 @@ from backend.llm.adapter import (
     gemini_content_to_ai_message,
     tool_messages_to_gemini_content,
 )
-from backend.llm import flow
+from backend.llm import document_tools, flow
 from backend.llm.citations import render_citations
 from backend.llm.graph import task_snapshot
 from backend.llm.graph.state import AgentState
@@ -224,7 +224,7 @@ async def stream_model_call(
 
 
 # Agents whose text is shown once, after code has checked it.
-HELD_AGENTS = ("news", "trackers", "books", "journal")
+HELD_AGENTS = ("news", "trackers", "books", "journal", "documents")
 
 
 def _held(writer):
@@ -274,7 +274,23 @@ def _release_card_text(kind: str, errors: list, held: list[str], separator: str,
     return separator + raw
 
 
-def _release_held(agent: str, held: list[str], separator: str, control, writer) -> str:
+def _release_documents(held: list[str], separator: str, control, writer, final: bool) -> str:
+    """The documents answer with its citations, or the fixed sentence when
+    nothing was found, whatever the model wrote. Words beside a tool call are
+    dropped: a later search may still find something."""
+    if not final:
+        return ""
+    fixed = document_tools.no_match_reply(control)
+    shown = _release([separator + fixed] if fixed else held, separator, control, writer)
+    if shown:
+        control.quoted.append(shown.strip())
+    return shown
+
+
+def _release_held(agent: str, held: list[str], separator: str, control, writer,
+                  final: bool = True) -> str:
+    if agent == "documents":
+        return _release_documents(held, separator, control, writer, final)
     if agent == "trackers":
         return _release_card_text("tracker", control.tracker_errors, held, separator,
                                   control, writer)
@@ -290,12 +306,19 @@ def _release_held(agent: str, held: list[str], separator: str, control, writer) 
 NEWS_SOURCE_NOTE = 'From your stored feeds, not live. Say "search the web" for live news.'
 
 
-def _source_note(agent: str, streamed_text: str, writer) -> str:
-    """Under a stored-news answer, where it came from: written by code, so the
-    model cannot drop or reword it."""
-    if agent != "news" or not streamed_text.strip():
+def _source_note(agent: str, streamed_text: str, control, writer) -> str:
+    """Under a stored-news answer, where it came from, and under a documents
+    answer how much was read: written by code, so the model cannot drop or
+    reword it."""
+    if not streamed_text.strip():
         return ""
-    note = f"\n\n{NEWS_SOURCE_NOTE}"
+    line = {"news": NEWS_SOURCE_NOTE,
+            "documents": document_tools.coverage_note(control)}.get(agent)
+    if not line:
+        return ""
+    if agent == "documents":
+        control.quoted.append(line)  # it holds a document's title
+    note = f"\n\n{line}"
     writer({"kind": "chunk", "text": note})
     return note
 
@@ -358,7 +381,8 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
             writer=model_writer, separator=separator, agent=spec.name,
         )
         if held is not None and not empty:
-            streamed_text = _release_held(spec.name, held, separator, control, writer)
+            streamed_text = _release_held(spec.name, held, separator, control, writer,
+                                          final=not calls)
             empty = not (calls or streamed_text)
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
@@ -372,7 +396,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                 streamed_text += note
                 emitted_text = True
             if not empty:
-                streamed_text += _source_note(spec.name, streamed_text, writer)
+                streamed_text += _source_note(spec.name, streamed_text, control, writer)
             return {
                 "messages": [AIMessage(content=streamed_text)],
                 "agent_contents": contents,
@@ -397,7 +421,8 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
             writer=model_writer, separator=separator, agent=spec.name,
         )
         if held is not None and not empty:
-            streamed_text = _release_held(spec.name, held, separator, control, writer)
+            streamed_text = _release_held(spec.name, held, separator, control, writer,
+                                          final=not calls)
             empty = not (calls or streamed_text)
         if empty:
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
@@ -410,7 +435,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                 writer({"kind": "chunk", "text": extra})
                 streamed_text += extra
             if not empty:
-                streamed_text += _source_note(spec.name, streamed_text, writer)
+                streamed_text += _source_note(spec.name, streamed_text, control, writer)
             return {
                 "messages": [AIMessage(content=streamed_text)],
                 "agent_contents": contents,

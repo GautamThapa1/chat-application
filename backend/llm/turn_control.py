@@ -107,6 +107,14 @@ class TurnControl:
     # The news sources this turn's searches numbered, in order: code turns the
     # model's [n] into links (citations.py); the model never sees a link.
     news_sources: list = field(default_factory=list)
+    # What document searches and reads found this turn: {"hits": passages in
+    # all, "pending": documents still being indexed}; empty if none ran.
+    document_state: dict = field(default_factory=dict)
+    # document_id -> what read_document covered (document_tools.coverage_note).
+    document_reads: dict = field(default_factory=dict)
+    # Text shown from the user's documents: words in it are not the
+    # assistant's own claims (closing_text).
+    quoted: list = field(default_factory=list)
     # The tasks specialist's {"snapshot", "at"} for this turn (Task 6b).
     task_snapshot: dict = field(default_factory=dict)
 
@@ -119,6 +127,8 @@ class TurnControl:
         """What the application itself adds at the very end of the reply,
         whose text so far is `reply`."""
         parts = []
+        for text in self.quoted:
+            reply = reply.replace(text, "")
         if claims_a_card(reply) and not (self.touched or self.clear_cards):
             parts.append(NO_CARD_NOTE if self.allow_writes else NO_CARD_ON_REGENERATE)
         if self.skipped:

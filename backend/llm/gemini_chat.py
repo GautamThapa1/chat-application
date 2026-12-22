@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from google.genai import types
 
 from backend.llm.embeddings import QUERY_TASK_TYPE, embed_text, embedding_model
-from backend.llm import book_tools, change_lines, journal_tools, ports, tracker_tools, tracker_units
+from backend.llm import book_tools, change_lines, document_tools, journal_tools, ports, tracker_tools, tracker_units
 from backend.llm.turn_control import TurnControl
 
 logger = logging.getLogger(__name__)
@@ -348,6 +348,7 @@ _JOURNAL_FIELDS = {
 }
 _ENTRY_ID = _schema("INTEGER", description="The journal entry's numeric ID.", minimum=1)
 
+FUNCTION_DECLARATIONS += document_tools.DECLARATIONS
 FUNCTION_DECLARATIONS += [
     types.FunctionDeclaration(
         name="search_news",
@@ -599,6 +600,7 @@ _TOOL_FIELDS = {
     "search_notes": ({"keyword"}, {"keyword"}),
     "search_memories": ({"keyword"}, {"keyword"}),
     "search_news": ({"query"}, {"query", "days", "latest"}),
+    **document_tools.FIELDS,
     "list_notes": (set(), set()),
     "list_memories": (set(), set()),
     "clear_memories": (set(), set()),
@@ -899,6 +901,8 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
         if not isinstance(latest, bool):
             raise ValueError("latest must be true or false.")
         arguments = {**arguments, "query": query.strip()[:300], "days": days, "latest": latest}
+    elif name in document_tools.NAMES:
+        arguments = document_tools.validate(name, arguments)
     elif name == "correct_tracker_record":
         match = arguments.get("match", "")
         if not isinstance(match, str):
@@ -1445,6 +1449,10 @@ def _dispatch_tool_call(
             user_id, args["query"], args["days"], gemini_client, control,
             latest=args["latest"])
         return ToolExecutionResult(response, browser=browser)
+
+    if name in document_tools.NAMES:
+        response, browser = document_tools.run(name, args, user_id, control or TurnControl())
+        return ToolExecutionResult(response, browser=browser or None)
 
     if name in {"search_notes", "list_notes", "search_memories", "list_memories"}:
         is_memory = name in {"search_memories", "list_memories"}

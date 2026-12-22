@@ -131,6 +131,7 @@ from backend.llm.journal_tools import today_for  # noqa: E402
 from backend.llm.tracker_tools import _source_hash  # noqa: E402
 from backend.records.units import to_x100  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
+from scripts import eval_documents_port  # noqa: E402
 from scripts.eval_budget import (  # noqa: E402
     Budget, is_quota_error, news_on_for, pick, print_compare,
 )
@@ -264,6 +265,7 @@ def _seed(user_id: int, chat: int, setup: dict) -> None:
             "title": item["title"], "author": item.get("author", ""),
             "finished_on": _day(user_id, item.get("days_ago", 0)),
             "rating": item.get("rating", 0)}, seed())
+    eval_documents_port.use(setup.get("documents", []))
     news = setup.get("news", [])
     if news:  # shared public articles: written by the web app's token, no user
         from backend.generated import records_pb2
@@ -401,8 +403,11 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
                 echo(f"[{done}/{total}] {case['id']}: {mark} "
                      f"({record['calls']} calls, {record['seconds']}s)")
 
-    with _isolated_app():
-        stopped = asyncio.run(run_all())
+    try:
+        with _isolated_app():
+            stopped = asyncio.run(run_all())
+    finally:
+        eval_documents_port.use([])
     if stopped:
         (run_dir / "meta.json").write_text(json.dumps(meta | {"stopped": stopped}, indent=1))
     echo(f"Model calls: {budget.used}")

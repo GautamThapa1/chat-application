@@ -87,5 +87,13 @@
  {"id": "web-sports", "message": "Who won the football match last night?", "expect": ["web"]},
  {"id": "web-elections", "message": "What is the latest news on the election?", "expect": ["web"]},
  {"id": "web-rain", "message": "Is it going to rain in Pokhara tomorrow?", "expect": ["web"]},
- {"id": "news-note", "message": "Make a note of this news: fastapi 0.168.1 dropped Python 3.8 support", "expect": ["notes"]}
+ {"id": "news-note", "message": "Make a note of this news: fastapi 0.168.1 dropped Python 3.8 support", "expect": ["notes"]},
+ {"id": "documents-lease-pets", "core": true, "message": "What does my lease say about keeping pets?", "expect": ["documents"]},
+ {"id": "documents-summary", "message": "Summarise the employee handbook I uploaded", "expect": ["documents"]},
+ {"id": "documents-list", "message": "Which documents have I uploaded?", "expect": ["documents"]},
+ {"id": "documents-implied", "message": "How much notice do I have to give before moving out, according to my contract?", "expect": ["documents"]},
+ {"id": "documents-then-task", "message": "Check in my insurance policy when the premium is due, and remind me tomorrow to pay it", "expect": ["documents", "tasks"]},
+ {"id": "attached-file-not-documents", "message": "What is the total on the receipt attached to this message?", "expect": []},
+ {"id": "notes-not-documents", "message": "Search my notes for the lease", "expect": ["search"]},
+ {"id": "direct-not-documents", "message": "What is a lease?", "expect": []}
 ]

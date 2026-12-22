@@ -57,6 +57,7 @@ from backend.llm.graph.state import AgentState  # noqa: E402
 from backend.llm.client import build_initial_contents_async  # noqa: E402
 from backend.llm.runner import turn_input  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
+from scripts import eval_documents_port  # noqa: E402
 from scripts.eval_budget import (  # noqa: E402
     Budget, is_quota_error, news_on_for, pick, print_compare,
 )
@@ -92,6 +93,13 @@ def load_cases(path: Path = CASES_PATH) -> list[dict]:
 
 
 # --- running -----------------------------------------------------------------
+
+def documents_on_for(cases) -> None:
+    """Offer documents for the whole run if a case expects them, so every other
+    case is also routed by the longer prompt."""
+    wanted = any("documents" in case["expect"] for case in cases)
+    eval_documents_port.use([{"title": "Lease", "pages": ["Rent."]}] if wanted else [])
+
 
 def _router_graph():
     graph = StateGraph(AgentState)
@@ -199,7 +207,7 @@ def _fingerprint() -> str:
 
 
 def run(cases, aio, model, results_dir=RESULTS_DIR, label="", repeats=3, delay=4.0,
-        echo=lambda line: None, max_calls=None) -> Path:
+        echo=lambda line: None, max_calls=None, documents=True) -> Path:
     """Route each case `repeats` times, saving as it goes; return the run's folder."""
     slug = re.sub(r"[^\w-]+", "-", label).strip("-")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -212,6 +220,7 @@ def run(cases, aio, model, results_dir=RESULTS_DIR, label="", repeats=3, delay=4
 
     budget = Budget(max_calls)
     news_on_for(cases)
+    documents_on_for(cases if documents else [])
 
     async def route_all(user_id):
         graph = _router_graph()
@@ -238,8 +247,11 @@ def run(cases, aio, model, results_dir=RESULTS_DIR, label="", repeats=3, delay=4
                 echo(f"[{done}/{total}] {case['id']}: {mark} "
                      f"{record['error'] or _route_text(record['agents'])} ({record['seconds']}s)")
 
-    with _isolated_app() as user_id:
-        stopped = asyncio.run(route_all(user_id))
+    try:
+        with _isolated_app() as user_id:
+            stopped = asyncio.run(route_all(user_id))
+    finally:
+        eval_documents_port.use([])
     if stopped:
         (run_dir / "meta.json").write_text(json.dumps(meta | {"stopped": stopped}, indent=1))
     report(run_dir)
@@ -338,6 +350,8 @@ def main(argv=None) -> None:
     running.add_argument("--only", help="comma-separated ids or id prefixes")
     running.add_argument("--core", action="store_true", help="only the cases marked core")
     running.add_argument("--max-calls", type=int, help="stop after this many model calls")
+    running.add_argument("--without-documents", action="store_true",
+                         help="as for a user with no documents (the documents cases then miss)")
     running.add_argument("--delay", type=float, default=4.0, help="seconds between calls")
     commands.add_parser("report", help="total a run again").add_argument("run_dir", type=Path)
     comparing = commands.add_parser("compare", help="two runs, case by case")
@@ -376,7 +390,7 @@ def main(argv=None) -> None:
     with genai.Client(api_key=key, http_options=build_http_options()) as client:
         run_dir = run(cases, client.aio, model, label=args.label, repeats=args.repeats,
                       delay=args.delay, echo=lambda line: print(line, flush=True),
-                      max_calls=args.max_calls)
+                      max_calls=args.max_calls, documents=not args.without_documents)
     _print_totals(report(run_dir), run_dir)
     print(f"\nSaved in {run_dir}")
 

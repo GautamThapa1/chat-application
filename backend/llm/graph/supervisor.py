@@ -26,7 +26,7 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.prebuilt import tools_condition
 
 from backend.llm import ports
-from backend.llm import journal_tools
+from backend.llm import document_tools, journal_tools
 from backend.llm.graph import book_question
 from backend.llm.graph.nodes import (
     EMPTY_REPLY,
@@ -83,13 +83,19 @@ AGENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         COMMON + ("Using tools",) + CARE,
         ("search_news",),
     ),
+    "documents": (
+        COMMON + ("Using tools",) + CARE,
+        document_tools.NAMES,
+    ),
     # Not a tool loop (see journal_question.py).
     "journal_question": (("Formatting",) + CARE, ()),
     # Not a tool loop (see web.py): one reading call that can call nothing.
     "web": (("Formatting",) + CARE, ()),
 }
-SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers", "books", "news")  # run tools
+SPECIALISTS = ("notes", "tasks", "search", "journal", "trackers", "books", "news",
+               "documents")  # run tools
 NEWS = "news"  # offered only while NEWS_FEEDS is set (news_transfers)
+DOCUMENTS = "documents"  # offered only to a user who has uploaded some
 WEB = "web"
 QUESTION = "journal_question"
 JOURNAL_AGENTS = ("journal", QUESTION)
@@ -103,7 +109,7 @@ _PAGE_WORDS = {"more", "show more", "next page"}
 # How a part that did not fit is named to the user.
 _LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question",
            TRACKER_QUESTION: "totals question", BOOK_QUESTION: "books question",
-           NEWS: "news search", TASK_LIST: "task list"}
+           NEWS: "news search", DOCUMENTS: "documents question", TASK_LIST: "task list"}
 _SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 _TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
@@ -346,18 +352,36 @@ BOOK_ROUTER_LINES = """# Books
   period."""
 
 
-def router_lines(with_books: bool, with_news: bool) -> str:
+DOCUMENT_TRANSFERS = [_transfer(
+    DOCUMENTS, "answer from the files the user uploaded to their Documents, "
+               "summarise them, or say which ones there are")]
+# The router lines for documents, added only for a user who has some.
+DOCUMENT_ROUTER_LINES = """# Documents
+- The user has uploaded documents. Questions about what their documents, files
+  or PDFs say ("what does my lease say about pets?"), summaries of one, and
+  which documents they have: transfer_to_documents. Also a question about terms,
+  rules or instructions that would be in such a file (a lease, contract, policy,
+  manual or handbook of theirs), even if it does not say "document".
+- A file attached to this message is not one of them: answer about it directly.
+- Notes and memories stay with transfer_to_search, even when a note is about
+  the same subject. General knowledge is answered directly."""
+
+
+def router_lines(with_books: bool, with_news: bool, with_documents: bool = False) -> str:
     """The router's instruction: its prompt, plus the lines for what is on."""
     return "\n\n".join([agent_prompt("router"),
                          *([BOOK_ROUTER_LINES] if with_books else []),
-                         *([news_router_lines()] if with_news else [])])
+                         *([news_router_lines()] if with_news else []),
+                         *([DOCUMENT_ROUTER_LINES] if with_documents else [])])
 
 
-def _router_config(with_books: bool, with_news: bool = False) -> types.GenerateContentConfig:
+def _router_config(with_books: bool, with_news: bool = False,
+                   with_documents: bool = False) -> types.GenerateContentConfig:
     return types.GenerateContentConfig(
-        system_instruction=router_lines(with_books, with_news),
+        system_instruction=router_lines(with_books, with_news, with_documents),
         tools=[types.Tool(function_declarations=TRANSFERS + (
-            BOOK_TRANSFERS if with_books else []) + (news_transfers() if with_news else []))],
+            BOOK_TRANSFERS if with_books else []) + (news_transfers() if with_news else [])
+            + (DOCUMENT_TRANSFERS if with_documents else []))],
         tool_config=types.ToolConfig(
             function_calling_config=types.FunctionCallingConfig(mode="AUTO")
         ),
@@ -368,10 +392,11 @@ ROUTER_CONFIG = _router_config(False)
 ROUTER_CONFIG_WITH_BOOKS = _router_config(True)
 
 
-def router_config(with_books: bool) -> types.GenerateContentConfig:
-    """This turn's router: the fixed configs, or one rebuilt while news is on."""
-    if news_enabled():
-        return _router_config(with_books, True)
+def router_config(with_books: bool, with_documents: bool = False) -> types.GenerateContentConfig:
+    """This turn's router: the fixed configs, or one rebuilt while news is on
+    or the user has documents."""
+    if news_enabled() or with_documents:
+        return _router_config(with_books, news_enabled(), with_documents)
     return ROUTER_CONFIG_WITH_BOOKS if with_books else ROUTER_CONFIG
 
 
@@ -475,10 +500,12 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
             log_route(route, page=True)
             return {"route": route}
 
-    with_books = await asyncio.to_thread(book_question.books_on, app_context["user_id"])
+    with_books, with_documents = await asyncio.gather(
+        asyncio.to_thread(book_question.books_on, app_context["user_id"]),
+        asyncio.to_thread(document_tools.offered, app_context["user_id"]))
     _, calls, streamed_text, finish_reason, empty = await stream_model_call(
         app_context, contents=list(state.get("contents", [])),
-        config=_with_time(router_config(with_books), control.time_context),
+        config=_with_time(router_config(with_books, with_documents), control.time_context),
         writer=writer, agent="router",
     )
     if empty:  # answered directly with the fixed reply
@@ -492,6 +519,8 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
             agent = None  # books were not offered this turn
         if agent == NEWS and not news_enabled():
             agent = None  # news was not offered this turn
+        if agent == DOCUMENTS and not with_documents:
+            agent = None  # documents were not offered this turn
         if agent is None:
             unknown.append(call.name or "")
         elif agent != (call.name or "").removeprefix("transfer_to_"):

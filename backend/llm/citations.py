@@ -5,8 +5,8 @@ number, the model cites `[n]`, and `render_citations` turns each known `[n]`
 into a numbered Markdown link whose title is the source's label,
 `[1](url "label")` (the browser draws these as badges and lists them in a
 Sources pill; a source with no link becomes its bare label), numbered in the
-order cited. It drops unknown numbers, and strips every other link. A file name works as a label
-with no link, so a later document search can use the same shape.
+order cited. It drops unknown numbers, and strips every other link. A passage of an uploaded
+document has the address `#doc-<document>-<passage>`, which the browser opens itself.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ _BARE_LINK = re.compile(
     r"(?:\b[a-z][a-z0-9+.-]*://|\bwww\.|\b(?:javascript|data|vbscript|mailto):)\S+",
     re.IGNORECASE)
 _CITATION = re.compile(r"\[(\d+)\]")
+# A passage of the user's own document: the browser opens it (no web address).
+_PASSAGE = re.compile(r"#doc-\d+-\d+", re.ASCII)
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \t]+([.,;:!?)])")
 _RUNS_OF_SPACES = re.compile(r"[ \t]{2,}")
 
@@ -32,6 +34,8 @@ class Source:
 
 
 def _web_link(url: str | None) -> str | None:
+    if url and _PASSAGE.fullmatch(url):
+        return url
     parts = urlsplit(url or "")
     if parts.scheme in ("http", "https") and parts.netloc:
         return url.replace(" ", "%20").replace("(", "%28").replace(")", "%29")

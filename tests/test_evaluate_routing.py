@@ -156,5 +156,17 @@ def test_the_call_budget_stops_the_run(tmp_path):
 
 def test_the_shipped_core_set_is_small_and_covers_every_route():
     core = [c for c in ev.load_cases() if c.get("core")]
-    assert 15 <= len(core) <= 24
+    assert 15 <= len(core) <= 25
     assert {a for c in core for a in c["expect"]} == set(supervisor.ROUTABLE)
+
+
+def test_documents_are_offered_for_a_run_that_expects_them():
+    from backend.llm import document_tools, ports
+
+    try:
+        ev.documents_on_for([{"id": "a", "expect": ["tasks"]}])
+        assert ports.documents() is None and not document_tools.offered(1)
+        ev.documents_on_for([{"id": "a", "expect": ["documents"]}])
+        assert document_tools.offered(1)
+    finally:
+        ports.set_default_documents(None)
