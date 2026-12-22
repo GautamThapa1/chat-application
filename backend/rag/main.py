@@ -9,10 +9,14 @@ import signal
 from pathlib import Path
 
 from dotenv import load_dotenv
+from google import genai
+from google.genai import types
 
 from backend import db_backup
-from backend.rag import store
+from backend.llm.embeddings import DOCUMENT_TASK_TYPE, embed_text, embedding_model
+from backend.rag import store, vector_index
 from backend.rag.server import create_server
+from backend.rag.worker import IndexWorker
 
 logger = logging.getLogger(__name__)
 
@@ -31,14 +35,21 @@ async def main() -> None:
     from shared_common.common.log import setup_logging
 
     setup_logging("rag-service")
-    if not os.getenv("INTERNAL_SERVICE_TOKEN"):
-        raise RuntimeError("Set INTERNAL_SERVICE_TOKEN before starting RagService.")
+    for name in ("INTERNAL_SERVICE_TOKEN", "GEMINI_API_KEY", "QDRANT_URL"):
+        if not os.getenv(name):
+            raise RuntimeError(f"Set {name} before starting RagService.")
     backup = db_backup.from_env(rag_backup)
     if backup is not None:
         await asyncio.to_thread(backup.restore_and_claim)
     await asyncio.to_thread(store.init_db)
     host, _, port = os.getenv("RAG_BIND", "127.0.0.1:50054").rpartition(":")
-    server = create_server(port=int(port), host=host or "127.0.0.1")
+    gemini = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                          http_options=types.HttpOptions(timeout=20_000))
+    model = embedding_model()
+    index = vector_index.from_env()
+    worker = IndexWorker(index, lambda text: embed_text(
+        gemini, text, task_type=DOCUMENT_TASK_TYPE, model=model), model)
+    server = create_server(port=int(port), host=host or "127.0.0.1", index=index, worker=worker)
     stopping = []
 
     def _on_sigterm():
@@ -47,6 +58,7 @@ async def main() -> None:
 
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, _on_sigterm)
     await server.start()
+    worker.start()
     if backup is not None:
         backup.start()
     logger.info("RagService listening on %s:%s", host, port)
@@ -56,6 +68,7 @@ async def main() -> None:
         for task in stopping:
             await task
         await server.stop(grace=1)
+        await asyncio.to_thread(worker.stop)
         if backup is not None:  # Render wipes the disk: keep the last changes
             await asyncio.to_thread(backup.stop)
 

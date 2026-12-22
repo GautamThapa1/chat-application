@@ -26,6 +26,11 @@ services:
         value: "0"
       - key: RAG_DB_PATH
         value: /data/rag.db   # the RAG service's own file (backed up as rag.db.enc)
+      # Qdrant Cloud, needed once DOCUMENTS_ENABLED is on.
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
       - key: RECORDS_BOOKS_ENABLED
         value: "0"
       - key: AUTH_DB_PATH

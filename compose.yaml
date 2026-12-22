@@ -59,6 +59,17 @@ services:
       retries: 5
       start_period: 10s
 
+  # Vectors of uploaded documents, for the rag service only. It holds no text;
+  # rag.db can refill it. Keep the version in step with qdrant-client.
+  qdrant:
+    networks: [internal]
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
   # gRPC RagService: users' uploaded documents, on its own database. The app
   # does not wait for it: without it only the documents feature is missing.
   rag:
@@ -70,6 +81,11 @@ services:
       DATABASE_KEY: ${DATABASE_KEY:?Set DATABASE_KEY in .env}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
       RAG_DB_PATH: /data/rag.db
+      QDRANT_URL: http://qdrant:6333
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}   # embeddings only
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      DOCUMENT_MAX_EMBEDS_PER_DAY: ${DOCUMENT_MAX_EMBEDS_PER_DAY:-700}   # all users
+      DOCUMENT_USER_EMBEDS_PER_DAY: ${DOCUMENT_USER_EMBEDS_PER_DAY:-300}
       RAG_BIND: 0.0.0.0:50054   # reachable from the other containers only
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-text}
@@ -175,6 +191,7 @@ services:
 
 volumes:
   app_data:
+  qdrant_data:
 
 # Only the app reaches the internet (Gemini, Tavily, Web Push), and rag, for
 # Gemini embeddings. The other services sit on an internal network with no outside route. (S3 backups, off

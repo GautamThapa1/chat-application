@@ -7,6 +7,9 @@ import hashlib
 import re
 import unicodedata
 import uuid
+from array import array
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from backend.llm.chunking import split_text
 from backend.rag import document_text, limits, store
@@ -14,6 +17,8 @@ from backend.rag import document_text, limits, store
 MAX_TITLE_CHARS = 120
 PAGE = 20
 MAX_PAGE = 100
+MAX_ATTEMPTS = 5  # texts Gemini refuses; other failures are not counted
+_QUOTA_ZONE = ZoneInfo("America/Los_Angeles")  # where Gemini's day ends
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS documents (
@@ -46,6 +51,11 @@ _SCHEMA = (
         next_attempt INTEGER NOT NULL DEFAULT 0,
         UNIQUE (document_id, chunk_no))""",
     "CREATE INDEX IF NOT EXISTS document_chunks_user ON document_chunks (user_id)",
+    """CREATE TABLE IF NOT EXISTS embed_usage (
+        day TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        count INTEGER NOT NULL,
+        PRIMARY KEY (day, user_id))""",
 )
 
 _SELECT = """SELECT d.*,
@@ -205,3 +215,117 @@ def passage(user_id: int, document_id: int, chunk_no: int) -> dict:
     if row is None:
         raise store.NotFound("Document not found.")
     return dict(row)
+
+
+# ---------- Indexing (the worker's side: every user's passages) ----------
+
+def quota_day(now: float) -> str:
+    return datetime.fromtimestamp(now, _QUOTA_ZONE).date().isoformat()
+
+
+def _count_embed(conn, day: str, user_id: int) -> None:
+    conn.execute("""INSERT INTO embed_usage (day, user_id, count) VALUES (?, ?, 1)
+                    ON CONFLICT (day, user_id) DO UPDATE SET count = count + 1""",
+                 (day, user_id))
+
+
+def next_to_embed(model: str, limit: int, day: str, now: int) -> list[dict]:
+    """The next passages without a vector of this model, users taking turns,
+    within what the day's limits leave to each user and to all."""
+    def work(conn):
+        used = dict(conn.execute("SELECT user_id, count FROM embed_usage WHERE day = ?",
+                                 (day,)).fetchall())
+        room = min(limit, limits.embeds_per_day() - sum(used.values()))
+        if room <= 0:
+            return []
+        rows = conn.execute(
+            """SELECT * FROM (
+                 SELECT c.id, c.document_id, c.user_id, c.chunk_no, c.text, d.title,
+                        ROW_NUMBER() OVER (PARTITION BY c.user_id
+                                           ORDER BY c.document_id, c.chunk_no) AS turn
+                 FROM document_chunks c JOIN documents d ON d.id = c.document_id
+                 WHERE (c.vector IS NULL OR c.vector_model != ?)
+                   AND c.attempts < ? AND c.next_attempt <= ? AND d.status != 'failed')
+               WHERE turn <= ? ORDER BY turn, user_id""",
+            (model, MAX_ATTEMPTS, now, room)).fetchall()
+        allowed = limits.user_embeds_per_day()
+        return [dict(row) for row in rows
+                if row["turn"] <= allowed - used.get(row["user_id"], 0)][:room]
+
+    return store.read(work)
+
+
+def save_vector(chunk_id: int, user_id: int, vector: list[float], model: str, day: str) -> bool:
+    """Keep the vector and count the call. False if the passage is gone."""
+    def work(conn):
+        _count_embed(conn, day, user_id)
+        found = conn.execute(
+            """UPDATE document_chunks SET vector = ?, vector_model = ?, indexed = 0
+               WHERE id = ?""", (array("f", vector).tobytes(), model, chunk_id)).rowcount
+        conn.execute("""UPDATE documents SET status = 'indexing' WHERE status = 'uploaded'
+                        AND id = (SELECT document_id FROM document_chunks WHERE id = ?)""",
+                     (chunk_id,))
+        return found > 0
+
+    return store.write(work)
+
+
+def fail_chunk(chunk_id: int, next_attempt: int, day: str) -> None:
+    """Gemini refused this text. After MAX_ATTEMPTS its document has failed,
+    unless it was ready before (a new model): keywords still find that one."""
+    def work(conn):
+        row = conn.execute(
+            """UPDATE document_chunks SET attempts = attempts + 1, next_attempt = ?
+               WHERE id = ? RETURNING attempts, document_id, user_id""",
+            (next_attempt, chunk_id)).fetchone()
+        if row is None:
+            return
+        _count_embed(conn, day, row["user_id"])
+        if row["attempts"] >= MAX_ATTEMPTS:
+            conn.execute("""UPDATE documents SET status = 'failed'
+                            WHERE id = ? AND status != 'ready'""", (row["document_id"],))
+
+    store.write(work)
+
+
+def next_to_index(model: str, limit: int) -> list[dict]:
+    """Passages whose vector is not in Qdrant yet."""
+    rows = store.read(lambda conn: conn.execute(
+        """SELECT c.id, c.point_id, c.user_id, c.chunk_no, c.vector, d.document_key
+           FROM document_chunks c JOIN documents d ON d.id = c.document_id
+           WHERE c.indexed = 0 AND c.vector IS NOT NULL AND c.vector_model = ?
+           ORDER BY c.id LIMIT ?""", (model, limit)).fetchall())
+    return [dict(row) | {"vector": array("f", row["vector"]).tolist()} for row in rows]
+
+
+def mark_indexed(chunk_ids: list[int]) -> int:
+    """Note that Qdrant holds these; a document with all of them is ready.
+    Returns how many still exist."""
+    def work(conn):
+        marks = ",".join("?" * len(chunk_ids))
+        found = conn.execute(f"UPDATE document_chunks SET indexed = 1 WHERE id IN ({marks})",
+                             chunk_ids).rowcount
+        conn.execute(
+            f"""UPDATE documents SET status = 'ready' WHERE status IN ('uploaded', 'indexing')
+                AND id IN (SELECT document_id FROM document_chunks WHERE id IN ({marks}))
+                AND NOT EXISTS (SELECT 1 FROM document_chunks c
+                                WHERE c.document_id = documents.id AND c.indexed = 0)""",
+            chunk_ids)
+        return found
+
+    return store.write(work)
+
+
+def compare_points(stored: set[str], model: str) -> list[str]:
+    """Given the points Qdrant holds: queue the passages it lacks, and return the
+    points to delete (no such passage, or another model's vector)."""
+    def work(conn):
+        rows = conn.execute("SELECT id, point_id, indexed, vector_model FROM document_chunks"
+                            ).fetchall()
+        current = {row["point_id"] for row in rows if row["vector_model"] == model}
+        conn.executemany("UPDATE document_chunks SET indexed = 0 WHERE id = ?",
+                         [(row["id"],) for row in rows
+                          if row["indexed"] and row["point_id"] not in (stored & current)])
+        return sorted(stored - current)
+
+    return store.write(work)

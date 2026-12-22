@@ -43,6 +43,8 @@ def test_sigterm_takes_a_final_backup_after_the_server_stopped(rag_db, monkeypat
     monkeypatch.setenv("RAG_DB_PATH", str(rag_db))
     monkeypatch.setenv("RAG_BIND", f"127.0.0.1:{port}")
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-token")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("QDRANT_URL", "http://127.0.0.1:1")  # nothing there: it must still start
     monkeypatch.setattr(rag_main, "load_dotenv", lambda *args: None)
     events = []
 
@@ -74,3 +76,58 @@ def test_sigterm_takes_a_final_backup_after_the_server_stopped(rag_db, monkeypat
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
     assert events == ["restore", "start", ("stop", True)]
+
+
+def test_deleting_a_document_removes_its_points(rag_db):
+    from backend.generated import rag_pb2
+    from backend.rag import documents
+    from backend.rag.server import RagServicer
+
+    class Index:
+        deleted, down = [], False
+
+        def delete_document(self, key):
+            if self.down:
+                raise ConnectionError("no Qdrant")
+            self.deleted.append(key)
+
+    class Worker:
+        asked = 0
+
+        def request_reconcile(self):
+            self.asked += 1
+
+    async def scenario():
+        from unittest.mock import patch
+
+        index, worker = Index(), Worker()
+        servicer = RagServicer(index=index, worker=worker)
+        with patch("backend.rag.server.current_user_id", lambda: 1):
+            for down in (False, True):
+                doc = documents.add(1, "a.txt", b"some words")
+                index.down = down
+                await servicer.DeleteDocument(rag_pb2.DocumentRef(document_id=doc["id"]), None)
+                assert documents.list_documents(1)[1] == 0
+        assert (len(index.deleted), worker.asked) == (1, 1)
+
+    import asyncio
+    asyncio.run(scenario())
+
+
+def test_the_service_names_a_missing_setting(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    from backend.rag import main
+
+    monkeypatch.setattr(main, "load_dotenv", lambda *_: None)
+    monkeypatch.setattr("shared_common.common.log.setup_logging", lambda *_: None)
+    monkeypatch.setattr(main.store, "DB_PATH", "unused.db")
+    settings = ("INTERNAL_SERVICE_TOKEN", "GEMINI_API_KEY", "QDRANT_URL")
+    for name in settings:
+        for other in settings:
+            monkeypatch.setenv(other, "x")
+        monkeypatch.delenv(name)
+        with pytest.raises(RuntimeError, match=name):
+            asyncio.run(main.main())

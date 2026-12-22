@@ -32,3 +32,11 @@ def max_chunks_per_user() -> int:
 
 def max_total_chunks() -> int:
     return _setting("DOCUMENT_MAX_TOTAL_CHUNKS", 10_000)
+
+
+def embeds_per_day() -> int:
+    return _setting("DOCUMENT_MAX_EMBEDS_PER_DAY", 700)
+
+
+def user_embeds_per_day() -> int:
+    return _setting("DOCUMENT_USER_EMBEDS_PER_DAY", 300)
