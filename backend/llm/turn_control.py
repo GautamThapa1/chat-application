@@ -76,8 +76,10 @@ class TurnControl:
     # clear_trackers): kept when the reply is saved, older ones dropped.
     clear_cards: list = field(default_factory=list)
 
-    # Tool calls refused for being over a limit and not run since.
+    # Changes refused for being over a limit and not run since.
     not_run: set = field(default_factory=set)
+    # Lists and searches refused because the reply had no tool rounds left.
+    reads_cut: set = field(default_factory=set)
 
     # Record proposals (journal, tracker) waiting for the user: those carried
     # from the chat's last turn plus those this one makes. Only the ones in
@@ -135,6 +137,11 @@ class TurnControl:
             parts.insert(0, (
                 "I can only handle 3 parts of a message at once, so I did not do: "
                 f"{', '.join(self.skipped)}. Please ask for that again."
+            ))
+        if self.reads_cut:
+            parts.insert(0, (
+                "I could not look everything up in one reply. "
+                "If an answer is missing, ask me that part again."
             ))
         if self.not_run:
             parts.insert(0, (

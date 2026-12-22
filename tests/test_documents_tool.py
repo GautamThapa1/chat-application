@@ -285,3 +285,36 @@ def test_titles_are_never_logged(user, port, caplog):
     port.titles = [SECRET]
     assert SECRET in router_prompt(user)
     assert SECRET not in caplog.text
+
+
+# ---------- Many questions at once ----------
+SEARCHES = [f"question {n}" for n in range(10)]
+
+
+def many(user, *rounds):
+    """A turn that searches for ten things at once, then these rounds."""
+    return turn(user, Models(
+        streams=[[response(call("transfer_to_documents", instruction="ten questions"))],
+                 [response(*(call("search_documents", query=q) for q in SEARCHES))]],
+        replies=list(rounds)), "ten questions")[0]
+
+
+def test_ten_questions_at_once_do_not_warn_about_unsaved_actions(user, port):
+    reply = many(user, response(text("All ten answers [1].")))
+    assert "Some actions" not in reply and "saved" not in reply
+    assert len([c for c in port.calls if c[0] == "search"]) == 8
+
+
+def test_searches_over_the_limit_can_be_sent_again_in_other_words(user, port):
+    reply = many(user, response(call("search_documents", query="the last two")),
+                 response(text("All ten answers [1].")))
+    assert "Some actions" not in reply
+    assert ("search", "the last two", 0) in port.calls
+
+
+def test_running_out_of_rounds_for_searches_says_answers_may_be_missing(user, port):
+    more = [response(call("search_documents", query=f"more {n}")) for n in range(5)]
+    reply = many(user, *more, response(text("What I found [1].")))
+    assert "Some actions" not in reply
+    assert reply.endswith("I could not look everything up in one reply. "
+                          "If an answer is missing, ask me that part again.")

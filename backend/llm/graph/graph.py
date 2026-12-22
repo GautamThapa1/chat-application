@@ -27,6 +27,7 @@ from backend.llm.graph.nodes import (
 from backend.llm.graph.state import AgentState
 from backend.llm import flow
 from backend.llm.config import MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS
+from backend.llm.gemini_chat import WRITE_TOOLS
 from backend.llm.tools import build_tools
 
 _OVER_ROUND_LIMIT = (
@@ -58,7 +59,10 @@ async def _run_tools_sequentially(
     for index, call in enumerate(tool_request.tool_calls):
         signature = json.dumps([call["name"], call["args"]], sort_keys=True, default=str)
         if no_rounds_left or index >= MAX_TOOL_CALLS_PER_ROUND:
-            control.not_run.add(signature)
+            if call["name"] in WRITE_TOOLS:
+                control.not_run.add(signature)
+            elif no_rounds_left:  # with rounds left the model can look again, in any words
+                control.reads_cut.add(call["name"])
             reason = _NO_ROUNDS_LEFT if no_rounds_left else _OVER_ROUND_LIMIT
             flow.tool_step(call["name"], "refused", 0,
                            "no_rounds_left" if no_rounds_left else "over_call_limit")

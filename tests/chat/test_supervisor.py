@@ -281,7 +281,7 @@ def test_tool_rounds_are_limited_across_the_whole_turn(user):
     )
     reply, events = turn(user, models)
     assert len([e for e in events if e[0] == "tool_result"]) == 5  # not the sixth
-    assert reply.startswith("Listed.\n\nSome actions were not run")
+    assert reply.startswith("Listed.\n\nI could not look everything up")
 
 
 def test_saved_state_shows_the_route(user, monkeypatch):
