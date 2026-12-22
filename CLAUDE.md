@@ -784,6 +784,10 @@ Preserve these when changing code:
 
 ### Design consistency for new features
 
+**Use the `frontend-design` skill for any design work** (a new screen, a restyle, or a change to how
+something looks) before writing the code. Its advice works inside Luma's own design system: the
+tokens in `index.css` and the patterns below win over a new look.
+
 New features must look and behave like what exists. Before building UI or an assistant action,
 find the closest existing one and copy its pattern; do not invent a new one. Check the result in
 the running app (screenshots), not only in tests.
