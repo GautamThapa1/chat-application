@@ -74,7 +74,25 @@ def test_a_recorded_stream_plays_back_the_same():
 def test_a_changed_request_is_stale_but_still_answered():
     player = replay.Player(recorded(), {})
     assert len(ask(player, system="Be brief.")) == 2
-    assert player.stale is True and player.stale_call == 1
+    assert player.stale is True and player.changed_call == 1
+
+
+def test_a_later_call_with_other_contents_is_changed_but_not_stale():
+    # Our code answered a tool call differently: that must not excuse a failure.
+    player = replay.Player(recorded(times=2), {})
+    ask(player)
+    ask(player, text="the tool failed")
+    assert player.stale is False and player.changed_call == 2
+    player = replay.Player(recorded(times=2), {})
+    ask(player)
+    ask(player, system="Be brief.")
+    assert player.stale is True
+
+
+def test_a_changed_first_message_is_stale():
+    player = replay.Player(recorded(), {})
+    ask(player, text="another question")
+    assert player.stale is True
 
 
 def test_random_ids_and_clock_times_do_not_make_a_request_stale():
@@ -85,7 +103,8 @@ def test_random_ids_and_clock_times_do_not_make_a_request_stale():
     one = replay.request_hash(contents("9f86d081884c7d65", "2026-12-22 07:00:12"), config)
     two = replay.request_hash(contents("60303ae22b998861", "2027-01-02T09:10:11"), config)
     other = replay.request_hash(contents("9f86d081884c7d65", "2026-12-23"), config)
-    assert one == two != other
+    assert one == two
+    assert other["contents"] != one["contents"] and other["prompt"] == one["prompt"]
 
 
 def test_an_extra_call_has_no_recording():

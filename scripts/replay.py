@@ -41,9 +41,14 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def request_hash(contents: Any, config: Any) -> str:
-    asked = json.dumps([_plain(contents), _plain(config)], sort_keys=True, default=str)
+def _hash(value: Any) -> str:
+    asked = json.dumps(_plain(value), sort_keys=True, default=str)
     return hashlib.sha256(_TIME.sub("<time>", _ID.sub("<id>", asked)).encode()).hexdigest()
+
+
+def request_hash(contents: Any, config: Any) -> dict[str, str]:
+    """Apart, so a new prompt can be told from code that acted differently."""
+    return {"prompt": _hash(config), "contents": _hash(contents)}
 
 
 def vector_key(model: str, task_type: str, text: str) -> str:
@@ -101,15 +106,13 @@ class Player:
 
     def __init__(self, calls: list[dict], vectors: dict[str, list[float]]) -> None:
         self._calls, self._vectors, self._next = calls, vectors, 0
-        self.stale_call: int | None = None  # the first call asked differently, from 1
+        # The prompt or the message changed, so the answers belong to an older one.
+        self.stale = False
+        self.changed_call: int | None = None  # the first call asked differently, from 1
         self.missing = False  # an answer the recording does not hold was asked for
         self.models = SimpleNamespace(embed_content=self._embed)
         self.aio = SimpleNamespace(models=SimpleNamespace(
             generate_content_stream=self._stream, count_tokens=_one_token))
-
-    @property
-    def stale(self) -> bool:
-        return self.stale_call is not None
 
     def unused(self) -> int:
         return len(self._calls) - self._next
@@ -120,8 +123,11 @@ class Player:
             raise NoRecording("ran out of recorded answers")
         call = self._calls[self._next]
         self._next += 1
-        if not self.stale and call["request"] != request_hash(contents, config):
-            self.stale_call = self._next
+        now, then = request_hash(contents, config), call["request"]
+        if now != then:
+            self.changed_call = self.changed_call or self._next
+            if now["prompt"] != then["prompt"] or self._next == 1:
+                self.stale = True
 
         async def played():
             for chunk in call["chunks"]:
