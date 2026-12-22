@@ -21,6 +21,11 @@ services:
         value: /data/app.db
       - key: RECORDS_DB_PATH
         value: /data/records.db   # the records service's own file (backed up as records.db.enc)
+      # Documents: 1 starts the RAG service and shows the Documents screen
+      - key: DOCUMENTS_ENABLED
+        value: "0"
+      - key: RAG_DB_PATH
+        value: /data/rag.db   # the RAG service's own file (backed up as rag.db.enc)
       - key: RECORDS_BOOKS_ENABLED
         value: "0"
       - key: AUTH_DB_PATH

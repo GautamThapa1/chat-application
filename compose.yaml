@@ -59,6 +59,30 @@ services:
       retries: 5
       start_period: 10s
 
+  # gRPC RagService: users' uploaded documents, on its own database. The app
+  # does not wait for it: without it only the documents feature is missing.
+  rag:
+    networks: [internal, outside]   # outside: Gemini embeddings
+    image: chat-app:local
+    restart: unless-stopped
+    command: ["python", "-m", "backend.rag.main"]
+    environment:
+      DATABASE_KEY: ${DATABASE_KEY:?Set DATABASE_KEY in .env}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      RAG_DB_PATH: /data/rag.db
+      RAG_BIND: 0.0.0.0:50054   # reachable from the other containers only
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      LOG_TIMEZONE: ${LOG_TIMEZONE:-Asia/Kathmandu}
+    volumes:
+      - app_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import grpc; grpc.channel_ready_future(grpc.insecure_channel('127.0.0.1:50054')).result(timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   # gRPC ChatService + SQLite database + shared embedding worker.
   service:
     networks: [internal]
@@ -99,6 +123,8 @@ services:
       GRPC_TARGET: service:50051
       AUTH_TARGET: auth:50053
       RECORDS_TARGET: records:50052
+      RAG_TARGET: rag:50054
+      DOCUMENTS_ENABLED: ${DOCUMENTS_ENABLED:-0}   # 1: users can upload documents
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
       # Turns run here (plan 3): Gemini and web search are called from the app.
       GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
@@ -150,8 +176,8 @@ services:
 volumes:
   app_data:
 
-# Plan 3: only the app reaches the internet (Gemini, Tavily, Web Push). The
-# services sit on an internal network with no outside route. (S3 backups, off
+# Only the app reaches the internet (Gemini, Tavily, Web Push), and rag, for
+# Gemini embeddings. The other services sit on an internal network with no outside route. (S3 backups, off
 # here, would need one: on Render everything shares one container.)
 networks:
   internal:

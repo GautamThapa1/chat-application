@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package rag;
+
+// The RAG service: users' uploaded documents, their text and (later) their
+// vectors, and searching them. Only the orchestrator calls it, with the
+// internal token and the user's id. It calls no other service.
+service RagService {
+  // Counts per user for the admin usage page (token only; no titles).
+  rpc DocumentUsage(DocumentUsageRequest) returns (DocumentUsageResponse);
+}
+
+message DocumentUsageRequest {}
+
+message UserDocuments {
+  int64 user_id = 1;
+  int32 documents = 2;
+  int32 chunks = 3;
+  int64 bytes = 4;  // size of the uploaded files
+}
+
+message DocumentUsageResponse {
+  repeated UserDocuments users = 1;
+}

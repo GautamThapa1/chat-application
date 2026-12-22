@@ -80,6 +80,9 @@ ALLOWED = {
                      "backend.db_backup", "backend.generated"),
     "backend.records": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
                         "backend.generated"),
+    # RAG makes its own embeddings, so it may use those two parts of the library.
+    "backend.rag": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
+                    "backend.generated", "backend.llm.embeddings", "backend.llm.chunking"),
     "backend.orchestrator": ("backend.generated", "backend.llm"),
 }
 
@@ -129,29 +132,46 @@ def test_chat_has_no_sql_on_record_tables():
 # google.genai *types* are plain data and allowed. The shared backend/db_backup.py
 # (S3) is the one exception the services still use: each restores its own
 # database at startup, before the orchestrator runs.
-OUTSIDE_CLIENTS = ("google.genai.Client", "tavily", "httpx", "pywebpush", "boto3", "requests")
+OUTSIDE_CLIENTS = ("google.genai.Client", "tavily", "httpx", "pywebpush", "boto3", "requests",
+                   "qdrant_client")
+# RAG is the exception among the services: Gemini (embeddings) and Qdrant.
+RAG_CLIENTS = ("google.genai.Client", "qdrant_client")
 
 
-def test_services_import_no_outside_client():
+def _client_imports(package: str, clients: tuple[str, ...]) -> list[str]:
     import ast
 
     found = []
-    for service in ("auth", "chat", "records"):
-        for path in _code_files(f"backend.{service}"):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                names = []
-                if isinstance(node, ast.Import):
-                    names = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
-                    if node.module == "google":
-                        names += [f"google.{a.name}.Client" for a in node.names
-                                  if a.name == "genai"]
-                for name in names:
-                    if name.startswith(OUTSIDE_CLIENTS):
-                        found.append(f"{path.relative_to(ROOT)}: {name}")
-    assert found == []
+    for path in _code_files(package):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+                if node.module == "google":
+                    names += [f"google.{a.name}.Client" for a in node.names
+                              if a.name == "genai"]
+            for name in names:
+                if name.startswith(clients):
+                    found.append(f"{path.relative_to(ROOT)}: {name}")
+    return found
+
+
+def test_services_import_no_outside_client():
+    assert [item for service in ("auth", "chat", "records")
+            for item in _client_imports(f"backend.{service}", OUTSIDE_CLIENTS)] == []
+
+
+def test_rag_reaches_only_gemini_and_qdrant():
+    others = tuple(name for name in OUTSIDE_CLIENTS if name not in RAG_CLIENTS)
+    assert _client_imports("backend.rag", others) == []
+
+
+def test_only_rag_imports_qdrant():
+    assert [item for package in ("backend.orchestrator", "backend.llm")
+            for item in _client_imports(package, ("qdrant_client",))] == []
 
 
 def test_chat_does_not_call_records():

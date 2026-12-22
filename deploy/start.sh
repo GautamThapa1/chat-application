@@ -36,6 +36,30 @@ RECORDS_BIND=127.0.0.1:50052 RECORDS_DB_PATH="${RECORDS_DB_PATH:-/data/records.d
   RECORDS_IMPORT_FROM="${DB_PATH:-/data/app.db}" python -m backend.records.main &
 RECORDS_PID=$!
 
+# Documents are optional: the RAG service runs only when they are on, starts
+# again by itself if it stops, and nothing below waits for it or watches it, so
+# its failure never takes the chat down.
+run_rag() {
+  child=""
+  trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; exit 0' TERM INT
+  while true; do
+    RAG_BIND=127.0.0.1:50054 RAG_DB_PATH="${RAG_DB_PATH:-/data/rag.db}" \
+      python -m backend.rag.main &
+    child=$!
+    wait "$child" || true
+    echo "The RAG service stopped; starting it again in 5 s." >&2
+    sleep 5 &
+    child=$!
+    wait "$child" || true
+  done
+}
+RAG_PID=""
+case "${DOCUMENTS_ENABLED:-0}" in
+  1|true|yes)
+    run_rag &
+    RAG_PID=$! ;;
+esac
+
 # Wait (max 60s) until auth and records accept connections before serving HTTP.
 python - <<'PY'
 import grpc
@@ -49,13 +73,13 @@ uvicorn backend.orchestrator.main:app --host 0.0.0.0 --port "${PORT:-8000}" \
   --no-proxy-headers &
 APP_PID=$!
 
-trap 'kill "$AUTH_PID" "$SERVICE_PID" "$RECORDS_PID" "$APP_PID" 2>/dev/null' TERM INT
+trap 'kill "$AUTH_PID" "$SERVICE_PID" "$RECORDS_PID" "$APP_PID" $RAG_PID 2>/dev/null' TERM INT
 
 # Exit as soon as any process dies.
 while kill -0 "$AUTH_PID" 2>/dev/null && kill -0 "$SERVICE_PID" 2>/dev/null \
     && kill -0 "$RECORDS_PID" 2>/dev/null && kill -0 "$APP_PID" 2>/dev/null; do
   sleep 2
 done
-kill "$AUTH_PID" "$SERVICE_PID" "$RECORDS_PID" "$APP_PID" 2>/dev/null || true
+kill "$AUTH_PID" "$SERVICE_PID" "$RECORDS_PID" "$APP_PID" $RAG_PID 2>/dev/null || true
 wait || true
 exit 1
