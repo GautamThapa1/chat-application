@@ -9,6 +9,7 @@ import { isoDay } from "./library/parts.jsx";
 
 const NO_TEXT = "No text was found in this file, so Luma cannot search it. A scanned PDF holds only pictures.";
 const FAILED = "This document could not be indexed.";
+const UPDATE_FAILED = "The new version could not be indexed. The current one is still used.";
 
 function Rename({ doc, busy }) {
   const { actions } = useStore();
@@ -48,7 +49,7 @@ const NUMBERS = COLUMNS.filter(([, kind]) => kind === "number").map(([heading]) 
 
 function Status({ doc }) {
   return (
-    <td className={`document-status is-${doc.status}`}>
+    <td className={`document-status is-${doc.replacement?.status || doc.status}`}>
       {isWorking(doc) && <Spinner />}{documentStatus(doc)}
     </td>
   );
@@ -57,9 +58,11 @@ function Status({ doc }) {
 /** One document; its name opens a second row with what can be done to it. */
 function Row({ doc }) {
   const { state, actions } = useStore();
-  const { expanded, renaming, busyId } = state.documents;
+  const { expanded, renaming, busyId, replacing } = state.documents;
+  const fileRef = useRef(null);
   const open = expanded === doc.id;
   const busy = busyId === doc.id;
+  const updateFailed = doc.replacement?.status === "failed";
   const bodyId = `document-${doc.id}`;
   return (
     <tbody className={`document-row${open ? " open" : ""}`} aria-busy={busy}>
@@ -79,7 +82,7 @@ function Row({ doc }) {
         <td className="number">{size(doc.size_bytes)}</td>
         <td className="number">{formatDay(isoDay(doc.created_at))}</td>
         <td className="number">{doc.embed_calls}</td>
-        <Status doc={doc} />
+        <Status doc={replacing === doc.id ? { status: "uploading" } : doc} />
         <td className="document-delete">
           <button type="button" className="library-item-delete" title="Delete" aria-label={`Delete ${doc.title}`}
             disabled={busy} onClick={() => void actions.deleteDocument(doc.id)}>
@@ -92,16 +95,30 @@ function Row({ doc }) {
           <td colSpan={COLUMNS.length + 1}>
             {doc.status === "no_text" && <p className="library-note">{NO_TEXT}</p>}
             {doc.status === "failed" && <p className="library-note">{FAILED}</p>}
+            {updateFailed && <p className="library-note">{UPDATE_FAILED}</p>}
             {renaming === doc.id ? <Rename doc={doc} busy={busy} /> : (
               <div className="library-actions">
-                {doc.status === "failed" && (
+                {(doc.status === "failed" || updateFailed) && (
                   <button type="button" className="button secondary" disabled={busy}
                     onClick={() => void actions.retryDocument(doc.id)}>Retry</button>
+                )}
+                {updateFailed && (
+                  <button type="button" className="button secondary" disabled={busy}
+                    onClick={() => void actions.keepCurrent(doc.id)}>Keep current version</button>
                 )}
                 {doc.has_file && (
                   <button type="button" className="button secondary"
                     onClick={() => void actions.viewDocument(doc.id, doc.title)}>View</button>
                 )}
+                <input ref={fileRef} type="file" className="document-replace visually-hidden" accept={DOCUMENT_TYPES}
+                  tabIndex={-1} aria-label={`New version of ${doc.title}`}
+                  onChange={(event) => {
+                    const [file] = event.target.files;
+                    event.target.value = "";
+                    void actions.replaceDocument(doc.id, file);
+                  }} />
+                <button type="button" className="button secondary" disabled={busy}
+                  onClick={() => fileRef.current?.click()}>Replace</button>
                 <button type="button" className="button secondary" disabled={busy}
                   onClick={() => actions.editDocument(doc.id)}>Rename</button>
               </div>
@@ -209,7 +226,7 @@ export default function DocumentsPanel() {
             onClick={() => void actions.loadDocuments({ more: true })}>Show more</button>
         )}
         <p className="documents-about">
-          PDF, text or Markdown, up to 4 MB. Passages are sent to Google Gemini, which may use them to
+          PDF, text or Markdown, up to 4 MB. Luma keeps a copy of each PDF so you can open it. Passages are sent to Google Gemini, which may use them to
           improve its products.
         </p>
       </div>

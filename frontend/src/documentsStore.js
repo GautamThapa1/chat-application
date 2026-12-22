@@ -15,6 +15,7 @@ export function emptyDocuments() {
     notice: "", // an upload or a change was refused
     uploading: "", // the name of the file on its way
     expanded: null, renaming: null, busyId: null, seq: 0,
+    replacing: null, // the id of the document whose new file is on its way
     added: null, // {id, title, status, ...} or {title, error}: added from the chat
     passage: null, // the open source: {loading}, {title, page, text} or {error}
     viewer: null, // the open PDF: {id, title, page, loading, error, file (a Blob)}
@@ -23,11 +24,16 @@ export function emptyDocuments() {
 
 const STATUS = { uploaded: "Uploaded", ready: "Ready", failed: "Failed", no_text: "No text" };
 
+/** What is being done: to the document, or to the version that will replace it. */
+const stage = (doc) => doc.replacement?.status || doc.status;
+
 /** Is something still being done to it, so that its status will change by itself? */
-export const isWorking = (doc) => ["uploading", "uploaded", "indexing"].includes(doc.status);
+export const isWorking = (doc) => ["uploading", "uploaded", "indexing"].includes(stage(doc));
 
 /** A document's status in words. */
 export function documentStatus(doc) {
+  const next = doc.replacement;
+  if (next) return next.status === "failed" ? "Update failed" : `Updating ${next.chunks_done} of ${next.chunks}`;
   if (doc.status === "uploading") return "Uploading…";
   if (doc.status === "indexing") return `Indexing ${doc.chunks_done} of ${doc.chunks}`;
   return STATUS[doc.status] || doc.status;
@@ -56,8 +62,8 @@ export function createDocuments({
   function schedule() {
     clearTimeout(pollTimer);
     const docs = state.documents;
-    const shown = docs.open ? docs.items.map((doc) => doc.status) : [];
-    if (docs.added?.id) shown.push(docs.added.status);
+    const shown = docs.open ? docs.items.map(stage) : [];
+    if (docs.added?.id) shown.push(stage(docs.added));
     let delay = 0;
     if (unavailable) delay = WAITING_POLL_MS;
     else if (shown.includes("indexing")) delay = INDEXING_POLL_MS;
@@ -93,6 +99,9 @@ export function createDocuments({
       if (response.ok) {
         const found = response.data.documents || [];
         docs.enabled = Boolean(response.data.enabled);
+        // A new version that took over has its own id: the open row stays open.
+        const next = docs.items.find((doc) => doc.id === docs.expanded)?.replacement?.id;
+        if (next && found.some((doc) => doc.id === next)) docs.expanded = next;
         docs.items = more ? [...docs.items, ...found] : found;
         docs.total = response.data.total || 0;
         docs.loaded = true;
@@ -217,15 +226,18 @@ export function createDocuments({
     schedule();
   }
 
-  /** Change one document, then reload the list. Resolves to true if it worked. */
-  async function change(id, path, method, body) {
+  /** Change one document, then reload the list. Resolves to true if it worked.
+   * `target`: the id to send, if it is the waiting version's. */
+  async function change(id, path, method, body, target = id) {
     const docs = state.documents;
     if (docs.busyId !== null) return false;
     Object.assign(docs, { busyId: id, notice: "" });
     emit();
-    const answer = await request(`/api/documents/${id}${path}`, method, body);
+    const answer = await request(`/api/documents/${target}${path}`, method, body);
     if (!answer) return false;
-    docs.busyId = null;
+    Object.assign(docs, { busyId: null, replacing: null });
+    // Replaced at once: the row goes on under the new id.
+    if (target === id && docs.expanded === id && answer.data?.id) docs.expanded = answer.data.id;
     if (answer.error) docs.notice = answer.error;
     emit();
     await load({ quiet: true }); // after a refusal too: the row may be gone
@@ -280,7 +292,28 @@ export function createDocuments({
     emit();
   }
 
-  const retryDocument = (id) => change(id, "/retry", "POST");
+  const waitingOf = (id) => state.documents.items.find((doc) => doc.id === id)?.replacement?.id;
+
+  /** Index a failed document, or its failed new version, again. */
+  const retryDocument = (id) => change(id, "/retry", "POST", undefined, waitingOf(id));
+
+  /** Drop the new version that failed. */
+  const keepCurrent = (id) => change(id, "", "DELETE", undefined, waitingOf(id));
+
+  /** Send a newer version; the current one answers until that is ready. */
+  async function replaceDocument(id, file) {
+    const docs = state.documents;
+    if (!file || docs.busyId !== null) return;
+    if (file.size > MAX_BYTES) {
+      docs.notice = "Files can be up to 4 MB.";
+      emit();
+      return;
+    }
+    docs.replacing = id;
+    const body = new FormData();
+    body.append("file", file, file.name);
+    await change(id, "/file", "PUT", body);
+  }
 
   function toggleDocument(id) {
     const docs = state.documents;
@@ -300,7 +333,7 @@ export function createDocuments({
       openDocuments, searchDocuments, uploadDocument, uploadDocuments, renameDocument, deleteDocument,
       addDocumentFromChat, dismissAdded, openPassage, closePassage,
       viewDocument, closeViewer,
-      retryDocument, toggleDocument, editDocument,
+      retryDocument, replaceDocument, keepCurrent, toggleDocument, editDocument,
       loadDocuments: load,
     },
   };

@@ -237,6 +237,14 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       if (db.fileError) return json(...db.fileError);
       return { ok: true, status: 200, blob: async () => new Blob(["%PDF-"], { type: "application/pdf" }) };
     }
+    if (docFile && method === "PUT") {
+      if (db.documentError) return json(...db.documentError);
+      const old = db.documents.find((d) => d.id === Number(docFile[1]));
+      (db.replaced ??= []).push(options.body.get("file").name);
+      if (old.status === "ready") old.replacement = { id: 50, status: "uploaded", chunks: 12, chunks_done: 0 };
+      else Object.assign(old, { id: 50, status: "uploaded", chunks_done: 0 });
+      return json(structuredClone(old));
+    }
     const docs = path.match(/^\/api\/documents(?:\/(\d+)(\/retry)?)?(?:\?(.*))?$/);
     if (docs) {
       const [, id, retry, query] = docs;
@@ -256,6 +264,12 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
         const added = documentRow({ id: 900, title: file.name, status: "uploaded", chunks_done: 0 });
         db.documents.unshift(added);
         return json(structuredClone(added), 201);
+      }
+      const owner = db.documents.find((d) => d.replacement?.id === Number(id));
+      if (owner) { // the waiting version of a document
+        if (method === "DELETE") owner.replacement = null;
+        else owner.replacement.status = "uploaded";
+        return json(method === "DELETE" ? { deleted: Number(id) } : documentRow({ id: Number(id), status: "uploaded" }));
       }
       const doc = db.documents.find((d) => d.id === Number(id));
       if (method === "DELETE") {
@@ -5965,6 +5979,74 @@ test("view: only the pages near the screen are drawn", () => {
   // The end of the document counts as its last page, however short.
   const end = layout[49].top + layout[49].height;
   assert.equal(shownPages(layout, end - 2000, 2000).current, 50);
+});
+
+// ---------- Replacing a document ----------
+async function replacePage(fields, more) {
+  const page = await openDocs(docsDb([documentRow(fields)], more));
+  page.click(docRows(page)[0].querySelector(".document-name"));
+  return page;
+}
+
+const statusOf = (page) => docRows(page)[0].querySelector(".document-status").textContent;
+
+test("replace: the row follows the new version and stays open", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const page = await replacePage();
+  assert.ok(docButton(page, "Replace"));
+  pickDocument(page, "lease-2027.pdf", ".document-replace");
+  assert.equal(statusOf(page), "Uploading…");
+  await tick(20);
+  assert.deepEqual(page.db.replaced, ["lease-2027.pdf"]);
+  assert.equal(statusOf(page), "Updating 0 of 12");
+  assert.ok(docRows(page)[0].querySelector(".spinner"));
+  Object.assign(page.db.documents[0].replacement, { status: "indexing", chunks_done: 3 });
+  await act(() => vi.advanceTimersByTimeAsync(31_000));
+  assert.equal(statusOf(page), "Updating 3 of 12");
+  page.db.documents = [documentRow({ id: 50, pages: 14 })];
+  await act(() => vi.advanceTimersByTimeAsync(6_000));
+  assert.equal(statusOf(page), "Ready");
+  assert.equal(docRows(page)[0].querySelector("td.number").textContent, "14");
+  assert.ok(docButton(page, "Replace")); // still open, under its new id
+});
+
+test("replace: a document replaced at once stays open too", async () => {
+  const page = await replacePage({ status: "failed" });
+  pickDocument(page, "b.pdf", ".document-replace");
+  await tick(20);
+  assert.equal(statusOf(page), "Uploaded");
+  assert.ok(docButton(page, "Replace"));
+});
+
+test("replace: a refused file changes nothing and says why", async () => {
+  const page = await replacePage({}, { documentError: [{ detail: "This is the same file." }, 400] });
+  pickDocument(page, "b.pdf", ".document-replace");
+  await tick(20);
+  assert.match(page.$(".documents-panel .notice").textContent, /This is the same file\./);
+  assert.equal(statusOf(page), "Ready");
+  const big = new File([new Uint8Array(4_000_001)], "big.pdf");
+  act(() => { fireEvent.change(page.$(".document-replace"), { target: { files: [big] } }); });
+  await tick(5);
+  assert.match(page.$(".documents-panel .notice").textContent, /Files can be up to 4 MB\./);
+});
+
+test("replace: a failed new version can be retried or dropped", async () => {
+  const failed = () => ({ id: 50, status: "failed", chunks: 12, chunks_done: 4 });
+  const page = await replacePage({ replacement: failed() });
+  assert.equal(statusOf(page), "Update failed");
+  assert.match(page.$(".document-body").textContent,
+    /The new version could not be indexed\. The current one is still used\./);
+  page.click(docButton(page, "Retry"));
+  await tick(20);
+  assert.ok(page.db.calls.includes("POST /api/documents/50/retry"));
+  assert.equal(statusOf(page), "Updating 4 of 12");
+  page.db.documents[0].replacement = failed();
+  await act(() => page.store.actions.loadDocuments());
+  page.click(docButton(page, "Keep current version"));
+  await tick(20);
+  assert.ok(page.db.calls.includes("DELETE /api/documents/50"));
+  assert.equal(statusOf(page), "Ready");
+  assert.equal(page.db.documents.length, 1);
 });
 
 // ---------- Paste, and drag and drop ----------
