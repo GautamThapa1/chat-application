@@ -79,6 +79,18 @@ export default function SectionTabs() {
         <span>{SECTION_LABELS.news}</span>
       </button>
     )}
+    {state.documents.enabled && (
+      <button
+        type="button"
+        id="open-documents"
+        className="news-bar"
+        aria-pressed={state.documents.open}
+        onClick={() => void actions.openDocuments()}
+      >
+        <Icon name="file" />
+        <span>Documents</span>
+      </button>
+    )}
     </>
   );
 }

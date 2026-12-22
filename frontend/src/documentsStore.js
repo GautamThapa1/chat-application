@@ -1,0 +1,215 @@
+// The Documents screen's state and actions. chatStore.js only wires them in.
+
+const PAGE = 20;
+const ALL = 100; // the longest page the server gives; a user holds fewer
+const INDEXING_POLL_MS = 5_000;
+const WAITING_POLL_MS = 30_000; // may wait for the next day's quota
+const SEARCH_DELAY_MS = 300;
+const MAX_BYTES = 4_000_000; // as DOCUMENT_MAX_BYTES on the server
+export const DOCUMENT_TYPES = ".pdf,.txt,.md";
+
+export function emptyDocuments() {
+  return {
+    enabled: false, open: false, items: [], total: 0, query: "",
+    loading: false, loaded: false, error: "", // `error`: the list did not load
+    notice: "", // an upload or a change was refused
+    uploading: "", // the name of the file on its way
+    expanded: null, renaming: null, busyId: null, seq: 0,
+  };
+}
+
+const STATUS = { uploaded: "Uploaded", ready: "Ready", failed: "Failed", no_text: "No text" };
+
+/** A document's status in words. */
+export function documentStatus(doc) {
+  if (doc.status === "indexing") return `Indexing ${doc.chunks_done} of ${doc.chunks}`;
+  return STATUS[doc.status] || doc.status;
+}
+
+export function createDocuments({
+  state, emit, api, errorMessage, closePanels, generation, confirm, signedOut,
+}) {
+  let pollTimer = null;
+  let searchTimer = null;
+  let unavailable = false; // the last load got no answer from the service
+
+  function stop() {
+    clearTimeout(pollTimer);
+    clearTimeout(searchTimer);
+  }
+
+  function reset() {
+    stop();
+    unavailable = false;
+    state.documents = emptyDocuments();
+  }
+
+  // The one reload timer: while something shown is still being worked on, or the
+  // service did not answer (it may start after the app).
+  function schedule() {
+    clearTimeout(pollTimer);
+    const docs = state.documents;
+    const shown = docs.open ? docs.items.map((doc) => doc.status) : [];
+    let delay = 0;
+    if (unavailable) delay = WAITING_POLL_MS;
+    else if (shown.includes("indexing")) delay = INDEXING_POLL_MS;
+    else if (shown.includes("uploaded")) delay = WAITING_POLL_MS;
+    if (delay) pollTimer = setTimeout(() => void load({ quiet: true }), delay);
+  }
+
+  /** The list as far as it is shown, or with `more` the next page. `quiet`: no busy state. */
+  async function load({ more = false, quiet = false } = {}) {
+    clearTimeout(pollTimer);
+    const docs = state.documents;
+    const seq = ++docs.seq;
+    const started = generation();
+    const current = () => started === generation() && seq === docs.seq;
+    const offset = more ? docs.items.length : 0;
+    const limit = more ? PAGE : Math.min(Math.max(PAGE, docs.items.length), ALL);
+    if (!quiet) {
+      docs.loading = true;
+      docs.error = "";
+      emit();
+    }
+    try {
+      const query = docs.query.trim() ? `&query=${encodeURIComponent(docs.query.trim())}` : "";
+      const response = await api(`/api/documents?limit=${limit}&offset=${offset}${query}`);
+      if (!current()) return;
+      if (response.status === 401) {
+        signedOut();
+        return;
+      }
+      unavailable = response.status >= 500;
+      if (response.ok) {
+        const found = response.data.documents || [];
+        docs.enabled = Boolean(response.data.enabled);
+        docs.items = more ? [...docs.items, ...found] : found;
+        docs.total = response.data.total || 0;
+        docs.loaded = true;
+        docs.error = "";
+      } else {
+        if (!quiet) docs.error = errorMessage(response.data);
+      }
+    } catch {
+      if (!current()) return;
+      unavailable = true;
+      if (!quiet) docs.error = "Could not reach the server.";
+    }
+    docs.loading = false;
+    emit();
+    schedule();
+  }
+
+  function openDocuments() {
+    closePanels();
+    state.documents.open = true;
+    state.sidebarOpen = false;
+    emit();
+    return load();
+  }
+
+  // Called with every other panel's closing; the caller emits.
+  function close() {
+    const docs = state.documents;
+    clearTimeout(searchTimer);
+    if (docs.query) Object.assign(docs, { query: "", items: [], loaded: false });
+    Object.assign(docs, { open: false, notice: "", expanded: null, renaming: null });
+    schedule();
+  }
+
+  function searchDocuments(query) {
+    state.documents.query = query;
+    emit();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void load(), SEARCH_DELAY_MS);
+  }
+
+  /** One request: {data}, {error} to show, or null if the answer no longer matters. */
+  async function request(path, method, body) {
+    const started = generation();
+    try {
+      const response = await api(path, method, body);
+      if (started !== generation()) return null;
+      if (response.status === 401) {
+        signedOut();
+        return null;
+      }
+      return response.ok ? { data: response.data } : { error: errorMessage(response.data) };
+    } catch {
+      return started === generation() ? { error: "Could not reach the server." } : null;
+    }
+  }
+
+  /** Send one file; one at a time. Answers as `request` does. */
+  async function send(file) {
+    if (file.size > MAX_BYTES) return { error: "Files can be up to 4 MB." };
+    if (state.documents.uploading) return { error: "Wait for the other upload to finish." };
+    state.documents.uploading = file.name;
+    emit();
+    const body = new FormData();
+    body.append("file", file, file.name);
+    const answer = await request("/api/documents", "POST", body);
+    if (answer) state.documents.uploading = "";
+    return answer;
+  }
+
+  async function uploadDocument(file) {
+    if (!file) return;
+    state.documents.notice = "";
+    const answer = await send(file);
+    if (!answer) return;
+    if (answer.error) state.documents.notice = answer.error;
+    emit();
+    if (answer.data) await load({ quiet: true });
+  }
+
+  /** Change one document, then reload the list. Resolves to true if it worked. */
+  async function change(id, path, method, body) {
+    const docs = state.documents;
+    if (docs.busyId !== null) return false;
+    Object.assign(docs, { busyId: id, notice: "" });
+    emit();
+    const answer = await request(`/api/documents/${id}${path}`, method, body);
+    if (!answer) return false;
+    docs.busyId = null;
+    if (answer.error) docs.notice = answer.error;
+    emit();
+    await load({ quiet: true }); // after a refusal too: the row may be gone
+    return !answer.error;
+  }
+
+  async function renameDocument(id, title) {
+    if (await change(id, "", "PATCH", { title: title.trim() })) editDocument(null);
+  }
+
+  async function deleteDocument(id) {
+    const doc = state.documents.items.find((item) => item.id === id);
+    if (!doc) return;
+    const agreed = await confirm(
+      `Delete “${doc.title}”? Replies that quoted it keep what they quoted.`, "Delete");
+    if (agreed) await change(id, "", "DELETE");
+  }
+
+  const retryDocument = (id) => change(id, "/retry", "POST");
+
+  function toggleDocument(id) {
+    const docs = state.documents;
+    docs.expanded = docs.expanded === id ? null : id;
+    docs.renaming = null;
+    emit();
+  }
+
+  function editDocument(id) {
+    state.documents.renaming = id;
+    emit();
+  }
+
+  return {
+    load, close, reset, stop,
+    actions: {
+      openDocuments, searchDocuments, uploadDocument, renameDocument, deleteDocument,
+      retryDocument, toggleDocument, editDocument,
+      loadDocuments: load,
+    },
+  };
+}

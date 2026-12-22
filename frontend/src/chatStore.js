@@ -12,6 +12,8 @@
 //    come back to a chat) messages are re-loaded from the server.
 // ===========================================================================
 
+import { createDocuments, emptyDocuments } from "./documentsStore.js";
+
 const HEARTBEAT_INTERVAL_MS = 25000; // how often we ask "are you alive?"
 const PONG_TIMEOUT_MS = 10000; // how long we wait for the answer
 const CONVERSATION_PAGE_SIZE = 20;
@@ -489,6 +491,7 @@ export function createChatStore() {
     confirm: null, // {message, action} while a dialog is open
     reminders: { visible: false, enabled: false, busy: false, status: "" },
     library: emptyLibrary(),
+    documents: emptyDocuments(), // the Documents screen (documentsStore.js)
   };
 
   // Not rendered directly.
@@ -602,6 +605,7 @@ export function createChatStore() {
     const seq = ++admin.seq;
     const generation = userStateGeneration;
     Object.assign(admin, { open: true, days, loading: true, error: "" });
+    documents.close();
     state.password = emptyPassword();
     state.sidebarOpen = false;
     emit();
@@ -649,6 +653,7 @@ export function createChatStore() {
     state.admin.open = false;
     state.admin.reset = null;
     state.password = emptyPassword();
+    documents.close();
   }
 
   async function resetPassword(userId, username) {
@@ -727,6 +732,13 @@ export function createChatStore() {
   // ---------- The sidebar library ----------
   const sessionEnded = () => showAuth("Your session has ended. Please log in again.");
   const failureText = (error) => (error instanceof Error ? error.message : "The request failed.");
+
+  const documents = createDocuments({
+    state, emit, api, errorMessage, closePanels,
+    generation: () => userStateGeneration,
+    confirm: askConfirm,
+    signedOut: sessionEnded,
+  });
 
   function openSection(name) {
     if (!LIBRARY_SECTIONS.includes(name)) return undefined;
@@ -1126,6 +1138,7 @@ export function createChatStore() {
     state.isAdmin = false;
     state.admin = emptyAdmin();
     state.password = emptyPassword();
+    documents.reset();
     shownFailures.clear();
     answerConfirm(false);
     closeSocket();
@@ -1184,6 +1197,7 @@ export function createChatStore() {
     void syncTaskReminderSettings();
     void loadSection("books"); // also tells whether books are switched on
     void loadSection("news"); // and whether news is
+    void documents.load(); // and whether documents are
   }
 
   /** Returns true when the user is now signed in. */
@@ -3212,12 +3226,14 @@ export function createChatStore() {
       completeTask,
       reopenTask,
       deleteTask,
+      ...documents.actions,
     },
     // Exposed for tests and shutdown.
     dispose() {
       sessionCheck += 1;
       clearTimeout(sessionTimer);
       clearTimeout(searchTimer);
+      documents.stop();
       for (const [target, name] of resumeEvents) target.removeEventListener(name, resume);
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", refreshOnFocus);

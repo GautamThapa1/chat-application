@@ -1580,6 +1580,7 @@ a.attachment-file:hover { border-color: var(--muted); }
   font-weight: 500;
   transition: background-color 140ms ease, color 140ms ease;
 }
+.news-bar + .news-bar { margin-top: -8px; }
 .news-bar:hover { color: var(--text); }
 .news-bar[aria-pressed="true"] {
   background: var(--surface);
@@ -1851,3 +1852,24 @@ a.attachment-file:hover { border-color: var(--muted); }
 .tasks-card { padding: 12px 8px; }
 .tasks-card .library-list { margin: 0; }
 .tasks-card-text { display: flex; flex: 1; min-width: 0; flex-direction: column; padding: 6px 8px; }
+
+/* ---------- The Documents screen ---------- */
+.documents-panel { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; }
+.documents-column { display: grid; gap: 14px; width: min(100%, 780px); margin: 0 auto; }
+.documents-upload { display: flex; align-items: center; gap: 14px; }
+.documents-upload .button { flex: none; }
+.documents-column > .notice { margin: 0; }
+#document-search {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.document-status { color: var(--text-soft); }
+.document-status.is-failed { color: var(--danger); }
+.document-status.is-ready { color: var(--success); }
+@media (max-width: 520px) {
+  .documents-panel { padding: 16px 12px; }
+  .documents-upload { align-items: flex-start; }
+}

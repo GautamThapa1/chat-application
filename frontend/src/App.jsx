@@ -5,6 +5,7 @@ import AdminPanel from "./components/AdminPanel.jsx";
 import AuthScreen from "./components/AuthScreen.jsx";
 import Composer from "./components/Composer.jsx";
 import ConfirmDialog from "./components/ConfirmDialog.jsx";
+import DocumentsPanel from "./components/DocumentsPanel.jsx";
 import Icon from "./components/Icon.jsx";
 import LoadingScreen from "./components/LoadingScreen.jsx";
 import PasswordPanel from "./components/PasswordPanel.jsx";
@@ -40,10 +41,11 @@ function ChatApp() {
           <button id="menu" className="icon-button" type="button" aria-label="Open conversations" onClick={actions.openSidebar}>
             <Icon name="menu" />
           </button>
-          <h1 id="chat-title">{state.admin.open ? "Usage" : state.password.open ? "Change password" : title || DEFAULT_TITLE}</h1>
+          <h1 id="chat-title">{state.admin.open ? "Usage" : state.password.open ? "Change password" : state.documents.open ? "Documents" : title || DEFAULT_TITLE}</h1>
         </header>
         {state.admin.open ? <AdminPanel />
-          : state.password.open ? <PasswordPanel /> : <><Thread /><Composer /></>}
+          : state.password.open ? <PasswordPanel />
+            : state.documents.open ? <DocumentsPanel /> : <><Thread /><Composer /></>}
       </section>
       {state.confirm && <ConfirmDialog />}
     </div>

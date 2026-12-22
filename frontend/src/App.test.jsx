@@ -36,6 +36,11 @@ function deferred() {
   return { promise, release };
 }
 
+const documentRow = (fields) => ({
+  id: 1, title: "Lease.pdf", kind: "pdf", pages: 12, size_bytes: 1000, status: "ready",
+  chunks: 30, chunks_done: 30, created_at: "2026-12-20 10:00:00", ...fields,
+});
+
 /**
  * Boot the page with a fake backend. `db` plays the database.
  * `holds` maps an API path (no query string), optionally prefixed by a method
@@ -217,6 +222,35 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       return db.books
         ? json({ enabled: true, books: structuredClone(db.books), total: db.books.length })
         : json({ enabled: false, books: [], total: 0 });
+    }
+    const docs = path.match(/^\/api\/documents(?:\/(\d+)(\/retry)?)?(?:\?(.*))?$/);
+    if (docs) {
+      const [, id, retry, query] = docs;
+      if (db.documentsExpired) return json({ detail: "Not logged in." }, 401);
+      if (method === "GET") {
+        if (db.documentsFail) return json(...db.documentsFail);
+        if (!db.documents) return json({ enabled: false, documents: [], total: 0 });
+        const asked = new URLSearchParams(query);
+        const found = db.documents.filter((d) => d.title.toLowerCase().includes((asked.get("query") || "").toLowerCase()));
+        const from = Number(asked.get("offset"));
+        return json({ enabled: true, total: found.length,
+          documents: structuredClone(found.slice(from, from + Number(asked.get("limit")))) });
+      }
+      if (db.documentError) return json(...db.documentError);
+      if (method === "POST" && !id) {
+        const file = options.body.get("file");
+        const added = documentRow({ id: 900, title: file.name, status: "uploaded", chunks_done: 0 });
+        db.documents.unshift(added);
+        return json(structuredClone(added), 201);
+      }
+      const doc = db.documents.find((d) => d.id === Number(id));
+      if (method === "DELETE") {
+        db.documents = db.documents.filter((d) => d !== doc);
+        return json({ deleted: Number(id) });
+      }
+      if (retry) doc.status = "uploaded";
+      else doc.title = JSON.parse(options.body).title;
+      return json(structuredClone(doc));
     }
     const clearList = path.match(/^\/api\/conversations\/(\d+)\/clear-cards$/);
     if (clearList) {
@@ -5385,4 +5419,148 @@ test("password change shows Saving, then a success notice", async () => {
   await tick(20);
   assert.equal(save().textContent, "Save");
   assert.match(page.$(".password-done").textContent, /Password changed\. Your other devices were signed out\./);
+});
+
+// ---------- Documents (only while the server has them switched on) ----------
+const docsDb = (documents, more = {}) => ({ conversations: [], messages: {}, documents, ...more });
+const docRows = (page) => page.$$(".documents-panel .library-item");
+const docButton = (page, label) => page.$$(".documents-panel button").find((b) => b.textContent === label);
+
+async function openDocs(db) {
+  const page = await boot({ db });
+  page.click(page.$("#open-documents"));
+  await tick(20);
+  return page;
+}
+
+function pickDocument(page, name = "plan.md", selector = "#document-file") {
+  const file = new File(["words"], name, { type: "text/plain" });
+  act(() => { fireEvent.change(page.$(selector), { target: { files: [file] } }); });
+}
+
+test("documents button is hidden while documents are off", async () => {
+  const page = await boot();
+  assert.equal(page.$("#open-documents"), null);
+});
+
+test("documents button appears once a slow service answers", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const db = docsDb([], { documentsFail: [{ detail: "Service temporarily unavailable." }, 503] });
+  const page = await boot({ db });
+  assert.equal(page.$("#open-documents"), null);
+  page.click(page.$("#new-chat")); // closing the panels must not stop the wait
+  delete db.documentsFail;
+  await act(() => vi.advanceTimersByTimeAsync(31_000));
+  assert.ok(page.$("#open-documents"));
+});
+
+test("documents screen lists each document with its pages and status", async () => {
+  const page = await openDocs(docsDb([
+    documentRow({}),
+    documentRow({ id: 2, title: "Long.txt", kind: "txt", pages: 0, status: "indexing", chunks: 120, chunks_done: 40 }),
+    documentRow({ id: 3, title: "Scan.pdf", pages: 1, status: "no_text" }),
+  ]));
+  assert.equal(page.$("#chat-title").textContent, "Documents");
+  assert.equal(page.$("#input"), null);
+  const rows = docRows(page).map((row) => row.textContent);
+  assert.match(rows[0], /Lease\.pdf.*12 pages.*20 Dec.*Ready/);
+  assert.match(rows[1], /Indexing 40 of 120/);
+  assert.doesNotMatch(rows[1], /page/);
+  assert.match(rows[2], /1 page ·.*No text/);
+  assert.match(page.$(".documents-panel").textContent, /Passages are sent to Google Gemini, which may use them to improve its products\./);
+  page.click(page.$("#library-tab-chats"));
+  page.click(page.$("#new-chat"));
+  await tick(20);
+  assert.equal(page.$(".documents-panel"), null);
+  assert.ok(page.$("#input"));
+});
+
+test("documents upload adds a row marked Uploaded", async () => {
+  const page = await openDocs(docsDb([]));
+  assert.match(page.$(".documents-panel").textContent, /No documents yet/);
+  pickDocument(page);
+  assert.match(page.$(".documents-panel").textContent, /Uploading plan\.md/);
+  await tick(30);
+  assert.equal(docRows(page).length, 1);
+  assert.match(docRows(page)[0].textContent, /plan\.md.*Uploaded/);
+});
+
+test("documents show the server's refusal, and refuse a file over 4 MB themselves", async () => {
+  const db = docsDb([], { documentError: [{ detail: "This PDF has more than 50 pages." }, 400] });
+  const page = await openDocs(db);
+  pickDocument(page);
+  await tick(30);
+  assert.match(page.$(".documents-panel .notice.error").textContent, /more than 50 pages/);
+  const posts = () => db.calls.filter((c) => c === "POST /api/documents").length;
+  assert.equal(posts(), 1);
+  const big = new File([new Uint8Array(4_000_001)], "big.txt");
+  act(() => { fireEvent.change(page.$("#document-file"), { target: { files: [big] } }); });
+  await tick(20);
+  assert.match(page.$(".documents-panel .notice.error").textContent, /4 MB/);
+  assert.equal(posts(), 1);
+});
+
+test("documents ask before deleting", async () => {
+  const page = await openDocs(docsDb([documentRow({})]));
+  page.click(page.$('.documents-panel [aria-label="Delete Lease.pdf"]'));
+  assert.match(page.$(".dialog").textContent, /Replies that quoted it keep what they quoted\./);
+  page.click(page.$(".dialog .cancel"));
+  await tick(20);
+  assert.equal(docRows(page).length, 1);
+  page.click(page.$('.documents-panel [aria-label="Delete Lease.pdf"]'));
+  page.click(page.$(".dialog .confirm"));
+  await tick(30);
+  assert.equal(docRows(page).length, 0);
+  assert.ok(page.db.calls.includes("DELETE /api/documents/1"));
+});
+
+test("documents can be renamed, retried and searched", async () => {
+  const page = await openDocs(docsDb([documentRow({}), documentRow({ id: 2, title: "Bad.pdf", status: "failed" })]));
+  page.click(docRows(page)[0].querySelector(".library-item-toggle"));
+  page.click(docButton(page, "Rename"));
+  fireEvent.change(page.$('.documents-panel input[name="title"]'), { target: { value: "Flat lease" } });
+  page.click(docButton(page, "Save changes"));
+  await tick(30);
+  assert.match(docRows(page)[0].textContent, /Flat lease/);
+  page.click(docRows(page)[1].querySelector(".library-item-toggle"));
+  page.click(docButton(page, "Retry"));
+  await tick(30);
+  assert.match(docRows(page)[1].textContent, /Uploaded/);
+  fireEvent.change(page.$("#document-search"), { target: { value: "bad" } });
+  await tick(400);
+  assert.equal(docRows(page).length, 1);
+});
+
+test("documents show more pages", async () => {
+  const many = Array.from({ length: 25 }, (_, i) => documentRow({ id: i + 1, title: `Doc ${i + 1}` }));
+  const page = await openDocs(docsDb(many));
+  assert.equal(docRows(page).length, 20);
+  page.click(docButton(page, "Show more"));
+  await tick(20);
+  assert.equal(docRows(page).length, 25);
+  assert.equal(docButton(page, "Show more"), undefined);
+});
+
+test("documents being indexed are reloaded until they are ready", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const db = docsDb([documentRow({ status: "indexing", chunks_done: 10 })]);
+  const page = await openDocs(db);
+  const loads = () => db.calls.filter((c) => c.startsWith("GET /api/documents")).length;
+  const before = loads();
+  db.documents[0].status = "ready";
+  await act(() => vi.advanceTimersByTimeAsync(5_500));
+  assert.equal(loads(), before + 1);
+  assert.match(docRows(page)[0].textContent, /Ready/);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  assert.equal(loads(), before + 1); // nothing left to wait for
+});
+
+test("documents return to sign-in when the session has ended", async () => {
+  const page = await openDocs(docsDb([documentRow({})]));
+  page.db.documentsExpired = true;
+  pickDocument(page);
+  await tick(30);
+  assert.equal(page.store.state.view, "auth");
+  assert.equal(page.store.state.documents.enabled, false);
+  assert.deepEqual(page.store.state.documents.items, []);
 });
