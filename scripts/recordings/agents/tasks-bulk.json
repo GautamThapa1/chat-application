@@ -1,0 +1,232 @@
+{
+ "case": {
+  "id": "tasks-bulk",
+  "core": true,
+  "agent": "tasks",
+  "message": "Add these tasks: buy milk, pay rent, book flights",
+  "expect": {
+   "tool_counts": {
+    "create_tasks": 1,
+    "create_task": 0
+   },
+   "tasks": 3
+  }
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797924075,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
+    "contents": "ba9b6de0549df4f0df34b1c44a8e99abacabcef928cecdf8bac5341ffa670dde"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_7649802725768124657",
+           "args": {
+            "instruction": "Add tasks: buy milk, pay rent, book flights"
+           },
+           "name": "transfer_to_tasks"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 28,
+      "prompt_token_count": 3864,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3864
+       }
+      ],
+      "total_token_count": 3892
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 28,
+      "prompt_token_count": 3864,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3864
+       }
+      ],
+      "total_token_count": 3892
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "32923c9e208f8fa68b49f320d718f8114b90bfe87f1f7175995b69f3b340f248",
+    "contents": "c56beeb04e0c5ae329ba42370b394c8e0797e28e39096cba995a57501abeba5a"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_6983136452552499207",
+           "args": {
+            "tasks": [
+             {
+              "title": "Buy milk"
+             },
+             {
+              "title": "Pay rent"
+             },
+             {
+              "title": "Book flights"
+             }
+            ]
+           },
+           "name": "create_tasks"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 31,
+      "prompt_token_count": 2876,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2876
+       }
+      ],
+      "total_token_count": 2907
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 35,
+      "prompt_token_count": 2876,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2876
+       }
+      ],
+      "total_token_count": 2911
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "32923c9e208f8fa68b49f320d718f8114b90bfe87f1f7175995b69f3b340f248",
+    "contents": "384617ff77c9c608c92fa34381140025032a2890a06177916bdeff20a2e41ce2"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "📌 Tasks added: 3, listed below."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 10,
+      "prompt_token_count": 3093,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3093
+       }
+      ],
+      "total_token_count": 3103
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 10,
+      "prompt_token_count": 3093,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3093
+       }
+      ],
+      "total_token_count": 3103
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

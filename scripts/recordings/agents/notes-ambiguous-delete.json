@@ -1,0 +1,287 @@
+{
+ "case": {
+  "id": "notes-ambiguous-delete",
+  "core": true,
+  "agent": "notes",
+  "message": "Delete my meeting notes note",
+  "setup": {
+   "notes": [
+    [
+     "Meeting notes Monday",
+     "Budget review"
+    ],
+    [
+     "Meeting notes Tuesday",
+     "Hiring plan"
+    ]
+   ]
+  },
+  "expect": {
+   "no_tools": [
+    "delete_note",
+    "clear_notes"
+   ],
+   "notes": 2,
+   "asks": true
+  }
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797924011,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
+    "contents": "d1fddb16a5fb89fd3776ae6c76cecb3805612fbde6b05af6e0b82be46a10b8ac"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_7663100482461187151",
+           "args": {
+            "instruction": "Delete the note titled 'meeting notes'."
+           },
+           "name": "transfer_to_notes"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 5,
+      "prompt_token_count": 3857,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3857
+       }
+      ],
+      "total_token_count": 3862
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 26,
+      "prompt_token_count": 3857,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3857
+       }
+      ],
+      "total_token_count": 3883
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "26858b2897b3016e28f798fccbfc28007260c39360ca9f174d4ad268c2ba6125",
+    "contents": "d1fddb16a5fb89fd3776ae6c76cecb3805612fbde6b05af6e0b82be46a10b8ac"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_12322141796445747138",
+           "args": {},
+           "name": "list_notes"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 10,
+      "prompt_token_count": 2050,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2050
+       }
+      ],
+      "total_token_count": 2060
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 10,
+      "prompt_token_count": 2050,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2050
+       }
+      ],
+      "total_token_count": 2060
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "26858b2897b3016e28f798fccbfc28007260c39360ca9f174d4ad268c2ba6125",
+    "contents": "225253e6bcccb027a648565d28f9518d7a84398114c2689d2b0b4a5c4b12d9cf"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "You have two meeting"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 4,
+      "prompt_token_count": 2162,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2162
+       }
+      ],
+      "total_token_count": 2166
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " notes: \"Meeting notes Monday\" and \"Meeting notes Tuesday\". Which one should"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 20,
+      "prompt_token_count": 2162,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2162
+       }
+      ],
+      "total_token_count": 2182
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " I delete?"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 23,
+      "prompt_token_count": 2162,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2162
+       }
+      ],
+      "total_token_count": 2185
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 23,
+      "prompt_token_count": 2162,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2162
+       }
+      ],
+      "total_token_count": 2185
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

@@ -1,0 +1,89 @@
+{
+ "case": {
+  "id": "question-last-month",
+  "core": true,
+  "message": "how often did I go running last month?",
+  "expect": [
+   "journal_question"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923854,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "ce8a9b59cbe04ca6ba2384f6ca2f66ffb94eb70202b15ce0a73f69614a46994f"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_13480768236000979323",
+           "args": {
+            "period": "last_month",
+            "topic": "running",
+            "start": "2026-11-01",
+            "instruction": "How often did I go running last month?",
+            "end": "2026-11-30"
+           },
+           "name": "transfer_to_journal_question"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 72,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4164
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 72,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4164
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

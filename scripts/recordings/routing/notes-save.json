@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "notes-save",
+  "core": true,
+  "message": "Save a note: the wifi password is on the fridge.",
+  "expect": [
+   "notes"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923785,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "03ab6e71675edbcb13e759294a5cc8c4e08b9a876779c44f1ebb0f773f3455d6"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_156052264561629203",
+           "args": {
+            "instruction": "Save a note: the wifi password is on the fridge."
+           },
+           "name": "transfer_to_notes"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 29,
+      "prompt_token_count": 4095,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4095
+       }
+      ],
+      "total_token_count": 4124
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 29,
+      "prompt_token_count": 4095,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4095
+       }
+      ],
+      "total_token_count": 4124
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

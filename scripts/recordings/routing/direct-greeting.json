@@ -1,0 +1,104 @@
+{
+ "case": {
+  "id": "direct-greeting",
+  "core": true,
+  "message": "hello!",
+  "expect": []
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923772,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "106922a34a5e4ff2b435340a31604fb6fc8c367a365df83c692fcaa81ef40904"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "Hello! How can"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 4,
+      "prompt_token_count": 4085,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4085
+       }
+      ],
+      "total_token_count": 4089
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " I help you today?"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 9,
+      "prompt_token_count": 4085,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4085
+       }
+      ],
+      "total_token_count": 4094
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 9,
+      "prompt_token_count": 4085,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4085
+       }
+      ],
+      "total_token_count": 4094
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

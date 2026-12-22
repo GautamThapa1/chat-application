@@ -1,0 +1,325 @@
+{
+ "case": {
+  "id": "journal-edit-myself",
+  "core": true,
+  "agent": "journal",
+  "message": "I want to edit my journal myself",
+  "setup": {
+   "journal": [
+    {
+     "title": "Closed a client",
+     "content": "Signed the Acme contract.",
+     "days_ago": 3,
+     "category": "work"
+    },
+    {
+     "title": "Hike to Nagarkot",
+     "content": "Walked 8 km at sunrise.",
+     "days_ago": 2
+    },
+    {
+     "title": "Team retro",
+     "content": "Agreed to ship smaller changes.",
+     "days_ago": 1,
+     "category": "work"
+    }
+   ]
+  },
+  "expect": {
+   "journal_drafts": 0,
+   "reply_has": [
+    "Hike to Nagarkot",
+    "Team retro"
+   ],
+   "asks": true
+  }
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797924168,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
+    "contents": "33ea4fca0694f8aef57197437d94be541145022ee66d50372150a88781d4b3c7"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_15685595736320390814",
+           "args": {
+            "instruction": "List or explain how to edit journal entries, or prepare to edit a journal entry."
+           },
+           "name": "transfer_to_journal"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 34,
+      "prompt_token_count": 3859,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3859
+       }
+      ],
+      "total_token_count": 3893
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 34,
+      "prompt_token_count": 3859,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3859
+       }
+      ],
+      "total_token_count": 3893
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "ac8b623bf40c47a63fdc4639a1985bd460adb7ce271926880be75048280f70d8",
+    "contents": "33ea4fca0694f8aef57197437d94be541145022ee66d50372150a88781d4b3c7"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_3809007606137110768",
+           "args": {
+            "period": "all"
+           },
+           "name": "list_journal_entries"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 3023,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3023
+       }
+      ],
+      "total_token_count": 3041
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 3023,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3023
+       }
+      ],
+      "total_token_count": 3041
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "ac8b623bf40c47a63fdc4639a1985bd460adb7ce271926880be75048280f70d8",
+    "contents": "689ce4517b79f9995c29f83335a12f319d8aa7d9826ca9fc1a91f17262fe748d"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "Which entry would"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 3,
+      "prompt_token_count": 3442,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3442
+       }
+      ],
+      "total_token_count": 3445
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " you like to edit?\n\n1. Team retro (21 Dec 2026)\n2."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 26,
+      "prompt_token_count": 3442,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3442
+       }
+      ],
+      "total_token_count": 3468
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " Hike to Nagarkot (20 Dec 2026)\n3. Closed a client (19"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 50,
+      "prompt_token_count": 3442,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3442
+       }
+      ],
+      "total_token_count": 3492
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " Dec 2026)"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 57,
+      "prompt_token_count": 3442,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3442
+       }
+      ],
+      "total_token_count": 3499
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 57,
+      "prompt_token_count": 3442,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3442
+       }
+      ],
+      "total_token_count": 3499
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

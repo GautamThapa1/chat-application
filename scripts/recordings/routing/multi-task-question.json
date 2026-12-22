@@ -1,0 +1,126 @@
+{
+ "case": {
+  "id": "multi-task-question",
+  "core": true,
+  "message": "What did I do last week? And remind me to plan this week tonight.",
+  "expect": [
+   "journal_question",
+   "tasks"
+  ],
+  "accept": [
+   [
+    "tasks",
+    "journal_question"
+   ]
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923904,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "07ee3e469ca2736c028718414e09916bf509599b188f0fa69b83b15fa16f98d9"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_7798559240973431133",
+           "args": {
+            "period": "last_week",
+            "instruction": "What did I do last week?"
+           },
+           "name": "transfer_to_journal_question"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 34,
+      "prompt_token_count": 4099,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4099
+       }
+      ],
+      "total_token_count": 4133
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_7798559240973432902",
+           "args": {
+            "instruction": "Add a task to plan this week, due tonight."
+           },
+           "name": "tasks"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 58,
+      "prompt_token_count": 4099,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4099
+       }
+      ],
+      "total_token_count": 4157
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 58,
+      "prompt_token_count": 4099,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4099
+       }
+      ],
+      "total_token_count": 4157
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

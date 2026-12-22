@@ -1,0 +1,91 @@
+{
+ "case": {
+  "id": "tracker-two",
+  "core": true,
+  "message": "Ran 5 km and spent 300 on coffee",
+  "expect": [
+   "trackers"
+  ],
+  "accept": [
+   [
+    "trackers",
+    "trackers"
+   ]
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923931,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "04a457f8b84d525160c123089d990d86e939647f2b9b9804c5c349f25de4f470"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_12381222758911960463",
+           "args": {
+            "instruction": "Log two records: 5 km distance for running; 300 spent on coffee."
+           },
+           "name": "transfer_to_trackers"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 37,
+      "prompt_token_count": 4095,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4095
+       }
+      ],
+      "total_token_count": 4132
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 37,
+      "prompt_token_count": 4095,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4095
+       }
+      ],
+      "total_token_count": 4132
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

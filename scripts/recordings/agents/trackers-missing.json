@@ -1,0 +1,177 @@
+{
+ "case": {
+  "id": "trackers-missing",
+  "core": true,
+  "agent": "trackers",
+  "message": "Spent 450",
+  "expect": {
+   "tracker_drafts": [],
+   "asks": true
+  }
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797924216,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
+    "contents": "dc72b2afd4c4692ec7a73c327f78bbaf2a33f4d6c9faf8a2c0f48f0fba3b9ffb"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_9748286947506859911",
+           "args": {
+            "instruction": "Log 450 spent."
+           },
+           "name": "transfer_to_trackers"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 25,
+      "prompt_token_count": 3857,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3857
+       }
+      ],
+      "total_token_count": 3882
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 25,
+      "prompt_token_count": 3857,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3857
+       }
+      ],
+      "total_token_count": 3882
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "ac47601d478f1962dfa6ad896d3290e5e65c28d120ac78b027eb5321dc1f0503",
+    "contents": "dc72b2afd4c4692ec7a73c327f78bbaf2a33f4d6c9faf8a2c0f48f0fba3b9ffb"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "What was the "
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 4,
+      "prompt_token_count": 4256,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4256
+       }
+      ],
+      "total_token_count": 4260
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "450 for? Send the amount and what it was for."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 4256,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4256
+       }
+      ],
+      "total_token_count": 4274
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 4256,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4256
+       }
+      ],
+      "total_token_count": 4274
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

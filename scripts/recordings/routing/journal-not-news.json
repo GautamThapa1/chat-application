@@ -1,0 +1,104 @@
+{
+ "case": {
+  "id": "journal-not-news",
+  "core": true,
+  "message": "Sudan Gurung got married",
+  "expect": []
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923836,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "3e13894f8e3353b5d2f1331eb70a0e6fec961f53214a7aa17b0346c32e706577"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "Congratulations"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 1,
+      "prompt_token_count": 4089,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4089
+       }
+      ],
+      "total_token_count": 4090
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " to Sudan Gurung on their wedding!"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 9,
+      "prompt_token_count": 4089,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4089
+       }
+      ],
+      "total_token_count": 4098
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 9,
+      "prompt_token_count": 4089,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4089
+       }
+      ],
+      "total_token_count": 4098
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

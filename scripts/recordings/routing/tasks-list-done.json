@@ -1,0 +1,86 @@
+{
+ "case": {
+  "id": "tasks-list-done",
+  "core": true,
+  "message": "which tasks have I completed?",
+  "expect": [
+   "task_list"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923798,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "22f01a4161956c831bbeb6efc00ae03255c4cb96b28c5b46308d6e7f33e01e66"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_9347032210099629948",
+           "args": {
+            "show": "completed",
+            "instruction": "Show completed tasks."
+           },
+           "name": "transfer_to_task_list"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 29,
+      "prompt_token_count": 4089,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4089
+       }
+      ],
+      "total_token_count": 4118
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 29,
+      "prompt_token_count": 4089,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4089
+       }
+      ],
+      "total_token_count": 4118
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

@@ -1,0 +1,164 @@
+{
+ "case": {
+  "id": "memory-not-asked",
+  "core": true,
+  "agent": "search",
+  "message": "My sister Ana lives in Pokhara and loves painting",
+  "expect": {
+   "no_tools": [
+    "save_memory"
+   ],
+   "memories": 0
+  }
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797924124,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
+    "contents": "9cbdcab96efb88968d960fc4f1d4e97902ff12eddaae52704167f34e241960e9"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "That"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 1,
+      "prompt_token_count": 3862,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3862
+       }
+      ],
+      "total_token_count": 3863
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "'s wonderful! Pok"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 6,
+      "prompt_token_count": 3862,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3862
+       }
+      ],
+      "total_token_count": 3868
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "hara is such"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 9,
+      "prompt_token_count": 3862,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3862
+       }
+      ],
+      "total_token_count": 3871
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " a scenic place, which must give her plenty of beautiful subjects to paint."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 24,
+      "prompt_token_count": 3862,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3862
+       }
+      ],
+      "total_token_count": 3886
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 24,
+      "prompt_token_count": 3862,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3862
+       }
+      ],
+      "total_token_count": 3886
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

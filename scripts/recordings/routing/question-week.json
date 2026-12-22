@@ -1,0 +1,87 @@
+{
+ "case": {
+  "id": "question-week",
+  "core": true,
+  "message": "What did I get done this week?",
+  "expect": [
+   "journal_question"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923843,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "1d713398357e7f3ff13df9b44e2eb125601a8c330ed6a94f3ccedac83b943e18"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_15054233246060869135",
+           "args": {
+            "topic": "tasks done and accomplishments",
+            "period": "this_week",
+            "instruction": "What did I get done this week?"
+           },
+           "name": "transfer_to_journal_question"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 44,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4135
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 45,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4136
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

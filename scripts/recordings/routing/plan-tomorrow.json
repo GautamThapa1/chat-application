@@ -1,0 +1,136 @@
+{
+ "case": {
+  "id": "plan-tomorrow",
+  "core": true,
+  "message": "Tomorrow I'll finally clean the garage.",
+  "expect": [],
+  "accept": [
+   [
+    "tasks"
+   ]
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923913,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "1c732e5a4925b8602038aaa33ba883d67f3827680f36d23e87955859b62a2f22"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "That"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 1,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4093
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " sounds like a big project! Cleaning out the garage is a great way to reclaim"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 17,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4109
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " some space. Good luck with it tomorrow—let me know if you want me to add a reminder or task for it!"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 42,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4134
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 42,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4134
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

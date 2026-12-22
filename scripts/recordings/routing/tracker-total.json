@@ -1,0 +1,88 @@
+{
+ "case": {
+  "id": "tracker-total",
+  "core": true,
+  "message": "How much did I spend on food this week?",
+  "expect": [
+   "tracker_question"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923940,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "8c55b17f678fbd01af0aae8d6e32924d806d91590ad4a3c994c12556b296f079"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_694049470140998491",
+           "args": {
+            "unit": "money",
+            "category": "food",
+            "period": "this_week",
+            "instruction": "How much did I spend on food this week?"
+           },
+           "name": "transfer_to_tracker_question"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 49,
+      "prompt_token_count": 4093,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4093
+       }
+      ],
+      "total_token_count": 4142
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 49,
+      "prompt_token_count": 4093,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4093
+       }
+      ],
+      "total_token_count": 4142
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "tracker-spend",
+  "core": true,
+  "message": "Spent 450 on lunch",
+  "expect": [
+   "trackers"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923924,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "7783280fac34655131de53525360d10d31a5a2143dfd29017e7f03f9babfa125"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_16129868589567196283",
+           "args": {
+            "instruction": "Log 450 spent on lunch."
+           },
+           "name": "transfer_to_trackers"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 27,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4117
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 27,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4117
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

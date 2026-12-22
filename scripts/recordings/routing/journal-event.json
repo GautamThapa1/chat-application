@@ -1,0 +1,268 @@
+{
+ "case": {
+  "id": "journal-event",
+  "core": true,
+  "message": "I got bitten by a dog today",
+  "expect": [
+   "journal"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923820,
+ "passed": false,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "2449f13b961847b80e4fb31753d06b7ce6261f61946c625d5df2204ef4fce633"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "Wash"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 1,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4091
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " the"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 2,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4092
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " bite area thoroughly with soap and running water for at least 5 minutes, apply"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4108
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " an antiseptic if you have one, and cover it with a clean bandage. \n\nBecause dog bites carry a high risk of bacterial infection"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 45,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4135
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " and rabies, you should see a doctor or go to urgent care promptly to have the wound evaluated. **Seek emergency medical care immediately** if the"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 74,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4164
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " bleeding won't stop, the wound is deep, or you notice signs of infection like spreading redness, swelling, warmth"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 98,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4188
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ", or pus. \n\nWhile it's always wise to have a medical professional check animal bites, it sounds like a"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 123,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4213
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " stressful way to start your day. I hope you're feeling okay!"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 138,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4228
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 138,
+      "prompt_token_count": 4090,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4090
+       }
+      ],
+      "total_token_count": 4228
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

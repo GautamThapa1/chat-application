@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "question-other-person",
+  "core": true,
+  "message": "did sudan gurung get married?",
+  "expect": [
+   "web"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923868,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "54c381b3fe119dd1b7c51df994d4e2d016e5aefc1e59a98ab45a2e9a086f54af"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_8154402517639482120",
+           "args": {
+            "instruction": "Did Sudan Gurung get married?"
+           },
+           "name": "transfer_to_web"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 24,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4115
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 24,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4115
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

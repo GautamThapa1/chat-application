@@ -1,0 +1,114 @@
+{
+ "case": {
+  "id": "direct-reaction",
+  "core": true,
+  "message": "wow, that's crazy",
+  "history": [
+   {
+    "role": "user",
+    "content": "any news on the flood?"
+   },
+   {
+    "role": "assistant",
+    "content": "Floods displaced 2,000 people in the valley this week."
+   }
+  ],
+  "expect": []
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923778,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "882fda88419d19b4655c9a5250fdc0433a05f0739a10e71aeca2516173c54b4f"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "It"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 1,
+      "prompt_token_count": 4113,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4113
+       }
+      ],
+      "total_token_count": 4114
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " really is heartbreaking. Natural disasters like that can be so devastating for the communities affected."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 4113,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4113
+       }
+      ],
+      "total_token_count": 4131
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 18,
+      "prompt_token_count": 4113,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4113
+       }
+      ],
+      "total_token_count": 4131
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

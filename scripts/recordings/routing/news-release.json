@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "news-release",
+  "core": true,
+  "message": "What changed in the latest fastapi release?",
+  "expect": [
+   "news"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923971,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "2ed53d9b22859689a3d336cc9f825f5e69fa9a622d58e9411c4db89d950198a0"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_10409232754901509057",
+           "args": {
+            "instruction": "What changed in the latest FastAPI release?"
+           },
+           "name": "transfer_to_news"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 4,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4095
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 26,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4117
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

@@ -1,0 +1,158 @@
+{
+ "case": {
+  "id": "journal-not-plan",
+  "core": true,
+  "message": "I want to visit Mustang next month.",
+  "expect": []
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923829,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "244028cd1d757db8c83b0b8283deedb47b9d2c4bb18ba5f43c6706056a34de95"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "That"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 1,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4092
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " sounds like an amazing trip! Mustang has such a unique landscape and culture. \n\nSince"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 19,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4110
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " you're planning for next month, are you looking for ideas on the best time to go, itinerary suggestions, or permit"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 44,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4135
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " information to help you get started?"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 51,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4142
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 51,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4142
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

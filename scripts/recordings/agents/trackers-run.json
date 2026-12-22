@@ -1,0 +1,251 @@
+{
+ "case": {
+  "id": "trackers-run",
+  "core": true,
+  "agent": "trackers",
+  "message": "Ran 5 km in 28 min",
+  "expect": {
+   "tracker_drafts": [
+    [
+     "workout",
+     [
+      [
+       "km",
+       5
+      ],
+      [
+       "min",
+       28
+      ]
+     ]
+    ]
+   ],
+   "journal_drafts": 0
+  }
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797924237,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
+    "contents": "f9fbaf34e4cd6feb3d34499a205d61af6676ae51362f42ad247a832a92078da3"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_1741789175804959291",
+           "args": {
+            "instruction": "Log a workout: ran 5 km in 28 min."
+           },
+           "name": "transfer_to_trackers"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 32,
+      "prompt_token_count": 3861,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3861
+       }
+      ],
+      "total_token_count": 3893
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 32,
+      "prompt_token_count": 3861,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3861
+       }
+      ],
+      "total_token_count": 3893
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "e9a61bc3074ca269699ab28c2e3f6fa38b88b4e6309319c6997a10f17ddec35c",
+    "contents": "f9fbaf34e4cd6feb3d34499a205d61af6676ae51362f42ad247a832a92078da3"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_3156126311609667072",
+           "args": {
+            "note": "ran",
+            "amounts": [
+             {
+              "unit": "km",
+              "amount": 5
+             },
+             {
+              "unit": "min",
+              "amount": 28
+             }
+            ],
+            "category": "workout"
+           },
+           "name": "propose_tracker_record"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 38,
+      "prompt_token_count": 4267,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4267
+       }
+      ],
+      "total_token_count": 4305
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 50,
+      "prompt_token_count": 4267,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4267
+       }
+      ],
+      "total_token_count": 4317
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "e9a61bc3074ca269699ab28c2e3f6fa38b88b4e6309319c6997a10f17ddec35c",
+    "contents": "5f7dee66663a1fa226391920e0a8d634ac386151c1d5278a4ced0ecca1b72f34"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "🔢 Record draft ready. Your run is ready to save on the card."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 15,
+      "prompt_token_count": 4473,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4473
+       }
+      ],
+      "total_token_count": 4488
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "cache_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 2255
+       }
+      ],
+      "cached_content_token_count": 2255,
+      "candidates_token_count": 15,
+      "prompt_token_count": 4473,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4473
+       }
+      ],
+      "total_token_count": 4488
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

@@ -1,0 +1,255 @@
+{
+ "case": {
+  "id": "journal-event",
+  "core": true,
+  "agent": "journal",
+  "message": "I finished the quarterly report today and felt relieved",
+  "expect": {
+   "journal_drafts": 1,
+   "no_tools": [
+    "save_memory",
+    "save_note"
+   ]
+  }
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797924146,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
+    "contents": "628947c59d2024a27b86e0975c61a883f053b3af1a8812ec1c107ffe5db58bae"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_18319690408163361227",
+           "args": {
+            "instruction": "Offer a journal entry: finished the quarterly report today and felt relieved."
+           },
+           "name": "transfer_to_journal"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 31,
+      "prompt_token_count": 3861,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3861
+       }
+      ],
+      "total_token_count": 3892
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 31,
+      "prompt_token_count": 3861,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3861
+       }
+      ],
+      "total_token_count": 3892
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "3651c4739132a9bd25f9794d9f6cb2086146aa602ca6a974ea430934ec7a5c27",
+    "contents": "628947c59d2024a27b86e0975c61a883f053b3af1a8812ec1c107ffe5db58bae"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_8111058522090224867",
+           "args": {
+            "content": "Finished the quarterly report today and felt relieved.",
+            "title": "Finished quarterly report",
+            "tags": [
+             "work",
+             "report"
+            ],
+            "category": "work"
+           },
+           "name": "propose_journal_entry"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 51,
+      "prompt_token_count": 3022,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3022
+       }
+      ],
+      "total_token_count": 3073
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 51,
+      "prompt_token_count": 3022,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3022
+       }
+      ],
+      "total_token_count": 3073
+     }
+    }
+   ]
+  },
+  {
+   "request": {
+    "prompt": "3651c4739132a9bd25f9794d9f6cb2086146aa602ca6a974ea430934ec7a5c27",
+    "contents": "7eb48adcdd1420437fb540e349e8073ecd4ff2a0ee9a73c292818f5d31d3e3ea"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "📔 Journal"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 2,
+      "prompt_token_count": 3212,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3212
+       }
+      ],
+      "total_token_count": 3214
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": " draft ready. Great job getting that done. Your entry is ready to confirm on the card."
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 21,
+      "prompt_token_count": 3212,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3212
+       }
+      ],
+      "total_token_count": 3233
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 21,
+      "prompt_token_count": 3212,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 3212
+       }
+      ],
+      "total_token_count": 3233
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

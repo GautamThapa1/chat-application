@@ -1,0 +1,88 @@
+{
+ "case": {
+  "id": "books-question",
+  "core": true,
+  "message": "Which books did I finish this year?",
+  "expect": [
+   "book_question"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923959,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "9aa49fca95b0c57001dc049ad577359b3ae386d6a63f5f2dc41085737378438b"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_6123195051789245656",
+           "args": {
+            "start": "2026-01-01",
+            "period": "this_year",
+            "instruction": "Which books did I finish this year?",
+            "end": "2026-12-22"
+           },
+           "name": "transfer_to_book_question"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 65,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4156
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 65,
+      "prompt_token_count": 4091,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4091
+       }
+      ],
+      "total_token_count": 4156
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

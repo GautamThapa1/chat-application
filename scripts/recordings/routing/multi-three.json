@@ -1,0 +1,153 @@
+{
+ "case": {
+  "id": "multi-three",
+  "core": true,
+  "message": "Remember I prefer window seats, add a task to book the Delhi flight, and save a note with the hotel address: 12 Ring Road.",
+  "expect": [
+   "search",
+   "tasks",
+   "notes"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923897,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "92ba8a443eab20ce97025e1c001f60f5c7a37cd2180a6a503672d6fc6f92b5f1"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_16435222590923276878",
+           "args": {
+            "instruction": "Save a memory: user prefers window seats."
+           },
+           "name": "transfer_to_search"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 26,
+      "prompt_token_count": 4113,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4113
+       }
+      ],
+      "total_token_count": 4139
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_16435222590923278593",
+           "args": {
+            "instruction": "Add task to book the Delhi flight."
+           },
+           "name": "transfer_to_tasks"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 51,
+      "prompt_token_count": 4113,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4113
+       }
+      ],
+      "total_token_count": 4164
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_16435222590923280308",
+           "args": {
+            "instruction": "Create a note with the hotel address: 12 Ring Road."
+           },
+           "name": "transfer_to_notes"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 82,
+      "prompt_token_count": 4113,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4113
+       }
+      ],
+      "total_token_count": 4195
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 82,
+      "prompt_token_count": 4113,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4113
+       }
+      ],
+      "total_token_count": 4195
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "books-finished",
+  "core": true,
+  "message": "I finished reading The Hobbit yesterday",
+  "expect": [
+   "books"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923952,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "8f427b8c938031ae88ac537e69c2f08a4ea3a1337a73c199de063f8a0a889d3d"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_3208053257563200508",
+           "args": {
+            "instruction": "Draft a record of finishing the book 'The Hobbit' yesterday, which is 2026-12-21."
+           },
+           "name": "transfer_to_books"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 44,
+      "prompt_token_count": 4089,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4089
+       }
+      ],
+      "total_token_count": 4133
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 44,
+      "prompt_token_count": 4089,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4089
+       }
+      ],
+      "total_token_count": 4133
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

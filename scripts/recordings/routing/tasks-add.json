@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "tasks-add",
+  "core": true,
+  "message": "Remind me to call mom tomorrow at 6pm.",
+  "expect": [
+   "tasks"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923792,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "f7a1df7a950524505fdd5e65df3e2cb289b24f9cfcd9512b02f4eb774351cec3"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_10073181391561864171",
+           "args": {
+            "instruction": "Add task: Call mom, due tomorrow (2026-12-23) at 6pm."
+           },
+           "name": "transfer_to_tasks"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 42,
+      "prompt_token_count": 4095,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4095
+       }
+      ],
+      "total_token_count": 4137
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 42,
+      "prompt_token_count": 4095,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4095
+       }
+      ],
+      "total_token_count": 4137
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

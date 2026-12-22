@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "documents-lease-pets",
+  "core": true,
+  "message": "What does my lease say about keeping pets?",
+  "expect": [
+   "documents"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923980,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "b3da24c362443e83a51133a62e912ef0badd384b6dea7f50625b2dd6e3ed9a86"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_16531548288482697297",
+           "args": {
+            "instruction": "What does the lease say about keeping pets?"
+           },
+           "name": "transfer_to_documents"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 23,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4115
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 27,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4119
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

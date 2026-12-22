@@ -1,0 +1,85 @@
+{
+ "case": {
+  "id": "memory-save",
+  "core": true,
+  "message": "Remember that I'm allergic to peanuts.",
+  "expect": [
+   "search"
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923813,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "0850e2a9ce9797e9e6e69661a9a60255ee8bda27694051fbd058c909c302baca"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_9667210220214986557",
+           "args": {
+            "instruction": "Save a memory that the user is allergic to peanuts."
+           },
+           "name": "transfer_to_search"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 28,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4120
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 28,
+      "prompt_token_count": 4092,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4092
+       }
+      ],
+      "total_token_count": 4120
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}

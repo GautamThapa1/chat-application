@@ -1,0 +1,125 @@
+{
+ "case": {
+  "id": "multi-journal-task",
+  "core": true,
+  "message": "Went to the dentist today, and remind me to book the follow-up next week.",
+  "expect": [
+   "journal",
+   "tasks"
+  ],
+  "accept": [
+   [
+    "tasks",
+    "journal"
+   ]
+  ]
+ },
+ "model": "gemini-3.5-flash-lite",
+ "recorded_at": 1797923889,
+ "passed": true,
+ "calls": [
+  {
+   "request": {
+    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
+    "contents": "d61767b45e3cbf3904f07e0a567853b6f49185beec90bfc863ab8f67fa1aa307"
+   },
+   "chunks": [
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_14855248927330491480",
+           "args": {
+            "instruction": "Offer a journal entry: went to the dentist today."
+           },
+           "name": "transfer_to_journal"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 28,
+      "prompt_token_count": 4101,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4101
+       }
+      ],
+      "total_token_count": 4129
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "function_call": {
+           "id": "call_14855248927330491613",
+           "args": {
+            "instruction": "Add task: book the follow-up, due next week."
+           },
+           "name": "transfer_to_tasks"
+          }
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 58,
+      "prompt_token_count": 4101,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4101
+       }
+      ],
+      "total_token_count": 4159
+     }
+    },
+    {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": ""
+         }
+        ],
+        "role": "model"
+       },
+       "finish_reason": "STOP",
+       "index": 0
+      }
+     ],
+     "model_version": "gemini-3.5-flash-lite",
+     "usage_metadata": {
+      "candidates_token_count": 58,
+      "prompt_token_count": 4101,
+      "prompt_tokens_details": [
+       {
+        "modality": "TEXT",
+        "token_count": 4101
+       }
+      ],
+      "total_token_count": 4159
+     }
+    }
+   ]
+  }
+ ],
+ "vectors": {}
+}
