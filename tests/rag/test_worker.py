@@ -309,3 +309,67 @@ def test_an_old_database_gains_the_usage_table():
     store.write(lambda conn: conn.execute("DROP TABLE embed_usage"))
     store.init_db()
     assert store.read(lambda c: c.execute("SELECT COUNT(*) FROM embed_usage").fetchone())[0] == 0
+
+
+# ---------- Counting the calls ----------
+def usage(env, days=1):
+    return documents.usage(documents.quota_day(env.clock.now), days)
+
+
+def test_each_document_counts_its_embedding_calls(env):
+    first, second = add(chunks=3), add(chunks=2, name="b.txt", salt="other ")
+    env.embed.failure = bad_request()
+    env.passes()  # every passage is refused once
+    env.embed.failure = None
+    env.passes(step=RETRY_SECONDS)
+    env.passes(2)
+    for doc in (first, second):
+        assert get(1, doc)["status"] == "ready"
+        assert get(1, doc)["embed_calls"] == 2 * doc["chunks"]
+    [user] = usage(env)["users"]
+    assert user["index_embeds"] == 2 * (first["chunks"] + second["chunks"])
+
+
+def test_a_quota_error_is_not_counted(env):
+    doc = add(chunks=2)
+    env.embed.failure = busy()
+    env.passes()
+    assert get(1, doc)["embed_calls"] == 0
+    assert usage(env)["embeds_today"] == 0
+
+
+def test_a_document_deleted_while_it_is_embedded_still_counts_for_its_user(env):
+    add(chunks=1)
+    [job] = documents.next_to_embed("m1", 1, "2026-01-01", int(env.clock.now))
+    documents.delete(1, job["document_id"])
+    day = documents.quota_day(env.clock.now)
+    assert documents.save_vector(job["id"], 1, [1.0] * 768, "m1", day) is False
+    [user] = usage(env)["users"]
+    assert (user["documents"], user["index_embeds"]) == (0, 1)
+
+
+def test_an_old_database_gains_the_counts(env):
+    doc = add(chunks=3)
+    env.passes()
+
+    def older(conn):
+        conn.execute("ALTER TABLE documents DROP COLUMN embed_calls")
+        conn.execute("ALTER TABLE embed_usage DROP COLUMN questions")
+        conn.execute("UPDATE document_chunks SET vector = NULL, attempts = 2 WHERE chunk_no = 0")
+    store.write(older)
+    store.init_db()
+    expected = doc["chunks"] - 1 + 2  # one call per vector, and the two refusals
+    assert get(1, doc)["embed_calls"] == expected
+    store.init_db()
+    assert get(1, doc)["embed_calls"] == expected
+    assert usage(env)["questions_today"] == 0
+
+
+def test_usage_covers_the_period():
+    for day, user in (("2026-12-15", 1), ("2026-12-16", 1), ("2026-12-22", 1), ("2026-12-22", 2)):
+        documents.count_question(user, day)
+    week = documents.usage("2026-12-22", 7)
+    assert [(u["user_id"], u["documents"], u["question_embeds"]) for u in week["users"]] \
+        == [(1, 0, 2), (2, 0, 1)]
+    assert week["questions_today"] == 2
+    assert documents.usage("2026-12-22", 1)["users"][0]["question_embeds"] == 1

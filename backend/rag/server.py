@@ -100,10 +100,12 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
             any=await _call(context, documents.has_any, current_user_id()))
 
     async def DocumentUsage(self, request, context):
-        found = await _call(context, documents.usage, documents.quota_day(time.time()))
+        found = await _call(context, documents.usage, documents.quota_day(time.time()),
+                            min(max(request.days, 1), 31))
         return rag_pb2.DocumentUsageResponse(
             users=[rag_pb2.UserDocuments(**user) for user in found["users"]],
-            embeds_today=found["embeds_today"], embeds_limit=limits.embeds_per_day(),
+            embeds_today=found["embeds_today"], questions_today=found["questions_today"],
+            embeds_limit=limits.embeds_per_day(),
             last_success=self._worker.last_success if self._worker else 0)
 
 

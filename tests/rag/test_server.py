@@ -4,12 +4,15 @@ import asyncio
 import os
 import signal
 import socket
+import time
+from datetime import date, timedelta
 
 import grpc
 import pytest
 
 from backend import db_backup
 from backend.generated import rag_pb2
+from backend.rag import documents
 from backend.rag import main as rag_main
 from tests.rag.conftest import code_of
 
@@ -38,6 +41,27 @@ def test_usage_counts_per_user_without_titles(run_rag):
         assert answer.users[0].bytes == 2 * len("Text of a.txt.")
         assert (answer.embeds_today, answer.embeds_limit, answer.last_success) == (0, 700, 0)
         assert "secret-title" not in str(answer)
+    run_rag(scenario)
+
+
+def test_usage_and_documents_carry_the_embedding_counts(run_rag):
+    async def scenario(stub, meta):
+        added = await stub.AddDocument(rag_pb2.AddDocumentRequest(
+            filename="a.txt", data=b"Some text."), metadata=meta(1))
+        assert added.embed_calls == 0
+        today = documents.quota_day(time.time())
+        earlier = (date.fromisoformat(today) - timedelta(days=3)).isoformat()
+        for day in (today, earlier):
+            documents.count_question(1, day)
+        [job] = documents.next_to_embed("m", 1, today, int(time.time()) + 1)
+        documents.save_vector(job["id"], 1, [1.0] * 768, "m", today)
+        listed = await stub.ListDocuments(rag_pb2.ListDocumentsRequest(), metadata=meta(1))
+        assert listed.documents[0].embed_calls == 1
+        for days, questions in ((0, 1), (1, 1), (7, 2)):
+            answer = await stub.DocumentUsage(rag_pb2.DocumentUsageRequest(days=days),
+                                              metadata=meta(1)[:1])
+            assert (answer.users[0].index_embeds, answer.users[0].question_embeds) == (1, questions)
+            assert (answer.embeds_today, answer.questions_today) == (1, 1)
     run_rag(scenario)
 
 

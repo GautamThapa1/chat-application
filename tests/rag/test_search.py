@@ -1,6 +1,7 @@
 """Hybrid search and reading, with a fake embedder and in-memory Qdrant."""
 
 import logging
+import time
 
 import pytest
 from qdrant_client import QdrantClient
@@ -163,4 +164,42 @@ def test_questions_are_never_logged(index, caplog):
     caplog.set_level(logging.DEBUG)
     ready(index, 1, "a.txt", "words")
     search(1, "MARKERQUESTION", 0, 6, index, embed)
+    assert "MARKER" not in caplog.text
+
+
+# ---------- Counting the questions ----------
+def _today():
+    return documents.usage(documents.quota_day(time.time()), 1)
+
+
+def test_a_question_is_counted_apart_from_indexing(index, monkeypatch):
+    monkeypatch.setenv("DOCUMENT_USER_EMBEDS_PER_DAY", "2")
+    ready(index, 1, "a.txt", "The rent is due monthly.")
+    before = _today()["embeds_today"]
+    for _ in range(3):
+        search(1, "rent", 0, 6, index, embed)
+    now = _today()
+    assert (now["questions_today"], now["embeds_today"]) == (3, before)
+    assert now["users"][0]["question_embeds"] == 3
+    ready(index, 1, "b.txt", "The garden is watered daily.")  # questions leave indexing its limit
+
+
+def test_a_failed_question_embedding_is_not_counted(index):
+    ready(index, 1, "a.txt", "The rent is due monthly.")
+
+    def broken(_):
+        raise ConnectionError("no")
+
+    assert texts(search(1, "rent monthly", 0, 6, index, broken))
+    assert _today()["questions_today"] == 0
+
+
+def test_a_failed_count_does_not_fail_the_search(index, monkeypatch, caplog):
+    ready(index, 1, "a.txt", "The rent is due monthly.")
+
+    def broken(*_):
+        raise OSError("MARKER")
+
+    monkeypatch.setattr(documents, "count_question", broken)
+    assert texts(search(1, "lodging cost", 0, 6, index, embed)) == ["The rent is due monthly."]
     assert "MARKER" not in caplog.text

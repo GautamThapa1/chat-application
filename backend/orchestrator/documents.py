@@ -54,7 +54,8 @@ async def _call(request: Request, method: str, message, who: Identity,
 def _document(doc) -> dict:
     return {"id": doc.id, "title": doc.title, "kind": doc.kind, "pages": doc.pages,
             "size_bytes": doc.size_bytes, "status": doc.status, "chunks": doc.chunks,
-            "chunks_done": doc.chunks_done, "created_at": doc.created_at}
+            "chunks_done": doc.chunks_done, "created_at": doc.created_at,
+            "embed_calls": doc.embed_calls}
 
 
 @router.get("")

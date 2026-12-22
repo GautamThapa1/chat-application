@@ -135,6 +135,7 @@ def client(user_id):
 
 
 def test_an_admin_sees_every_user_heaviest_first(monkeypatch):
+    monkeypatch.setenv("DOCUMENTS_ENABLED", "0")  # a developer's .env may turn it on
     monkeypatch.setenv("ADMIN_USER_IDS", "3, 7")
     api, _, chat = client(7)
     assert api.get("/api/me").json()["is_admin"] is True
@@ -213,11 +214,14 @@ def test_document_counts_come_without_titles(monkeypatch):
     monkeypatch.setenv("DOCUMENTS_ENABLED", "1")
     api, _, _ = client(7)
     with_documents(api, rag_pb2.DocumentUsageResponse(
-        users=[rag_pb2.UserDocuments(user_id=8, documents=3, chunks=40, bytes=9000)],
-        embeds_today=12, embeds_limit=700, last_success=500))
-    body = api.get("/api/admin/usage").json()
+        users=[rag_pb2.UserDocuments(user_id=8, documents=3, chunks=40, bytes=9000,
+                                     index_embeds=10, question_embeds=2)],
+        embeds_today=12, embeds_limit=700, last_success=500, questions_today=5))
+    body = api.get("/api/admin/usage?days=30").json()
+    assert api.app.state.rag_stub.DocumentUsage.await_args.args[0].days == 30
+    assert [u["document_embeds"] for u in body["users"]] == [12, 0]
     assert [u["documents"] for u in body["users"]] == [3, 0]
-    assert body["documents"] == {"embeds_today": 12, "embeds_limit": 700}
+    assert body["documents"] == {"embeds_today": 12, "embeds_limit": 700, "questions_today": 5}
     assert body["workers"][-1] == {"name": "Document indexing", "last_success": 500}
 
 
@@ -230,6 +234,7 @@ def test_the_page_still_answers_when_the_rag_service_is_down(monkeypatch):
     assert answer.status_code == 200
     body = answer.json()
     assert body["documents"] is None and body["users"][0]["documents"] is None
+    assert body["users"][0]["document_embeds"] is None
     assert body["workers"][-1] == {"name": "Document indexing", "last_success": 0}
 
 

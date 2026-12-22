@@ -6,6 +6,7 @@ document, so a leftover or foreign point in Qdrant can never surface."""
 from __future__ import annotations
 
 import logging
+import time
 from typing import Callable
 
 from backend.rag import documents, limits, store
@@ -29,6 +30,10 @@ def _by_meaning(user_id: int, query: str, key: str | None, index, embed,
     except Exception as exc:
         logger.warning("Could not embed a question (%s); using keywords.", type(exc).__name__)
         return None
+    try:
+        documents.count_question(user_id, documents.quota_day(time.time()))
+    except Exception as exc:  # the answer matters more than its count
+        logger.warning("Could not count a question (%s).", type(exc).__name__)
     try:
         hits = index.search(user_id, vector, CANDIDATES, limits.min_score(), key)
     except Exception as exc:

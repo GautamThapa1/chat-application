@@ -8,7 +8,7 @@ import re
 import unicodedata
 import uuid
 from array import array
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from backend.llm.chunking import split_text
@@ -33,6 +33,7 @@ _SCHEMA = (
             ('uploaded', 'indexing', 'ready', 'no_text', 'failed')),
         content_hash TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        embed_calls INTEGER NOT NULL DEFAULT 0,
         UNIQUE (user_id, content_hash))""",
     # document_key and point_id are random: rag.db may come back from a backup,
     # so a counted id could be given out twice and match an old Qdrant point.
@@ -54,7 +55,8 @@ _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS embed_usage (
         day TEXT NOT NULL,
         user_id INTEGER NOT NULL,
-        count INTEGER NOT NULL,
+        count INTEGER NOT NULL,  -- indexing calls: the daily limits use these alone
+        questions INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, user_id))""",
 )
 
@@ -64,12 +66,25 @@ _SELECT = """SELECT d.*,
       WHERE c.document_id = d.id AND c.indexed = 1) AS chunks_done
     FROM documents d"""
 _FIELDS = ("id", "title", "kind", "pages", "size_bytes", "status", "chunks", "chunks_done",
-           "created_at")
+           "created_at", "embed_calls")
 
 
 def create_tables(conn) -> None:
     for statement in _SCHEMA:
         conn.execute(statement)
+    # Files made before the calls were counted gain the columns.
+    if _add_column(conn, "documents", "embed_calls"):
+        conn.execute("""UPDATE documents SET embed_calls = (
+            SELECT COUNT(c.vector) + COALESCE(SUM(c.attempts), 0)
+            FROM document_chunks c WHERE c.document_id = documents.id)""")
+    _add_column(conn, "embed_usage", "questions")
+
+
+def _add_column(conn, table: str, column: str) -> bool:
+    if column in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+        return False
+    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+    return True
 
 
 def _document(row) -> dict:
@@ -279,22 +294,51 @@ def quota_day(now: float) -> str:
     return datetime.fromtimestamp(now, _QUOTA_ZONE).date().isoformat()
 
 
-def _count_embed(conn, day: str, user_id: int) -> None:
+def _count_embed(conn, day: str, user_id: int, chunk_id: int) -> None:
+    """One indexing call Gemini answered, for the user's day and the document."""
+    conn.execute("""UPDATE documents SET embed_calls = embed_calls + 1
+                    WHERE id = (SELECT document_id FROM document_chunks WHERE id = ?)""",
+                 (chunk_id,))
     conn.execute("""INSERT INTO embed_usage (day, user_id, count) VALUES (?, ?, 1)
                     ON CONFLICT (day, user_id) DO UPDATE SET count = count + 1""",
                  (day, user_id))
 
 
-def usage(day: str) -> dict:
-    """How much each user stores and the day's embeddings: counts, never titles."""
+def count_question(user_id: int, day: str) -> None:
+    """One question embedded. Apart from indexing: it uses up none of its limits."""
+    store.write(lambda conn: conn.execute(
+        """INSERT INTO embed_usage (day, user_id, count, questions) VALUES (?, ?, 0, 1)
+           ON CONFLICT (day, user_id) DO UPDATE SET questions = questions + 1""",
+        (day, user_id)))
+
+
+def usage(day: str, days: int = 1) -> dict:
+    """What each user stores and the embedding calls they made in the `days` days
+    ending on `day`: counts, never titles. A user with either is listed."""
+    since = (date.fromisoformat(day) - timedelta(days=days - 1)).isoformat()
+
     def work(conn):
-        rows = conn.execute(
+        users: dict[int, dict] = {}
+
+        def add(rows):
+            for row in rows:
+                blank = {"user_id": row["user_id"], "documents": 0, "chunks": 0, "bytes": 0,
+                         "index_embeds": 0, "question_embeds": 0}
+                users.setdefault(row["user_id"], blank).update(dict(row))
+
+        add(conn.execute(
             """SELECT user_id, COUNT(*) AS documents, SUM(size_bytes) AS bytes,
                       (SELECT COUNT(*) FROM document_chunks c WHERE c.user_id = d.user_id) AS chunks
-                 FROM documents d GROUP BY user_id ORDER BY user_id""").fetchall()
-        [used] = conn.execute("SELECT COALESCE(SUM(count), 0) FROM embed_usage WHERE day = ?",
-                              (day,)).fetchone()
-        return {"users": [dict(row) for row in rows], "embeds_today": used}
+                 FROM documents d GROUP BY user_id""").fetchall())
+        add(conn.execute(
+            """SELECT user_id, SUM(count) AS index_embeds, SUM(questions) AS question_embeds
+                 FROM embed_usage WHERE day BETWEEN ? AND ? GROUP BY user_id""",
+            (since, day)).fetchall())
+        indexed, asked = conn.execute(
+            """SELECT COALESCE(SUM(count), 0), COALESCE(SUM(questions), 0)
+                 FROM embed_usage WHERE day = ?""", (day,)).fetchone()
+        return {"users": [users[user_id] for user_id in sorted(users)],
+                "embeds_today": indexed, "questions_today": asked}
     return store.read(work)
 
 
@@ -327,7 +371,7 @@ def next_to_embed(model: str, limit: int, day: str, now: int) -> list[dict]:
 def save_vector(chunk_id: int, user_id: int, vector: list[float], model: str, day: str) -> bool:
     """Keep the vector and count the call. False if the passage is gone."""
     def work(conn):
-        _count_embed(conn, day, user_id)
+        _count_embed(conn, day, user_id, chunk_id)
         found = conn.execute(
             """UPDATE document_chunks SET vector = ?, vector_model = ?, indexed = 0
                WHERE id = ?""", (array("f", vector).tobytes(), model, chunk_id)).rowcount
@@ -349,7 +393,7 @@ def fail_chunk(chunk_id: int, next_attempt: int, day: str) -> None:
             (next_attempt, chunk_id)).fetchone()
         if row is None:
             return
-        _count_embed(conn, day, row["user_id"])
+        _count_embed(conn, day, row["user_id"], chunk_id)
         if row["attempts"] >= MAX_ATTEMPTS:
             conn.execute("""UPDATE documents SET status = 'failed'
                             WHERE id = ? AND status != 'ready'""", (row["document_id"],))

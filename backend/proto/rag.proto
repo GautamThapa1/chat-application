@@ -42,6 +42,7 @@ message Document {
   int32 chunks = 7;
   int32 chunks_done = 8;
   string created_at = 9;  // UTC, YYYY-MM-DD HH:MM:SS
+  int32 embed_calls = 10;  // embedding calls Gemini answered for it
 }
 
 message ListDocumentsRequest {
@@ -109,13 +110,17 @@ message HasDocumentsResponse {
   bool any = 1;
 }
 
-message DocumentUsageRequest {}
+message DocumentUsageRequest {
+  int32 days = 1;  // the quota's days, ending today; 0: only today
+}
 
 message UserDocuments {
   int64 user_id = 1;
   int32 documents = 2;
   int32 chunks = 3;
   int64 bytes = 4;  // size of the uploaded files
+  int32 index_embeds = 5;     // embedding calls in the period
+  int32 question_embeds = 6;
 }
 
 message DocumentUsageResponse {
@@ -123,4 +128,5 @@ message DocumentUsageResponse {
   int32 embeds_today = 2;  // of all users, in the quota's day
   int32 embeds_limit = 3;
   int64 last_success = 4;  // the indexing worker's last good pass, 0: none yet
+  int32 questions_today = 5;  // not part of embeds_limit
 }

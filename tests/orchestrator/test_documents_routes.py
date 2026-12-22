@@ -101,6 +101,7 @@ def test_upload_list_rename_read_and_delete(on, rag_port):
     added = upload(api)
     assert added.status_code == 201
     doc = added.json()
+    assert doc["embed_calls"] == 0
     assert (doc["title"], doc["status"], doc["chunks"], doc["chunks_done"]) \
         == ("a.txt", "uploaded", 1, 0)
     assert api.get("/api/documents").json() == {"enabled": True, "documents": [doc], "total": 1}

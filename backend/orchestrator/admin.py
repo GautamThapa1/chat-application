@@ -87,11 +87,11 @@ async def reset_password(user_id: int, request: Request, response: Response):
     return {"temporary_password": result.temporary_password}
 
 
-async def _document_usage(request: Request):
+async def _document_usage(request: Request, days: int):
     """The RAG service's counts, or None: the page works without that service."""
     try:
         return await request.app.state.rag_stub.DocumentUsage(
-            rag_pb2.DocumentUsageRequest(), metadata=internal_metadata(), timeout=5)
+            rag_pb2.DocumentUsageRequest(days=days), metadata=internal_metadata(), timeout=5)
     except grpc.aio.AioRpcError as exc:
         log_rpc_failure("Admin documents", exc)
         return None
@@ -125,12 +125,15 @@ async def usage(request: Request, days: int = Query(7, ge=1, le=31)):
     body = {"days": days, "calls_today": report.calls_today, "users": users,
             "daily_limit": daily_limit(0), "workers": _workers(request)}
     if documents.enabled():
-        stored = await _document_usage(request)
-        counts = {u.user_id: u.documents for u in stored.users} if stored else None
+        stored = await _document_usage(request, days)
+        counts = {u.user_id: u for u in stored.users} if stored else {}
         for user in users:
-            user["documents"] = counts.get(user["user_id"], 0) if stored else None
+            own = counts.get(user["user_id"], rag_pb2.UserDocuments())
+            user["documents"] = own.documents if stored else None
+            user["document_embeds"] = own.index_embeds + own.question_embeds if stored else None
         body["documents"] = stored and {
-            "embeds_today": stored.embeds_today, "embeds_limit": stored.embeds_limit}
+            "embeds_today": stored.embeds_today, "embeds_limit": stored.embeds_limit,
+            "questions_today": stored.questions_today}
         body["workers"].append({"name": "Document indexing",
                                 "last_success": stored.last_success if stored else 0})
     return body
