@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Callable
@@ -67,6 +68,7 @@ class ReminderWorker:
         self._lease_owner = uuid.uuid4().hex
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self.last_success = 0  # unix time of the last pass that did not fail
 
     @classmethod
     def from_env(cls, records_stub) -> "ReminderWorker | None":
@@ -91,6 +93,7 @@ class ReminderWorker:
         while not self._stop_event.is_set():
             try:
                 busy = self.run_once()
+                self.last_success = int(time.time())
             except Exception as exc:
                 logger.warning("Reminder pass failed: %s", type(exc).__name__)
                 busy = False

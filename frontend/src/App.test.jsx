@@ -5181,6 +5181,7 @@ async function adminPage(isAdmin) {
   const real = globalThis.fetch;
   const asked = [];
   const blocked = [];
+  const extra = {}; // more of the answer; perUser: per row
   const reply = (body) => Promise.resolve(new Response(JSON.stringify(body),
     { status: 200, headers: { "Content-Type": "application/json" } }));
   vi.stubGlobal("fetch", (path, options) => {
@@ -5193,13 +5194,16 @@ async function adminPage(isAdmin) {
     const days = Number(new URL(path, "http://t").searchParams.get("days"));
     const body = usageReply(days);
     body.users[0].blocked = blocked.length > 0 && blocked.at(-1)[1].blocked;
+    const { perUser = [], ...rest } = extra;
+    Object.assign(body, rest);
+    perUser.forEach((more, i) => Object.assign(body.users[i], more));
     return reply(body);
   });
   page.store.state.isAdmin = isAdmin;
   page.click(page.$("#library-tab-notes"));
   page.click(page.$("#library-tab-chats"));
   await tick(20);
-  return { page, asked, blocked };
+  return { page, asked, blocked, extra };
 }
 
 test("only an admin is offered the usage page", async () => {
@@ -5221,6 +5225,26 @@ test("an admin blocks and unblocks a user from the usage page", async () => {
   page.click(rows()[0].querySelector("button"));
   await tick(40);
   assert.deepEqual(blocked.at(-1)[1], { blocked: false });
+});
+
+test("the usage page shows documents and background work", async () => {
+  const { page, extra } = await adminPage(true);
+  const now = Math.floor(Date.now() / 1000);
+  extra.workers = [{ name: "Search indexing", last_success: now - 5 }, { name: "Task reminders", last_success: null },
+    { name: "Document indexing", last_success: now - 600 }, { name: "Daily news", last_success: 0 }];
+  extra.documents = { embeds_today: 12, embeds_limit: 700 };
+  extra.perUser = [{ documents: 3 }, { documents: 0 }];
+  page.click(page.$("#open-admin"));
+  await tick(20);
+  assert.equal(page.$(".admin-workers").textContent, "Background work: Search indexing running · Task reminders off · "
+    + "Document indexing last ran 10 minutes ago · Daily news no finished run yet");
+  assert.match(page.$(".admin-panel").textContent, /Document passages indexed today: 12 of 700/);
+  assert.equal(page.$$(".admin-table thead th")[7].textContent, "Documents");
+  assert.equal(page.$$(".admin-table tbody tr")[0].querySelectorAll("td")[6].textContent, "3");
+  Object.assign(extra, { documents: null, perUser: [{ documents: null }, { documents: null }] }); // no answer
+  page.click(page.$$(".admin-panel .news-chip")[2]);
+  await tick(20);
+  assert.equal(page.$$(".admin-table tbody tr")[0].querySelectorAll("td")[6].textContent, "—");
 });
 
 test("the usage page lists users and can change the period", async () => {

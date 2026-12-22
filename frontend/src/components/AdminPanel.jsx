@@ -14,6 +14,16 @@ function ago(seconds) {
   return days === 1 ? "Yesterday" : `${days} days ago`;
 }
 
+/** When a background worker last finished a pass. */
+function lastRun(seconds) {
+  if (seconds === null) return "off";
+  if (!seconds) return "no finished run yet";
+  const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
+  if (minutes < 2) return "running";
+  if (minutes < 120) return `last ran ${minutes} minutes ago`;
+  return `last ran ${Math.floor(minutes / 60)} hours ago`;
+}
+
 const joined = (seconds) => new Date(seconds * 1000)
   .toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -24,6 +34,7 @@ export default function AdminPanel() {
   const { state, actions } = useStore();
   const { data, days, loading, error } = state.admin;
   const users = data?.users ?? [];
+  const withDocuments = data?.documents !== undefined; // null: no answer
   const activeToday = users.filter((user) => ago(user.last_seen) === "Today").length;
   return (
     <div className="admin-panel" aria-busy={loading}>
@@ -50,11 +61,22 @@ export default function AdminPanel() {
             {`${users.length} users · ${activeToday} active today · ${data.calls_today} model call${data.calls_today === 1 ? "" : "s"} today · `
               + (data.daily_limit ? `limit ${data.daily_limit} messages a day` : "no daily limit")}
           </p>
+          {data.workers?.length > 0 && (
+            <p className="admin-summary admin-workers">
+              Background work: {data.workers.map((w) => `${w.name} ${lastRun(w.last_success)}`).join(" · ")}
+            </p>
+          )}
+          {data.documents && (
+            <p className="admin-summary">
+              {`Document passages indexed today: ${data.documents.embeds_today} of ${data.documents.embeds_limit}`}
+            </p>
+          )}
           <div className="table-scroll">
             <table className="admin-table">
               <thead>
                 <tr>
-                  {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Web searches", "Access"]
+                  {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Web searches",
+                    ...(withDocuments ? ["Documents"] : []), "Access"]
                     .map((heading) => <th key={heading} scope="col">{heading}</th>)}
                 </tr>
               </thead>
@@ -68,6 +90,7 @@ export default function AdminPanel() {
                     <td>{user.model_calls}</td>
                     <td>{short(user.tokens_in + user.tokens_out)}</td>
                     <td>{user.web_searches}</td>
+                    {withDocuments && <td>{user.documents ?? "—"}</td>}
                     <td>
                       {user.admin ? "Admin" : (
                         <>

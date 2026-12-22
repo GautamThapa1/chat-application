@@ -12,8 +12,8 @@ import grpc
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
-from backend.generated import auth_pb2, chat_pb2
-from backend.orchestrator import records
+from backend.generated import auth_pb2, chat_pb2, rag_pb2
+from backend.orchestrator import documents, records
 from backend.orchestrator.grpc_session import internal_metadata
 from backend.orchestrator.rpc_log import log_rpc_failure
 
@@ -87,6 +87,23 @@ async def reset_password(user_id: int, request: Request, response: Response):
     return {"temporary_password": result.temporary_password}
 
 
+async def _document_usage(request: Request):
+    """The RAG service's counts, or None: the page works without that service."""
+    try:
+        return await request.app.state.rag_stub.DocumentUsage(
+            rag_pb2.DocumentUsageRequest(), metadata=internal_metadata(), timeout=5)
+    except grpc.aio.AioRpcError as exc:
+        log_rpc_failure("Admin documents", exc)
+        return None
+
+
+def _workers(request: Request) -> list[dict]:
+    """When each background worker last finished a pass: 0 not yet, None off."""
+    running = getattr(request.app.state, "workers", {})
+    return [{"name": name, "last_success": worker.last_success if worker else None}
+            for name, worker in running.items()]
+
+
 @router.get("/usage")
 async def usage(request: Request, days: int = Query(7, ge=1, le=31)):
     await _admin(request)
@@ -105,5 +122,15 @@ async def usage(request: Request, days: int = Query(7, ge=1, le=31)):
               "admin": is_admin(u.user_id)}
              for u in listed.users]
     users.sort(key=lambda u: (-u["model_calls"], u["username"].lower()))
-    return {"days": days, "calls_today": report.calls_today, "users": users,
-            "daily_limit": daily_limit(0)}
+    body = {"days": days, "calls_today": report.calls_today, "users": users,
+            "daily_limit": daily_limit(0), "workers": _workers(request)}
+    if documents.enabled():
+        stored = await _document_usage(request)
+        counts = {u.user_id: u.documents for u in stored.users} if stored else None
+        for user in users:
+            user["documents"] = counts.get(user["user_id"], 0) if stored else None
+        body["documents"] = stored and {
+            "embeds_today": stored.embeds_today, "embeds_limit": stored.embeds_limit}
+        body["workers"].append({"name": "Document indexing",
+                                "last_success": stored.last_success if stored else 0})
+    return body

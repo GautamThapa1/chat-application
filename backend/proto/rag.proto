@@ -120,4 +120,7 @@ message UserDocuments {
 
 message DocumentUsageResponse {
   repeated UserDocuments users = 1;
+  int32 embeds_today = 2;  // of all users, in the quota's day
+  int32 embeds_limit = 3;
+  int64 last_success = 4;  // the indexing worker's last good pass, 0: none yet
 }

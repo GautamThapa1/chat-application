@@ -28,6 +28,19 @@ def test_usage_needs_only_the_token(run_rag):
     run_rag(scenario)
 
 
+def test_usage_counts_per_user_without_titles(run_rag):
+    async def scenario(stub, meta):
+        for user_id, name in ((1, "a.txt"), (1, "b.txt"), (2, "secret-title.txt")):
+            await stub.AddDocument(rag_pb2.AddDocumentRequest(
+                filename=name, data=f"Text of {name}.".encode()), metadata=meta(user_id))
+        answer = await stub.DocumentUsage(rag_pb2.DocumentUsageRequest(), metadata=meta(1)[:1])
+        assert [(u.user_id, u.documents, u.chunks) for u in answer.users] == [(1, 2, 2), (2, 1, 1)]
+        assert answer.users[0].bytes == 2 * len("Text of a.txt.")
+        assert (answer.embeds_today, answer.embeds_limit, answer.last_success) == (0, 700, 0)
+        assert "secret-title" not in str(answer)
+    run_rag(scenario)
+
+
 def test_refuses_to_start_without_the_token(rag_db, monkeypatch):
     monkeypatch.setattr(rag_main, "load_dotenv", lambda *args: None)
     monkeypatch.setenv("RAG_DB_PATH", str(rag_db))

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from typing import Callable
 
@@ -43,6 +44,7 @@ class EmbeddingWorker:
         self._lease_owner = uuid.uuid4().hex
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self.last_success = 0  # unix time of the last pass that did not fail
 
     @classmethod
     def from_gemini(cls, client, *, records_stub) -> "EmbeddingWorker":
@@ -66,6 +68,7 @@ class EmbeddingWorker:
         while not self._stop_event.is_set():
             try:
                 busy = self.run_once()
+                self.last_success = int(time.time())
             except Exception as exc:
                 logger.warning("Embedding pass failed: %s", type(exc).__name__)
                 busy = False

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import grpc
 
 from backend.generated import rag_pb2, rag_pb2_grpc
 from backend.internal_auth import InternalInterceptor, current_user_id
-from backend.rag import documents, search, store
+from backend.rag import documents, limits, search, store
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,11 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
             any=await _call(context, documents.has_any, current_user_id()))
 
     async def DocumentUsage(self, request, context):
-        return rag_pb2.DocumentUsageResponse()
+        found = await _call(context, documents.usage, documents.quota_day(time.time()))
+        return rag_pb2.DocumentUsageResponse(
+            users=[rag_pb2.UserDocuments(**user) for user in found["users"]],
+            embeds_today=found["embeds_today"], embeds_limit=limits.embeds_per_day(),
+            last_success=self._worker.last_success if self._worker else 0)
 
 
 def create_server(port: int = 50054, host: str = "127.0.0.1", *,

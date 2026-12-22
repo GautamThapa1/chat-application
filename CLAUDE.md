@@ -6,12 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Luma is a multi-user AI chat app with saved conversations, notes, long-term memory, tasks
 with Web Push reminders, a journal, number trackers, books read (behind a switch), and
-PNG/JPEG/PDF attachments. A React/Vite frontend talks to a FastAPI web app, which calls three
-gRPC services: auth (users and sessions), chat (conversations, attachments and the agent's
-saved state) and records (notes, memories, tasks, journal entries, tracker records and books,
-with the rules for extracting them). Each owns its own SQLCipher file. The web app runs
-the LangGraph agent on Gemini and is the only process that calls outside APIs (Gemini, Tavily,
-Web Push); the services' one outside call left is their own S3 backup.
+PNG/JPEG/PDF attachments, and questions about uploaded documents (behind a switch). A React/Vite
+frontend talks to a FastAPI web app, which calls four gRPC services: auth (users and sessions), chat (conversations, attachments and the agent's
+saved state), records (notes, memories, tasks, journal entries, tracker records and books,
+with the rules for extracting them) and rag (uploaded documents). Each owns its own SQLCipher file. The web app runs
+the LangGraph agent on Gemini and calls the outside APIs (Gemini, Tavily, Web Push). The services
+call only their own S3 backup, except rag, which also calls Gemini (embeddings only) and Qdrant.
 
 [README.md](README.md) covers features and deployment but is stale in places. When this file
 and the source disagree, trust the source and fix this file.
@@ -26,7 +26,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 |---|---|
 | Install | `uv sync` and `cd frontend && npm ci` |
 | Full stack on :8000 | `docker compose up --build` |
-| Local backend | `make service`, `make auth`, `make records` and `make back` in separate terminals (`.env` needs `INTERNAL_SERVICE_TOKEN`) |
+| Local backend | `make service`, `make auth`, `make records` and `make back` in separate terminals, plus `make rag` and a Qdrant server for documents (`.env` needs `INTERNAL_SERVICE_TOKEN`) |
 | Frontend dev server on :5173 | `cd frontend && npm run dev` (proxies to `BACKEND_URL`, default :8000) |
 | Backend tests | `DATABASE_KEY=test-key make test` (runs in parallel with pytest-xdist, `-n auto`: about 40 s instead of 13 min; add `-n 0` to run serially if a failure looks like two tests sharing state) |
 | One backend test | `DATABASE_KEY=test-key uv run pytest tests/orchestrator/test_websocket.py -k cancel` |
@@ -37,6 +37,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>`; grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
 | Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks; on the free tier use `--core --repeats 2` (about 40 calls) |
 | Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing any prompt; on the free tier use `--core --repeats 1` (about 30 calls) |
+| Evaluate document search (live embeddings, about 75) | `uv run python scripts/evaluate_documents.py run --label <change>`; `report <run>` tries other cut-offs with no call. Run after changing the embedding model, `backend/rag/search.py` or `CHUNK_CHARS`; it set `DOCUMENT_MIN_SCORE` and `DOCUMENT_MIN_KEYWORD` |
 | Logs | `docker compose logs -f app service`; set `LOG_LEVEL` and `LOG_FORMAT` (`text` or `json`) |
 
 - No linter or formatter is configured.
@@ -89,17 +90,20 @@ React/Vite ──HTTP /api/* + one WebSocket /ws──► FastAPI "orchestrator"
                                    SaveTurn); own file (DB_PATH)      own file (RECORDS_DB_PATH)
 ```
 
+The **rag** service (:50054, `backend/rag/`, `rag.proto`, `RAG_DB_PATH`) is left out of the drawing: the web
+app calls it like the others, and it calls Gemini (embeddings) and Qdrant.
+
 No service calls another (plan 2b, `docs/superpowers/plans/2026-12-15-plan-2b-items-to-records.md`):
 the web app calls each. Each service backs up its own file to S3.
 
 Two kinds of package. **Services** have a process, a port, a contract and a database: auth,
-chat (deployed as `service`) and records. **Libraries** have none of those and are imported: `backend/llm`
+chat (deployed as `service`), records and rag. **Libraries** have none of those and are imported: `backend/llm`
 (the agent; data only through `backend/llm/ports.py`: `ports.ChatData` is the web app's
 `RemoteData`, notes, memories and tasks in records and the rest (turn seed, web-search quota,
 delete cards, timezone, journal-question state; `backend/chat/llm_data.py`) over chat's
 `CallData`; `ports.RecordsPort` is `RecordsAdapter`, straight to records through
-`backend/orchestrator/records_client.py`; both in `backend/orchestrator/llm_ports.py`), `backend/internal_auth.py`, `backend/sqlcipher.py` and
-`backend/db_backup.py`. `tests/test_layout.py` enforces who may import whom.
+`backend/orchestrator/records_client.py`; both in `backend/orchestrator/llm_ports.py`), `backend/internal_auth.py`, `backend/sqlcipher.py`,
+`backend/text_match.py` (keyword scoring, for records and rag) and `backend/db_backup.py`. `tests/test_layout.py` enforces who may import whom.
 
 The orchestrator runs the agent (plan 3, `docs/superpowers/plans/2026-12-11-orchestrator-outside-calls.md`):
 `turns.TurnRunner` reads a turn's context from chat (`GetTurnContext`, then each file with
@@ -120,6 +124,8 @@ read the turn marker with chat's `GetTurnMarker`.
 | [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py) (conversations, drafts, turn seeds and markers, delete cards, web-search quota), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py) (what `CallData` serves), [checkpoint_store.py](backend/chat/checkpoint_store.py), [clear_cards.py](backend/chat/clear_cards.py) (card storage) |
 | [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `items.py` (notes and memories, their vectors and embedding jobs, retry rows), `news.py` (shared news articles, their vectors and the once-a-day claim), `tasks.py` (tasks, reminders, push subscriptions), `turn_creates.py` (creates keyed on the turn, lasting Undo cards), `search.py` (keyword and vector search), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
 | [backend/orchestrator/news_worker.py](backend/orchestrator/news_worker.py), [news_fetcher.py](backend/orchestrator/news_fetcher.py), [news.py](backend/orchestrator/news.py) (the sidebar's `GET /api/news`), [backend/llm/news_tools.py](backend/llm/news_tools.py), [citations.py](backend/llm/citations.py), [chunking.py](backend/llm/chunking.py) | News: the daily worker (fetch, store, embed), the safe feed parser, the `search_news` tool, `[n]` to link rewriting, text splitting |
+| [backend/rag/](backend/rag/) | RAG service: [main.py](backend/rag/main.py), [server.py](backend/rag/server.py), [documents.py](backend/rag/documents.py) (documents, passages, a copy of each vector, the day's embedding counts), `document_text.py` (text out of PDF, txt, md), [worker.py](backend/rag/worker.py) (embeds and fills Qdrant), [vector_index.py](backend/rag/vector_index.py) (Qdrant), [search.py](backend/rag/search.py), `limits.py` |
+| [backend/llm/document_tools.py](backend/llm/document_tools.py), [backend/orchestrator/documents.py](backend/orchestrator/documents.py), [rag_client.py](backend/orchestrator/rag_client.py) | The documents specialist's tools, the Documents screen's routes, the library's documents port |
 | [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
 | [backend/llm/](backend/llm/) | Agent graph, Gemini adapter, tool wrappers |
@@ -127,7 +133,7 @@ read the turn marker with chat's `GetTurnMarker`.
 | [backend/llm/embeddings.py](backend/llm/embeddings.py), [search.py](backend/records/search.py) | Embedding helpers and vector comparison |
 | [backend/orchestrator/proposals.py](backend/orchestrator/proposals.py), [record_logic.py](backend/orchestrator/record_logic.py), [llm_ports.py](backend/orchestrator/llm_ports.py), [records_client.py](backend/orchestrator/records_client.py) | Card answers, record saves, the library's ports, the sync records client (web app) |
 | [shared_common/common/log.py](shared_common/common/log.py) | Logging and trace IDs |
-| [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds all app logic; `components/` only render it (`components/library/` is the sidebar library) |
+| [frontend/src/](frontend/src/) | [chatStore.js](frontend/src/chatStore.js) holds the app logic (the Documents screen's is in [documentsStore.js](frontend/src/documentsStore.js), wired in by it); `components/` only render it (`components/library/` is the sidebar library) |
 | [deploy/start.sh](deploy/start.sh), [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [render.yaml](render.yaml) | Deployment |
 
 ### Chat pipeline
@@ -195,7 +201,7 @@ read the turn marker with chat's `GetTurnMarker`.
 Flow: [runner.py](backend/llm/runner.py) → [graph.py](backend/llm/graph/graph.py)
 → [supervisor.py](backend/llm/graph/supervisor.py) → [nodes.py](backend/llm/graph/nodes.py).
 There is one graph shape. A **router** makes one streamed call and either answers directly or calls
-`transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` (and `_news` while `NEWS_FEEDS` is set) (at most 3, run in order; it never gets control back).
+`transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` (and `_news` while `NEWS_FEEDS` is set, `_documents` for a user who has some) (at most 3, run in order; it never gets control back).
 Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
 conversation, never another agent's tool calls; the router's instruction is added to its prompt.
 Replies are joined with a blank line. Each turn logs its route (`log_route`: agent names, skipped
@@ -344,6 +350,19 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   is not streamed word by word. Article text is data: the result says so and
   `looks_like_instructions` only logs a count. No stored match gives the note "No stored news yet."
   There is no code fallback from news to web: a misroute answers that note.
+- **Documents** (only while `DOCUMENTS_ENABLED` is on and the user has at least one, asked each turn
+  with a 2 s timeout, `document_tools.offered`; a failure means not offered): `transfer_to_documents`
+  is a tool specialist with three read-only tools ([document_tools.py](backend/llm/document_tools.py)):
+  `list_documents`, `search_documents` and `read_document` (in order, for summaries). An id must come
+  from a result of this turn. Passages share the turn's numbering with news (`TurnControl.news_sources`);
+  the link is `#doc-<document>-<passage>`, the one non-web address `citations.py` lets through, and the
+  browser draws it as a button that opens the passage (`PassageDialog.jsx`, plain text). The text is
+  held (`HELD_AGENTS`) and code writes three things: the citations; "I couldn't find that in your
+  documents." (plus how many are still being indexed) when the turn's searches and reads returned
+  nothing, whatever the model wrote; and `Based on pages 1 to 8 of 40 of "Lease".` when a document
+  was only partly read. What it shows goes in `TurnControl.quoted`, so a quoted "ready to save" is
+  not taken for a card claim. A question on a document's own subject that it does not answer still
+  finds passages (no cut-off separates them, measured), so only the prompt makes it say so.
 - **Extraction rules live in records:** journal, tracker and book fields go through
   `Normalize` (date words read in the user's timezone, never the future; tracker amounts must be
   digits written in the message; units and categories). `ListRecordTypes` publishes each type's
@@ -533,7 +552,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   activity) with chat's `GetUsageReport` (token only, the one chat read that spans users): counts
   per user per Pacific day from `turn_usage`, which `TurnRunner` writes with `RecordTurnUsage`
   after every turn that made a model call (failed and stopped too), plus `web_searches`. Embedding
-  calls are not counted. No message or title ever reaches it.
+  calls are not counted. No message or title ever reaches it. It also shows each background worker's
+  last good pass (`app.state.workers`, `last_success`: null is switched off, 0 none yet) and, while
+  documents are on, documents per user and the day's embeddings (rag's `DocumentUsage`, token only;
+  the page still answers without that service).
   `POST /api/admin/users/{id}/block` (not an admin) sets chat's `blocked_users` (token only).
 - **Daily limit and blocking:** after `GetTurnContext`, `TurnRunner` calls `ReserveTurn`, which
   in one transaction refuses a blocked user or one at `DAILY_MESSAGE_LIMIT` (default 30, `0` off,
@@ -611,6 +633,14 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `scripts/measure_memory_search.py --live --dimensions <n>`. All their SQL lives in
   records' [items.py](backend/records/items.py). Every items query filters by `user_id` **and** `kind`. Model tools, RPCs and the
   HTTP API still treat them as separate.
+- **RAG's database** (`RAG_DB_PATH`) is the source of truth for documents: `documents`,
+  `document_chunks` (text, a copy of the vector, whether Qdrant has it) and `embed_usage` (the daily
+  counts, so a restart keeps them). The uploaded file is not kept. Qdrant's collection
+  `document_chunks` holds vectors, point ids, the user id and a random document key, never text or titles.
+  `IndexWorker` embeds up to 15 passages every 20 s, users taking turns, within
+  `DOCUMENT_USER_EMBEDS_PER_DAY` and `DOCUMENT_MAX_EMBEDS_PER_DAY`, and at start or after a Qdrant
+  error compares the two and refills or cleans Qdrant with no Gemini call. Search merges vectors and
+  keywords; without Qdrant or Gemini it uses keywords with a lower cut-off.
 - Attachments (PNG, JPEG, PDF) live in the `attachments` table (`attachments.py`): the bytes are a
   BLOB, `pages` holds a PDF's page count (NULL for images), a message delete cascades, and a row with no `message_id` is an unsent upload. Quotas are per user
   and global (`ATTACHMENT_*_QUOTA_BYTES`). Unsent uploads older than `ORPHAN_TTL_SECONDS` and any
@@ -648,14 +678,17 @@ Preserve these when changing code:
 
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
-- Only the web app calls outside APIs (Gemini, Tavily, Web Push). The services import no
-  outside client (`test_services_import_no_outside_client`) and sit on an `internal: true`
-  network in Compose; their own S3 backup (`backend/db_backup.py`) is the one exception.
+- Only the web app calls outside APIs (Gemini, Tavily, Web Push), with one exception: `backend/rag`
+  calls Gemini for embeddings and Qdrant, nothing else. The other services import no outside client
+  (`test_services_import_no_outside_client`) and sit on an `internal: true` network in Compose;
+  every service's own S3 backup (`backend/db_backup.py`) is allowed.
+- Run one RAG process (its worker and daily counts assume it). Qdrant holds no text, and every hit is
+  looked up in `rag.db` for its owner and status before it is used.
 - Each service alone touches its own database: auth the users and sessions; records the notes,
   memories, tasks (with reminders and push subscriptions), lasting Undo cards, journal, tracker
   records and books; chat the conversations, attachments, drafts, checkpoints, turn markers, delete
-  cards and web-search quota. No service calls another service or an outside API (callers hand in
-  vectors; `test_chat_calls_no_other_service`): the web app joins them.
+  cards and web-search quota; rag the documents. No service calls another service (callers of records
+  hand in vectors; `test_chat_calls_no_other_service`): the web app joins them.
   No service imports another, and the orchestrator imports no service (`tests/test_layout.py`).
 - Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
@@ -807,6 +840,11 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `GEMINI_EMBEDDING_MODEL` (the name only, to tell which vectors are current). The web app
   reaches it at `RECORDS_TARGET` (`127.0.0.1:50052`); chat does not call it. Backed up like the
   others, as `records.db.enc`.
+- **RAG service:** `DOCUMENTS_ENABLED` (`0`; the web app, and `deploy/start.sh`, which starts the service only
+  then), `RAG_TARGET` (web app), `RAG_BIND` (`127.0.0.1:50054`), `RAG_DB_PATH` (`rag.db`), `QDRANT_URL`
+  (required by the service), `QDRANT_API_KEY`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` and the
+  `DOCUMENT_*` limits ([limits.py](backend/rag/limits.py), listed in README; `DOCUMENT_MAX_BYTES` is read by both,
+  and 4,000,000 is also in `documentsStore.js`). Backed up as `rag.db.enc`.
 - **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
   (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (secret, required; Compose reads it from `.env`,
   `deploy/start.sh` makes a random one when unset, since its processes share one container). Its
@@ -866,6 +904,9 @@ on it, and remove it once fixed.
 - Chat's old item tables are still created (unread) and in its backups; drop them one release
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
+- Documents: replies keep what they quoted from a document deleted later. An address written in a document
+  is stripped from answers like any model-written link. Not yet run: a real Qdrant server or Qdrant
+  Cloud, a 4 MB upload through Vercel, and memory on Render with the service on.
 - News: the daily cap lives in memory (a restart resets it) and a day is claimed before its fetch,
   so a feed or store failure waits until tomorrow. Purge goes by fetch time, so a very old entry
   that stays in the feed is fetched again after its purge. The agent news cases share one records
@@ -947,8 +988,8 @@ on it, and remove it once fixed.
   (the routing ones are not core: run them with `--only books-`). Give each agent evaluation a
   fresh `RECORDS_DB_PATH`: its fresh users' ids start again, so a reused records file hands them
   an earlier run's notes and memories (seen 2026-12-16: 11/14, 14/14 on a fresh file).
-- Records keeps its own copies of the unit tables, field cleaning, keyword scoring and the record
-  tool schemas (layout forbids sharing). Tests keep the tables, cleaners and schemas equal
-  (`tests/records/test_normalize.py`); keyword scoring is not compared.
+- Records keeps its own copies of the unit tables, field cleaning and the record tool schemas
+  (layout forbids sharing). Tests keep the tables, cleaners and schemas equal
+  (`tests/records/test_normalize.py`).
 - One flaky test seen once on 2026-11-30: `test_websocket_maps_stream_events_and_completed_suffix`
   failed in a full run and passed on rerun.

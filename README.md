@@ -18,12 +18,13 @@ A modern AI-powered chat application built with **Python, FastAPI, and Google Ge
 - **Trackers** — Log amounts like "Spent 450 on lunch" or "Ran 5 km in 28 min", confirm each record on its card, fix one with "sorry, it was 350", and ask totals such as "how much did I spend on food this week?", added up from saved records, never by the AI.
 - **Books Read** (off by default; `RECORDS_BOOKS_ENABLED=1`) — Say "I finished Dune by Frank Herbert yesterday", press Save on the card, and later ask "which books did I finish this month?" for an exact list. A Books tab appears in the sidebar while it is on.
 - **News** (off by default; `NEWS_FEEDS`) — Daily-fetched feeds (up to three) are stored and searched by meaning, and questions about them are answered with links the server writes (see [News](#-news)).
+- **Documents** (off by default; `DOCUMENTS_ENABLED=1`) — Upload PDF, text and Markdown files and ask about them. Answers cite the passages they rest on, and a click opens the passage (see [Documents](#-documents)).
 - **Usage page** (off by default; `ADMIN_USER_IDS`) — The listed accounts see every user with their join date, last activity, messages, model calls, tokens and web searches. Counts only, never content, with Block and Unblock for each account. Find your id at `/api/me` while signed in.
 - **Daily limit** (`DAILY_MESSAGE_LIMIT`, 30; `0` is off) — messages each user may send a day; admins are not limited. It resets at midnight Pacific.
 - **Task Reminders** — Optional Web Push reminders 15 minutes before task deadlines, including when the app is closed.
 - **Gemini Function Calling** — Execute note, memory, and task actions; clearing notes or tasks requires explicit confirmation.
 - **gRPC Communication** — Separate application logic from the backend service.
-- **SQLite Storage** — Persistent data storage, one encrypted file per service: auth (users and sessions), chat (conversations, attachments, the agent's saved state) and records (notes, memories, tasks, journal entries, tracker records and books). The services never call each other; the web app calls each.
+- **SQLite Storage** — Persistent data storage, one encrypted file per service: auth (users and sessions), chat (conversations, attachments, the agent's saved state) records (notes, memories, tasks, journal entries, tracker records and books) and rag (uploaded documents). The services never call each other; the web app calls each.
 
 ## 🛠 Tech Stack
 
@@ -247,6 +248,34 @@ articles are public and shared by all users, so they have no owner column.
 A feed that fails is skipped and not retried the same day.
 
 A read-only **News** tab in the sidebar (shown while `NEWS_FEEDS` is set) lists what was fetched, newest first, with the last run day and how many articles are stored and indexed. Open a row for its text and a link to the article.
+
+## 📚 Documents
+
+With `DOCUMENTS_ENABLED=1` a **Documents** button under the sidebar's tabs opens a screen to upload,
+search by title, rename and delete PDF, `.txt` and `.md` files. The attach button in the chat offers
+**Add to Documents** too. Ask "what does my lease say about pets?" or "summarise the handbook".
+
+A separate **rag** service owns them, in its own encrypted file (`rag.db`): it extracts the text, cuts it
+into passages, asks Gemini for an embedding of each and keeps the vectors in
+[Qdrant](https://qdrant.tech). Searches combine vectors and keywords.
+
+- The file itself is not kept, only its text. Scanned PDFs have no text and are marked **No text**.
+- Passages are sent to Gemini. On its free tier Google may use them to improve its products.
+- Qdrant holds vectors and ids, never text. If it is down, search uses keywords; if it is emptied, it is
+  refilled from `rag.db` without new Gemini calls. Every result is checked in `rag.db` first.
+- Without Compose, run `make rag` and a Qdrant server, and set `QDRANT_URL`. On Render, create a Qdrant
+  Cloud cluster and set `QDRANT_URL` and `QDRANT_API_KEY`.
+- Replies keep what they quoted from a document that is deleted later.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DOCUMENTS_ENABLED` | `0` | `1` shows Documents and lets the assistant search them (app; on Render it also starts the service) |
+| `RAG_TARGET` / `RAG_BIND` / `RAG_DB_PATH` | `127.0.0.1:50054` / same / `rag.db` | Where the app finds the service, where it listens, its database file |
+| `QDRANT_URL`, `QDRANT_API_KEY` | none | The Qdrant server (the key only for Qdrant Cloud) |
+| `DOCUMENT_MAX_BYTES`, `DOCUMENT_MAX_PAGES`, `DOCUMENT_MAX_CHUNKS` | `4000000`, `50`, `300` | One file: size, PDF pages, passages |
+| `DOCUMENT_MAX_PER_USER`, `DOCUMENT_MAX_CHUNKS_PER_USER`, `DOCUMENT_MAX_TOTAL_CHUNKS` | `50`, `2000`, `10000` | Stored per user, and passages of all users |
+| `DOCUMENT_USER_EMBEDS_PER_DAY`, `DOCUMENT_MAX_EMBEDS_PER_DAY` | `300`, `700` | Passages indexed a day (Pacific time) per user and in all; the rest wait for the next day |
+| `DOCUMENT_MIN_SCORE`, `DOCUMENT_MIN_KEYWORD` | `0.57`, `0.6` | What counts as a match, measured with `scripts/evaluate_documents.py` for `gemini-embedding-001` |
 
 ## 🖼 Attachments
 

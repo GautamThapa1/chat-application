@@ -14,8 +14,11 @@ from fastapi.testclient import TestClient
 from backend.auth import store as auth_store
 from backend.chat import chat_service, db, usage_store
 from backend.chat.grpc_test_support import make_user
-from backend.generated import auth_pb2, chat_pb2
+from backend.generated import auth_pb2, chat_pb2, rag_pb2
 from backend.orchestrator import admin, auth as web_auth
+from backend.orchestrator.embeddings_worker import EmbeddingWorker
+from backend.orchestrator.news_worker import NewsWorker
+from backend.orchestrator.reminders_worker import ReminderWorker
 from tests.orchestrator.fake_auth import FakeAuth, rpc_error
 
 
@@ -197,3 +200,67 @@ def test_only_an_admin_can_reset(monkeypatch):
     auth_stub.ResetPassword = AsyncMock()
     assert api.post("/api/admin/users/7/password").status_code == 404
     auth_stub.ResetPassword.assert_not_awaited()
+
+
+# ---- documents and background work ------------------------------------------
+def with_documents(api, answer):
+    api.app.state.rag_stub = SimpleNamespace(DocumentUsage=AsyncMock(
+        **({"side_effect": answer} if isinstance(answer, Exception) else {"return_value": answer})))
+
+
+def test_document_counts_come_without_titles(monkeypatch):
+    monkeypatch.setenv("ADMIN_USER_IDS", "7")
+    monkeypatch.setenv("DOCUMENTS_ENABLED", "1")
+    api, _, _ = client(7)
+    with_documents(api, rag_pb2.DocumentUsageResponse(
+        users=[rag_pb2.UserDocuments(user_id=8, documents=3, chunks=40, bytes=9000)],
+        embeds_today=12, embeds_limit=700, last_success=500))
+    body = api.get("/api/admin/usage").json()
+    assert [u["documents"] for u in body["users"]] == [3, 0]
+    assert body["documents"] == {"embeds_today": 12, "embeds_limit": 700}
+    assert body["workers"][-1] == {"name": "Document indexing", "last_success": 500}
+
+
+def test_the_page_still_answers_when_the_rag_service_is_down(monkeypatch):
+    monkeypatch.setenv("ADMIN_USER_IDS", "7")
+    monkeypatch.setenv("DOCUMENTS_ENABLED", "1")
+    api, _, _ = client(7)
+    with_documents(api, rpc_error(grpc.StatusCode.UNAVAILABLE, "down"))
+    answer = api.get("/api/admin/usage")
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["documents"] is None and body["users"][0]["documents"] is None
+    assert body["workers"][-1] == {"name": "Document indexing", "last_success": 0}
+
+
+def test_each_worker_reports_its_last_good_pass(monkeypatch):
+    monkeypatch.setenv("ADMIN_USER_IDS", "7")
+    monkeypatch.delenv("DOCUMENTS_ENABLED", raising=False)
+    api, _, _ = client(7)
+    api.app.state.workers = {"Search indexing": SimpleNamespace(last_success=100),
+                             "Task reminders": None}
+    assert api.get("/api/admin/usage").json()["workers"] == [
+        {"name": "Search indexing", "last_success": 100},
+        {"name": "Task reminders", "last_success": None}]  # None: switched off
+
+
+@pytest.mark.parametrize("make", [
+    lambda: EmbeddingWorker(records_stub=None, embed=None, model="m", poll_interval=0.01),
+    lambda: ReminderWorker(records_stub=None, push=None, poll_interval=0.01),
+    lambda: NewsWorker(records_stub=None, embed=None, feeds=[], model="m", poll_interval=0.01)])
+def test_a_failed_pass_does_not_count_as_one(make, monkeypatch):
+    worker, passes = make(), []
+
+    def run_once():
+        passes.append(1)
+        if len(passes) == 1:
+            raise RuntimeError("down")
+        if len(passes) == 2:
+            assert worker.last_success == 0
+        else:
+            worker._stop_event.set()
+        return False
+
+    monkeypatch.setattr(worker, "run_once", run_once)
+    worker._run()
+    assert worker.last_success >= time.time() - 5

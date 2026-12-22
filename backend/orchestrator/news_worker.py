@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from datetime import datetime, time as day_time, timezone as utc_zone
 from zoneinfo import ZoneInfo
 
@@ -74,6 +75,7 @@ class NewsWorker:
         self._embedded_today = 0
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self.last_success = 0  # unix time of the last pass that did not fail
 
     @classmethod
     def from_env(cls, gemini_client, records_stub) -> "NewsWorker | None":
@@ -116,6 +118,7 @@ class NewsWorker:
         while not self._stop_event.is_set():
             try:
                 busy = self.run_once()
+                self.last_success = int(time.time())
             except Exception as exc:
                 logger.warning("News pass failed: %s", type(exc).__name__)
                 busy = False

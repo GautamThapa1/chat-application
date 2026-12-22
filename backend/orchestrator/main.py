@@ -123,6 +123,8 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     news = NewsWorker.from_env(gemini_client, records_sync)  # off unless NEWS_FEEDS is set
     if news is not None:
         news.start()
+    app.state.workers = {"Search indexing": embeddings, "Task reminders": reminders,
+                         "Daily news": news}  # None: switched off (the Usage page)
     logging.getLogger(__name__).info("Web app runs turns: %s", turns.startup_summary())
     try:
         yield # pasue point to give handle to FastAPI

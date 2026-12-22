@@ -285,6 +285,19 @@ def _count_embed(conn, day: str, user_id: int) -> None:
                  (day, user_id))
 
 
+def usage(day: str) -> dict:
+    """How much each user stores and the day's embeddings: counts, never titles."""
+    def work(conn):
+        rows = conn.execute(
+            """SELECT user_id, COUNT(*) AS documents, SUM(size_bytes) AS bytes,
+                      (SELECT COUNT(*) FROM document_chunks c WHERE c.user_id = d.user_id) AS chunks
+                 FROM documents d GROUP BY user_id ORDER BY user_id""").fetchall()
+        [used] = conn.execute("SELECT COALESCE(SUM(count), 0) FROM embed_usage WHERE day = ?",
+                              (day,)).fetchone()
+        return {"users": [dict(row) for row in rows], "embeds_today": used}
+    return store.read(work)
+
+
 def next_to_embed(model: str, limit: int, day: str, now: int) -> list[dict]:
     """The next passages without a vector of this model, users taking turns,
     within what the day's limits leave to each user and to all."""
