@@ -540,6 +540,8 @@ svg.icon {
   -webkit-backdrop-filter: saturate(160%) blur(12px);
 }
 
+.topbar-close { flex: none; margin-left: auto; }
+
 #menu { display: none; }
 
 #chat-title {
@@ -1606,6 +1608,9 @@ a.attachment-file:hover { border-color: var(--muted); }
 }
 
 /* The one display moment: the section's name, in the serif, with its count. */
+.library-top { display: flex; align-items: flex-start; justify-content: space-between; }
+.library-top .icon-button { flex: none; margin-top: -2px; }
+
 .library-heading {
   display: flex;
   align-items: baseline;

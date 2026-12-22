@@ -17,6 +17,8 @@ function ChatApp() {
   const { state, actions } = useStore();
   const listed = state.conversations.find((c) => c.conversation_id === state.activeConversationId);
 
+  const documentsShown = state.documents.open && !state.admin.open && !state.password.open;
+
   // A chat opened from search may be older than the loaded list.
   const title = listed?.title || state.chats.get(state.activeConversationId)?.conversation?.title;
 
@@ -42,11 +44,17 @@ function ChatApp() {
           <button id="menu" className="icon-button" type="button" aria-label="Open conversations" onClick={actions.openSidebar}>
             <Icon name="menu" />
           </button>
-          <h1 id="chat-title">{state.admin.open ? "Usage" : state.password.open ? "Change password" : state.documents.open ? "Documents" : title || DEFAULT_TITLE}</h1>
+          <h1 id="chat-title">{state.admin.open ? "Usage" : state.password.open ? "Change password" : documentsShown ? "Documents" : title || DEFAULT_TITLE}</h1>
+          {documentsShown && (
+            <button type="button" className="icon-button topbar-close" title="Close" aria-label="Close documents"
+              onClick={actions.startNewChat}>
+              <Icon name="failed" />
+            </button>
+          )}
         </header>
         {state.admin.open ? <AdminPanel />
           : state.password.open ? <PasswordPanel />
-            : state.documents.open ? <DocumentsPanel /> : <><Thread /><Composer /></>}
+            : documentsShown ? <DocumentsPanel /> : <><Thread /><Composer /></>}
       </section>
       {state.documents.passage && <PassageDialog />}
       {state.confirm && <ConfirmDialog />}

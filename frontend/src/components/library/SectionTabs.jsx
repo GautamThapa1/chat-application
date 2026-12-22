@@ -73,7 +73,7 @@ export default function SectionTabs() {
         className="news-bar"
         aria-pressed={current === "news"}
         aria-controls="library-panel"
-        onClick={() => void actions.openSection("news")}
+        onClick={() => (current === "news" ? actions.closeNews() : void actions.openSection("news"))}
       >
         <Icon name={ICONS.news} />
         <span>{SECTION_LABELS.news}</span>
@@ -85,7 +85,7 @@ export default function SectionTabs() {
         id="open-documents"
         className="news-bar"
         aria-pressed={state.documents.open}
-        onClick={() => void actions.openDocuments()}
+        onClick={() => (state.documents.open ? actions.startNewChat() : void actions.openDocuments())}
       >
         <Icon name="file" />
         <span>Documents</span>

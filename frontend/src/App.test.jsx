@@ -5532,6 +5532,52 @@ test("documents show the server's refusal, and refuse a file over 4 MB themselve
   assert.equal(posts(), 1);
 });
 
+for (const [name, selector] of [["its button again", "#open-documents"], ["the close button", '[aria-label="Close documents"]']]) {
+  test(`documents close to a new chat with ${name}`, async () => {
+    const page = await boot({ db: docsDb([documentRow({})], {
+      conversations: [{ conversation_id: 1, title: "Old chat", created_at: "2026-12-20 10:00:00", updated_at: "2026-12-20 10:00:00" }], messages: { 1: [] },
+    }) });
+    page.click(page.$(".conversation-select"));
+    await tick(20);
+    page.click(page.$("#open-documents"));
+    await tick(20);
+    assert.equal(page.$("#open-documents").getAttribute("aria-pressed"), "true");
+    page.click(page.$(selector));
+    await tick(20);
+    assert.ok(!page.$(".documents-panel"));
+    assert.ok(!page.$('[aria-label="Close documents"]'));
+    assert.equal(page.$("#open-documents").getAttribute("aria-pressed"), "false");
+    assert.equal(page.store.state.activeConversationId, null);
+    assert.ok(page.$("#input"));
+  });
+}
+
+for (const [name, selector] of [["its button again", "#library-tab-news"], ["the close button", '[aria-label="Close news"]']]) {
+  test(`news closes to a new chat with ${name}`, async () => {
+    const page = await boot({ db: {
+      conversations: [{ conversation_id: 1, title: "Old chat", created_at: "2026-12-20 10:00:00", updated_at: "2026-12-20 10:00:00" }], messages: { 1: [] }, news: { articles: [article()] },
+    } });
+    page.click(page.$(".conversation-select"));
+    await tick(20);
+    page.click(page.$("#library-tab-news"));
+    await tick(20);
+    assert.equal(page.$(".library-heading").textContent.startsWith("News"), true);
+    page.click(page.$(selector));
+    await tick(20);
+    assert.equal(page.store.state.library.section, "chats");
+    assert.equal(page.$("#library-tab-news").getAttribute("aria-pressed"), "false");
+    assert.equal(page.store.state.activeConversationId, null);
+    assert.ok(page.$("#new-chat"));
+  });
+}
+
+test("the other sidebar lists have no close button", async () => {
+  const page = await boot();
+  page.click(page.$("#library-tab-notes"));
+  await tick(20);
+  assert.ok(!page.$('.library-panel [aria-label^="Close"]'));
+});
+
 test("documents ask before deleting", async () => {
   const page = await openDocs(docsDb([documentRow({})]));
   page.click(page.$('.documents-panel [aria-label="Delete Lease.pdf"]'));

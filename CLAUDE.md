@@ -576,6 +576,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `POST /api/admin/users/{id}/password` (auth's `ResetPassword`; not for an admin account) returns a
   random temporary password once and ends every session. Changing it afterwards is not forced, and
   a locked-out admin needs server access.
+- **Closing News and Documents:** clicking the open one's button again, or its close button, goes to a
+  new chat (`closeNews`, `startNewChat`); News also returns the sidebar to the chats.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
   `enabled`, like books): the stored articles newest first, paged, each row (title and preview on
   up to two lines, source name and day) opening to its text

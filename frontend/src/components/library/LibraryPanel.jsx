@@ -1,4 +1,5 @@
 import { useStore } from "../../StoreContext.js";
+import Icon from "../Icon.jsx";
 import Notice from "../Notice.jsx";
 import Spinner from "../Spinner.jsx";
 import BooksList from "./BooksList.jsx";
@@ -42,10 +43,18 @@ export default function LibraryPanel({ section }) {
       aria-labelledby={`library-tab-${section}`}
       aria-busy={list.loading}
     >
-      <h2 className="library-heading">
-        {SECTION_LABELS[section]}
-        {count !== null && <span className="library-count">{count}</span>}
-      </h2>
+      <div className="library-top">
+        <h2 className="library-heading">
+          {SECTION_LABELS[section]}
+          {count !== null && <span className="library-count">{count}</span>}
+        </h2>
+        {section === "news" && (
+          <button type="button" className="icon-button" title="Close" aria-label="Close news"
+            onClick={actions.closeNews}>
+            <Icon name="failed" />
+          </button>
+        )}
+      </div>
       {list.notice && (
         <div className="sidebar-error"><Notice>{list.notice}</Notice></div>
       )}

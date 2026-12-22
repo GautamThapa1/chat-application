@@ -748,6 +748,12 @@ export function createChatStore() {
     return loadSection(name);
   }
 
+  /** Close News: the sidebar goes back to the chats, on a new one. */
+  function closeNews() {
+    state.library.section = "chats";
+    startNewChat();
+  }
+
   /** Load a section's first page, or with `more` the next page after it. */
   async function loadSection(name, { more = false } = {}) {
     const spec = LIBRARY[name];
@@ -3217,6 +3223,7 @@ export function createChatStore() {
       answerConfirm,
       reloadConversation,
       openSection,
+      closeNews,
       loadSection,
       chooseNewsSource,
       toggleLibraryItem,
