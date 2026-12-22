@@ -16,31 +16,31 @@ logger = logging.getLogger(__name__)
 CANDIDATES = 20  # taken from each side
 _RANK_OFFSET = 60  # the usual constant of reciprocal rank fusion
 MAX_QUERY_CHARS = 2000
+_KEYWORDS_ALONE = 0.3
 
 
 def _by_meaning(user_id: int, query: str, key: str | None, index, embed,
-                on_index_error) -> list[str]:
-    """Point ids, best first; none if Gemini or Qdrant fails."""
+                on_index_error) -> list[str] | None:
+    """Point ids, best first; None if Gemini or Qdrant fails."""
     if index is None or embed is None:
-        return []
+        return None
     try:
         vector = embed(query)
     except Exception as exc:
         logger.warning("Could not embed a question (%s); using keywords.", type(exc).__name__)
-        return []
+        return None
     try:
         hits = index.search(user_id, vector, CANDIDATES, limits.min_score(), key)
     except Exception as exc:
         logger.warning("Qdrant search failed (%s); using keywords.", type(exc).__name__)
         if on_index_error:
             on_index_error()
-        return []
+        return None
     return [point_id for point_id, _ in hits]
 
 
-def _by_keywords(passages: list[dict], query: str) -> list[str]:
+def _by_keywords(passages: list[dict], query: str, floor: float) -> list[str]:
     scored = [(keyword_score(query, p["title"], p["text"]), p["point_id"]) for p in passages]
-    floor = limits.min_keyword()
     best = sorted((s for s in scored if s[0] > 0 and s[0] >= floor), key=lambda s: -s[0])
     return [point_id for _, point_id in best[:CANDIDATES]]
 
@@ -66,6 +66,9 @@ def search(user_id: int, query: str, document_id: int, limit: int, index,
     if not passages:
         return []
     known = {p["point_id"]: p for p in passages}
-    ranked = merge(_by_meaning(user_id, query, key, index, embed, on_index_error),
-                   _by_keywords(passages, query))
+    meaning = _by_meaning(user_id, query, key, index, embed, on_index_error)
+    floor = limits.min_keyword()
+    if meaning is None:  # keywords alone: a weaker match is better than none
+        floor = min(floor, _KEYWORDS_ALONE)
+    ranked = merge(meaning or [], _by_keywords(passages, query, floor))
     return [known[point_id] for point_id in ranked if point_id in known][:limit]

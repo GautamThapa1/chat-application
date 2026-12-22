@@ -74,6 +74,13 @@ def test_a_failing_side_leaves_the_keywords(index, caplog):
     assert "MARKER" not in caplog.text and "rent" not in caplog.text
 
 
+def test_keywords_alone_are_judged_less_strictly(index):
+    ready(index, 1, "a.txt", "The pond is deep.")
+    question = "pond engine today"  # one word of three
+    assert search(1, question, 0, 6, index, embed) == []
+    assert texts(search(1, question, 0, 6, None, None)) == ["The pond is deep."]
+
+
 def test_one_document_narrows_both_sides(index):
     first = ready(index, 1, "a.txt", "The rent is due monthly.")
     ready(index, 1, "b.txt", "The rent rose in May.")

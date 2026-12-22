@@ -43,10 +43,11 @@ def user_embeds_per_day() -> int:
 
 
 def min_score() -> float:
-    """The lowest vector similarity that counts as a match."""
-    return float(os.getenv("DOCUMENT_MIN_SCORE") or 0)
+    """The lowest vector similarity that counts as a match. Chosen with
+    scripts/evaluate_documents.py for gemini-embedding-001: measure again for another model."""
+    return float(os.getenv("DOCUMENT_MIN_SCORE") or 0.57)
 
 
 def min_keyword() -> float:
     """The lowest keyword score (share of the question's words) that counts."""
-    return float(os.getenv("DOCUMENT_MIN_KEYWORD") or 0)
+    return float(os.getenv("DOCUMENT_MIN_KEYWORD") or 0.6)
