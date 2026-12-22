@@ -361,7 +361,8 @@ export const pagesLabel = (pages) => (pages > 0 ? `${pages} page${pages === 1 ? 
 // ticket through the proxied API and pass it in the URL.
 const WS_URL = (import.meta.env.VITE_WS_URL || "").replace(/\/+$/, "");
 
-async function api(path, method = "GET", body) {
+/** One request. `as` "blob": the answer is a file (an error is still JSON). */
+async function api(path, method = "GET", body, as = "json") {
   // "include" sends the session cookie to the API subdomain as well.
   // "no-store": never answer from the browser's cache (a restored tab once
   // replayed a cached 401 from /api/me and showed the login form).
@@ -375,7 +376,7 @@ async function api(path, method = "GET", body) {
   const response = await fetch(`${API_BASE}${path}`, options);
   let data = null;
   try {
-    data = await response.json();
+    data = await (as === "blob" && response.ok ? response.blob() : response.json());
   } catch {
     // Non-JSON response bodies have no structured error details.
   }

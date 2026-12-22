@@ -8,7 +8,8 @@ export default function PassageDialog() {
   const { state, actions } = useStore();
   const closeRef = useRef(null);
   const textRef = useRef(null);
-  const { loading, error, title, page, text } = state.documents.passage;
+  const openRef = useRef(null);
+  const { loading, error, title, page, text, id, has_file: hasFile } = state.documents.passage;
 
   // Give focus back to the source afterwards.
   useEffect(() => {
@@ -21,10 +22,11 @@ export default function PassageDialog() {
     if (event.key === "Escape") {
       event.stopPropagation(); // do not also close the drawer underneath
       actions.closePassage();
-    } else if (event.key === "Tab") { // keep focus inside: the text (to scroll) and Close
+    } else if (event.key === "Tab") { // keep focus inside: the text (to scroll) and the buttons
       event.preventDefault();
-      const next = document.activeElement === closeRef.current ? textRef.current : closeRef.current;
-      (next || closeRef.current).focus();
+      const stops = [textRef.current, openRef.current, closeRef.current].filter(Boolean);
+      const at = stops.indexOf(document.activeElement);
+      stops.at((at + (event.shiftKey ? -1 : 1)) % stops.length).focus();
     }
   }
 
@@ -38,6 +40,10 @@ export default function PassageDialog() {
         {error && <p role="alert">{error}</p>}
         {text && <p ref={textRef} className="passage-text" tabIndex={0}>{text}</p>}
         <div className="dialog-buttons">
+          {hasFile && page > 0 && (
+            <button ref={openRef} type="button" className="button secondary"
+              onClick={() => void actions.viewDocument(id, title, page)}>Open page {page}</button>
+          )}
           <button ref={closeRef} type="button" className="button secondary passage-close"
             onClick={actions.closePassage}>Close</button>
         </div>

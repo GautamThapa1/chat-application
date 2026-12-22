@@ -13,6 +13,10 @@ import App from "./App.jsx";
 import { addedText } from "./components/library/TaskList.jsx";
 import { SECTION_FOR_TOOL, attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
 import { StoreContext } from "./StoreContext.js";
+import { openPdf } from "./pdf.js";
+import { pageLayout, shownPages } from "./components/PdfViewer.jsx";
+
+vi.mock("./pdf.js", () => ({ openPdf: vi.fn() })); // jsdom cannot draw
 
 const stores = [];
 afterEach(() => {
@@ -227,6 +231,11 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
     if (passage) {
       const found = db.passages?.[passage[1] + passage[2]];
       return found ? json(found) : json({ detail: "Document not found." }, 404);
+    }
+    const docFile = path.match(/^\/api\/documents\/(\d+)\/file$/);
+    if (docFile && method === "GET") {
+      if (db.fileError) return json(...db.fileError);
+      return { ok: true, status: 200, blob: async () => new Blob(["%PDF-"], { type: "application/pdf" }) };
     }
     const docs = path.match(/^\/api\/documents(?:\/(\d+)(\/retry)?)?(?:\?(.*))?$/);
     if (docs) {
@@ -5831,6 +5840,131 @@ test("a source of a deleted document says so", async () => {
   page.click(page.$(".markdown button.citation"));
   await tick(20);
   assert.match(page.$(".dialog").textContent, /This document was deleted\./);
+});
+
+// ---------- Viewing a PDF ----------
+/** openPdf answers a document of `pages` pages; the page numbers drawn, and whether it was closed. */
+function fakePdf(pages = 8) {
+  const seen = { drawn: [], closed: 0 };
+  openPdf.mockReset();
+  openPdf.mockImplementation(async () => ({
+    pages: Array.from({ length: pages }, () => ({ width: 600, height: 800 })),
+    draw: (number) => { seen.drawn.push(number); return { done: Promise.resolve(), cancel() {} }; },
+    close() { seen.closed += 1; },
+  }));
+  return seen;
+}
+
+async function viewerPage(fields, more) {
+  const page = await openDocs(docsDb([documentRow({ has_file: true, ...fields })], more));
+  page.click(docRows(page)[0].querySelector(".document-name"));
+  return page;
+}
+
+test("view: only a document whose file was kept has the button", async () => {
+  fakePdf();
+  const page = await viewerPage({ has_file: false });
+  assert.ok(docButton(page, "Rename"));
+  assert.ok(!docButton(page, "View"));
+});
+
+test("view: opens the PDF, turns pages and gives focus back", async () => {
+  const seen = fakePdf();
+  const page = await viewerPage();
+  docButton(page, "View").focus();
+  page.click(docButton(page, "View"));
+  assert.match(page.$(".pdf-viewer").textContent, /Lease\.pdf.*Loading/s);
+  await tick(20);
+  assert.match(page.$(".pdf-viewer").textContent, /Page 1 of 8/);
+  assert.ok(seen.drawn.length > 0 && Math.max(...seen.drawn) <= 3, String(seen.drawn));
+  assert.ok(page.$(".pdf-viewer [aria-label='Previous page']").disabled);
+  page.click(page.$(".pdf-viewer [aria-label='Next page']"));
+  assert.match(page.$(".pdf-viewer").textContent, /Page 2 of 8/);
+  assert.ok(page.$$(".pdf-viewer canvas").length <= 4);
+  const link = page.$(".pdf-viewer a[download]");
+  assert.equal(link.getAttribute("download"), "Lease.pdf");
+  fireEvent.keyDown(document.activeElement, { key: "Escape" });
+  assert.ok(!page.$(".pdf-viewer"));
+  assert.ok(document.activeElement === docButton(page, "View"));
+  assert.equal(seen.closed, 1);
+});
+
+test("view: a renamed document still downloads as a PDF", async () => {
+  fakePdf();
+  const page = await viewerPage({ title: "My lease" });
+  page.click(docButton(page, "View"));
+  await tick(20);
+  assert.equal(page.$(".pdf-viewer a[download]").getAttribute("download"), "My lease.pdf");
+});
+
+test("view: a source opens the PDF at its page", async () => {
+  fakePdf();
+  const page = await passagePage({ "7/0": { title: "Lease.pdf", page: 5, text: "Rent", has_file: true } });
+  const badge = page.$(".markdown button.citation");
+  badge.focus();
+  page.click(badge);
+  await tick(20);
+  page.click(page.$$(".dialog button").find((b) => b.textContent === "Open page 5"));
+  await tick(20);
+  assert.ok(!page.$(".dialog.passage"));
+  assert.match(page.$(".pdf-viewer").textContent, /Page 5 of 8/);
+  page.click(page.$(".pdf-viewer [aria-label='Close']"));
+  assert.ok(document.activeElement === badge);
+});
+
+test("view: a source without a kept file offers no page", async () => {
+  const page = await passagePage({ "7/0": { title: "Lease.pdf", page: 5, text: "Rent", has_file: false } });
+  page.click(page.$(".markdown button.citation"));
+  await tick(20);
+  assert.doesNotMatch(page.$(".dialog").textContent, /Open page/);
+});
+
+test("view: a missing file and an unreadable one are explained", async () => {
+  fakePdf();
+  const page = await viewerPage({}, { fileError: [{ detail: "This document's file was not kept." }, 404] });
+  page.click(docButton(page, "View"));
+  await tick(20);
+  assert.match(page.$(".pdf-viewer [role=alert]").textContent, /This document's file was not kept\./);
+  page.click(page.$(".pdf-viewer [aria-label='Close']"));
+  delete page.db.fileError;
+  openPdf.mockRejectedValue(new Error("bad"));
+  page.click(docButton(page, "View"));
+  await tick(20);
+  assert.match(page.$(".pdf-viewer [role=alert]").textContent, /This PDF could not be shown\. Download it instead\./);
+  assert.ok(page.$(".pdf-viewer a[download]"));
+});
+
+test("view: closed or signed out while it loads, nothing opens later", async () => {
+  const seen = fakePdf();
+  const held = deferred();
+  const db = docsDb([documentRow({ has_file: true })]);
+  const page = await boot({ db, holds: { "GET /api/documents/1/file": held.promise } });
+  page.click(page.$("#open-documents"));
+  await tick(20);
+  page.click(docRows(page)[0].querySelector(".document-name"));
+  page.click(docButton(page, "View"));
+  page.click(page.$(".pdf-viewer [aria-label='Close']"));
+  held.release();
+  await tick(20);
+  assert.ok(!page.$(".pdf-viewer"));
+  assert.equal(seen.drawn.length, 0);
+  page.click(docButton(page, "View"));
+  await tick(20);
+  db.documentsExpired = true; // the next request finds the session gone
+  await act(() => page.store.actions.loadDocuments());
+  assert.ok(!page.$(".pdf-viewer"));
+  assert.equal(page.store.state.documents.viewer, null);
+});
+
+test("view: only the pages near the screen are drawn", () => {
+  const layout = pageLayout(Array.from({ length: 50 }, () => ({ width: 600, height: 800 })), 600);
+  assert.equal(layout.length, 50);
+  const at = (number) => layout[number - 1].top;
+  assert.deepEqual(shownPages(layout, at(1), 700), { current: 1, from: 1, to: 2 });
+  assert.deepEqual(shownPages(layout, at(20), 700), { current: 20, from: 19, to: 21 });
+  // The end of the document counts as its last page, however short.
+  const end = layout[49].top + layout[49].height;
+  assert.equal(shownPages(layout, end - 2000, 2000).current, 50);
 });
 
 // ---------- Paste, and drag and drop ----------

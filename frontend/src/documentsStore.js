@@ -17,6 +17,7 @@ export function emptyDocuments() {
     expanded: null, renaming: null, busyId: null, seq: 0,
     added: null, // {id, title, status, ...} or {title, error}: added from the chat
     passage: null, // the open source: {loading}, {title, page, text} or {error}
+    viewer: null, // the open PDF: {id, title, page, loading, error, file (a Blob)}
   };
 }
 
@@ -128,7 +129,7 @@ export function createDocuments({
     const docs = state.documents;
     clearTimeout(searchTimer);
     if (docs.query) Object.assign(docs, { query: "", items: [], loaded: false });
-    Object.assign(docs, { open: false, notice: "", expanded: null, renaming: null, passage: null });
+    Object.assign(docs, { open: false, notice: "", expanded: null, renaming: null, passage: null, viewer: null });
     schedule();
   }
 
@@ -140,10 +141,10 @@ export function createDocuments({
   }
 
   /** One request: {data}, {error} to show, or null if the answer no longer matters. */
-  async function request(path, method, body) {
+  async function request(path, method, body, as) {
     const started = generation();
     try {
-      const response = await api(path, method, body);
+      const response = await api(path, method, body, as);
       if (started !== generation()) return null;
       if (response.status === 401) {
         signedOut();
@@ -250,7 +251,7 @@ export function createDocuments({
     emit();
     const answer = await request(`/api/documents/${id}/passages/${chunkNo}`);
     if (!answer || state.documents.passage !== passage) return; // closed meanwhile
-    state.documents.passage = answer.data || {
+    state.documents.passage = answer.data ? { ...answer.data, id } : {
       error: answer.error === "Document not found." ? "This document was deleted." : answer.error,
     };
     emit();
@@ -258,6 +259,24 @@ export function createDocuments({
 
   function closePassage() {
     state.documents.passage = null;
+    emit();
+  }
+
+  /** Open the document's PDF, at a page (a source names one). */
+  async function viewDocument(id, title, page = 1) {
+    const viewer = { id, title, page, loading: true };
+    Object.assign(state.documents, { viewer, passage: null });
+    emit();
+    const answer = await request(`/api/documents/${id}/file`, "GET", undefined, "blob");
+    if (!answer || state.documents.viewer !== viewer) return; // closed meanwhile
+    let error = answer.error || (answer.data ? "" : "Could not reach the server.");
+    if (error === "Document not found.") error = "This document was deleted.";
+    state.documents.viewer = { ...viewer, loading: false, error, file: answer.data };
+    emit();
+  }
+
+  function closeViewer() {
+    state.documents.viewer = null;
     emit();
   }
 
@@ -280,6 +299,7 @@ export function createDocuments({
     actions: {
       openDocuments, searchDocuments, uploadDocument, uploadDocuments, renameDocument, deleteDocument,
       addDocumentFromChat, dismissAdded, openPassage, closePassage,
+      viewDocument, closeViewer,
       retryDocument, toggleDocument, editDocument,
       loadDocuments: load,
     },

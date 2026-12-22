@@ -98,6 +98,10 @@ function Row({ doc }) {
                   <button type="button" className="button secondary" disabled={busy}
                     onClick={() => void actions.retryDocument(doc.id)}>Retry</button>
                 )}
+                {doc.has_file && (
+                  <button type="button" className="button secondary"
+                    onClick={() => void actions.viewDocument(doc.id, doc.title)}>View</button>
+                )}
                 <button type="button" className="button secondary" disabled={busy}
                   onClick={() => actions.editDocument(doc.id)}>Rename</button>
               </div>

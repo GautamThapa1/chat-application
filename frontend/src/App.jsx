@@ -11,6 +11,7 @@ import Icon from "./components/Icon.jsx";
 import LoadingScreen from "./components/LoadingScreen.jsx";
 import PassageDialog from "./components/PassageDialog.jsx";
 import PasswordPanel from "./components/PasswordPanel.jsx";
+import PdfViewer from "./components/PdfViewer.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import Thread from "./components/Thread.jsx";
 
@@ -59,6 +60,7 @@ function ChatApp() {
         <FileDrop />
       </section>
       {state.documents.passage && <PassageDialog />}
+      {state.documents.viewer && <PdfViewer />}
       {state.confirm && <ConfirmDialog />}
     </div>
   );
