@@ -383,16 +383,17 @@
 <text x="1491.7" y="2715.0" font-size="16" fill="#0f172a" text-anchor="start">reply_changes (Undo cards), api_idempotency, idempotency_keys, migrations</text>
 <rect x="2488.7" y="2342.0" width="861.3" height="402.0" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.6"/>
 <text x="2506.7" y="2381.0" font-size="25" fill="#0f766e" text-anchor="start" font-weight="700">RAG :50054</text>
-<text x="2506.7" y="2408.0" font-size="14" fill="#64748b" text-anchor="start">backend/rag, 10 methods, only when documents are on</text>
+<text x="2506.7" y="2408.0" font-size="14" fill="#64748b" text-anchor="start">backend/rag, 12 methods, only when documents are on</text>
 <text x="2506.7" y="2436.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Does</text>
-<text x="2506.7" y="2461.0" font-size="16" fill="#0f172a" text-anchor="start">Takes the text out of PDF, .txt and .md files and cuts it into passages. The file itself is not kept.</text>
-<text x="2506.7" y="2486.0" font-size="16" fill="#0f172a" text-anchor="start">Its own worker embeds up to 15 passages every 20 s: 300 a day per user, 700 in all.</text>
-<text x="2506.7" y="2511.0" font-size="16" fill="#0f172a" text-anchor="start">Search joins meaning and words; without Gemini or Qdrant it uses words alone.</text>
-<text x="2506.7" y="2540.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">rag.db</text>
-<text x="2506.7" y="2565.0" font-size="16" fill="#0f172a" text-anchor="start">documents, document_chunks (text and vectors), embed_usage</text>
-<text x="2506.7" y="2594.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Where vectors are searched</text>
-<text x="2506.7" y="2619.0" font-size="16" fill="#0f172a" text-anchor="start">Locally: Qdrant, which holds vectors and ids but no text, and can be refilled from rag.db.</text>
-<text x="2506.7" y="2644.0" font-size="16" fill="#0f172a" text-anchor="start">Live (QDRANT_URL=:memory:): straight from rag.db, with no Qdrant.</text>
+<text x="2506.7" y="2461.0" font-size="16" fill="#0f172a" text-anchor="start">Takes the text out of PDF, .txt and .md files and cuts it into passages. PDFs are kept so they can be viewed, and</text>
+<text x="2506.7" y="2481.0" font-size="16" fill="#0f172a" text-anchor="start">replaced by a newer version.</text>
+<text x="2506.7" y="2506.0" font-size="16" fill="#0f172a" text-anchor="start">Its own worker embeds up to 15 passages every 20 s: 300 a day per user, 700 in all.</text>
+<text x="2506.7" y="2531.0" font-size="16" fill="#0f172a" text-anchor="start">Search joins meaning and words; without Gemini or Qdrant it uses words alone.</text>
+<text x="2506.7" y="2560.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">rag.db and rag-files.db</text>
+<text x="2506.7" y="2585.0" font-size="16" fill="#0f172a" text-anchor="start">documents, document_chunks (text and vectors), embed_usage; files (the PDFs)</text>
+<text x="2506.7" y="2614.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Where vectors are searched</text>
+<text x="2506.7" y="2639.0" font-size="16" fill="#0f172a" text-anchor="start">Locally: Qdrant, which holds vectors and ids but no text, and can be refilled from rag.db.</text>
+<text x="2506.7" y="2664.0" font-size="16" fill="#0f172a" text-anchor="start">Live (QDRANT_URL=:memory:): straight from rag.db, with no Qdrant.</text>
 <polyline points="1700.0,2224.0 1700.0,2280.0" fill="none" stroke="#0f766e" stroke-width="2.4"/>
 <polyline points="305.2,2280.0 2919.3,2280.0" fill="none" stroke="#0f766e" stroke-width="2.4"/>
 <polyline points="305.2,2280.0 305.2,2342.0" fill="none" stroke="#0f766e" stroke-width="2.4" marker-end="url(#t)"/>
@@ -409,7 +410,7 @@
 <polyline points="1968.2,2744.0 1968.2,2808.0" fill="none" stroke="#c2410c" stroke-width="2.4" stroke-dasharray="8 6" marker-end="url(#o)" marker-start="url(#o)"/>
 <text x="1982.2" y="2782.0" font-size="16" fill="#c2410c" text-anchor="start" font-weight="700">records.db.enc</text>
 <polyline points="2919.3,2744.0 2919.3,2808.0" fill="none" stroke="#c2410c" stroke-width="2.4" stroke-dasharray="8 6" marker-end="url(#o)" marker-start="url(#o)"/>
-<text x="2933.3" y="2782.0" font-size="16" fill="#c2410c" text-anchor="start" font-weight="700">rag.db.enc</text>
+<text x="2933.3" y="2782.0" font-size="16" fill="#c2410c" text-anchor="start" font-weight="700">rag.db.enc and rag-files.db.enc</text>
 <text x="50.0" y="2965.0" font-size="28" fill="#0f172a" text-anchor="start" font-weight="700">How things happen, step by step</text>
 <rect x="50.0" y="2985.0" width="710.2" height="268.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
 <text x="68.0" y="3019.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">One chat message</text>

@@ -62,11 +62,11 @@ Out of scope: editing a document, keeping old versions, highlighting the passage
 - `Document.has_file = 11`, `Passage.has_file = 6`; `rpc GetDocumentFile(DocumentRef) returns (DocumentFile)` with `DocumentFile {bytes data = 1; string title = 2;}`.
 - `GET /api/documents/{id}/file`: `application/pdf`, `Content-Disposition: attachment; filename="document-<id>.pdf"`, `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`. 404 `This document's file was not kept.`
 
-- [ ] **Step 1: Failing tests**, one for each: a PDF comes back byte for byte; a `.txt` file is not kept; another user gets `NOT_FOUND`; past either limit `add` still returns the document with `has_file` false; adding the same PDF again fills in a missing file and makes no second document; deleting a document deletes its file; `purge` removes only files with no document; with `files.read` raising, search and list still answer; the route sends exactly the headers above; no log line holds a marker title.
-- [ ] **Step 2:** Run `DATABASE_KEY=test-key uv run pytest tests/rag/test_files.py tests/orchestrator/test_documents_routes.py -q`. Expected: the new tests fail.
-- [ ] **Step 3: Implement.** Save the document first, then its file. `main.py` purges once at start and gives `rag-files.db` a second `DatabaseBackup` (`rag-files.db`, `rag-files-owner.json`), restored before the server starts and stopped like the first.
-- [ ] **Step 4:** Same command, plus `tests/rag tests/test_layout.py`. Expected: all pass. `make proto` changes nothing more.
-- [ ] **Step 5:** Commit `feat(rag): keep uploaded PDFs so they can be viewed`.
+- [x] **Step 1: Failing tests**, one for each: a PDF comes back byte for byte; a `.txt` file is not kept; another user gets `NOT_FOUND`; past either limit `add` still returns the document with `has_file` false; adding the same PDF again fills in a missing file and makes no second document; deleting a document deletes its file; `purge` removes only files with no document; with `files.read` raising, search and list still answer; the route sends exactly the headers above; no log line holds a marker title.
+- [x] **Step 2:** Run `DATABASE_KEY=test-key uv run pytest tests/rag/test_files.py tests/orchestrator/test_documents_routes.py -q`. Expected: the new tests fail.
+- [x] **Step 3: Implement.** Save the document first, then its file. `main.py` purges once at start and gives `rag-files.db` a second `DatabaseBackup` (`rag-files.db`, `rag-files-owner.json`), restored before the server starts and stopped like the first.
+- [x] **Step 4:** Same command, plus `tests/rag tests/test_layout.py`. Expected: all pass. `make proto` changes nothing more.
+- [x] **Step 5:** Commit `feat(rag): keep uploaded PDFs so they can be viewed`.
 
 ### Task 2: View the PDF
 
@@ -76,12 +76,12 @@ Out of scope: editing a document, keeping old versions, highlighting the passage
 - Consumes: `has_file` and `/file` from Task 1.
 - Produces: `state.documents.viewer = {id, title, page, loading, error, data} | null`; actions `viewDocument(id, page = 1)`, `closeViewer()`. `pdf.js` exports `openPdf(bytes) -> Promise<{pages, draw(pageNo, canvas, width), close()}>` and is the only file that imports `pdfjs-dist`.
 
-- [ ] **Step 1: Failing tests** (`openPdf` mocked): an open row shows **View** only with `has_file`; the passage window shows **Open page 5** for a source on page 5 and the viewer starts there; Escape and **Close** return focus to the button that opened it; a 404 shows its message; an unreadable PDF shows `This PDF could not be shown. Download it instead.`; closing while it loads shows nothing later; signing out clears the bytes; at most the visible page and one on each side are drawn.
-- [ ] **Step 2:** Run `cd frontend && npx vitest run -t "view"`. Expected: fail.
-- [ ] **Step 3: Implement.** A full-screen dialog: title, `Page 3 of 8` with previous and next, zoom, **Download**, **Close**. Import pdf.js with `import()`. Serve its worker, `cmaps`, `standard_fonts` and `wasm` from our own `dist`, never a CDN. Turn off eval and XFA, and draw no annotation layer. Check the option names in the installed version's type files.
-- [ ] **Step 4:** All frontend tests and the build pass. The main bundle grows by less than 10 KB.
-- [ ] **Step 5:** Screenshot the viewer in Chromium, wide, phone width and dark, with `docs/rag-test/juniper-house-handbook.pdf`; it uses a font that is not embedded, so it also checks `standard_fonts`.
-- [ ] **Step 6:** Commit `feat(documents): view a PDF, from the list or from a source`.
+- [x] **Step 1: Failing tests** (`openPdf` mocked): an open row shows **View** only with `has_file`; the passage window shows **Open page 5** for a source on page 5 and the viewer starts there; Escape and **Close** return focus to the button that opened it; a 404 shows its message; an unreadable PDF shows `This PDF could not be shown. Download it instead.`; closing while it loads shows nothing later; signing out clears the bytes; at most the visible page and one on each side are drawn.
+- [x] **Step 2:** Run `cd frontend && npx vitest run -t "view"`. Expected: fail.
+- [x] **Step 3: Implement.** A full-screen dialog: title, `Page 3 of 8` with previous and next, zoom, **Download**, **Close**. Import pdf.js with `import()`. Serve its worker, `cmaps`, `standard_fonts` and `wasm` from our own `dist`, never a CDN. Turn off eval and XFA, and draw no annotation layer. Check the option names in the installed version's type files.
+- [x] **Step 4:** All frontend tests and the build pass. The main bundle grows by less than 10 KB.
+- [x] **Step 5:** Screenshot the viewer in Chromium, wide, phone width and dark, with `docs/rag-test/juniper-house-handbook.pdf`; it uses a font that is not embedded, so it also checks `standard_fonts`.
+- [x] **Step 6:** Commit `feat(documents): view a PDF, from the list or from a source`.
 
 ### Task 3: Replace, in rag
 
@@ -102,11 +102,11 @@ Out of scope: editing a document, keeping old versions, highlighting the passage
 5. The same file as now: `This is the same file.` A file the user has as another document: `You already have this file in another document.` No text in it: `No text was found in this file, so the current version was kept.`
 6. A passage or file of a replaced id: `NOT_FOUND`, `This document was replaced by a newer version.`
 
-- [ ] **Step 1: Failing tests**, one for each rule and each line of Review Focus about replacing, and: the old text is found while the new one indexes and only the new text after; changing one page of eight embeds only that page's passages (count the fake's calls); no search result ever mixes the two; a database made before this change opens; both `StoredIndex` and in-memory Qdrant end with only the new points; another user's id is `NOT_FOUND`.
-- [ ] **Step 2:** Run `DATABASE_KEY=test-key uv run pytest tests/rag/test_replace.py -q`. Expected: fail.
-- [ ] **Step 3: Implement**, then `make proto`.
-- [ ] **Step 4:** `tests/rag`, the route tests and `tests/test_documents_tool.py` pass.
-- [ ] **Step 5:** Commit `feat(rag): replace a document without losing the old one first`.
+- [x] **Step 1: Failing tests**, one for each rule and each line of Review Focus about replacing, and: the old text is found while the new one indexes and only the new text after; changing one page of eight embeds only that page's passages (count the fake's calls); no search result ever mixes the two; a database made before this change opens; both `StoredIndex` and in-memory Qdrant end with only the new points; another user's id is `NOT_FOUND`.
+- [x] **Step 2:** Run `DATABASE_KEY=test-key uv run pytest tests/rag/test_replace.py -q`. Expected: fail.
+- [x] **Step 3: Implement**, then `make proto`.
+- [x] **Step 4:** `tests/rag`, the route tests and `tests/test_documents_tool.py` pass.
+- [x] **Step 5:** Commit `feat(rag): replace a document without losing the old one first`.
 
 ### Task 4: The Replace button
 
@@ -114,19 +114,19 @@ Out of scope: editing a document, keeping old versions, highlighting the passage
 
 **Interfaces:** consumes `replacement` and `PUT …/file`. Produces `replaceDocument(id, file)` and `keepCurrent(id)`.
 
-- [ ] **Step 1: Failing tests:** **Replace** sits beside **Rename** and opens a file picker; while it works the row says `Updating 3 of 12` with the spinner and the list keeps polling; when it is done the row shows the new pages and day and stays open under its new id; a refused file shows the reason and the row is unchanged; a failed update says `The new version could not be indexed. The current one is still used.` with **Retry** and **Keep current version**; an old source shows `This document was replaced by a newer version.`, not "deleted".
-- [ ] **Step 2:** Run `cd frontend && npx vitest run -t "replace"`. Expected: fail.
-- [ ] **Step 3: Implement.** The row's buttons read View, Replace, Rename.
-- [ ] **Step 4:** All frontend tests and the build pass. Screenshot updating, failed and done, wide and narrow.
-- [ ] **Step 5:** Commit `feat(documents): replace a document from its row`.
+- [x] **Step 1: Failing tests:** **Replace** sits beside **Rename** and opens a file picker; while it works the row says `Updating 3 of 12` with the spinner and the list keeps polling; when it is done the row shows the new pages and day and stays open under its new id; a refused file shows the reason and the row is unchanged; a failed update says `The new version could not be indexed. The current one is still used.` with **Retry** and **Keep current version**; an old source shows `This document was replaced by a newer version.`, not "deleted".
+- [x] **Step 2:** Run `cd frontend && npx vitest run -t "replace"`. Expected: fail.
+- [x] **Step 3: Implement.** The row's buttons read View, Replace, Rename.
+- [x] **Step 4:** All frontend tests and the build pass. Screenshot updating, failed and done, wide and narrow.
+- [x] **Step 5:** Commit `feat(documents): replace a document from its row`.
 
 ### Task 5: Docs and the whole path
 
-- [ ] **Step 1:** `README.md` and `CLAUDE.md`: the PDF is now kept (three places say it is not, counting the comment in `rag.proto`), the two limits, `rag-files.db`, the viewer rule, how Replace works. The note under the documents list gains: `Luma keeps a copy of each PDF so you can open it.` Update the poster and `architecture-full.md` (a fifth database file).
-- [ ] **Step 2:** `DATABASE_KEY=test-key make test`, `make evals`, all frontend tests, the build.
-- [ ] **Step 3:** Run Render's start script in a throwaway container with 512 MB, no network and a fake key. Fill `rag-files.db` to 100 MB, open a 4 MB PDF, and record the memory used at the peak. Expected: under 450 MB. If not, lower the total limit and say so.
-- [ ] **Step 4:** Rebuild the local stack. Check health and that `rag.db` kept its documents.
-- [ ] **Step 5:** Commit `docs(documents): describe viewing and replacing`.
+- [x] **Step 1:** `README.md` and `CLAUDE.md`: the PDF is now kept (three places say it is not, counting the comment in `rag.proto`), the two limits, `rag-files.db`, the viewer rule, how Replace works. The note under the documents list gains: `Luma keeps a copy of each PDF so you can open it.` Update the poster and `architecture-full.md` (a fifth database file).
+- [x] **Step 2:** `DATABASE_KEY=test-key make test`, `make evals`, all frontend tests, the build.
+- [x] **Step 3:** Run Render's start script in a throwaway container with 512 MB, no network and a fake key. Fill `rag-files.db` to 100 MB, open a 4 MB PDF, and record the memory used at the peak. Expected: under 450 MB. If not, lower the total limit and say so.
+- [x] **Step 4:** Rebuild the local stack. Check health and that `rag.db` kept its documents.
+- [x] **Step 5:** Commit `docs(documents): describe viewing and replacing`.
 
 ## Before going live
 

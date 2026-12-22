@@ -132,7 +132,7 @@ read the turn marker with chat's `GetTurnMarker`.
 | [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py) (conversations, drafts, turn seeds and markers, delete cards, web-search quota), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py) (what `CallData` serves), [checkpoint_store.py](backend/chat/checkpoint_store.py), [clear_cards.py](backend/chat/clear_cards.py) (card storage) |
 | [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `items.py` (notes and memories, their vectors and embedding jobs, retry rows), `news.py` (shared news articles, their vectors and the once-a-day claim), `tasks.py` (tasks, reminders, push subscriptions), `turn_creates.py` (creates keyed on the turn, lasting Undo cards), `search.py` (keyword and vector search), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
 | [backend/orchestrator/news_worker.py](backend/orchestrator/news_worker.py), [news_fetcher.py](backend/orchestrator/news_fetcher.py), [news.py](backend/orchestrator/news.py) (the sidebar's `GET /api/news`), [backend/llm/news_tools.py](backend/llm/news_tools.py), [citations.py](backend/llm/citations.py), [chunking.py](backend/llm/chunking.py) | News: the daily worker (fetch, store, embed), the safe feed parser, the `search_news` tool, `[n]` to link rewriting, text splitting |
-| [backend/rag/](backend/rag/) | RAG service: [main.py](backend/rag/main.py), [server.py](backend/rag/server.py), [documents.py](backend/rag/documents.py) (documents, passages, a copy of each vector, the day's embedding counts), `document_text.py` (text out of PDF, txt, md), [worker.py](backend/rag/worker.py) (embeds and fills Qdrant), [vector_index.py](backend/rag/vector_index.py) (Qdrant), [search.py](backend/rag/search.py), `limits.py` |
+| [backend/rag/](backend/rag/) | RAG service: [main.py](backend/rag/main.py), [server.py](backend/rag/server.py), [documents.py](backend/rag/documents.py) (documents, passages, a copy of each vector, the day's embedding counts), `document_text.py` (text out of PDF, txt, md), [worker.py](backend/rag/worker.py) (embeds and fills Qdrant), [files.py](backend/rag/files.py) (the kept PDFs), [vector_index.py](backend/rag/vector_index.py) (Qdrant), [search.py](backend/rag/search.py), `limits.py` |
 | [backend/llm/document_tools.py](backend/llm/document_tools.py), [backend/orchestrator/documents.py](backend/orchestrator/documents.py), [rag_client.py](backend/orchestrator/rag_client.py) | The documents specialist's tools, the Documents screen's routes, the library's documents port |
 | [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
@@ -587,6 +587,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **Documents screen:** a table (`DocumentsPanel.jsx`) that narrows by its own width (container queries).
   Opening it drops the old list and shows placeholder rows until the first answer; a spinner turns
   while a document's status will still change (`isWorking`).
+- **PDF viewer** (`PdfViewer.jsx`; [pdf.js](frontend/src/pdf.js) is the only file that imports `pdfjs-dist`,
+  loaded when a PDF is first opened): pages are drawn on canvases, only those near the screen, with no
+  links, forms or scripts from the file. `vite.config.js` copies the library's fonts and maps to
+  `/pdfjs/`. Tests mock `pdf.js` (jsdom cannot draw), so check a change in a real browser.
 - **Closing News and Documents:** clicking the open one's button again, or its close button, goes to a
   new chat (`closeNews`, `startNewChat`); News also returns the sidebar to the chats.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as
@@ -658,7 +662,15 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `document_chunks` (text, a copy of the vector, whether Qdrant has it) and `embed_usage` (the daily
   counts, so a restart keeps them). With `QDRANT_URL=:memory:` (Render) there is no
   Qdrant: `StoredIndex` ([index.py](backend/rag/index.py)) compares the vectors in `rag.db`, and the Qdrant library
-  is not loaded. The uploaded file is not kept. Qdrant's collection
+  is not loaded. Uploaded PDFs are kept in a second file (`RAG_FILES_DB_PATH`, `rag-files.db`, table
+  `files` by document key; [files.py](backend/rag/files.py)) with its own backup, since a backup sends a
+  whole file and indexing changes `rag.db` on every pass. It must never stop a document from being
+  searched: any failure there is logged and only removes View (`has_file`). Text files are not kept.
+  **Replace** (`documents.replace`): the new version is a hidden row (`documents.replaces`; every list,
+  count and search must filter it, `_SHOWN`) with a new id. Unchanged passages copy their vectors; its
+  points reach the index only once all are embedded; `mark_indexed` then swaps the two in one
+  transaction (`_take_over`). `replaced_documents` keeps old ids, so an old source says "replaced". A
+  document that is not `ready` is replaced at once. Qdrant's collection
   `document_chunks` holds vectors, point ids, the user id and a random document key, never text or titles.
   `IndexWorker` embeds up to 15 passages every 20 s, users taking turns, within
   `DOCUMENT_USER_EMBEDS_PER_DAY` and `DOCUMENT_MAX_EMBEDS_PER_DAY`, and at start or after a Qdrant
@@ -716,7 +728,8 @@ Preserve these when changing code:
 - Attachment queries are scoped by `user_id`; another user's id returns `NOT_FOUND` (404), never
   403. The upload route reads a bounded body (`_bounded_form`) and checks magic bytes, never the
   client's type or file name. A PDF is only ever served as an `attachment` download under a name the
-  server generates, with `Content-Security-Policy: sandbox`, never inline from our origin.
+  server generates, with `Content-Security-Policy: sandbox`, never inline from our origin (documents
+  too: the viewer fetches the bytes and draws them itself).
 - Scope every user-data query and vector search by `user_id`. The exceptions: the admin usage
   report (counts only, token-only RPCs behind `ADMIN_USER_IDS`), and the news tables
   (public, shared articles): only token-only RPCs write them, the model's tool only reads. Tool calls take it from server
@@ -868,10 +881,11 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   reaches it at `RECORDS_TARGET` (`127.0.0.1:50052`); chat does not call it. Backed up like the
   others, as `records.db.enc`.
 - **RAG service:** `DOCUMENTS_ENABLED` (`0`; the web app, and `deploy/start.sh`, which starts the service only
-  then), `RAG_TARGET` (web app), `RAG_BIND` (`127.0.0.1:50054`), `RAG_DB_PATH` (`rag.db`), `QDRANT_URL`
+  then), `RAG_TARGET` (web app), `RAG_BIND` (`127.0.0.1:50054`), `RAG_DB_PATH` (`rag.db`),
+  `RAG_FILES_DB_PATH` (`rag-files.db`), `QDRANT_URL`
   (required by the service; `:memory:` for none), `QDRANT_API_KEY`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` and the
   `DOCUMENT_*` limits ([limits.py](backend/rag/limits.py), listed in README; `DOCUMENT_MAX_BYTES` is read by both,
-  and 4,000,000 is also in `documentsStore.js`). Backed up as `rag.db.enc`.
+  and 4,000,000 is also in `documentsStore.js`). Backed up as `rag.db.enc` and `rag-files.db.enc`.
 - **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
   (`127.0.0.1:50053`), `INTERNAL_SERVICE_TOKEN` (secret, required; Compose reads it from `.env`,
   `deploy/start.sh` makes a random one when unset, since its processes share one container). Its

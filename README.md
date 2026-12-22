@@ -252,14 +252,21 @@ A read-only **News** tab in the sidebar (shown while `NEWS_FEEDS` is set) lists 
 ## 📚 Documents
 
 With `DOCUMENTS_ENABLED=1` a **Documents** button under the sidebar's tabs opens a screen to upload,
-search by title, rename and delete PDF, `.txt` and `.md` files. The attach button in the chat offers
+search by title, view, replace, rename and delete PDF, `.txt` and `.md` files. The attach button in the chat offers
 **Add to Documents** too. Ask "what does my lease say about pets?" or "summarise the handbook".
 
 A separate **rag** service owns them, in its own encrypted file (`rag.db`): it extracts the text, cuts it
 into passages, asks Gemini for an embedding of each and keeps the vectors in
 [Qdrant](https://qdrant.tech). Searches combine vectors and keywords.
 
-- The file itself is not kept, only its text. Scanned PDFs have no text and are marked **No text**.
+- **View** opens a PDF inside Luma, and a source in a reply opens it at the cited page. PDFs are kept,
+  encrypted, in a second file (`rag-files.db`) with its own backup. Once that is full, a PDF is still
+  added and searched, without **View**. One uploaded before files were kept gains it when the same
+  PDF is uploaded again. Of `.txt` and `.md` files only the text is kept.
+- **Replace** swaps in a newer version. The old one answers until the new one is ready, and stays if the
+  new file fails. Passages that did not change need no new Gemini call. Sources in older replies then
+  say that the document was replaced.
+- Scanned PDFs have no text and are marked **No text**.
 - Passages are sent to Gemini. On its free tier Google may use them to improve its products.
 - Qdrant holds vectors and ids, never text. If it is down, search uses keywords; if it is emptied, it is
   refilled from `rag.db` without new Gemini calls. Every result is checked in `rag.db` first.
@@ -273,6 +280,8 @@ into passages, asks Gemini for an embedding of each and keeps the vectors in
 |---|---|---|
 | `DOCUMENTS_ENABLED` | `0` | `1` shows Documents and lets the assistant search them (app; on Render it also starts the service) |
 | `RAG_TARGET` / `RAG_BIND` / `RAG_DB_PATH` | `127.0.0.1:50054` / same / `rag.db` | Where the app finds the service, where it listens, its database file |
+| `RAG_FILES_DB_PATH` | `rag-files.db` | The kept PDFs |
+| `DOCUMENT_FILES_USER_BYTES`, `DOCUMENT_FILES_TOTAL_BYTES` | `25000000`, `100000000` | PDFs kept per user and in all. Each added PDF uploads the whole file to the backup again |
 | `QDRANT_URL`, `QDRANT_API_KEY` | none | The Qdrant server (the key only for Qdrant Cloud), or `:memory:` for none |
 | `DOCUMENT_MAX_BYTES`, `DOCUMENT_MAX_PAGES`, `DOCUMENT_MAX_CHUNKS` | `4000000`, `50`, `300` | One file: size, PDF pages, passages |
 | `DOCUMENT_MAX_PER_USER`, `DOCUMENT_MAX_CHUNKS_PER_USER`, `DOCUMENT_MAX_TOTAL_CHUNKS` | `50`, `2000`, `10000` | Stored per user, and passages of all users |

@@ -31,7 +31,7 @@ flowchart TD
     W -->|gRPC| AU["auth :50053"] --- DA[("auth.db")]
     W -->|gRPC| CH["chat :50051"] --- DC[("app.db")]
     W -->|gRPC| RE["records :50052"] --- DR[("records.db")]
-    W -->|gRPC| RA["rag :50054"] --- DG[("rag.db")]
+    W -->|gRPC| RA["rag :50054"] --- DG[("rag.db, rag-files.db")]
     RA -.->|locally| Q[("Qdrant")]
     W --> O["Gemini, Tavily, Web Push, news feeds"]
     RA -->|embeddings| O
@@ -152,6 +152,7 @@ A failed turn saves no message, but changes that tools already made stay.
 |---|---|---|
 | Shape | Six containers, the first five from one image | One container, 512 MB, every process inside |
 | Frontend | Served by the web app | Vercel, with the socket going straight to Render |
+| Uploaded PDFs | `rag-files.db` | `rag-files.db` |
 | Vectors of documents | Qdrant | `rag.db` |
 | Disk | Volumes | Wiped on restart; each database is restored from S3 |
 
