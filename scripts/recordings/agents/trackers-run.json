@@ -26,12 +26,13 @@
  "model": "gemini-3.5-flash-lite",
  "recorded_at": 1797924237,
  "passed": true,
+ "prompts": {
+  "router": "495fbb461f751cce427e1245e27e20d7b9234486ab16547fa1c113ba99625ca4",
+  "trackers": "36448881d0506819efa32ec2df716d6c6b7a395aec673d6b4b984f41398264a5"
+ },
  "calls": [
   {
-   "request": {
-    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
-    "contents": "f9fbaf34e4cd6feb3d34499a205d61af6676ae51362f42ad247a832a92078da3"
-   },
+   "request": "aff1e991223fac2c3293774e65a13aea527d06ba763bd360473caa6b5a73b70c",
    "chunks": [
     {
      "candidates": [
@@ -97,10 +98,7 @@
    ]
   },
   {
-   "request": {
-    "prompt": "e9a61bc3074ca269699ab28c2e3f6fa38b88b4e6309319c6997a10f17ddec35c",
-    "contents": "f9fbaf34e4cd6feb3d34499a205d61af6676ae51362f42ad247a832a92078da3"
-   },
+   "request": "840482fb95304baef3d81f80c3ea6f7623a746a7bc39fd205fd3985d650ad19d",
    "chunks": [
     {
      "candidates": [
@@ -177,10 +175,7 @@
    ]
   },
   {
-   "request": {
-    "prompt": "e9a61bc3074ca269699ab28c2e3f6fa38b88b4e6309319c6997a10f17ddec35c",
-    "contents": "5f7dee66663a1fa226391920e0a8d634ac386151c1d5278a4ced0ecca1b72f34"
-   },
+   "request": "a8683f3abfedaf3218a2535782bc9fe155cb4b6742d9cd5493f4f8dedce184c7",
    "chunks": [
     {
      "candidates": [

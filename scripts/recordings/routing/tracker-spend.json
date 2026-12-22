@@ -10,12 +10,12 @@
  "model": "gemini-3.5-flash-lite",
  "recorded_at": 1797923924,
  "passed": true,
+ "prompts": {
+  "router with documents": "8f9a11866cbcf9006e995c9d7362ff76c59afef915e43093a1344bb7024fa083"
+ },
  "calls": [
   {
-   "request": {
-    "prompt": "d2176acbb15922f57dd6a44f5c5475680dc9cd3d7a894356ee519ec8da0dcaf5",
-    "contents": "7783280fac34655131de53525360d10d31a5a2143dfd29017e7f03f9babfa125"
-   },
+   "request": "8f02cb97b2a41b8c93afeca950c2c57aee62af2b20df43cdfe048a29772de66b",
    "chunks": [
     {
      "candidates": [

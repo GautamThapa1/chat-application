@@ -12,12 +12,13 @@
  "model": "gemini-3.5-flash-lite",
  "recorded_at": 1797924216,
  "passed": true,
+ "prompts": {
+  "router": "495fbb461f751cce427e1245e27e20d7b9234486ab16547fa1c113ba99625ca4",
+  "trackers": "36448881d0506819efa32ec2df716d6c6b7a395aec673d6b4b984f41398264a5"
+ },
  "calls": [
   {
-   "request": {
-    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
-    "contents": "dc72b2afd4c4692ec7a73c327f78bbaf2a33f4d6c9faf8a2c0f48f0fba3b9ffb"
-   },
+   "request": "cb51ac9d0ed74811d1e01ca5500b79815218da58b2091e1a0e3138a32368030a",
    "chunks": [
     {
      "candidates": [
@@ -83,10 +84,7 @@
    ]
   },
   {
-   "request": {
-    "prompt": "ac47601d478f1962dfa6ad896d3290e5e65c28d120ac78b027eb5321dc1f0503",
-    "contents": "dc72b2afd4c4692ec7a73c327f78bbaf2a33f4d6c9faf8a2c0f48f0fba3b9ffb"
-   },
+   "request": "95209dd189210dbdffcc0508476bbfb14cb0febffe00aa053aea722ffb6c08c7",
    "chunks": [
     {
      "candidates": [

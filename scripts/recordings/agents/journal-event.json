@@ -15,12 +15,13 @@
  "model": "gemini-3.5-flash-lite",
  "recorded_at": 1797924146,
  "passed": true,
+ "prompts": {
+  "router": "495fbb461f751cce427e1245e27e20d7b9234486ab16547fa1c113ba99625ca4",
+  "journal": "604b12c74029b1bd039998231b121fe646d5dc45f6ecb263b0de71bcf93bfa4b"
+ },
  "calls": [
   {
-   "request": {
-    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
-    "contents": "628947c59d2024a27b86e0975c61a883f053b3af1a8812ec1c107ffe5db58bae"
-   },
+   "request": "477d5df2380619011af4a1ae64aff7db723a495f49e93c5c693ae9e68ee1e557",
    "chunks": [
     {
      "candidates": [
@@ -86,10 +87,7 @@
    ]
   },
   {
-   "request": {
-    "prompt": "3651c4739132a9bd25f9794d9f6cb2086146aa602ca6a974ea430934ec7a5c27",
-    "contents": "628947c59d2024a27b86e0975c61a883f053b3af1a8812ec1c107ffe5db58bae"
-   },
+   "request": "fa6d81788595118e2c2170b605f48cb5be98cce938ba18fc03eedc0db3289864",
    "chunks": [
     {
      "candidates": [
@@ -161,10 +159,7 @@
    ]
   },
   {
-   "request": {
-    "prompt": "3651c4739132a9bd25f9794d9f6cb2086146aa602ca6a974ea430934ec7a5c27",
-    "contents": "7eb48adcdd1420437fb540e349e8073ecd4ff2a0ee9a73c292818f5d31d3e3ea"
-   },
+   "request": "eddaffa9a86c8ab8dae6a3006c72462ce908d7df5f83de18d6c43eb278869a2b",
    "chunks": [
     {
      "candidates": [

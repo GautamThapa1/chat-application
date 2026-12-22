@@ -2,7 +2,8 @@
 
 Used by offline_evals.py. A recording holds the answers in the order they came
 and a hash of each request, so a replay can tell when the code now asks
-something else ("stale"). Embeddings are found by their text, not their order.
+something else. Whether that is a new prompt or a fault is decided by
+offline_evals.py, from the prompts each case used. Embeddings are found by their text, not their order.
 """
 
 from __future__ import annotations
@@ -31,6 +32,10 @@ class NoRecording(RuntimeError):
     """The code asked for something the recording does not hold."""
 
 
+class OverBudget(RuntimeError):
+    """The recording may make no more calls."""
+
+
 def _plain(value: Any) -> Any:
     if hasattr(value, "model_dump"):
         value = value.model_dump(mode="json", exclude_none=True)
@@ -41,14 +46,13 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _hash(value: Any) -> str:
+def fingerprint(value: Any) -> str:
     asked = json.dumps(_plain(value), sort_keys=True, default=str)
     return hashlib.sha256(_TIME.sub("<time>", _ID.sub("<id>", asked)).encode()).hexdigest()
 
 
-def request_hash(contents: Any, config: Any) -> dict[str, str]:
-    """Apart, so a new prompt can be told from code that acted differently."""
-    return {"prompt": _hash(config), "contents": _hash(contents)}
+def request_hash(contents: Any, config: Any) -> str:
+    return fingerprint([contents, config])
 
 
 def vector_key(model: str, task_type: str, text: str) -> str:
@@ -65,37 +69,62 @@ async def _one_token(**_: Any) -> Any:
 
 
 class Recorder:
-    """A Gemini client that passes calls on and keeps the finished answers."""
+    """A Gemini client that passes calls on and keeps the finished answers.
 
-    def __init__(self, client: Any) -> None:
+    `limit` is the most calls it makes. The app hides some failures (a search
+    falls back to keywords), so `errors` keeps every one for the caller."""
+
+    def __init__(self, client: Any, limit: int | None = None) -> None:
         self._client = client
         self._aio = getattr(client, "aio", None) or as_async_client(client)
         self.calls: list[dict] = []
         self.vectors: dict[str, list[float]] = {}
         self.asked = 0  # calls made, failed ones too: they count toward the quota
+        self._limit = limit
+        self.errors: list[str] = []
+        self.prompts: list[str] = []  # the system prompt of each call
         self.models = SimpleNamespace(embed_content=self._embed)
         self.aio = SimpleNamespace(models=SimpleNamespace(
             generate_content_stream=self._stream, count_tokens=_one_token))
 
-    async def _stream(self, *, model: str, contents: Any, config: Any) -> Any:
+    @contextlib.contextmanager
+    def _noting_errors(self):
+        try:
+            yield
+        except TimeoutError:  # the app asks once more; if that fails, the turn does
+            raise
+        except Exception as exc:
+            self.errors.append(f"{type(exc).__name__}: {exc}")
+            raise
+
+    def _spend(self) -> None:
+        if self._limit is not None and self.asked >= self._limit:
+            raise OverBudget("the call budget is spent")
         self.asked += 1
+
+    async def _stream(self, *, model: str, contents: Any, config: Any) -> Any:
         request = request_hash(contents, config)  # before the caller changes the list
-        stream = await self._aio.models.generate_content_stream(
-            model=model, contents=contents, config=config)
+        with self._noting_errors():
+            self._spend()
+            stream = await self._aio.models.generate_content_stream(
+                model=model, contents=contents, config=config)
+        self.prompts.append(str(config.system_instruction or ""))
 
         async def passed_on():
             chunks = []
-            async for chunk in stream:
-                chunks.append(_plain(chunk))
-                yield chunk
+            with self._noting_errors():
+                async for chunk in stream:
+                    chunks.append(_plain(chunk))
+                    yield chunk
             self.calls.append({"request": request, "chunks": chunks})
 
         return passed_on()
 
     def _embed(self, *, model: str, contents: Any, config: Any) -> Any:
-        self.asked += 1
-        response = self._client.models.embed_content(
-            model=model, contents=contents, config=config)
+        with self._noting_errors():
+            self._spend()
+            response = self._client.models.embed_content(
+                model=model, contents=contents, config=config)
         self.vectors[_embedding_key(model, contents, config)] = list(
             response.embeddings[0].values)
         return response
@@ -106,8 +135,6 @@ class Player:
 
     def __init__(self, calls: list[dict], vectors: dict[str, list[float]]) -> None:
         self._calls, self._vectors, self._next = calls, vectors, 0
-        # The prompt or the message changed, so the answers belong to an older one.
-        self.stale = False
         self.changed_call: int | None = None  # the first call asked differently, from 1
         self.missing = False  # an answer the recording does not hold was asked for
         self.models = SimpleNamespace(embed_content=self._embed)
@@ -123,11 +150,8 @@ class Player:
             raise NoRecording("ran out of recorded answers")
         call = self._calls[self._next]
         self._next += 1
-        now, then = request_hash(contents, config), call["request"]
-        if now != then:
+        if call["request"] != request_hash(contents, config):
             self.changed_call = self.changed_call or self._next
-            if now["prompt"] != then["prompt"] or self._next == 1:
-                self.stale = True
 
         async def played():
             for chunk in call["chunks"]:

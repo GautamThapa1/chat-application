@@ -3,6 +3,7 @@
 import json
 import os
 
+import pytest
 from google.genai import types
 
 from backend.llm.graph import supervisor
@@ -170,7 +171,8 @@ def test_a_recording_holds_no_secret(tmp_path, monkeypatch):
     record(tmp_path, [NOTES], TO_NOTES)
     saved = (tmp_path / "routing" / "notes-a.json").read_text()
     assert "very-secret-key" not in saved and "test-internal-token" not in saved
-    assert set(json.loads(saved)) == {"case", "model", "recorded_at", "passed", "calls", "vectors"}
+    assert set(json.loads(saved)) == {"case", "model", "recorded_at", "passed", "prompts",
+                                      "calls", "vectors"}
 
 
 # --- whole agent turns -------------------------------------------------------
@@ -312,3 +314,78 @@ def test_a_new_question_or_passage_is_stale(tmp_path):
 def test_documents_never_recorded_do_not_fail(tmp_path):
     results = ev.run_documents(tmp_path, DOCS)
     assert {r.was for r in results} == {None} and ev.regressions(results) == []
+
+
+# --- what may be excused, and what a recording may cost ------------------------
+
+BOTH = turn("both", "Save a note called Wifi: ask at the desk, and add a task to pay rent",
+            {"tools": ["save_note", "create_task"], "notes": 1, "tasks": 1})
+BOTH_ANSWERS = (
+    [*TO_NOTES, *TO_TASKS],
+    [call("save_note", title="Wifi", content="ask at the desk")], [text("Saved.")],
+    [call("create_task", title="Pay rent", due_at_local="")], [text("Task added.")])
+
+
+@pytest.mark.parametrize("notes_becomes", [None, "tasks"])  # dropped, or handed to another
+def test_a_broken_handoff_is_a_regression_not_a_new_prompt(tmp_path, monkeypatch, notes_becomes):
+    _, lines = agents(tmp_path, [BOTH], *BOTH_ANSWERS)
+    assert "ok" in lines[0], lines
+    real = supervisor.known_agent
+    monkeypatch.setattr(supervisor, "known_agent",
+                        lambda name: notes_becomes if real(name) == "notes" else real(name))
+    results = ev.run_suite("agents", tmp_path, [BOTH])
+    assert [r.id for r in ev.regressions(results)] == ["both"], results
+
+
+def test_only_a_prompt_the_case_used_makes_it_stale(tmp_path, monkeypatch):
+    agents(tmp_path, [WIFI], *WIFI_ANSWERS)
+    real = ev.shipped_prompts
+
+    def changed(name):
+        return lambda: {n: (p, h + "!") if n == name else (p, h)
+                        for n, (p, h) in real().items()}
+
+    monkeypatch.setattr(ev, "shipped_prompts", changed("tasks"))
+    assert ev.run_suite("agents", tmp_path, [WIFI])[0].stale is False
+    monkeypatch.setattr(ev, "shipped_prompts", changed("notes"))
+    assert ev.run_suite("agents", tmp_path, [WIFI])[0].stale is True
+
+
+class NoEmbeddings(Embedder):
+    """Fails to embed the texts that contain `only`."""
+
+    def __init__(self, error, *answers, only=""):
+        super().__init__(*answers)
+        self.error, self.only = error, only
+
+    def embed_content(self, *, contents, **rest):
+        if self.only in str(contents):
+            self.calls += 1
+            raise RuntimeError(self.error)
+        return super().embed_content(contents=contents, **rest)
+
+
+def test_a_failed_question_embedding_saves_no_document_recording(tmp_path):
+    lines = []
+    ev.record_documents(DOCS, NoEmbeddings("503 UNAVAILABLE", only="Are dogs"), tmp_path,
+                        delay=0, echo=lines.append)
+    assert list(tmp_path.iterdir()) == [] and "Nothing was saved" in lines[-1]
+
+
+def test_a_hidden_quota_error_stops_the_recording(tmp_path):
+    case = turn("memory-find", "What do you remember about my allergy?",
+                {"tools": ["search_memories"]}, {"memories": [["Allergy", "peanuts"]]})
+    client = NoEmbeddings("429 RESOURCE_EXHAUSTED", [call("transfer_to_search", instruction="x")],
+                          [call("search_memories", keyword="allergy")], [text("Peanuts.")],
+                          *WIFI_ANSWERS)
+    lines = []
+    ev.record_suite("agents", [case, WIFI], client, tmp_path, delay=0, echo=lines.append)
+    assert not (tmp_path / "agents").exists() and any("429" in line for line in lines)
+    assert len(client.answers) == len(WIFI_ANSWERS)  # the second case was not started
+
+
+def test_the_call_budget_is_never_passed(tmp_path):
+    client = Gemini(*BOTH_ANSWERS)
+    ev.record_suite("agents", [BOTH], client, tmp_path, delay=0, max_calls=2,
+                    echo=lambda line: None)
+    assert client.calls == 2 and not (tmp_path / "agents").exists()

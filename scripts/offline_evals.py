@@ -41,7 +41,7 @@ from backend.chat import db, local_users  # noqa: E402
 from backend.chat.grpc_test_support import make_user  # noqa: E402
 from backend.llm import ports  # noqa: E402
 from backend.llm.embeddings import DOCUMENT_TASK_TYPE, embed_text  # noqa: E402
-from backend.llm.graph import book_question  # noqa: E402
+from backend.llm.graph import book_question, journal_question, supervisor, web  # noqa: E402
 from backend.orchestrator import proposals as card_answers  # noqa: E402
 from backend.orchestrator import records_client  # noqa: E402
 from backend.orchestrator.llm_ports import RecordsAdapter  # noqa: E402
@@ -81,6 +81,45 @@ class Result:
 
 def regressions(results: Iterable[Result]) -> list[Result]:
     return [r for r in results if r.was and not r.now and not r.stale]
+
+
+# --- what a recording depends on ---------------------------------------------------
+
+def shipped_prompts() -> dict[str, tuple[str, str]]:
+    """Each agent's own system prompt, and a hash of it with its tools. What a
+    turn adds (the date, the router's instruction) is left out: a change there
+    is the code acting differently, which must be able to fail the build."""
+    with _settings():
+        configs = {
+            "router": [supervisor.router_config(True)],
+            "router with documents": [supervisor.router_config(True, True)],
+            "web reader": [web.READER_CONFIG],
+            "journal reader": [journal_question.READER_CONFIG],
+        } | {name: [spec.tool_config, spec.final_config]
+             for name, spec in supervisor.SPECIALIST_SPECS.items()}
+    return {name: (str(found[0].system_instruction), replay.fingerprint(found))
+            for name, found in configs.items()}
+
+
+def _prompts_used(systems: Iterable[str]) -> dict[str, str]:
+    """{agent: hash} of the shipped prompts these calls started with."""
+    shipped, used = shipped_prompts(), {}
+    for system in systems:
+        names = [name for name, (prompt, _) in shipped.items() if system.startswith(prompt)]
+        if not names:
+            raise ValueError("A call used a prompt that shipped_prompts does not list.")
+        name = max(names, key=lambda n: len(shipped[n][0]))
+        used[name] = shipped[name][1]
+    return used
+
+
+def _stale(case: dict, saved: dict) -> bool:
+    """The answers belong to an older case, model or prompt than today's."""
+    if saved["case"] != case or saved["model"] != MODEL:
+        return True
+    shipped = shipped_prompts()
+    return any(name not in shipped or shipped[name][1] != then
+               for name, then in saved["prompts"].items())
 
 
 # --- one case ------------------------------------------------------------------
@@ -210,7 +249,7 @@ def record_suite(suite: str, cases: list[dict], client: Any, folder: Path, *,
         saved = _load(_path(folder, suite, case))
         if saved is None or again:
             return True
-        return stale and (saved["case"] != case or _replay(suite, case, saved)[0].stale)
+        return stale and _stale(case, saved)
 
     cases = [case for case in cases if needed(case)]
     budget, delay = Budget(max_calls), SUITES[suite].delay if delay is None else delay
@@ -220,18 +259,24 @@ def record_suite(suite: str, cases: list[dict], client: Any, folder: Path, *,
             break
         if number > 1 and delay:
             time.sleep(delay)
-        recorder, moment = replay.Recorder(
-            client() if callable(client) else client), int(time.time())
+        left = None if max_calls is None else max_calls - budget.used
+        recorder = replay.Recorder(client() if callable(client) else client, left)
+        moment = int(time.time())
         error, failed = _play(suite, case, recorder, moment)
         budget.spend(recorder.asked)
-        if is_quota_error(error):
+        if any(is_quota_error(e) for e in [error, *recorder.errors]):
             echo(f"Stopped at {case['id']}: Gemini quota used up (429). Run it again later.")
             break
+        if any(e.startswith(replay.OverBudget.__name__) for e in recorder.errors):
+            echo(f"Stopped at {case['id']}, not recorded: the budget of {max_calls} calls is spent.")
+            break
+        error = error or "".join(recorder.errors[:1])
         if error:
             echo(f"[{number}/{len(cases)}] {case['id']}: not recorded, {error[:120]}")
             continue
         saved = json.loads(json.dumps({
             "case": case, "model": MODEL, "recorded_at": moment, "passed": not failed,
+            "prompts": _prompts_used(recorder.prompts),
             "calls": recorder.calls, "vectors": recorder.vectors}))
         player, replayed = _replay(suite, case, saved)
         if player.changed_call or replayed != failed:
@@ -267,6 +312,9 @@ def record_documents(cases: dict, client: Any, folder: Path, *, max_calls: int |
                 cases, evaluate_documents.embedder(recorder, budget, delay))
     except SystemExit as stopped:
         echo(f"{stopped} Nothing was saved.")
+        return
+    if recorder.errors:  # search hid it and used keywords alone
+        echo(f"An embedding failed: {recorder.errors[0][:120]}. Nothing was saved.")
         return
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -318,7 +366,7 @@ def _result(suite: str, folder: Path, case: dict) -> Result:
         return Result(case["id"], None, False, reason="not recorded")
     player, failed = _replay(suite, case, saved)
     return Result(case["id"], saved["passed"], not failed,
-                  player.stale or saved["case"] != case, "; ".join(failed))
+                  _stale(case, saved), "; ".join(failed))
 
 
 def run_suite(suite: str, folder: Path, cases: list[dict] | None = None,

@@ -49,8 +49,9 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
   at the first 429 without scoring that case (`scripts/eval_budget.py`).
 - **Offline evals** (`scripts/offline_evals.py`, recordings in `scripts/recordings/`) replay recorded
   Gemini answers to the real code and fail CI when a case that passed when recorded fails now. They
-  cannot judge a new prompt or model: a case whose prompt or message changed shows as stale and is
-  not held against the build. After changing a prompt, a tool declaration or the model, run the
+  cannot judge a new prompt or model: a case shows as stale, and is not held against the build, when
+  its text, the model, or the shipped prompt or tools of an agent it used changed (`shipped_prompts`).
+  Recorded so far: the core routing cases and ten agent cases; the rest show as not recorded. After changing a prompt, a tool declaration or the model, run the
   live evaluation, then `record --stale`. Never record again only to make a failing case pass.
   Recordings are public: only made-up cases (web search is left out, it would hold page text).
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.

@@ -24,12 +24,13 @@
  "model": "gemini-3.5-flash-lite",
  "recorded_at": 1797924199,
  "passed": true,
+ "prompts": {
+  "router": "495fbb461f751cce427e1245e27e20d7b9234486ab16547fa1c113ba99625ca4",
+  "journal reader": "30c28e41850b714c21b4deff97e7c51c011b1af75a4f8f03f6d63aa971c034e7"
+ },
  "calls": [
   {
-   "request": {
-    "prompt": "14220418075e56b473fad70b54d4ec57b8bc54742a17655946e1695a172b15c1",
-    "contents": "04008d094fff102dfbec856cc06d8186177a289b40b203a5bf0562d0eef5c84b"
-   },
+   "request": "b1bb2692c3bfdb659a668c7bb27533b96f78e3cfd8221eeafe2deac530cc7845",
    "chunks": [
     {
      "candidates": [
@@ -97,10 +98,7 @@
    ]
   },
   {
-   "request": {
-    "prompt": "4c0a16d4468d420ec3349cdf9b5b75494103d8fc9d134a3e0b71e6ba0b211216",
-    "contents": "e1749755fbe8f47a4a61c5dafe372467400fc6579ceaa3adcdea139d58645d91"
-   },
+   "request": "d0746c9a115f15096d160edddf68c33f171f91cd16fa7343d3dd55f88a481296",
    "chunks": [
     {
      "candidates": [
