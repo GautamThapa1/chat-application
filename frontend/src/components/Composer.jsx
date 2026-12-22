@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { attachmentUrl, isPdf, pagesLabel } from "../chatStore.js";
-import { DOCUMENT_TYPES, documentStatus } from "../documentsStore.js";
+import { DOCUMENT_TYPES, documentStatus, isWorking } from "../documentsStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
+import Spinner from "./Spinner.jsx";
 
 // A pending upload the server no longer has shows a marker; it can still be removed.
 function PendingImage({ item }) {
@@ -105,7 +106,9 @@ function DocumentLine() {
     <div className={`document-line${added.error ? " is-error" : ""}`} role={added.error ? "alert" : "status"}>
       <Icon name="file" />
       <span className="document-line-title">{added.title}</span>
-      <span className="document-line-status">{added.error || documentStatus(added)}</span>
+      <span className="document-line-status">
+        {!added.error && isWorking(added) && <Spinner />}{added.error || documentStatus(added)}
+      </span>
       {!added.error && (
         <button type="button" className="link-button" onClick={() => void actions.openDocuments()}>Open</button>
       )}

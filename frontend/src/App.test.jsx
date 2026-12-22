@@ -37,8 +37,8 @@ function deferred() {
 }
 
 const documentRow = (fields) => ({
-  id: 1, title: "Lease.pdf", kind: "pdf", pages: 12, size_bytes: 1000, status: "ready",
-  chunks: 30, chunks_done: 30, created_at: "2026-12-20 10:00:00", ...fields,
+  id: 1, title: "Lease.pdf", kind: "pdf", pages: 12, size_bytes: 240_300, status: "ready",
+  chunks: 30, chunks_done: 30, embed_calls: 31, created_at: "2026-12-20 10:00:00", ...fields,
 });
 
 /**
@@ -5232,19 +5232,21 @@ test("the usage page shows documents and background work", async () => {
   const now = Math.floor(Date.now() / 1000);
   extra.workers = [{ name: "Search indexing", last_success: now - 5 }, { name: "Task reminders", last_success: null },
     { name: "Document indexing", last_success: now - 600 }, { name: "Daily news", last_success: 0 }];
-  extra.documents = { embeds_today: 12, embeds_limit: 700 };
-  extra.perUser = [{ documents: 3 }, { documents: 0 }];
+  extra.documents = { embeds_today: 42, embeds_limit: 700, questions_today: 5 };
+  extra.perUser = [{ documents: 3, document_embeds: 47 }, { documents: 0, document_embeds: 0 }];
   page.click(page.$("#open-admin"));
   await tick(20);
   assert.equal(page.$(".admin-workers").textContent, "Background work: Search indexing running · Task reminders off · "
     + "Document indexing last ran 10 minutes ago · Daily news no finished run yet");
-  assert.match(page.$(".admin-panel").textContent, /Document passages indexed today: 12 of 700/);
+  assert.match(page.$(".admin-panel").textContent, /Document embeddings today: 42 of 700 for indexing, 5 for questions/);
   assert.equal(page.$$(".admin-table thead th")[7].textContent, "Documents");
-  assert.equal(page.$$(".admin-table tbody tr")[0].querySelectorAll("td")[6].textContent, "3");
-  Object.assign(extra, { documents: null, perUser: [{ documents: null }, { documents: null }] }); // no answer
+  assert.equal(page.$$(".admin-table thead th")[8].textContent, "Document embeddings");
+  const cell = (n) => page.$$(".admin-table tbody tr")[0].querySelectorAll("td")[n].textContent;
+  assert.deepEqual([cell(6), cell(7)], ["3", "47"]);
+  Object.assign(extra, { documents: null, perUser: [1, 2].map(() => ({ documents: null, document_embeds: null })) }); // no answer
   page.click(page.$$(".admin-panel .news-chip")[2]);
   await tick(20);
-  assert.equal(page.$$(".admin-table tbody tr")[0].querySelectorAll("td")[6].textContent, "—");
+  assert.deepEqual([cell(6), cell(7)], ["—", "—"]);
 });
 
 test("the usage page lists users and can change the period", async () => {
@@ -5452,7 +5454,7 @@ test("password change shows Saving, then a success notice", async () => {
 
 // ---------- Documents (only while the server has them switched on) ----------
 const docsDb = (documents, more = {}) => ({ conversations: [], messages: {}, documents, ...more });
-const docRows = (page) => page.$$(".documents-panel .library-item");
+const docRows = (page) => page.$$(".documents-panel .document-row");
 const docButton = (page, label) => page.$$(".documents-panel button").find((b) => b.textContent === label);
 
 async function openDocs(db) {
@@ -5491,18 +5493,54 @@ test("documents screen lists each document with its pages and status", async () 
   ]));
   assert.equal(page.$("#chat-title").textContent, "Documents");
   assert.ok(!page.$("#input"));
-  const rows = docRows(page).map((row) => row.textContent);
-  assert.match(rows[0], /Lease\.pdf.*12 pages.*20 Dec.*Ready/);
-  assert.match(rows[1], /Indexing 40 of 120/);
-  assert.doesNotMatch(rows[1], /page/);
-  assert.match(rows[2], /1 page, added .*No text/);
-  assert.ok(!rows.some((row) => row.includes("·")));
+  assert.deepEqual(page.$$(".document-table thead th").map((th) => th.textContent),
+    ["Name", "Pages", "Passages", "Size", "Added", "Embedding calls", "Status", "Delete"]);
+  const cells = docRows(page).map((row) => [...row.querySelectorAll("td")].map((td) => td.textContent));
+  assert.match(cells[0].join("|"), /^12\|30\|240 KB\|.*20 Dec\|31\|Ready\|$/);
+  assert.equal(cells[1][0], "–"); // a text file has no pages
+  assert.equal(cells[1][5], "Indexing 40 of 120");
+  assert.equal(cells[2][5], "No text");
   assert.match(page.$(".documents-panel").textContent, /Passages are sent to Google Gemini, which may use them to improve its products\./);
   page.click(page.$("#library-tab-chats"));
   page.click(page.$("#new-chat"));
   await tick(20);
   assert.ok(!page.$(".documents-panel"));
   assert.ok(page.$("#input"));
+});
+
+test("documents show placeholder rows until the list has loaded, not while it is refreshed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const holds = {};
+  const page = await boot({ holds, db: docsDb([documentRow({ status: "indexing", chunks_done: 3 })]) });
+  const held = deferred();
+  holds["GET /api/documents"] = held.promise;
+  page.click(page.$("#open-documents"));
+  await tick(20);
+  assert.equal(page.$$(".document-placeholder").length, 3);
+  assert.equal(page.$$(".document-table thead th").length, 8);
+  assert.match(page.$(".documents-panel [role=status]").textContent, /Loading documents/);
+  assert.doesNotMatch(page.$(".documents-panel").textContent, /No documents yet/);
+  held.release();
+  await tick(20);
+  assert.equal(page.$$(".document-placeholder").length, 0);
+  assert.equal(docRows(page).length, 1);
+  const again = deferred();
+  holds["GET /api/documents"] = again.promise;
+  await act(() => vi.advanceTimersByTimeAsync(5_500));
+  assert.equal(page.$$(".document-placeholder").length, 0);
+  assert.equal(docRows(page).length, 1);
+  again.release();
+  await tick(20);
+});
+
+test("a spinner turns only while a document is worked on", async () => {
+  const statuses = ["uploaded", "indexing", "ready", "no_text", "failed"];
+  const page = await openDocs(docsDb(statuses.map((status, i) => documentRow({ id: i + 1, status }))));
+  assert.deepEqual(docRows(page).map((row) => Boolean(row.querySelector(".spinner"))),
+    [true, true, false, false, false]);
+  pickDocument(page);
+  assert.ok(docRows(page)[0].querySelector(".spinner")); // on its way
+  await tick(30);
 });
 
 test("documents upload adds a row marked Uploaded", async () => {
@@ -5594,13 +5632,13 @@ test("documents ask before deleting", async () => {
 
 test("documents can be renamed, retried and searched", async () => {
   const page = await openDocs(docsDb([documentRow({}), documentRow({ id: 2, title: "Bad.pdf", status: "failed" })]));
-  page.click(docRows(page)[0].querySelector(".library-item-toggle"));
+  page.click(docRows(page)[0].querySelector(".document-name"));
   page.click(docButton(page, "Rename"));
   fireEvent.change(page.$('.documents-panel input[name="title"]'), { target: { value: "Flat lease" } });
   page.click(docButton(page, "Save changes"));
   await tick(30);
   assert.match(docRows(page)[0].textContent, /Flat lease/);
-  page.click(docRows(page)[1].querySelector(".library-item-toggle"));
+  page.click(docRows(page)[1].querySelector(".document-name"));
   page.click(docButton(page, "Retry"));
   await tick(30);
   assert.match(docRows(page)[1].textContent, /Uploaded/);
@@ -5687,6 +5725,7 @@ test("documents from chat: Add to Documents attaches nothing and shows its statu
   assert.match(chatLine(page).textContent, /plan\.md.*Uploading/);
   await tick(30);
   assert.match(chatLine(page).textContent, /plan\.md.*Uploaded/);
+  assert.ok(chatLine(page).querySelector(".spinner"));
   assert.equal(page.db.calls.filter((c) => c === "POST /api/documents").length, 1);
   assert.ok(!page.$(".attachment-chip"));
   assert.ok(!page.db.calls.includes("POST /api/conversations"));
@@ -5694,6 +5733,7 @@ test("documents from chat: Add to Documents attaches nothing and shows its statu
   Object.assign(page.db.documents[0], { status: "ready", chunks_done: 30 });
   await act(() => vi.advanceTimersByTimeAsync(31_000));
   assert.match(chatLine(page).textContent, /plan\.md.*Ready/);
+  assert.ok(!chatLine(page).querySelector(".spinner"));
 
   page.click(chatLine(page).querySelector(".link-button"));
   await tick(20);

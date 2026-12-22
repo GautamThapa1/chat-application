@@ -22,6 +22,9 @@ export function emptyDocuments() {
 
 const STATUS = { uploaded: "Uploaded", ready: "Ready", failed: "Failed", no_text: "No text" };
 
+/** Is something still being done to it, so that its status will change by itself? */
+export const isWorking = (doc) => ["uploading", "uploaded", "indexing"].includes(doc.status);
+
 /** A document's status in words. */
 export function documentStatus(doc) {
   if (doc.status === "uploading") return "Uploading…";
@@ -113,7 +116,8 @@ export function createDocuments({
 
   function openDocuments() {
     closePanels();
-    state.documents.open = true;
+    // The list read at sign-in only told whether documents are on; it may be old.
+    Object.assign(state.documents, { open: true, items: [], total: 0, loaded: false });
     state.sidebarOpen = false;
     emit();
     return load();

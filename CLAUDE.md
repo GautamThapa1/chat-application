@@ -559,10 +559,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   to anyone else). It joins auth's `ListUsers` (token only; `users.last_seen` moves with session
   activity) with chat's `GetUsageReport` (token only, the one chat read that spans users): counts
   per user per Pacific day from `turn_usage`, which `TurnRunner` writes with `RecordTurnUsage`
-  after every turn that made a model call (failed and stopped too), plus `web_searches`. Embedding
-  calls are not counted. No message or title ever reaches it. It also shows each background worker's
+  after every turn that made a model call (failed and stopped too), plus `web_searches`. Of the embedding calls
+  only the documents' are counted (rag's `embed_usage`: `count` for indexing, which the daily limits use,
+  and `questions`; `documents.embed_calls` for each document), not those for notes, memories, journal
+  or news. No message or title ever reaches it. It also shows each background worker's
   last good pass (`app.state.workers`, `last_success`: null is switched off, 0 none yet) and, while
-  documents are on, documents per user and the day's embeddings (rag's `DocumentUsage`, token only;
+  documents are on, documents and document embeddings per user and the day's embeddings (rag's `DocumentUsage`, token only;
   the page still answers without that service).
   `POST /api/admin/users/{id}/block` (not an admin) sets chat's `blocked_users` (token only).
 - **Daily limit and blocking:** after `GetTurnContext`, `TurnRunner` calls `ReserveTurn`, which
@@ -579,6 +581,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - **Paste and drop:** files pasted into the message box (`pastedFiles`, `Composer.jsx`) or dropped anywhere
   in the window (`FileDrop.jsx`) go through `uploadAttachments`; on the Documents screen a drop goes
   to `uploadDocuments`. A paste that carries both HTML and text stays text (copied cells bring a picture).
+- **Documents screen:** a table (`DocumentsPanel.jsx`) that narrows by its own width (container queries).
+  Opening it drops the old list and shows placeholder rows until the first answer; a spinner turns
+  while a document's status will still change (`isWorking`).
 - **Closing News and Documents:** clicking the open one's button again, or its close button, goes to a
   new chat (`closeNews`, `startNewChat`); News also returns the sidebar to the chats.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as

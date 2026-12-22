@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { DOCUMENT_TYPES, documentStatus } from "../documentsStore.js";
+import { DOCUMENT_TYPES, documentStatus, isWorking } from "../documentsStore.js";
 import { useStore } from "../StoreContext.js";
 import Icon from "./Icon.jsx";
 import Notice from "./Notice.jsx";
@@ -34,7 +34,27 @@ function Rename({ doc, busy }) {
   );
 }
 
-/** Looks like the sidebar's ItemRow, for a list that is not in the sidebar. */
+const size = (bytes) => (bytes < 1_000_000
+  ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
+
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// [heading, class]: a narrow screen keeps the name, the status and the trash button.
+const COLUMNS = [
+  ["Name", ""], ["Pages", "number"], ["Passages", "number"], ["Size", "number"], ["Added", "number"],
+  ["Embedding calls", "number"], ["Status", "document-status"],
+];
+const NUMBERS = COLUMNS.filter(([, kind]) => kind === "number").map(([heading]) => heading);
+
+function Status({ doc }) {
+  return (
+    <td className={`document-status is-${doc.status}`}>
+      {isWorking(doc) && <Spinner />}{documentStatus(doc)}
+    </td>
+  );
+}
+
+/** One document; its name opens a second row with what can be done to it. */
 function Row({ doc }) {
   const { state, actions } = useStore();
   const { expanded, renaming, busyId } = state.documents;
@@ -42,53 +62,96 @@ function Row({ doc }) {
   const busy = busyId === doc.id;
   const bodyId = `document-${doc.id}`;
   return (
-    <li className={`library-item${open ? " open" : ""}`} aria-busy={busy}>
-      <div className="library-item-row">
-        <button type="button" className="library-item-toggle" aria-expanded={open} aria-controls={bodyId}
-          onClick={() => actions.toggleDocument(doc.id)}>
-          <span className="library-item-title">{doc.title}</span>
-          <span className="library-date">
-            {doc.pages > 0 ? `${doc.pages} page${doc.pages === 1 ? "" : "s"}, added ` : "Added "}
-            {formatDay(isoDay(doc.created_at))}
-          </span>
-          <span className={`document-status is-${doc.status}`}>{documentStatus(doc)}</span>
-        </button>
-        <button type="button" className="library-item-delete" title="Delete" aria-label={`Delete ${doc.title}`}
-          disabled={busy} onClick={() => void actions.deleteDocument(doc.id)}>
-          <Icon name="trash" />
-        </button>
-      </div>
+    <tbody className={`document-row${open ? " open" : ""}`} aria-busy={busy}>
+      <tr>
+        <th scope="row">
+          <button type="button" className="document-name" aria-expanded={open} aria-controls={bodyId}
+            title={doc.title} onClick={() => actions.toggleDocument(doc.id)}>
+            <span className="document-title">{doc.title}</span>
+            <span className="document-brief">
+              {[doc.pages > 0 && count(doc.pages, "page"), count(doc.embed_calls, "embedding call")]
+                .filter(Boolean).join(", ")}
+            </span>
+          </button>
+        </th>
+        <td className="number">{doc.pages || "–"}</td>
+        <td className="number">{doc.chunks}</td>
+        <td className="number">{size(doc.size_bytes)}</td>
+        <td className="number">{formatDay(isoDay(doc.created_at))}</td>
+        <td className="number">{doc.embed_calls}</td>
+        <Status doc={doc} />
+        <td className="document-delete">
+          <button type="button" className="library-item-delete" title="Delete" aria-label={`Delete ${doc.title}`}
+            disabled={busy} onClick={() => void actions.deleteDocument(doc.id)}>
+            <Icon name="trash" />
+          </button>
+        </td>
+      </tr>
       {open && (
-        <div id={bodyId} className="library-item-body">
-          {doc.status === "no_text" && <p className="library-note">{NO_TEXT}</p>}
-          {doc.status === "failed" && <p className="library-note">{FAILED}</p>}
-          {renaming === doc.id ? <Rename doc={doc} busy={busy} /> : (
-            <div className="library-actions">
-              {doc.status === "failed" && (
+        <tr id={bodyId} className="document-body">
+          <td colSpan={COLUMNS.length + 1}>
+            {doc.status === "no_text" && <p className="library-note">{NO_TEXT}</p>}
+            {doc.status === "failed" && <p className="library-note">{FAILED}</p>}
+            {renaming === doc.id ? <Rename doc={doc} busy={busy} /> : (
+              <div className="library-actions">
+                {doc.status === "failed" && (
+                  <button type="button" className="button secondary" disabled={busy}
+                    onClick={() => void actions.retryDocument(doc.id)}>Retry</button>
+                )}
                 <button type="button" className="button secondary" disabled={busy}
-                  onClick={() => void actions.retryDocument(doc.id)}>Retry</button>
-              )}
-              <button type="button" className="button secondary" disabled={busy}
-                onClick={() => actions.editDocument(doc.id)}>Rename</button>
-            </div>
-          )}
-        </div>
+                  onClick={() => actions.editDocument(doc.id)}>Rename</button>
+              </div>
+            )}
+          </td>
+        </tr>
       )}
-    </li>
+    </tbody>
   );
 }
 
 /** The file on its way, in the place its row will take. */
 function UploadingRow({ name }) {
   return (
-    <li className="library-item" role="status">
-      <div className="library-item-row">
-        <div className="library-item-toggle">
-          <span className="library-item-title">{name}</span>
-          <span className="document-status"><Spinner /> Uploading…</span>
-        </div>
-      </div>
-    </li>
+    <tbody className="document-row" role="status">
+      <tr>
+        <th scope="row"><span className="document-name"><span className="document-title">{name}</span></span></th>
+        {NUMBERS.map((heading) => <td key={heading} className="number" />)}
+        <Status doc={{ status: "uploading" }} />
+        <td />
+      </tr>
+    </tbody>
+  );
+}
+
+/** Grey bars where the values will be, until the first answer. */
+function Placeholders() {
+  return [1, 2, 3].map((row) => (
+    <tbody key={row} className="document-placeholder" aria-hidden="true">
+      <tr>
+        <th><span className="bar" /></th>
+        {NUMBERS.map((heading) => <td key={heading} className="number"><span className="bar" /></td>)}
+        <td className="document-status"><span className="bar" /></td>
+        <td />
+      </tr>
+    </tbody>
+  ));
+}
+
+function Table({ children }) {
+  return (
+    <div className="document-box">
+      <table className="document-table">
+        <thead>
+          <tr>
+            {COLUMNS.map(([heading, kind]) => (
+              <th key={heading} scope="col" className={kind || undefined}>{heading}</th>
+            ))}
+            <th scope="col"><span className="visually-hidden">Delete</span></th>
+          </tr>
+        </thead>
+        {children}
+      </table>
+    </div>
   );
 }
 
@@ -97,7 +160,8 @@ export default function DocumentsPanel() {
   const { state, actions } = useStore();
   const fileRef = useRef(null);
   const { items, total, query, loading, loaded, error, notice, uploading } = state.documents;
-  const listed = total > 0 || Boolean(query) || Boolean(uploading);
+  const waiting = loading && !loaded;
+  const listed = waiting || total > 0 || Boolean(query) || Boolean(uploading);
   const upload = (
     <button type="button" className="button primary" disabled={Boolean(uploading)}
       onClick={() => fileRef.current?.click()}>Upload</button>
@@ -122,7 +186,7 @@ export default function DocumentsPanel() {
         )}
         {notice && <Notice error>{notice}</Notice>}
         {error && <Notice error onRetry={() => void actions.loadDocuments()}>{error}</Notice>}
-        {loading && !loaded && <p className="library-empty" role="status"><Spinner /> Loading…</p>}
+        {waiting && <p className="visually-hidden" role="status">Loading documents…</p>}
         {loaded && listed && !items.length && !uploading && <p className="library-empty">No matching documents</p>}
         {loaded && !listed && (
           <div className="library-empty">
@@ -130,10 +194,12 @@ export default function DocumentsPanel() {
             {upload}
           </div>
         )}
-        <ul className="library-list">
-          {uploading && <UploadingRow name={uploading} />}
-          {items.map((doc) => <Row key={doc.id} doc={doc} />)}
-        </ul>
+        {(waiting || uploading || items.length > 0) && (
+          <Table>
+            {uploading && <UploadingRow name={uploading} />}
+            {waiting ? <Placeholders /> : items.map((doc) => <Row key={doc.id} doc={doc} />)}
+          </Table>
+        )}
         {items.length > 0 && items.length < total && (
           <button type="button" className="button ghost library-more" disabled={loading}
             onClick={() => void actions.loadDocuments({ more: true })}>Show more</button>

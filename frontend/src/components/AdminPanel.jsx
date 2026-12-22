@@ -68,7 +68,8 @@ export default function AdminPanel() {
           )}
           {data.documents && (
             <p className="admin-summary">
-              {`Document passages indexed today: ${data.documents.embeds_today} of ${data.documents.embeds_limit}`}
+              {`Document embeddings today: ${data.documents.embeds_today} of ${data.documents.embeds_limit} for indexing, `
+                + `${data.documents.questions_today} for questions`}
             </p>
           )}
           <div className="table-scroll">
@@ -76,7 +77,7 @@ export default function AdminPanel() {
               <thead>
                 <tr>
                   {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Web searches",
-                    ...(withDocuments ? ["Documents"] : []), "Access"]
+                    ...(withDocuments ? ["Documents", "Document embeddings"] : []), "Access"]
                     .map((heading) => <th key={heading} scope="col">{heading}</th>)}
                 </tr>
               </thead>
@@ -91,6 +92,7 @@ export default function AdminPanel() {
                     <td>{short(user.tokens_in + user.tokens_out)}</td>
                     <td>{user.web_searches}</td>
                     {withDocuments && <td>{user.documents ?? "—"}</td>}
+                    {withDocuments && <td>{user.document_embeds ?? "—"}</td>}
                     <td>
                       {user.admin ? "Admin" : (
                         <>
