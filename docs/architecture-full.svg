@@ -1,0 +1,522 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3400 3572" width="3400" height="3572" font-family="Liberation Sans, Arial, Helvetica, sans-serif"><title>Luma: the whole system</title><defs><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker><marker id="t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0f766e"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7c3aed"/></marker></defs><rect width="100%" height="100%" fill="#fff"/>
+<text x="50.0" y="66.0" font-size="44" fill="#0f172a" text-anchor="start" font-weight="700">Luma: the whole system</text>
+<text x="50.0" y="98.0" font-size="18" fill="#64748b" text-anchor="start">22 December 2026, commit a5a611a. Drawn from the source code.</text>
+<text x="1040.0" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">5</text>
+<text x="1040.0" y="94.0" font-size="16" fill="#64748b" text-anchor="start">processes, plus Qdrant locally</text>
+<text x="1299.4" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">1 + 13</text>
+<text x="1299.4" y="94.0" font-size="16" fill="#64748b" text-anchor="start">router and its hand-offs</text>
+<text x="1509.7" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">8</text>
+<text x="1509.7" y="94.0" font-size="16" fill="#64748b" text-anchor="start">specialists with tools</text>
+<text x="1700.6" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">37</text>
+<text x="1700.6" y="94.0" font-size="16" fill="#64748b" text-anchor="start">tools</text>
+<text x="1784.4" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">57 + 1</text>
+<text x="1784.4" y="94.0" font-size="16" fill="#64748b" text-anchor="start">HTTP routes and the socket</text>
+<text x="2029.4" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">119</text>
+<text x="2029.4" y="94.0" font-size="16" fill="#64748b" text-anchor="start">gRPC methods</text>
+<text x="2183.9" y="66.0" font-size="34" fill="#4f46e5" text-anchor="start" font-weight="700">4</text>
+<text x="2183.9" y="94.0" font-size="16" fill="#64748b" text-anchor="start">encrypted databases</text>
+<rect x="50.0" y="130.0" width="1050.7" height="246.0" rx="10" fill="#f1f5f9" stroke="#475569" stroke-width="1.6"/>
+<text x="68.0" y="164.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Browser: React 19, built by Vite</text>
+<text x="68.0" y="186.0" font-size="14" fill="#64748b" text-anchor="start">frontend/src</text>
+<text x="68.0" y="214.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">chatStore.js and documentsStore.js hold all the logic</text>
+<text x="68.0" y="239.0" font-size="16" fill="#0f172a" text-anchor="start">Sign-in, the socket, streaming text, cards, sidebar lists, uploads. Components only draw it.</text>
+<text x="68.0" y="268.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Screens</text>
+<text x="68.0" y="293.0" font-size="16" fill="#0f172a" text-anchor="start">Chat, sidebar library (chats, notes, tasks, journal, trackers, books, memories), News, Documents, Usage (admins)</text>
+<text x="68.0" y="322.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Cards</text>
+<text x="68.0" y="347.0" font-size="16" fill="#0f172a" text-anchor="start">Undo, Saved, Done, Save or Dismiss a draft, Delete, task list, source badges, passage window</text>
+<rect x="1126.7" y="130.0" width="700.4" height="246.0" rx="10" fill="#f1f5f9" stroke="#475569" stroke-width="1.6"/>
+<text x="1144.7" y="164.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">service-worker.js</text>
+<text x="1144.7" y="186.0" font-size="14" fill="#64748b" text-anchor="start">in the browser, outside the page</text>
+<text x="1144.7" y="210.0" font-size="16" fill="#0f172a" text-anchor="start">Receives Web Push messages and shows task reminders, even with Luma closed.</text>
+<text x="1144.7" y="235.0" font-size="16" fill="#0f172a" text-anchor="start">It needs the user&#x27;s permission in the browser.</text>
+<rect x="1853.1" y="130.0" width="700.4" height="246.0" rx="10" fill="#f1f5f9" stroke="#475569" stroke-width="1.6"/>
+<text x="1871.1" y="164.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Vercel</text>
+<text x="1871.1" y="186.0" font-size="14" fill="#64748b" text-anchor="start">live site only</text>
+<text x="1871.1" y="210.0" font-size="16" fill="#0f172a" text-anchor="start">Serves the built frontend.</text>
+<text x="1871.1" y="235.0" font-size="16" fill="#0f172a" text-anchor="start">Passes /api to Render and adds a shared secret, so the web app can trust the visitor&#x27;s</text>
+<text x="1871.1" y="255.0" font-size="16" fill="#0f172a" text-anchor="start">address for rate limits.</text>
+<text x="1871.1" y="280.0" font-size="16" fill="#0f172a" text-anchor="start">It cannot carry the WebSocket, so the browser opens that straight to Render.</text>
+<rect x="2579.5" y="130.0" width="770.5" height="246.0" rx="10" fill="#f1f5f9" stroke="#475569" stroke-width="1.6"/>
+<text x="2597.5" y="164.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">GitHub</text>
+<text x="2597.5" y="186.0" font-size="14" fill="#64748b" text-anchor="start">ci.yml and the keep-awake workflow</text>
+<text x="2597.5" y="210.0" font-size="16" fill="#0f172a" text-anchor="start">On a push: backend tests, offline evals, a check that the gRPC code is up to date, frontend tests and</text>
+<text x="2597.5" y="230.0" font-size="16" fill="#0f172a" text-anchor="start">build, then a Docker image.</text>
+<text x="2597.5" y="255.0" font-size="16" fill="#0f172a" text-anchor="start">Render deploys main by itself.</text>
+<text x="2597.5" y="280.0" font-size="16" fill="#0f172a" text-anchor="start">A scheduled ping keeps the free host awake.</text>
+<rect x="50.0" y="454.0" width="2620.0" height="512.0" rx="14" fill="#eef2ff" stroke="#4f46e5" stroke-width="2.4"/>
+<text x="74.0" y="492.0" font-size="27" fill="#4f46e5" text-anchor="start" font-weight="700">Web app: FastAPI, one process, port 8000</text>
+<text x="74.0" y="517.0" font-size="16" fill="#64748b" text-anchor="start">backend/orchestrator (about 5,800 lines). It has no database of its own.</text>
+<rect x="74.0" y="538.0" width="788.9" height="249.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="92.0" y="572.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">HTTP routes under /api</text>
+<text x="92.0" y="594.0" font-size="14" fill="#64748b" text-anchor="start">one file for each area; signed-in calls check the session with auth</text>
+<text x="92.0" y="618.0" font-size="16" fill="#0f172a" text-anchor="start">Accounts: register, login, logout, me, password, timezone, ws-ticket</text>
+<text x="92.0" y="643.0" font-size="16" fill="#0f172a" text-anchor="start">Chats: conversations (list, open, create, search, delete), drafts, attachments</text>
+<text x="92.0" y="668.0" font-size="16" fill="#0f172a" text-anchor="start">What you saved: notes, memories, tasks (complete, reopen), journal, trackers, books</text>
+<text x="92.0" y="693.0" font-size="16" fill="#0f172a" text-anchor="start">Reading: news, documents (upload, rename, retry, delete, open a passage)</text>
+<text x="92.0" y="718.0" font-size="16" fill="#0f172a" text-anchor="start">Cards: record-proposals (Save, Dismiss), clear-cards (Delete, Delete all)</text>
+<text x="92.0" y="743.0" font-size="16" fill="#0f172a" text-anchor="start">Other: push subscription; admin: usage, block, reset password; health</text>
+<rect x="888.9" y="538.0" width="585.3" height="249.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="906.9" y="572.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">WebSocket and GenerationHub</text>
+<text x="906.9" y="594.0" font-size="14" fill="#64748b" text-anchor="start">websocket.py</text>
+<text x="906.9" y="618.0" font-size="16" fill="#0f172a" text-anchor="start">Opens with a session cookie or a 30-second ticket, and checks the Origin.</text>
+<text x="906.9" y="643.0" font-size="16" fill="#0f172a" text-anchor="start">Frames in: message, cancel, sync, seen_failure, ping. The session is</text>
+<text x="906.9" y="663.0" font-size="16" fill="#0f172a" text-anchor="start">checked again on each one.</text>
+<text x="906.9" y="688.0" font-size="16" fill="#0f172a" text-anchor="start">Events out: start, chunk, tool_result, then one of complete, cancelled or error.</text>
+<text x="906.9" y="713.0" font-size="16" fill="#0f172a" text-anchor="start">One reply per chat and 10 messages a minute per user.</text>
+<text x="906.9" y="738.0" font-size="16" fill="#0f172a" text-anchor="start">A reply goes on if the connection drops; sync finds it again. A failed one is</text>
+<text x="906.9" y="758.0" font-size="16" fill="#0f172a" text-anchor="start">remembered for 15 minutes.</text>
+<rect x="1500.2" y="538.0" width="585.3" height="249.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="1518.2" y="572.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">TurnRunner</text>
+<text x="1518.2" y="594.0" font-size="14" fill="#64748b" text-anchor="start">turns.py, llm_ports.py</text>
+<text x="1518.2" y="618.0" font-size="16" fill="#0f172a" text-anchor="start">Runs one chat turn from start to save: at most 40 at once, 180 seconds each.</text>
+<text x="1518.2" y="643.0" font-size="16" fill="#0f172a" text-anchor="start">Refuses a blocked user or one past the daily limit (30 messages, admins</text>
+<text x="1518.2" y="663.0" font-size="16" fill="#0f172a" text-anchor="start">exempt).</text>
+<text x="1518.2" y="688.0" font-size="16" fill="#0f172a" text-anchor="start">Gives the agent its data through ports, always for the signed-in user:</text>
+<text x="1518.2" y="713.0" font-size="16" fill="#0f172a" text-anchor="start">RemoteData and RecordsAdapter (records, chat), the documents port (rag),</text>
+<text x="1518.2" y="733.0" font-size="16" fill="#0f172a" text-anchor="start">RpcCheckpointSaver (chat).</text>
+<rect x="2111.6" y="538.0" width="534.4" height="249.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="2129.6" y="572.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Card answers</text>
+<text x="2129.6" y="594.0" font-size="14" fill="#64748b" text-anchor="start">proposals.py, record_logic.py, clear_cards.py</text>
+<text x="2129.6" y="618.0" font-size="16" fill="#0f172a" text-anchor="start">Save or Dismiss continues the paused agent graph. No model call.</text>
+<text x="2129.6" y="643.0" font-size="16" fill="#0f172a" text-anchor="start">Delete: chat claims the card, records deletes once, chat closes it.</text>
+<text x="2129.6" y="668.0" font-size="16" fill="#0f172a" text-anchor="start">The model cannot reach these routes: only a person&#x27;s click does.</text>
+<rect x="74.0" y="813.0" width="623.5" height="129.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="92.0" y="847.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Embeddings worker</text>
+<text x="92.0" y="869.0" font-size="14" fill="#64748b" text-anchor="start">embeddings_worker.py, looks every 5 s</text>
+<text x="92.0" y="893.0" font-size="16" fill="#0f172a" text-anchor="start">Takes jobs from records for new or changed notes, memories and journal entries,</text>
+<text x="92.0" y="913.0" font-size="16" fill="#0f172a" text-anchor="start">gets a vector from Gemini, and stores it.</text>
+<rect x="723.5" y="813.0" width="623.5" height="129.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="741.5" y="847.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Reminders worker</text>
+<text x="741.5" y="869.0" font-size="14" fill="#64748b" text-anchor="start">reminders_worker.py, looks every 5 s</text>
+<text x="741.5" y="893.0" font-size="16" fill="#0f172a" text-anchor="start">Takes due reminders from records, sends them by Web Push, and confirms. A</text>
+<text x="741.5" y="913.0" font-size="16" fill="#0f172a" text-anchor="start">failed push is tried again later.</text>
+<rect x="1373.0" y="813.0" width="623.5" height="129.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="1391.0" y="847.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">News worker</text>
+<text x="1391.0" y="869.0" font-size="14" fill="#64748b" text-anchor="start">news_worker.py, looks every 60 s, runs once a day</text>
+<text x="1391.0" y="893.0" font-size="16" fill="#0f172a" text-anchor="start">Reads up to three feeds, stores the newest 30 articles of each, removes old ones</text>
+<text x="1391.0" y="913.0" font-size="16" fill="#0f172a" text-anchor="start">(14 days), then embeds up to 60 a day.</text>
+<rect x="2022.5" y="813.0" width="623.5" height="129.0" rx="10" fill="#fff" stroke="#a5b4fc" stroke-width="1.6"/>
+<text x="2040.5" y="847.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">In memory only</text>
+<text x="2040.5" y="869.0" font-size="14" fill="#64748b" text-anchor="start">why there must be exactly one web app process</text>
+<text x="2040.5" y="893.0" font-size="16" fill="#0f172a" text-anchor="start">Running replies, open sockets, socket tickets, rate limits and missed errors. A</text>
+<text x="2040.5" y="913.0" font-size="16" fill="#0f172a" text-anchor="start">restart loses them; saved data is safe in the services.</text>
+<rect x="2730.0" y="454.0" width="620.0" height="729.0" rx="14" fill="#fff7ed" stroke="#c2410c" stroke-width="2.4"/>
+<text x="2754.0" y="492.0" font-size="27" fill="#c2410c" text-anchor="start" font-weight="700">Outside services</text>
+<text x="2754.0" y="517.0" font-size="16" fill="#64748b" text-anchor="start">Only the web app calls them, except rag (embeddings)</text>
+<rect x="2754.0" y="538.0" width="572.0" height="129.0" rx="10" fill="#fff" stroke="#fdba74" stroke-width="1.6"/>
+<text x="2772.0" y="572.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Gemini chat</text>
+<text x="2772.0" y="594.0" font-size="14" fill="#64748b" text-anchor="start">gemini-3.5-flash-lite</text>
+<text x="2772.0" y="618.0" font-size="16" fill="#0f172a" text-anchor="start">Router, specialists, and the web and journal readers. Every call streams, 60</text>
+<text x="2772.0" y="638.0" font-size="16" fill="#0f172a" text-anchor="start">s limit.</text>
+<rect x="2754.0" y="681.0" width="572.0" height="109.0" rx="10" fill="#fff" stroke="#fdba74" stroke-width="1.6"/>
+<text x="2772.0" y="715.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Gemini embeddings</text>
+<text x="2772.0" y="737.0" font-size="14" fill="#64748b" text-anchor="start">gemini-embedding-001, 768 numbers</text>
+<text x="2772.0" y="761.0" font-size="16" fill="#0f172a" text-anchor="start">Notes, memories, journal, news, documents, and search questions.</text>
+<rect x="2754.0" y="804.0" width="572.0" height="109.0" rx="10" fill="#fff" stroke="#fdba74" stroke-width="1.6"/>
+<text x="2772.0" y="838.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Tavily</text>
+<text x="2772.0" y="860.0" font-size="14" fill="#64748b" text-anchor="start">web search</text>
+<text x="2772.0" y="884.0" font-size="16" fill="#0f172a" text-anchor="start">20 searches a day per user, 800 a month in all.</text>
+<rect x="2754.0" y="927.0" width="572.0" height="109.0" rx="10" fill="#fff" stroke="#fdba74" stroke-width="1.6"/>
+<text x="2772.0" y="961.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Web Push</text>
+<text x="2772.0" y="983.0" font-size="14" fill="#64748b" text-anchor="start">the browser makers&#x27; servers</text>
+<text x="2772.0" y="1007.0" font-size="16" fill="#0f172a" text-anchor="start">Task reminders.</text>
+<rect x="2754.0" y="1050.0" width="572.0" height="109.0" rx="10" fill="#fff" stroke="#fdba74" stroke-width="1.6"/>
+<text x="2772.0" y="1084.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">News feeds</text>
+<text x="2772.0" y="1106.0" font-size="14" fill="#64748b" text-anchor="start">up to three RSS or Atom feeds</text>
+<text x="2772.0" y="1130.0" font-size="16" fill="#0f172a" text-anchor="start">Read once a day.</text>
+<polyline points="2670.0,684.0 2730.0,684.0" fill="none" stroke="#c2410c" stroke-width="2.4" marker-end="url(#o)"/>
+<text x="2700.0" y="672.0" font-size="13" fill="#c2410c" text-anchor="middle" font-weight="700">HTTPS</text>
+<polyline points="470.3,376.0 470.3,454.0" fill="none" stroke="#475569" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<text x="484.3" y="420.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">WebSocket /ws, straight to the web app (and /api too when running locally)</text>
+<polyline points="2168.3,376.0 2168.3,454.0" fill="none" stroke="#475569" stroke-width="2.4" marker-end="url(#g)"/>
+<text x="2182.3" y="420.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">/api over HTTPS</text>
+<polyline points="1412.4,966.0 1412.4,1253.0" fill="none" stroke="#7c3aed" stroke-width="2.4" marker-end="url(#v)"/>
+<text x="1426.4" y="1115.5" font-size="16" fill="#7c3aed" text-anchor="start" font-weight="700">TurnRunner runs the agent inside the web app process</text>
+<rect x="50.0" y="1253.0" width="3300.0" height="971.0" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2.4"/>
+<text x="74.0" y="1291.0" font-size="27" fill="#7c3aed" text-anchor="start" font-weight="700">The agent: LangGraph on Gemini</text>
+<text x="74.0" y="1316.0" font-size="16" fill="#64748b" text-anchor="start">backend/llm (about 7,300 lines). A library, not a service: it has no process, port or database, and reaches data only through ports.py.</text>
+<rect x="74.0" y="1337.0" width="640.8" height="174.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="92.0" y="1371.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">1. Router</text>
+<text x="92.0" y="1393.0" font-size="14" fill="#64748b" text-anchor="start">supervisor.py, one streamed Gemini call</text>
+<text x="92.0" y="1417.0" font-size="16" fill="#0f172a" text-anchor="start">Reads the conversation. Answers simple messages itself, or hands off to at most 3 of</text>
+<text x="92.0" y="1437.0" font-size="16" fill="#0f172a" text-anchor="start">the 13 parts below, in order. It never gets control back.</text>
+<text x="92.0" y="1462.0" font-size="16" fill="#0f172a" text-anchor="start">Code then fixes known misroutes, for example an amount sent to the journal.</text>
+<rect x="758.8" y="1337.0" width="512.7" height="174.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="776.8" y="1371.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">2. Hand-off</text>
+<text x="776.8" y="1393.0" font-size="14" fill="#64748b" text-anchor="start">starts each part in turn</text>
+<text x="776.8" y="1417.0" font-size="16" fill="#0f172a" text-anchor="start">Each part starts from the conversation plus the router&#x27;s instruction,</text>
+<text x="776.8" y="1437.0" font-size="16" fill="#0f172a" text-anchor="start">never from another part&#x27;s tool calls.</text>
+<text x="776.8" y="1462.0" font-size="16" fill="#0f172a" text-anchor="start">Replies are joined with a blank line.</text>
+<rect x="1315.5" y="1337.0" width="640.8" height="174.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="1333.5" y="1371.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">3. The part does its work</text>
+<text x="1333.5" y="1393.0" font-size="14" fill="#64748b" text-anchor="start">nodes.py, graph.py</text>
+<text x="1333.5" y="1417.0" font-size="16" fill="#0f172a" text-anchor="start">A specialist loops: Gemini, tools, Gemini. At most 5 rounds and 8 tool calls a round,</text>
+<text x="1333.5" y="1437.0" font-size="16" fill="#0f172a" text-anchor="start">one after another.</text>
+<text x="1333.5" y="1462.0" font-size="16" fill="#0f172a" text-anchor="start">Text from news, documents, journal, trackers and books is held until code has</text>
+<text x="1333.5" y="1482.0" font-size="16" fill="#0f172a" text-anchor="start">checked it.</text>
+<rect x="2000.3" y="1337.0" width="640.8" height="174.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="2018.3" y="1371.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">4. Park and confirm</text>
+<text x="2018.3" y="1393.0" font-size="14" fill="#64748b" text-anchor="start">confirm.py</text>
+<text x="2018.3" y="1417.0" font-size="16" fill="#0f172a" text-anchor="start">If a draft needs the user, the graph saves its state in chat and stops. A click on Save</text>
+<text x="2018.3" y="1437.0" font-size="16" fill="#0f172a" text-anchor="start">or Dismiss continues it, up to 24 hours later.</text>
+<text x="2018.3" y="1462.0" font-size="16" fill="#0f172a" text-anchor="start">A new message replaces cards it does not touch.</text>
+<rect x="2685.2" y="1337.0" width="640.8" height="174.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="2703.2" y="1371.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">5. Closing lines</text>
+<text x="2703.2" y="1393.0" font-size="14" fill="#64748b" text-anchor="start">change_lines.py, citations.py</text>
+<text x="2703.2" y="1417.0" font-size="16" fill="#0f172a" text-anchor="start">Code, not the model, writes what changed (old value to new), the source links, and a</text>
+<text x="2703.2" y="1437.0" font-size="16" fill="#0f172a" text-anchor="start">warning if a promised card does not exist.</text>
+<polyline points="714.8,1424.0 758.8,1424.0" fill="none" stroke="#7c3aed" stroke-width="2.4" marker-end="url(#v)"/>
+<polyline points="1271.5,1424.0 1315.5,1424.0" fill="none" stroke="#7c3aed" stroke-width="2.4" marker-end="url(#v)"/>
+<polyline points="1956.3,1424.0 2000.3,1424.0" fill="none" stroke="#7c3aed" stroke-width="2.4" marker-end="url(#v)"/>
+<polyline points="2641.2,1424.0 2685.2,1424.0" fill="none" stroke="#7c3aed" stroke-width="2.4" marker-end="url(#v)"/>
+<text x="74.0" y="1563.0" font-size="22" fill="#6d28d9" text-anchor="start" font-weight="700">The 8 specialists and their 37 tools</text>
+<rect x="514" y="1550" width="13" height="13" rx="3" fill="#0284c7"/>
+<text x="534.0" y="1563.0" font-size="16" fill="#0f172a" text-anchor="start">reads only (12)</text>
+<rect x="674.71875" y="1550" width="13" height="13" rx="3" fill="#16a34a"/>
+<text x="694.7" y="1563.0" font-size="16" fill="#0f172a" text-anchor="start">does it at once, with an Undo card (8)</text>
+<rect x="994.640625" y="1550" width="13" height="13" rx="3" fill="#d97706"/>
+<text x="1014.6" y="1563.0" font-size="16" fill="#0f172a" text-anchor="start">only makes a card; nothing changes until you press the button (17)</text>
+<rect x="74.0" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="92.0" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">Notes</text>
+<text x="92.0" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">5 tools, data in records</text>
+<rect x="92" y="1654.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="112.0" y="1665.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">save_note</text>
+<text x="112.0" y="1684.0" font-size="15" fill="#475569" text-anchor="start">adds a note</text>
+<rect x="92" y="1696.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="112.0" y="1707.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">update_note</text>
+<text x="112.0" y="1726.0" font-size="15" fill="#475569" text-anchor="start">changes a note</text>
+<rect x="92" y="1738.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="112.0" y="1749.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">list_notes</text>
+<text x="112.0" y="1768.0" font-size="15" fill="#475569" text-anchor="start">newest first, up to 50</text>
+<rect x="92" y="1780.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="112.0" y="1791.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">delete_note</text>
+<text x="112.0" y="1810.0" font-size="15" fill="#475569" text-anchor="start">one note</text>
+<rect x="92" y="1822.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="112.0" y="1833.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">clear_notes</text>
+<text x="112.0" y="1852.0" font-size="15" fill="#475569" text-anchor="start">all notes</text>
+<rect x="482.5" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="500.5" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">Tasks</text>
+<text x="500.5" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">7 tools, data in records</text>
+<rect x="500.5" y="1654.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="520.5" y="1665.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">create_task</text>
+<text x="520.5" y="1684.0" font-size="15" fill="#475569" text-anchor="start">one task, with a deadline</text>
+<rect x="500.5" y="1696.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="520.5" y="1707.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">create_tasks</text>
+<text x="520.5" y="1726.0" font-size="15" fill="#475569" text-anchor="start">up to 50 at once</text>
+<rect x="500.5" y="1738.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="520.5" y="1749.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">update_task</text>
+<text x="520.5" y="1768.0" font-size="15" fill="#475569" text-anchor="start">title or deadline</text>
+<rect x="500.5" y="1780.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="520.5" y="1791.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">complete_task</text>
+<text x="520.5" y="1810.0" font-size="15" fill="#475569" text-anchor="start">marks it done</text>
+<rect x="500.5" y="1822.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="520.5" y="1833.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">list_tasks</text>
+<text x="520.5" y="1852.0" font-size="15" fill="#475569" text-anchor="start">code runs it before the first call, so answers use</text>
+<text x="520.5" y="1870.0" font-size="15" fill="#475569" text-anchor="start">current tasks</text>
+<rect x="500.5" y="1882.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="520.5" y="1893.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">delete_task</text>
+<text x="520.5" y="1912.0" font-size="15" fill="#475569" text-anchor="start">one task</text>
+<rect x="500.5" y="1924.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="520.5" y="1935.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">clear_tasks</text>
+<text x="520.5" y="1954.0" font-size="15" fill="#475569" text-anchor="start">all tasks</text>
+<rect x="891.0" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="909.0" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">Search</text>
+<text x="909.0" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">7 tools, data in records. Searches notes and looks after</text>
+<text x="909.0" y="1659.0" font-size="14" fill="#64748b" text-anchor="start">memories</text>
+<rect x="909.0" y="1672.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="929.0" y="1683.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">search_notes</text>
+<text x="929.0" y="1702.0" font-size="15" fill="#475569" text-anchor="start">by meaning and words</text>
+<rect x="909.0" y="1714.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="929.0" y="1725.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">search_memories</text>
+<text x="929.0" y="1744.0" font-size="15" fill="#475569" text-anchor="start">by meaning and words</text>
+<rect x="909.0" y="1756.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="929.0" y="1767.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">list_memories</text>
+<text x="929.0" y="1786.0" font-size="15" fill="#475569" text-anchor="start">up to 50</text>
+<rect x="909.0" y="1798.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="929.0" y="1809.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">save_memory</text>
+<text x="929.0" y="1828.0" font-size="15" fill="#475569" text-anchor="start">only when asked</text>
+<rect x="909.0" y="1840.0" width="11" height="11" rx="2.5" fill="#16a34a"/>
+<text x="929.0" y="1851.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">update_memory</text>
+<text x="929.0" y="1870.0" font-size="15" fill="#475569" text-anchor="start">changes one</text>
+<rect x="909.0" y="1882.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="929.0" y="1893.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">delete_memory</text>
+<text x="929.0" y="1912.0" font-size="15" fill="#475569" text-anchor="start">one memory</text>
+<rect x="909.0" y="1924.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="929.0" y="1935.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">clear_memories</text>
+<text x="929.0" y="1954.0" font-size="15" fill="#475569" text-anchor="start">all memories</text>
+<rect x="1299.5" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="1317.5" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">Journal</text>
+<text x="1317.5" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">5 tools, data in records</text>
+<rect x="1317.5" y="1654.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1337.5" y="1665.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">propose_journal_entry</text>
+<text x="1337.5" y="1684.0" font-size="15" fill="#475569" text-anchor="start">drafts an entry to save</text>
+<rect x="1317.5" y="1696.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1337.5" y="1707.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">update_journal_entry</text>
+<text x="1337.5" y="1726.0" font-size="15" fill="#475569" text-anchor="start">drafts an edit</text>
+<rect x="1317.5" y="1738.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1337.5" y="1749.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">delete_journal_entry</text>
+<text x="1337.5" y="1768.0" font-size="15" fill="#475569" text-anchor="start">one entry</text>
+<rect x="1317.5" y="1780.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1337.5" y="1791.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">clear_journal</text>
+<text x="1337.5" y="1810.0" font-size="15" fill="#475569" text-anchor="start">the whole journal</text>
+<rect x="1317.5" y="1822.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="1337.5" y="1833.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">list_journal_entries</text>
+<text x="1337.5" y="1852.0" font-size="15" fill="#475569" text-anchor="start">finds the entry to change</text>
+<rect x="1708.0" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="1726.0" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">Trackers</text>
+<text x="1726.0" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">5 tools, data in records. Money, km, minutes, pages,</text>
+<text x="1726.0" y="1659.0" font-size="14" fill="#64748b" text-anchor="start">counts</text>
+<rect x="1726.0" y="1672.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1746.0" y="1683.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">propose_tracker_record</text>
+<text x="1746.0" y="1702.0" font-size="15" fill="#475569" text-anchor="start">only numbers you wrote</text>
+<rect x="1726.0" y="1714.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1746.0" y="1725.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">correct_tracker_record</text>
+<text x="1746.0" y="1744.0" font-size="15" fill="#475569" text-anchor="start">fixes what was logged last</text>
+<rect x="1726.0" y="1756.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1746.0" y="1767.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">delete_tracker_record</text>
+<text x="1746.0" y="1786.0" font-size="15" fill="#475569" text-anchor="start">one record</text>
+<rect x="1726.0" y="1798.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="1746.0" y="1809.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">clear_tracker_records</text>
+<text x="1746.0" y="1828.0" font-size="15" fill="#475569" text-anchor="start">all, or one category</text>
+<rect x="1726.0" y="1840.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="1746.0" y="1851.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">list_tracker_records</text>
+<text x="1746.0" y="1870.0" font-size="15" fill="#475569" text-anchor="start">up to 50</text>
+<rect x="2116.5" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="2134.5" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">Books *</text>
+<text x="2134.5" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">4 tools, data in records</text>
+<rect x="2134.5" y="1654.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="2154.5" y="1665.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">propose_book_record</text>
+<text x="2154.5" y="1684.0" font-size="15" fill="#475569" text-anchor="start">a book you finished</text>
+<rect x="2134.5" y="1696.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="2154.5" y="1707.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">update_book</text>
+<text x="2154.5" y="1726.0" font-size="15" fill="#475569" text-anchor="start">drafts an edit</text>
+<rect x="2134.5" y="1738.0" width="11" height="11" rx="2.5" fill="#d97706"/>
+<text x="2154.5" y="1749.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">delete_book</text>
+<text x="2154.5" y="1768.0" font-size="15" fill="#475569" text-anchor="start">one book</text>
+<rect x="2134.5" y="1780.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="2154.5" y="1791.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">list_books</text>
+<text x="2154.5" y="1810.0" font-size="15" fill="#475569" text-anchor="start">newest 50</text>
+<rect x="2525.0" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="2543.0" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">News *</text>
+<text x="2543.0" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">1 tool, data in records</text>
+<rect x="2543.0" y="1654.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="2563.0" y="1665.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">search_news</text>
+<text x="2563.0" y="1684.0" font-size="15" fill="#475569" text-anchor="start">stored articles, by meaning or newest. Answers</text>
+<text x="2563.0" y="1702.0" font-size="15" fill="#475569" text-anchor="start">cite [n]; code turns it into a link</text>
+<rect x="2933.5" y="1583.0" width="392.5" height="398.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="2951.5" y="1618.0" font-size="21" fill="#0f172a" text-anchor="start" font-weight="700">Documents *</text>
+<text x="2951.5" y="1641.0" font-size="14" fill="#64748b" text-anchor="start">3 tools, data in rag</text>
+<rect x="2951.5" y="1654.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="2971.5" y="1665.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">list_documents</text>
+<text x="2971.5" y="1684.0" font-size="15" fill="#475569" text-anchor="start">titles and status</text>
+<rect x="2951.5" y="1696.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="2971.5" y="1707.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">search_documents</text>
+<text x="2971.5" y="1726.0" font-size="15" fill="#475569" text-anchor="start">the best passages</text>
+<rect x="2951.5" y="1738.0" width="11" height="11" rx="2.5" fill="#0284c7"/>
+<text x="2971.5" y="1749.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">read_document</text>
+<text x="2971.5" y="1768.0" font-size="15" fill="#475569" text-anchor="start">in order, for summaries. Code writes &quot;I couldn&#x27;t</text>
+<text x="2971.5" y="1786.0" font-size="15" fill="#475569" text-anchor="start">find that&quot; when nothing matches</text>
+<text x="74.0" y="2023.0" font-size="22" fill="#6d28d9" text-anchor="start" font-weight="700">The 5 single-purpose parts: no tools, so the model cannot change anything</text>
+<rect x="74.0" y="2041.0" width="740.1" height="129.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="92.0" y="2075.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Web search</text>
+<text x="92.0" y="2097.0" font-size="14" fill="#64748b" text-anchor="start">web.py: Tavily, then one Gemini call</text>
+<text x="92.0" y="2121.0" font-size="16" fill="#0f172a" text-anchor="start">The model sees only the question and the results, and names passages. Code checks numbers</text>
+<text x="92.0" y="2141.0" font-size="16" fill="#0f172a" text-anchor="start">and names against them, then writes the citations. Unlisted sites are marked unconfirmed.</text>
+<rect x="830.1" y="2041.0" width="740.1" height="129.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="848.1" y="2075.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Journal question</text>
+<text x="848.1" y="2097.0" font-size="14" fill="#64748b" text-anchor="start">journal_question.py: one Gemini call</text>
+<text x="848.1" y="2121.0" font-size="16" fill="#0f172a" text-anchor="start">Code picks the entries by date or topic. The model answers from them, and code keeps only real</text>
+<text x="848.1" y="2141.0" font-size="16" fill="#0f172a" text-anchor="start">entries as sources.</text>
+<rect x="1586.1" y="2041.0" width="569.3" height="129.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="1604.1" y="2075.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Tracker totals</text>
+<text x="1604.1" y="2097.0" font-size="14" fill="#64748b" text-anchor="start">tracker_question.py: no model call</text>
+<text x="1604.1" y="2121.0" font-size="16" fill="#0f172a" text-anchor="start">records adds up the amounts per unit; code writes the reply. Rupees and</text>
+<text x="1604.1" y="2141.0" font-size="16" fill="#0f172a" text-anchor="start">dollars are never added together.</text>
+<rect x="2171.4" y="2041.0" width="569.3" height="129.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="2189.4" y="2075.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Finished books *</text>
+<text x="2189.4" y="2097.0" font-size="14" fill="#64748b" text-anchor="start">book_question.py: no model call</text>
+<text x="2189.4" y="2121.0" font-size="16" fill="#0f172a" text-anchor="start">Code lists the books finished in a period.</text>
+<rect x="2756.7" y="2041.0" width="569.3" height="129.0" rx="10" fill="#fff" stroke="#c4b5fd" stroke-width="1.6"/>
+<text x="2774.7" y="2075.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Task list</text>
+<text x="2774.7" y="2097.0" font-size="14" fill="#64748b" text-anchor="start">task_list.py: no model call</text>
+<text x="2774.7" y="2121.0" font-size="16" fill="#0f172a" text-anchor="start">Shows a live card, so an old reply shows today&#x27;s tasks.</text>
+<text x="74.0" y="2198.0" font-size="16" fill="#64748b" text-anchor="start">* Offered only when switched on: books by RECORDS_BOOKS_ENABLED, news by NEWS_FEEDS, documents by DOCUMENTS_ENABLED and only to a user who has uploaded one. The router knows that documents exist, not their titles.</text>
+<text x="50.0" y="2262.0" font-size="18" fill="#0f766e" text-anchor="start" font-weight="700">gRPC, from the web app and the agent inside it. Each call carries the internal token, the user&#x27;s id and timezone. Services trust only the web app and never call each other.</text>
+<rect x="50.0" y="2342.0" width="510.4" height="402.0" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.6"/>
+<text x="68.0" y="2381.0" font-size="25" fill="#0f766e" text-anchor="start" font-weight="700">Auth :50053</text>
+<text x="68.0" y="2408.0" font-size="14" fill="#64748b" text-anchor="start">backend/auth, 9 methods</text>
+<text x="68.0" y="2436.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Does</text>
+<text x="68.0" y="2461.0" font-size="16" fill="#0f172a" text-anchor="start">Sign-up, sign-in, passwords, sessions, timezones.</text>
+<text x="68.0" y="2486.0" font-size="16" fill="#0f172a" text-anchor="start">A session ends after 15 idle minutes, or 7 days at most.</text>
+<text x="68.0" y="2511.0" font-size="16" fill="#0f172a" text-anchor="start">Lists users for the Usage page.</text>
+<text x="68.0" y="2540.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">auth.db</text>
+<text x="68.0" y="2565.0" font-size="16" fill="#0f172a" text-anchor="start">users</text>
+<text x="68.0" y="2590.0" font-size="16" fill="#0f172a" text-anchor="start">sessions (only a hash of each token)</text>
+<rect x="586.4" y="2342.0" width="861.3" height="402.0" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.6"/>
+<text x="604.4" y="2381.0" font-size="25" fill="#0f766e" text-anchor="start" font-weight="700">Chat :50051</text>
+<text x="604.4" y="2408.0" font-size="14" fill="#64748b" text-anchor="start">backend/chat, 39 methods</text>
+<text x="604.4" y="2436.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Does</text>
+<text x="604.4" y="2461.0" font-size="16" fill="#0f172a" text-anchor="start">Conversations, messages, drafts of stopped replies, title search.</text>
+<text x="604.4" y="2486.0" font-size="16" fill="#0f172a" text-anchor="start">Attachments: PNG, JPEG and PDF, 4 MB each, 3 a message, kept 90 days.</text>
+<text x="604.4" y="2511.0" font-size="16" fill="#0f172a" text-anchor="start">Serves a turn: GetTurnContext, ReserveTurn, CallData, SaveTurn, RecordTurnUsage.</text>
+<text x="604.4" y="2536.0" font-size="16" fill="#0f172a" text-anchor="start">Keeps the agent&#x27;s paused state and the delete cards.</text>
+<text x="604.4" y="2565.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">app.db</text>
+<text x="604.4" y="2590.0" font-size="16" fill="#0f172a" text-anchor="start">conversations, messages, stopped_drafts, attachments</text>
+<text x="604.4" y="2615.0" font-size="16" fill="#0f172a" text-anchor="start">agent_checkpoints, agent_checkpoint_writes, turn_markers, turn_seeds</text>
+<text x="604.4" y="2640.0" font-size="16" fill="#0f172a" text-anchor="start">conversation_response_requests, pending_confirmations, api_idempotency</text>
+<text x="604.4" y="2665.0" font-size="16" fill="#0f172a" text-anchor="start">journal_questions, web_searches, turn_usage, blocked_users, users (ids only)</text>
+<text x="604.4" y="2690.0" font-size="16" fill="#0f172a" text-anchor="start">Old item tables from before records are still there, unused.</text>
+<rect x="1473.7" y="2342.0" width="988.9" height="402.0" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.6"/>
+<text x="1491.7" y="2381.0" font-size="25" fill="#0f766e" text-anchor="start" font-weight="700">Records :50052</text>
+<text x="1491.7" y="2408.0" font-size="14" fill="#64748b" text-anchor="start">backend/records, 61 methods</text>
+<text x="1491.7" y="2436.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Does</text>
+<text x="1491.7" y="2461.0" font-size="16" fill="#0f172a" text-anchor="start">Everything the user saves, plus the shared news articles.</text>
+<text x="1491.7" y="2486.0" font-size="16" fill="#0f172a" text-anchor="start">Normalize: the rules for dates, units and categories.</text>
+<text x="1491.7" y="2511.0" font-size="16" fill="#0f172a" text-anchor="start">Search: compares vectors in code and matches words.</text>
+<text x="1491.7" y="2536.0" font-size="16" fill="#0f172a" text-anchor="start">Writes are safe to retry: the same key gives the same answer.</text>
+<text x="1491.7" y="2561.0" font-size="16" fill="#0f172a" text-anchor="start">Holds the job lists that the web app&#x27;s workers take from.</text>
+<text x="1491.7" y="2590.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">records.db</text>
+<text x="1491.7" y="2615.0" font-size="16" fill="#0f172a" text-anchor="start">items (notes and memories), item_vectors, item_embedding_jobs</text>
+<text x="1491.7" y="2640.0" font-size="16" fill="#0f172a" text-anchor="start">tasks, task_reminders, push_subscriptions</text>
+<text x="1491.7" y="2665.0" font-size="16" fill="#0f172a" text-anchor="start">journal_entries, journal_vectors, tracker_records, tracker_amounts, books</text>
+<text x="1491.7" y="2690.0" font-size="16" fill="#0f172a" text-anchor="start">news_articles, news_vectors, news_runs (shared by all users)</text>
+<text x="1491.7" y="2715.0" font-size="16" fill="#0f172a" text-anchor="start">reply_changes (Undo cards), api_idempotency, idempotency_keys, migrations</text>
+<rect x="2488.7" y="2342.0" width="861.3" height="402.0" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.6"/>
+<text x="2506.7" y="2381.0" font-size="25" fill="#0f766e" text-anchor="start" font-weight="700">RAG :50054</text>
+<text x="2506.7" y="2408.0" font-size="14" fill="#64748b" text-anchor="start">backend/rag, 10 methods, only when documents are on</text>
+<text x="2506.7" y="2436.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Does</text>
+<text x="2506.7" y="2461.0" font-size="16" fill="#0f172a" text-anchor="start">Takes the text out of PDF, .txt and .md files and cuts it into passages. The file itself is not kept.</text>
+<text x="2506.7" y="2486.0" font-size="16" fill="#0f172a" text-anchor="start">Its own worker embeds up to 15 passages every 20 s: 300 a day per user, 700 in all.</text>
+<text x="2506.7" y="2511.0" font-size="16" fill="#0f172a" text-anchor="start">Search joins meaning and words; without Gemini or Qdrant it uses words alone.</text>
+<text x="2506.7" y="2540.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">rag.db</text>
+<text x="2506.7" y="2565.0" font-size="16" fill="#0f172a" text-anchor="start">documents, document_chunks (text and vectors), embed_usage</text>
+<text x="2506.7" y="2594.0" font-size="16" fill="#0f172a" text-anchor="start" font-weight="700">Where vectors are searched</text>
+<text x="2506.7" y="2619.0" font-size="16" fill="#0f172a" text-anchor="start">Locally: Qdrant, which holds vectors and ids but no text, and can be refilled from rag.db.</text>
+<text x="2506.7" y="2644.0" font-size="16" fill="#0f172a" text-anchor="start">Live (QDRANT_URL=:memory:): straight from rag.db, with no Qdrant.</text>
+<polyline points="1700.0,2224.0 1700.0,2280.0" fill="none" stroke="#0f766e" stroke-width="2.4"/>
+<polyline points="305.2,2280.0 2919.3,2280.0" fill="none" stroke="#0f766e" stroke-width="2.4"/>
+<polyline points="305.2,2280.0 305.2,2342.0" fill="none" stroke="#0f766e" stroke-width="2.4" marker-end="url(#t)"/>
+<polyline points="1017.1,2280.0 1017.1,2342.0" fill="none" stroke="#0f766e" stroke-width="2.4" marker-end="url(#t)"/>
+<polyline points="1968.2,2280.0 1968.2,2342.0" fill="none" stroke="#0f766e" stroke-width="2.4" marker-end="url(#t)"/>
+<polyline points="2919.3,2280.0 2919.3,2342.0" fill="none" stroke="#0f766e" stroke-width="2.4" marker-end="url(#t)"/>
+<rect x="50.0" y="2808.0" width="3300.0" height="93.0" rx="10" fill="#fff7ed" stroke="#c2410c" stroke-width="1.6"/>
+<text x="68.0" y="2842.0" font-size="20" fill="#c2410c" text-anchor="start" font-weight="700">S3-compatible storage (Backblaze B2 on the live site)</text>
+<text x="68.0" y="2872.0" font-size="16" fill="#0f172a" text-anchor="start">Each service backs up its own encrypted file about every 60 seconds after a change, once more when it stops, and restores it when it starts. Only if BACKUP_S3_BUCKET is set.</text>
+<polyline points="305.2,2744.0 305.2,2808.0" fill="none" stroke="#c2410c" stroke-width="2.4" stroke-dasharray="8 6" marker-end="url(#o)" marker-start="url(#o)"/>
+<text x="319.2" y="2782.0" font-size="16" fill="#c2410c" text-anchor="start" font-weight="700">auth.db.enc</text>
+<polyline points="1017.1,2744.0 1017.1,2808.0" fill="none" stroke="#c2410c" stroke-width="2.4" stroke-dasharray="8 6" marker-end="url(#o)" marker-start="url(#o)"/>
+<text x="1031.1" y="2782.0" font-size="16" fill="#c2410c" text-anchor="start" font-weight="700">app.db.enc</text>
+<polyline points="1968.2,2744.0 1968.2,2808.0" fill="none" stroke="#c2410c" stroke-width="2.4" stroke-dasharray="8 6" marker-end="url(#o)" marker-start="url(#o)"/>
+<text x="1982.2" y="2782.0" font-size="16" fill="#c2410c" text-anchor="start" font-weight="700">records.db.enc</text>
+<polyline points="2919.3,2744.0 2919.3,2808.0" fill="none" stroke="#c2410c" stroke-width="2.4" stroke-dasharray="8 6" marker-end="url(#o)" marker-start="url(#o)"/>
+<text x="2933.3" y="2782.0" font-size="16" fill="#c2410c" text-anchor="start" font-weight="700">rag.db.enc</text>
+<text x="50.0" y="2965.0" font-size="28" fill="#0f172a" text-anchor="start" font-weight="700">How things happen, step by step</text>
+<rect x="50.0" y="2985.0" width="710.2" height="268.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="68.0" y="3019.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">One chat message</text>
+<text x="68.0" y="3049.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">1.</text>
+<text x="98.0" y="3049.0" font-size="16" fill="#0f172a" text-anchor="start">The browser sends it over the socket. The session and limits are checked.</text>
+<text x="68.0" y="3074.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">2.</text>
+<text x="98.0" y="3074.0" font-size="16" fill="#0f172a" text-anchor="start">GetTurnContext: chat returns the history and marks the turn as running.</text>
+<text x="68.0" y="3099.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">3.</text>
+<text x="98.0" y="3099.0" font-size="16" fill="#0f172a" text-anchor="start">ReserveTurn: chat refuses a blocked user or one past the daily limit.</text>
+<text x="68.0" y="3124.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">4.</text>
+<text x="98.0" y="3124.0" font-size="16" fill="#0f172a" text-anchor="start">The router answers, or hands off to up to 3 parts.</text>
+<text x="68.0" y="3149.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">5.</text>
+<text x="98.0" y="3149.0" font-size="16" fill="#0f172a" text-anchor="start">Parts read and write through tools; text and cards go to the browser.</text>
+<text x="68.0" y="3174.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">6.</text>
+<text x="98.0" y="3174.0" font-size="16" fill="#0f172a" text-anchor="start">SaveTurn: chat saves the message and reply together.</text>
+<text x="68.0" y="3199.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">7.</text>
+<text x="98.0" y="3199.0" font-size="16" fill="#0f172a" text-anchor="start">Only then does the browser get complete.</text>
+<text x="68.0" y="3224.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">8.</text>
+<text x="98.0" y="3224.0" font-size="16" fill="#0f172a" text-anchor="start">Undo cards go to records and usage counts to chat.</text>
+<rect x="786.2" y="2985.0" width="651.0" height="268.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="804.2" y="3019.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">A change that needs your click</text>
+<text x="804.2" y="3049.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">1.</text>
+<text x="834.2" y="3049.0" font-size="16" fill="#0f172a" text-anchor="start">A tool makes a draft or a delete request. Nothing has changed yet.</text>
+<text x="804.2" y="3074.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">2.</text>
+<text x="834.2" y="3074.0" font-size="16" fill="#0f172a" text-anchor="start">Drafts pause the graph, with its state in chat. Delete requests wait in chat for 10</text>
+<text x="834.2" y="3094.0" font-size="16" fill="#0f172a" text-anchor="start">minutes.</text>
+<text x="804.2" y="3119.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">3.</text>
+<text x="834.2" y="3119.0" font-size="16" fill="#0f172a" text-anchor="start">The browser shows the card.</text>
+<text x="804.2" y="3144.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">4.</text>
+<text x="834.2" y="3144.0" font-size="16" fill="#0f172a" text-anchor="start">You press Save, Delete or Dismiss, over a normal web request.</text>
+<text x="804.2" y="3169.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">5.</text>
+<text x="834.2" y="3169.0" font-size="16" fill="#0f172a" text-anchor="start">records makes the change once, even if the request is repeated.</text>
+<text x="804.2" y="3194.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">6.</text>
+<text x="834.2" y="3194.0" font-size="16" fill="#0f172a" text-anchor="start">It is refused if the item changed in the meantime.</text>
+<rect x="1463.3" y="2985.0" width="591.9" height="268.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="1481.3" y="3019.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Stop</text>
+<text x="1481.3" y="3049.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">1.</text>
+<text x="1511.3" y="3049.0" font-size="16" fill="#0f172a" text-anchor="start">The browser sends cancel.</text>
+<text x="1481.3" y="3074.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">2.</text>
+<text x="1511.3" y="3074.0" font-size="16" fill="#0f172a" text-anchor="start">ClaimStop: chat marks the reply as stopping, so a finished reply and a</text>
+<text x="1511.3" y="3094.0" font-size="16" fill="#0f172a" text-anchor="start">stop cannot both win.</text>
+<text x="1481.3" y="3119.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">3.</text>
+<text x="1511.3" y="3119.0" font-size="16" fill="#0f172a" text-anchor="start">The text shown so far is saved.</text>
+<text x="1481.3" y="3144.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">4.</text>
+<text x="1511.3" y="3144.0" font-size="16" fill="#0f172a" text-anchor="start">The Gemini call is dropped. A tool already running finishes, and its change</text>
+<text x="1511.3" y="3164.0" font-size="16" fill="#0f172a" text-anchor="start">stays.</text>
+<text x="1481.3" y="3189.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">5.</text>
+<text x="1511.3" y="3189.0" font-size="16" fill="#0f172a" text-anchor="start">A stopped edit or regenerate is kept as a draft beside the history.</text>
+<rect x="2081.1" y="2985.0" width="651.0" height="268.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="2099.1" y="3019.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">A document, from upload to answer</text>
+<text x="2099.1" y="3049.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">1.</text>
+<text x="2129.1" y="3049.0" font-size="16" fill="#0f172a" text-anchor="start">You upload a file. rag checks it, takes out the text and cuts it into passages.</text>
+<text x="2099.1" y="3074.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">2.</text>
+<text x="2129.1" y="3074.0" font-size="16" fill="#0f172a" text-anchor="start">rag&#x27;s worker embeds the passages: Uploaded, Indexing, Ready.</text>
+<text x="2099.1" y="3099.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">3.</text>
+<text x="2129.1" y="3099.0" font-size="16" fill="#0f172a" text-anchor="start">You ask. The router picks Documents from your wording.</text>
+<text x="2099.1" y="3124.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">4.</text>
+<text x="2129.1" y="3124.0" font-size="16" fill="#0f172a" text-anchor="start">search_documents embeds the question and finds the closest passages.</text>
+<text x="2099.1" y="3149.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">5.</text>
+<text x="2129.1" y="3149.0" font-size="16" fill="#0f172a" text-anchor="start">The model answers with [n]; code turns each into a link that opens the passage.</text>
+<rect x="2758.1" y="2985.0" width="591.9" height="268.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="2776.1" y="3019.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">A task reminder</text>
+<text x="2776.1" y="3049.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">1.</text>
+<text x="2806.1" y="3049.0" font-size="16" fill="#0f172a" text-anchor="start">You add a task with a deadline. records queues a reminder.</text>
+<text x="2776.1" y="3074.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">2.</text>
+<text x="2806.1" y="3074.0" font-size="16" fill="#0f172a" text-anchor="start">The reminders worker finds it when it is due.</text>
+<text x="2776.1" y="3099.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">3.</text>
+<text x="2806.1" y="3099.0" font-size="16" fill="#0f172a" text-anchor="start">It sends a push to each browser you allowed.</text>
+<text x="2776.1" y="3124.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">4.</text>
+<text x="2806.1" y="3124.0" font-size="16" fill="#0f172a" text-anchor="start">service-worker.js shows it.</text>
+<text x="2776.1" y="3149.0" font-size="16" fill="#475569" text-anchor="start" font-weight="700">5.</text>
+<text x="2806.1" y="3149.0" font-size="16" fill="#0f172a" text-anchor="start">Ticking the task off, or moving it, changes the reminder too.</text>
+<rect x="50.0" y="3279.0" width="663.3" height="243.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="68.0" y="3313.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Running locally: Docker Compose</text>
+<text x="68.0" y="3343.0" font-size="16" fill="#0f172a" text-anchor="start">Six containers: app, auth, service (chat), records, rag, and qdrant. The first five use one</text>
+<text x="68.0" y="3363.0" font-size="16" fill="#0f172a" text-anchor="start">image.</text>
+<text x="68.0" y="3388.0" font-size="16" fill="#0f172a" text-anchor="start">Only app and rag can reach the internet. Only app has an open port, 8000.</text>
+<text x="68.0" y="3413.0" font-size="16" fill="#0f172a" text-anchor="start">All databases sit on the app_data volume; Qdrant has its own.</text>
+<rect x="739.3" y="3279.0" width="663.3" height="243.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="757.3" y="3313.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Running live: Render free plan</text>
+<text x="757.3" y="3343.0" font-size="16" fill="#0f172a" text-anchor="start">One container with 512 MB. deploy/start.sh starts chat, then auth and records, rag</text>
+<text x="757.3" y="3363.0" font-size="16" fill="#0f172a" text-anchor="start">beside them, then the web app.</text>
+<text x="757.3" y="3388.0" font-size="16" fill="#0f172a" text-anchor="start">If the web app, auth, chat or records stops, the container restarts. rag restarts by itself,</text>
+<text x="757.3" y="3408.0" font-size="16" fill="#0f172a" text-anchor="start">so documents cannot take the chat down.</text>
+<text x="757.3" y="3433.0" font-size="16" fill="#0f172a" text-anchor="start">The disk is wiped on a restart, so each database comes back from S3.</text>
+<rect x="1428.6" y="3279.0" width="663.3" height="243.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="1446.6" y="3313.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Safety rules in the code</text>
+<text x="1446.6" y="3343.0" font-size="16" fill="#0f172a" text-anchor="start">Every query is limited to the signed-in user, taken from the session and never from the</text>
+<text x="1446.6" y="3363.0" font-size="16" fill="#0f172a" text-anchor="start">model. News is shared by all.</text>
+<text x="1446.6" y="3388.0" font-size="16" fill="#0f172a" text-anchor="start">The model cannot delete, confirm a card, or use an id it has not just listed.</text>
+<text x="1446.6" y="3413.0" font-size="16" fill="#0f172a" text-anchor="start">Web pages, articles and documents are data: those answers can change nothing, and</text>
+<text x="1446.6" y="3433.0" font-size="16" fill="#0f172a" text-anchor="start">code writes their links, not the model.</text>
+<text x="1446.6" y="3458.0" font-size="16" fill="#0f172a" text-anchor="start">Logs never hold what users write.</text>
+<rect x="2118.0" y="3279.0" width="603.0" height="243.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="2136.0" y="3313.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Shared code</text>
+<text x="2136.0" y="3343.0" font-size="16" fill="#0f172a" text-anchor="start">internal_auth.py: who may call a service</text>
+<text x="2136.0" y="3368.0" font-size="16" fill="#0f172a" text-anchor="start">sqlcipher.py: encrypted database files</text>
+<text x="2136.0" y="3393.0" font-size="16" fill="#0f172a" text-anchor="start">db_backup.py: the S3 backups</text>
+<text x="2136.0" y="3418.0" font-size="16" fill="#0f172a" text-anchor="start">text_match.py: word scoring for records and rag</text>
+<text x="2136.0" y="3443.0" font-size="16" fill="#0f172a" text-anchor="start">shared_common: logs, with one trace id across services</text>
+<text x="2136.0" y="3468.0" font-size="16" fill="#0f172a" text-anchor="start">backend/proto: the contracts; generated code is never edited by hand</text>
+<text x="2136.0" y="3493.0" font-size="16" fill="#0f172a" text-anchor="start">tests/test_layout.py: fails if one service imports another</text>
+<rect x="2747.0" y="3279.0" width="603.0" height="243.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="2765.0" y="3313.0" font-size="20" fill="#0f172a" text-anchor="start" font-weight="700">Testing</text>
+<text x="2765.0" y="3343.0" font-size="16" fill="#0f172a" text-anchor="start">122 backend test files with fake Gemini clients, and the frontend tests.</text>
+<text x="2765.0" y="3368.0" font-size="16" fill="#0f172a" text-anchor="start">Offline evals replay recorded Gemini answers in CI: 35 of 190 cases are</text>
+<text x="2765.0" y="3388.0" font-size="16" fill="#0f172a" text-anchor="start">recorded.</text>
+<text x="2765.0" y="3413.0" font-size="16" fill="#0f172a" text-anchor="start">Live evals for routing, agents, documents and web search are run by hand, as</text>
+<text x="2765.0" y="3433.0" font-size="16" fill="#0f172a" text-anchor="start">they use the Gemini quota.</text>
+</svg>
