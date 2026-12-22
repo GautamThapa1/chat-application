@@ -6,8 +6,71 @@ package rag;
 // vectors, and searching them. Only the orchestrator calls it, with the
 // internal token and the user's id. It calls no other service.
 service RagService {
+  // A user's documents. A bad file or a full store answers INVALID_ARGUMENT
+  // with a message the user reads; another user's id answers NOT_FOUND. The
+  // same content again returns the document already there, so a retry is safe.
+  rpc AddDocument(AddDocumentRequest) returns (Document);
+  rpc ListDocuments(ListDocumentsRequest) returns (Documents);
+  rpc RenameDocument(RenameDocumentRequest) returns (Document);
+  rpc DeleteDocument(DocumentRef) returns (Deleted);
+  // Index a failed document again; any other is returned as it is.
+  rpc RetryDocument(DocumentRef) returns (Document);
+  rpc GetDocumentPassage(GetDocumentPassageRequest) returns (Passage);
+
   // Counts per user for the admin usage page (token only; no titles).
   rpc DocumentUsage(DocumentUsageRequest) returns (DocumentUsageResponse);
+}
+
+message AddDocumentRequest {
+  string filename = 1;
+  bytes data = 2;  // read once for its text, never stored
+}
+
+message Document {
+  int64 id = 1;
+  string title = 2;
+  string kind = 3;    // pdf, txt or md
+  int32 pages = 4;    // 0 for text files
+  int64 size_bytes = 5;
+  string status = 6;  // uploaded, indexing, ready, no_text or failed
+  int32 chunks = 7;
+  int32 chunks_done = 8;
+  string created_at = 9;  // UTC, YYYY-MM-DD HH:MM:SS
+}
+
+message ListDocumentsRequest {
+  string query = 1;  // part of a title; empty: all
+  int32 limit = 2;   // 0: 20
+  int32 offset = 3;
+}
+
+message Documents {
+  repeated Document documents = 1;
+  int32 total = 2;
+}
+
+message DocumentRef {
+  int64 document_id = 1;
+}
+
+message RenameDocumentRequest {
+  int64 document_id = 1;
+  string title = 2;
+}
+
+message Deleted {}
+
+message GetDocumentPassageRequest {
+  int64 document_id = 1;
+  int32 chunk_no = 2;
+}
+
+message Passage {
+  int64 document_id = 1;
+  int32 chunk_no = 2;
+  int32 page = 3;  // 0 for text files
+  string title = 4;
+  string text = 5;
 }
 
 message DocumentUsageRequest {}

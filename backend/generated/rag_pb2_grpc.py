@@ -37,6 +37,36 @@ class RagServiceStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.AddDocument = channel.unary_unary(
+                '/rag.RagService/AddDocument',
+                request_serializer=rag__pb2.AddDocumentRequest.SerializeToString,
+                response_deserializer=rag__pb2.Document.FromString,
+                _registered_method=True)
+        self.ListDocuments = channel.unary_unary(
+                '/rag.RagService/ListDocuments',
+                request_serializer=rag__pb2.ListDocumentsRequest.SerializeToString,
+                response_deserializer=rag__pb2.Documents.FromString,
+                _registered_method=True)
+        self.RenameDocument = channel.unary_unary(
+                '/rag.RagService/RenameDocument',
+                request_serializer=rag__pb2.RenameDocumentRequest.SerializeToString,
+                response_deserializer=rag__pb2.Document.FromString,
+                _registered_method=True)
+        self.DeleteDocument = channel.unary_unary(
+                '/rag.RagService/DeleteDocument',
+                request_serializer=rag__pb2.DocumentRef.SerializeToString,
+                response_deserializer=rag__pb2.Deleted.FromString,
+                _registered_method=True)
+        self.RetryDocument = channel.unary_unary(
+                '/rag.RagService/RetryDocument',
+                request_serializer=rag__pb2.DocumentRef.SerializeToString,
+                response_deserializer=rag__pb2.Document.FromString,
+                _registered_method=True)
+        self.GetDocumentPassage = channel.unary_unary(
+                '/rag.RagService/GetDocumentPassage',
+                request_serializer=rag__pb2.GetDocumentPassageRequest.SerializeToString,
+                response_deserializer=rag__pb2.Passage.FromString,
+                _registered_method=True)
         self.DocumentUsage = channel.unary_unary(
                 '/rag.RagService/DocumentUsage',
                 request_serializer=rag__pb2.DocumentUsageRequest.SerializeToString,
@@ -50,6 +80,46 @@ class RagServiceServicer:
     internal token and the user's id. It calls no other service.
     """
 
+    def AddDocument(self, request, context):
+        """A user's documents. A bad file or a full store answers INVALID_ARGUMENT
+        with a message the user reads; another user's id answers NOT_FOUND. The
+        same content again returns the document already there, so a retry is safe.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListDocuments(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RenameDocument(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteDocument(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RetryDocument(self, request, context):
+        """Index a failed document again; any other is returned as it is.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetDocumentPassage(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def DocumentUsage(self, request, context):
         """Counts per user for the admin usage page (token only; no titles).
         """
@@ -60,6 +130,36 @@ class RagServiceServicer:
 
 def add_RagServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'AddDocument': grpc.unary_unary_rpc_method_handler(
+                    servicer.AddDocument,
+                    request_deserializer=rag__pb2.AddDocumentRequest.FromString,
+                    response_serializer=rag__pb2.Document.SerializeToString,
+            ),
+            'ListDocuments': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListDocuments,
+                    request_deserializer=rag__pb2.ListDocumentsRequest.FromString,
+                    response_serializer=rag__pb2.Documents.SerializeToString,
+            ),
+            'RenameDocument': grpc.unary_unary_rpc_method_handler(
+                    servicer.RenameDocument,
+                    request_deserializer=rag__pb2.RenameDocumentRequest.FromString,
+                    response_serializer=rag__pb2.Document.SerializeToString,
+            ),
+            'DeleteDocument': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteDocument,
+                    request_deserializer=rag__pb2.DocumentRef.FromString,
+                    response_serializer=rag__pb2.Deleted.SerializeToString,
+            ),
+            'RetryDocument': grpc.unary_unary_rpc_method_handler(
+                    servicer.RetryDocument,
+                    request_deserializer=rag__pb2.DocumentRef.FromString,
+                    response_serializer=rag__pb2.Document.SerializeToString,
+            ),
+            'GetDocumentPassage': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetDocumentPassage,
+                    request_deserializer=rag__pb2.GetDocumentPassageRequest.FromString,
+                    response_serializer=rag__pb2.Passage.SerializeToString,
+            ),
             'DocumentUsage': grpc.unary_unary_rpc_method_handler(
                     servicer.DocumentUsage,
                     request_deserializer=rag__pb2.DocumentUsageRequest.FromString,
@@ -78,6 +178,168 @@ class RagService:
     vectors, and searching them. Only the orchestrator calls it, with the
     internal token and the user's id. It calls no other service.
     """
+
+    @staticmethod
+    def AddDocument(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/AddDocument',
+            rag__pb2.AddDocumentRequest.SerializeToString,
+            rag__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListDocuments(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/ListDocuments',
+            rag__pb2.ListDocumentsRequest.SerializeToString,
+            rag__pb2.Documents.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RenameDocument(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/RenameDocument',
+            rag__pb2.RenameDocumentRequest.SerializeToString,
+            rag__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteDocument(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/DeleteDocument',
+            rag__pb2.DocumentRef.SerializeToString,
+            rag__pb2.Deleted.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RetryDocument(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/RetryDocument',
+            rag__pb2.DocumentRef.SerializeToString,
+            rag__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetDocumentPassage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/GetDocumentPassage',
+            rag__pb2.GetDocumentPassageRequest.SerializeToString,
+            rag__pb2.Passage.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def DocumentUsage(request,

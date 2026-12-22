@@ -41,4 +41,6 @@ def write(work):
 
 
 def init_db() -> None:
-    write(lambda conn: None)
+    from backend.rag import documents
+
+    write(documents.create_tables)

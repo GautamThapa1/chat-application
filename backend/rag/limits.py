@@ -1,0 +1,34 @@
+"""What one user, and all users together, may store. Read on each use."""
+
+import os
+
+CHUNK_CHARS = 1500
+CHUNK_OVERLAP = 200
+
+
+def _setting(name: str, default: int) -> int:
+    return int(os.getenv(name) or default)
+
+
+def max_bytes() -> int:
+    return _setting("DOCUMENT_MAX_BYTES", 4_000_000)
+
+
+def max_pages() -> int:
+    return _setting("DOCUMENT_MAX_PAGES", 50)
+
+
+def max_chunks() -> int:
+    return _setting("DOCUMENT_MAX_CHUNKS", 300)
+
+
+def max_per_user() -> int:
+    return _setting("DOCUMENT_MAX_PER_USER", 50)
+
+
+def max_chunks_per_user() -> int:
+    return _setting("DOCUMENT_MAX_CHUNKS_PER_USER", 2_000)
+
+
+def max_total_chunks() -> int:
+    return _setting("DOCUMENT_MAX_TOTAL_CHUNKS", 10_000)

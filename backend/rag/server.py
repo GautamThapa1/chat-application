@@ -2,16 +2,56 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import grpc
 
 from backend.generated import rag_pb2, rag_pb2_grpc
-from backend.internal_auth import InternalInterceptor
+from backend.internal_auth import InternalInterceptor, current_user_id
+from backend.rag import documents, store
 
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 TOKEN_ONLY_METHODS = frozenset({"/rag.RagService/DocumentUsage"})
 
 
+async def _call(context, work, *args):
+    """Run a store function in a thread; map its errors to gRPC codes."""
+    try:
+        return await asyncio.to_thread(work, *args)
+    except store.InvalidInput as exc:
+        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+    except store.NotFound as exc:
+        await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+
+
 class RagServicer(rag_pb2_grpc.RagServiceServicer):
+    async def AddDocument(self, request, context):
+        return rag_pb2.Document(**await _call(
+            context, documents.add, current_user_id(), request.filename, request.data))
+
+    async def ListDocuments(self, request, context):
+        found, total = await _call(
+            context, documents.list_documents, current_user_id(), request.query,
+            request.limit or documents.PAGE, request.offset)
+        return rag_pb2.Documents(documents=[rag_pb2.Document(**d) for d in found], total=total)
+
+    async def RenameDocument(self, request, context):
+        return rag_pb2.Document(**await _call(
+            context, documents.rename, current_user_id(), request.document_id, request.title))
+
+    async def DeleteDocument(self, request, context):
+        await _call(context, documents.delete, current_user_id(), request.document_id)
+        return rag_pb2.Deleted()
+
+    async def RetryDocument(self, request, context):
+        return rag_pb2.Document(**await _call(
+            context, documents.retry, current_user_id(), request.document_id))
+
+    async def GetDocumentPassage(self, request, context):
+        return rag_pb2.Passage(**await _call(
+            context, documents.passage, current_user_id(), request.document_id,
+            request.chunk_no))
+
     async def DocumentUsage(self, request, context):
         return rag_pb2.DocumentUsageResponse()
 
