@@ -66,6 +66,13 @@ def test_recorded_routes_replay_without_gemini(tmp_path):
     assert client.calls == 2 and ev.regressions(results) == []
 
 
+def test_side_by_side_gives_the_same_results(tmp_path):
+    record(tmp_path, [NOTES, TASKS], TO_NOTES, TO_NOTES)
+    alone = ev.run_suite("routing", tmp_path, [NOTES, TASKS])
+    assert ev.run_suite("routing", tmp_path, [NOTES, TASKS], jobs=2) == alone
+    assert [r.now for r in alone] == [True, False]
+
+
 def test_broken_routing_code_is_a_regression(tmp_path, monkeypatch, capsys):
     record(tmp_path, [NOTES], TO_NOTES)
     monkeypatch.setattr(supervisor, "known_agent", lambda name: None)
@@ -132,6 +139,14 @@ def test_recording_again_only_does_what_is_missing(tmp_path):
     edited = {**NOTES, "message": "Save a note: the wifi is fast"}
     client, _ = record(tmp_path, [edited, TASKS], TO_NOTES, stale=True)
     assert client.calls == 1
+
+
+def test_each_case_gets_its_own_client_from_a_function(tmp_path):
+    made = [Gemini(TO_NOTES), Gemini(TO_TASKS)]
+    left = list(made)
+    ev.record_suite("routing", [NOTES, TASKS], lambda: left.pop(0), tmp_path, delay=0,
+                    echo=lambda line: None)
+    assert [client.calls for client in made] == [1, 1]
 
 
 def test_a_call_budget_stops_the_recording(tmp_path):

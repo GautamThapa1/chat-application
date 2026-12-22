@@ -43,6 +43,14 @@ jobs:
           DATABASE_KEY: ci-only-test-key
         run: uv run pytest -q -n auto
 
+      # Recorded Gemini answers against the real code: no key, no network. Fails
+      # when a case that passed when it was recorded fails now.
+      - name: Offline evals
+        shell: bash # with pipefail, so the exit code survives tee
+        env:
+          DATABASE_KEY: ci-only-test-key
+        run: uv run python scripts/offline_evals.py run | tee -a "$GITHUB_STEP_SUMMARY"
+
   frontend:
     name: Frontend tests
     runs-on: ubuntu-latest

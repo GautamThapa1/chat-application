@@ -38,6 +38,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks; on the free tier use `--core --repeats 2` (about 40 calls) |
 | Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing any prompt; on the free tier use `--core --repeats 1` (about 30 calls) |
 | Evaluate document search (live embeddings, about 75) | `uv run python scripts/evaluate_documents.py run --label <change>`; `report <run>` tries other cut-offs with no call. Run after changing the embedding model, `backend/rag/search.py` or `CHUNK_CHARS`; it set `DOCUMENT_MIN_SCORE` and `DOCUMENT_MIN_KEYWORD` |
+| Offline evals (no API call; CI runs them) | `make evals`; record with `uv run python scripts/offline_evals.py record --suite routing\|agents\|documents` (live Gemini; `--core`, `--stale`, `--only`, `--max-calls`) |
 | Logs | `docker compose logs -f app service`; set `LOG_LEVEL` and `LOG_FORMAT` (`text` or `json`) |
 
 - No linter or formatter is configured.
@@ -46,12 +47,18 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
   reset at midnight Pacific. Keys in the same project share it, so give evals a key from another
   project. Both scripts take `--core` (cases marked `"core": true`) and `--max-calls`, and stop
   at the first 429 without scoring that case (`scripts/eval_budget.py`).
+- **Offline evals** (`scripts/offline_evals.py`, recordings in `scripts/recordings/`) replay recorded
+  Gemini answers to the real code and fail CI when a case that passed when recorded fails now. They
+  cannot judge a new prompt or model: a case whose prompt or message changed shows as stale and is
+  not held against the build. After changing a prompt, a tool declaration or the model, run the
+  live evaluation, then `record --stale`. Never record again only to make a failing case pass.
+  Recordings are public: only made-up cases (web search is left out, it would hold page text).
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
 - The Docker stack and `make back` both use port 8000, so run one at a time.
 - Backend tests live in **both** `tests/` and `backend/chat/test_*.py`. They use fake Gemini
   clients (`backend/llm/fake_async.py`, `backend/chat/grpc_test_support.py` for
   gRPC) and temporary databases, so no real secrets are needed.
-- CI ([ci.yml](.github/workflows/ci.yml)) runs backend tests, fails if `make proto` changes
+- CI ([ci.yml](.github/workflows/ci.yml)) runs backend tests and the offline evals, fails if `make proto` changes
   `backend/generated/`, then runs frontend tests and the build. Before finishing a change, run
   backend tests, frontend tests and the build.
 

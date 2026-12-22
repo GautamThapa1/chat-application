@@ -25,7 +25,10 @@ import secrets
 import sys
 import tempfile
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import partial
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
@@ -51,6 +54,9 @@ from tests.records_inprocess import InProcessStub  # noqa: E402
 
 RECORDINGS = Path(__file__).with_name("recordings")
 MODEL = "gemini-3.5-flash-lite"
+# Throwaway databases in memory where there is a place for it: most of a
+# case's time is otherwise spent waiting for the disk.
+_MEMORY = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
 # Fixed for every case, whatever the developer's .env says. An empty value also
 # keeps .env from filling it in, so a replay has no key to call out with.
 _SETTINGS = {
@@ -158,7 +164,7 @@ NAMES = (*SUITES, DOCUMENTS)
 
 
 def _play(suite: str, case: dict, client: Any, moment: int) -> tuple[str, list[str]]:
-    with tempfile.TemporaryDirectory() as folder, replay.at(moment), \
+    with tempfile.TemporaryDirectory(dir=_MEMORY) as folder, replay.at(moment), \
             _settings(), isolated(Path(folder)) as user_id:
         return SUITES[suite].run(case, client, user_id)
 
@@ -197,7 +203,9 @@ def record_suite(suite: str, cases: list[dict], client: Any, folder: Path, *,
                  stale: bool = False, again: bool = False, max_calls: int | None = None,
                  delay: float | None = None, echo: Callable[[str], None] = print) -> None:
     """Record the cases with no recording; with `stale` also those whose prompt
-    or case changed since, with `again` all of them."""
+    or case changed since, with `again` all of them. `client` may be a function
+    that makes one: each case runs in its own event loop, and a real client's
+    open connections belong to the loop that made them."""
     def needed(case: dict) -> bool:
         saved = _load(_path(folder, suite, case))
         if saved is None or again:
@@ -212,7 +220,8 @@ def record_suite(suite: str, cases: list[dict], client: Any, folder: Path, *,
             break
         if number > 1 and delay:
             time.sleep(delay)
-        recorder, moment = replay.Recorder(client), int(time.time())
+        recorder, moment = replay.Recorder(
+            client() if callable(client) else client), int(time.time())
         error, failed = _play(suite, case, recorder, moment)
         budget.spend(recorder.asked)
         if is_quota_error(error):
@@ -303,21 +312,30 @@ def run_documents(folder: Path, cases: dict | None = None) -> list[Result]:
 
 # --- replaying and reporting -------------------------------------------------------
 
-def run_suite(suite: str, folder: Path, cases: list[dict] | None = None) -> list[Result]:
-    results = []
-    for case in SUITES[suite].load() if cases is None else cases:
-        saved = _load(_path(folder, suite, case))
-        if saved is None:
-            results.append(Result(case["id"], None, False, reason="not recorded"))
-            continue
-        player, failed = _replay(suite, case, saved)
-        results.append(Result(case["id"], saved["passed"], not failed,
-                              player.stale or saved["case"] != case, "; ".join(failed)))
-    return results
+def _result(suite: str, folder: Path, case: dict) -> Result:
+    saved = _load(_path(folder, suite, case))
+    if saved is None:
+        return Result(case["id"], None, False, reason="not recorded")
+    player, failed = _replay(suite, case, saved)
+    return Result(case["id"], saved["passed"], not failed,
+                  player.stale or saved["case"] != case, "; ".join(failed))
+
+
+def run_suite(suite: str, folder: Path, cases: list[dict] | None = None,
+              jobs: int = 1) -> list[Result]:
+    """In case order. A replay changes process-wide settings and stops the
+    clock, so cases run side by side only in separate processes."""
+    cases = SUITES[suite].load() if cases is None else cases
+    one = partial(_result, suite, Path(folder))
+    if min(jobs, len(cases)) < 2 or not any(_path(folder, suite, case).exists() for case in cases):
+        return [one(case) for case in cases]
+    with ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as pool:
+        return list(pool.map(one, cases, chunksize=4))
 
 
 def _run(name: str) -> list[Result]:
-    return run_documents(RECORDINGS) if name == DOCUMENTS else run_suite(name, RECORDINGS)
+    return run_documents(RECORDINGS) if name == DOCUMENTS else run_suite(
+        name, RECORDINGS, jobs=min(8, os.cpu_count() or 1))
 
 
 def scorecard(results_by_suite: dict[str, list[Result]]) -> str:
@@ -338,7 +356,9 @@ def scorecard(results_by_suite: dict[str, list[Result]]) -> str:
                                   if not r.now and not r.was]
         lists["Not recorded"] += [f"{suite}/{r.id}" for r in results if r.was is None]
     for title, items in lists.items():
-        if items:
+        if title == "Not recorded" and len(items) > 10:
+            lines += ["", f"**Not recorded:** {len(items)} cases"]
+        elif items:
             lines += ["", f"**{title}**", "", *(f"- {item}" for item in items)]
     return "\n".join(lines)
 
@@ -363,14 +383,14 @@ def main(argv: list[str] | None = None) -> int:
     from google import genai
 
     load_dotenv(ROOT / ".env")
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
-                          http_options=genai.types.HttpOptions(timeout=60_000))
+    connect = partial(genai.Client, api_key=os.environ["GEMINI_API_KEY"],
+                      http_options=genai.types.HttpOptions(timeout=60_000))
     if args.suite == DOCUMENTS:
-        record_documents(evaluate_documents.load_cases(), client, RECORDINGS,
+        record_documents(evaluate_documents.load_cases(), connect(), RECORDINGS,
                          max_calls=args.max_calls)
         return 0
     record_suite(args.suite, pick(SUITES[args.suite].load(), core=args.core, only=args.only),
-                 client, RECORDINGS, stale=args.stale, again=bool(args.only),
+                 connect, RECORDINGS, stale=args.stale, again=bool(args.only),
                  max_calls=args.max_calls)
     return 0
 

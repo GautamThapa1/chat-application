@@ -1,4 +1,4 @@
-.PHONY: proto back service auth records rag test
+.PHONY: proto back service auth records rag test evals
 
 proto:
 	uv run python -m grpc_tools.protoc -I backend/proto \
@@ -32,3 +32,7 @@ rag:
 
 test:
 	uv run pytest -n auto
+
+# Recorded Gemini answers against the real code: no key, no network.
+evals:
+	uv run python scripts/offline_evals.py run
