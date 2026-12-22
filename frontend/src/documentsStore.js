@@ -16,6 +16,7 @@ export function emptyDocuments() {
     uploading: "", // the name of the file on its way
     expanded: null, renaming: null, busyId: null, seq: 0,
     added: null, // {id, title, status, ...} or {title, error}: added from the chat
+    passage: null, // the open source: {loading}, {title, page, text} or {error}
   };
 }
 
@@ -123,7 +124,7 @@ export function createDocuments({
     const docs = state.documents;
     clearTimeout(searchTimer);
     if (docs.query) Object.assign(docs, { query: "", items: [], loaded: false });
-    Object.assign(docs, { open: false, notice: "", expanded: null, renaming: null });
+    Object.assign(docs, { open: false, notice: "", expanded: null, renaming: null, passage: null });
     schedule();
   }
 
@@ -221,6 +222,24 @@ export function createDocuments({
     if (agreed) await change(id, "", "DELETE");
   }
 
+  /** Show one passage of a document (a source in a reply). */
+  async function openPassage(id, chunkNo) {
+    const passage = { loading: true };
+    state.documents.passage = passage;
+    emit();
+    const answer = await request(`/api/documents/${id}/passages/${chunkNo}`);
+    if (!answer || state.documents.passage !== passage) return; // closed meanwhile
+    state.documents.passage = answer.data || {
+      error: answer.error === "Document not found." ? "This document was deleted." : answer.error,
+    };
+    emit();
+  }
+
+  function closePassage() {
+    state.documents.passage = null;
+    emit();
+  }
+
   const retryDocument = (id) => change(id, "/retry", "POST");
 
   function toggleDocument(id) {
@@ -239,7 +258,7 @@ export function createDocuments({
     load, close, reset, stop,
     actions: {
       openDocuments, searchDocuments, uploadDocument, renameDocument, deleteDocument,
-      addDocumentFromChat, dismissAdded,
+      addDocumentFromChat, dismissAdded, openPassage, closePassage,
       retryDocument, toggleDocument, editDocument,
       loadDocuments: load,
     },

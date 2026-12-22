@@ -1,13 +1,16 @@
-import { memo } from "react";
+import { memo, useContext } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { StoreContext } from "../StoreContext.js";
 
 // Replies can be steered by text the model read, so nothing here loads a remote
 // resource. Raw HTML is not rendered (do not add rehype-raw), and react-markdown
 // drops unsafe link protocols such as javascript:.
 // A citation is a numbered link with a title, `[1](url "article")`, written by
 // the server's code (backend/llm/citations.py; web_search.py writes `<url>`).
-const CITATION = /\[(\d+)\]\((?:<(https?:\/\/[^<>]*)>|(https?:\/\/[^\s)]+)) "((?:\\.|[^"\\])*)"\)/g;
+// `#doc-<document>-<passage>` is a passage of the user's own document: a button
+// that opens it here.
+const CITATION = /\[(\d+)\]\((?:<(https?:\/\/[^<>]*)>|(https?:\/\/[^\s)]+|#doc-\d+-\d+)) "((?:\\.|[^"\\])*)"\)/g;
 
 function citedSources(text) {
   const found = new Map();
@@ -17,6 +20,8 @@ function citedSources(text) {
   }
   return [...found.values()];
 }
+
+const passageOf = (url) => /^#doc-(\d+)-(\d+)$/.exec(url || "")?.slice(1).map(Number);
 
 const siteOf = (url) => {
   try {
@@ -29,13 +34,41 @@ const siteOf = (url) => {
 const isCitation = (title, children) => Boolean(title) && /^\d+$/.test(String(children));
 
 function Link({ node, children, ...props }) {
+  const { actions } = useContext(StoreContext);
   const cited = isCitation(props.title, children);
+  const passage = passageOf(props.href);
+  if (passage) {
+    return (
+      <button type="button" className="citation" title={props.title}
+        aria-label={`Source ${children}: ${props.title || "your document"}`}
+        onClick={() => void actions.openPassage(...passage)}>
+        {children}
+      </button>
+    );
+  }
   return (
     <a {...props} target="_blank" rel="noopener noreferrer"
       {...(cited ? { className: "citation", "aria-label": `Source ${children}: ${props.title}` } : {})}>
       {children}
     </a>
   );
+}
+
+function SourceRow({ source }) {
+  const { actions } = useContext(StoreContext);
+  const passage = passageOf(source.url);
+  const text = (
+    <>
+      <span className="source-n" aria-hidden="true">{source.n}</span>
+      <span className="source-text">
+        <span className="source-site">{passage ? "Your documents" : siteOf(source.url)}</span>
+        <span className="source-title">{source.title}</span>
+      </span>
+    </>
+  );
+  return passage
+    ? <button type="button" onClick={() => void actions.openPassage(...passage)}>{text}</button>
+    : <a href={source.url} target="_blank" rel="noopener noreferrer">{text}</a>;
 }
 
 /** The pill under a reply with citations: how many sources, listed on demand. */
@@ -51,13 +84,7 @@ function Sources({ sources }) {
       <ol>
         {sources.map((source) => (
           <li key={source.n}>
-            <a href={source.url} target="_blank" rel="noopener noreferrer">
-              <span className="source-n" aria-hidden="true">{source.n}</span>
-              <span className="source-text">
-                <span className="source-site">{siteOf(source.url)}</span>
-                <span className="source-title">{source.title}</span>
-              </span>
-            </a>
+            <SourceRow source={source} />
           </li>
         ))}
       </ol>

@@ -627,7 +627,7 @@ svg.icon {
 .markdown ul, .markdown ol { padding-left: 1.5em; }
 .markdown li + li { margin-top: 0.25em; }
 .markdown a { color: var(--accent); }
-.markdown a.citation {
+.markdown .citation {
   display: inline-block;
   min-width: 1.45em;
   margin: 0 1px;
@@ -641,7 +641,8 @@ svg.icon {
   text-decoration: none;
   vertical-align: 0.2em;
 }
-.markdown a.citation:hover { background: var(--active); }
+.markdown button.citation { border: 0; color: var(--accent); font-family: inherit; cursor: pointer; }
+.markdown .citation:hover { background: var(--active); }
 .sources { margin-top: 0.6em; font-size: 13.5px; }
 .sources summary {
   display: inline-block;
@@ -655,7 +656,8 @@ svg.icon {
 .sources summary::-webkit-details-marker { display: none; }
 .sources summary:hover, .sources[open] summary { background: var(--hover); color: var(--text); }
 .markdown .sources ol { display: grid; gap: 2px; margin: 8px 0 0; padding: 0; list-style: none; }
-.markdown .sources a {
+.markdown .sources li button { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.markdown .sources a, .markdown .sources li button {
   display: flex;
   gap: 10px;
   padding: 6px 8px;
@@ -663,7 +665,7 @@ svg.icon {
   color: var(--text);
   text-decoration: none;
 }
-.markdown .sources a:hover { background: var(--hover); }
+.markdown .sources a:hover, .markdown .sources li button:hover { background: var(--hover); }
 .source-n { flex: none; min-width: 1.4em; color: var(--muted); text-align: right; }
 .source-text { display: grid; min-width: 0; }
 .source-site { color: var(--muted); font-size: 12px; }
@@ -1115,6 +1117,10 @@ svg.icon {
 }
 
 .dialog p { margin: 0 0 20px; line-height: 1.55; }
+.dialog.passage { display: flex; flex-direction: column; width: min(100%, 620px); max-height: min(80vh, 720px); }
+.dialog.passage h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.dialog.passage .library-note { margin: 4px 0 0; }
+.dialog.passage .passage-text { overflow: auto; margin: 14px 0 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- Empty state ---------- */

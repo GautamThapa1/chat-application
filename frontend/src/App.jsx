@@ -8,6 +8,7 @@ import ConfirmDialog from "./components/ConfirmDialog.jsx";
 import DocumentsPanel from "./components/DocumentsPanel.jsx";
 import Icon from "./components/Icon.jsx";
 import LoadingScreen from "./components/LoadingScreen.jsx";
+import PassageDialog from "./components/PassageDialog.jsx";
 import PasswordPanel from "./components/PasswordPanel.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import Thread from "./components/Thread.jsx";
@@ -47,6 +48,7 @@ function ChatApp() {
           : state.password.open ? <PasswordPanel />
             : state.documents.open ? <DocumentsPanel /> : <><Thread /><Composer /></>}
       </section>
+      {state.documents.passage && <PassageDialog />}
       {state.confirm && <ConfirmDialog />}
     </div>
   );

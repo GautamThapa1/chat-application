@@ -223,6 +223,11 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
         ? json({ enabled: true, books: structuredClone(db.books), total: db.books.length })
         : json({ enabled: false, books: [], total: 0 });
     }
+    const passage = path.match(/^\/api\/documents\/(\d+\/)passages\/(\d+)$/);
+    if (passage) {
+      const found = db.passages?.[passage[1] + passage[2]];
+      return found ? json(found) : json({ detail: "Document not found." }, 404);
+    }
     const docs = path.match(/^\/api\/documents(?:\/(\d+)(\/retry)?)?(?:\?(.*))?$/);
     if (docs) {
       const [, id, retry, query] = docs;
@@ -5661,4 +5666,53 @@ test("documents from chat: the menu works by keyboard and Escape closes it", asy
   page.click(attachButton(page));
   fireEvent.pointerDown(document.body);
   assert.equal(menuItems(page).length, 0);
+});
+
+const FROM_DOCS = 'Rent is due on the fifth [1](#doc-7-0 "Lease.pdf · page 3"). So says the web '
+  + '[2](https://good.example/a "Page").';
+
+async function passagePage(passages) {
+  const page = await replyPage(FROM_DOCS);
+  Object.assign(page.db, { documents: [documentRow({ id: 7 })], passages });
+  return page;
+}
+
+test("a document source opens its passage as plain text", async () => {
+  const page = await passagePage({
+    "7/0": { title: "Lease.pdf", page: 3, text: "**Rent** is due\non the <b>fifth</b>." },
+  });
+  assert.equal(page.$("details.sources summary").textContent, "Sources · 2");
+  const badge = page.$(".markdown button.citation");
+  assert.equal(badge.getAttribute("aria-label"), "Source 1: Lease.pdf · page 3");
+  assert.equal(page.$$(".markdown a.citation").length, 1); // the web one is still a link
+  badge.focus();
+  page.click(badge);
+  assert.match(page.$(".dialog").textContent, /Loading/);
+  await tick(20);
+  const dialog = page.$(".dialog");
+  assert.match(dialog.textContent, /Lease\.pdf/);
+  assert.match(dialog.textContent, /Page 3/);
+  assert.equal(dialog.querySelector(".passage-text").textContent, "**Rent** is due\non the <b>fifth</b>.");
+  assert.equal(dialog.querySelectorAll("b, strong").length, 0);
+  fireEvent.keyDown(document.activeElement, { key: "Escape" });
+  assert.ok(!page.$(".dialog"));
+  assert.ok(document.activeElement === badge);
+});
+
+test("a document source in the Sources list opens it too", async () => {
+  const page = await passagePage({ "7/0": { title: "notes.txt", page: 0, text: "Hello" } });
+  const [row] = page.$$("details.sources li button");
+  assert.match(row.textContent, /Your documents.*Lease\.pdf · page 3/);
+  page.click(row);
+  await tick(20);
+  assert.doesNotMatch(page.$(".dialog").textContent, /Page/); // a file without pages
+  page.click(page.$(".dialog .passage-close"));
+  assert.ok(!page.$(".dialog"));
+});
+
+test("a source of a deleted document says so", async () => {
+  const page = await passagePage({});
+  page.click(page.$(".markdown button.citation"));
+  await tick(20);
+  assert.match(page.$(".dialog").textContent, /This document was deleted\./);
 });
