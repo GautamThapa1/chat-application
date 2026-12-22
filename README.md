@@ -280,7 +280,9 @@ into passages, asks Gemini for an embedding of each and keeps the vectors in
 ## 🖼 Attachments
 
 Attach up to 3 files to a message: PNG or JPEG images, or PDFs (text is optional
-when there is a file). The type is detected from the file contents, not the name.
+when there is a file). Use the attach button, paste a copied file or screenshot into the
+message box, or drag files onto the window; on the Documents screen a drop uploads them
+there instead. The type is detected from the file contents, not the name.
 
 - A PDF can have at most `MAX_PDF_PAGES` pages (10) and the same 4 MB size limit
   as an image. Password-protected and unreadable PDFs are refused with a message.

@@ -116,6 +116,13 @@ function DocumentLine() {
   );
 }
 
+/** The files in a paste, or none when it is really text: copied cells and rich
+ * text bring a picture of themselves along. A copied file may bring its name. */
+function pastedFiles(clipboard) {
+  const files = [...(clipboard?.files || [])];
+  return clipboard?.getData("text/html") && clipboard.getData("text/plain") ? [] : files;
+}
+
 export default function Composer() {
   const store = useStore();
   const { state, actions } = store;
@@ -197,6 +204,12 @@ export default function Composer() {
           aria-label="Message"
           value={state.input}
           onChange={(e) => actions.setInput(e.target.value)}
+          onPaste={(e) => {
+            const files = pastedFiles(e.clipboardData);
+            if (!files.length) return;
+            e.preventDefault();
+            void actions.uploadAttachments(files);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !touch && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

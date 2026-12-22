@@ -6,6 +6,7 @@ import AuthScreen from "./components/AuthScreen.jsx";
 import Composer from "./components/Composer.jsx";
 import ConfirmDialog from "./components/ConfirmDialog.jsx";
 import DocumentsPanel from "./components/DocumentsPanel.jsx";
+import FileDrop from "./components/FileDrop.jsx";
 import Icon from "./components/Icon.jsx";
 import LoadingScreen from "./components/LoadingScreen.jsx";
 import PassageDialog from "./components/PassageDialog.jsx";
@@ -55,6 +56,7 @@ function ChatApp() {
         {state.admin.open ? <AdminPanel />
           : state.password.open ? <PasswordPanel />
             : documentsShown ? <DocumentsPanel /> : <><Thread /><Composer /></>}
+        <FileDrop />
       </section>
       {state.documents.passage && <PassageDialog />}
       {state.confirm && <ConfirmDialog />}

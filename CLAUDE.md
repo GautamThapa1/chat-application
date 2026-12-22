@@ -576,6 +576,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `POST /api/admin/users/{id}/password` (auth's `ResetPassword`; not for an admin account) returns a
   random temporary password once and ends every session. Changing it afterwards is not forced, and
   a locked-out admin needs server access.
+- **Paste and drop:** files pasted into the message box (`pastedFiles`, `Composer.jsx`) or dropped anywhere
+  in the window (`FileDrop.jsx`) go through `uploadAttachments`; on the Documents screen a drop goes
+  to `uploadDocuments`. A paste that carries both HTML and text stays text (copied cells bring a picture).
 - **Closing News and Documents:** clicking the open one's button again, or its close button, goes to a
   new chat (`closeNews`, `startNewChat`); News also returns the sidebar to the chats.
 - **News tab** (read-only; shown while `NEWS_FEEDS` is set, which `GET /api/news` reports as

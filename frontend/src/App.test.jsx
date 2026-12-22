@@ -5792,3 +5792,114 @@ test("a source of a deleted document says so", async () => {
   await tick(20);
   assert.match(page.$(".dialog").textContent, /This document was deleted\./);
 });
+
+// ---------- Paste, and drag and drop ----------
+const pdfFile = (name = "bill.pdf") => new File(["%PDF-"], name, { type: "application/pdf" });
+const pngFile = (name = "image.png") => new File(["png"], name, { type: "image/png" });
+const uploadCount = (page) => (page.db.uploads || []).length;
+
+/** Paste into the message box. Returns false if the app took it over. */
+function paste(page, files, text = {}) {
+  let notPrevented;
+  act(() => {
+    notPrevented = fireEvent.paste(page.$("#input"), { clipboardData: {
+      files, types: [...Object.keys(text), ...(files.length ? ["Files"] : [])], getData: (type) => text[type] || "",
+    } });
+  });
+  return notPrevented;
+}
+
+function drag(type, target, files, more = {}) {
+  let notPrevented;
+  act(() => {
+    notPrevented = fireEvent[type](target, { dataTransfer: { files, types: files.length ? ["Files"] : ["text/plain"] }, ...more });
+  });
+  return notPrevented;
+}
+
+test("pasting a file into the message attaches it", async () => {
+  const page = await boot();
+  assert.equal(paste(page, [pngFile()]), false);
+  await tick(30);
+  assert.equal(uploadCount(page), 1);
+  assert.equal(page.$$(".attachment-chip").length, 1);
+});
+
+test("pasting a file copied with its name as text attaches it", async () => {
+  const page = await boot();
+  assert.equal(paste(page, [pdfFile()], { "text/plain": "bill.pdf" }), false);
+  await tick(30);
+  assert.equal(uploadCount(page), 1);
+});
+
+test("pasting text, or cells that also carry a picture, stays a text paste", async () => {
+  const page = await boot();
+  assert.equal(paste(page, [], { "text/plain": "hello" }), true);
+  assert.equal(paste(page, [pngFile()], { "text/plain": "a\tb", "text/html": "<table></table>" }), true);
+  await tick(30);
+  assert.equal(uploadCount(page), 0);
+});
+
+test("dropping files on the chat attaches them, with a hint while they are over it", async () => {
+  const page = await boot();
+  assert.ok(!page.$(".drop-hint"));
+  assert.equal(drag("dragOver", page.$(".chat"), [pdfFile()]), false);
+  assert.match(page.$(".drop-hint").textContent, /Drop to attach/);
+  drag("dragLeave", page.$(".chat"), [pdfFile()], { relatedTarget: null });
+  assert.ok(!page.$(".drop-hint"));
+  drag("dragOver", page.$(".chat"), [pdfFile()]);
+  assert.equal(drag("drop", page.$("#sidebar"), [pdfFile(), pngFile()]), false); // anywhere in the window
+  assert.ok(!page.$(".drop-hint"));
+  await tick(30);
+  assert.equal(uploadCount(page), 2);
+});
+
+test("a dropped file of another type is refused with the reason", async () => {
+  const page = await boot();
+  drag("drop", page.$(".chat"), [new File(["x"], "app.zip", { type: "application/zip" })]);
+  await tick(30);
+  assert.equal(uploadCount(page), 0);
+  assert.match(page.$(".chat").textContent, /app\.zip: only PNG, JPEG or PDF files can be attached\./);
+});
+
+test("dragging text or something from the page itself is left alone", async () => {
+  const page = await boot();
+  assert.equal(drag("dragOver", page.$(".chat"), []), true);
+  drag("dragStart", page.$(".chat"), [pngFile()]);
+  drag("dragOver", page.$(".chat"), [pngFile()]);
+  assert.ok(!page.$(".drop-hint"));
+  drag("drop", page.$(".chat"), [pngFile()]);
+  drag("dragEnd", page.$(".chat"), [pngFile()]);
+  await tick(30);
+  assert.equal(uploadCount(page), 0);
+});
+
+test("files dropped on the Documents screen are uploaded there, one after the other", async () => {
+  const page = await openDocs(docsDb([]));
+  drag("dragOver", page.$(".chat"), [pdfFile()]);
+  assert.match(page.$(".drop-hint").textContent, /Drop to upload/);
+  drag("drop", page.$(".chat"), [pdfFile("a.pdf"), pdfFile("b.pdf")]);
+  await tick(80);
+  assert.equal(docRows(page).length, 2);
+  assert.equal(uploadCount(page), 0);
+});
+
+test("a refused file among several dropped on Documents is named", async () => {
+  const page = await openDocs(docsDb([]));
+  const big = new File([new Uint8Array(4_000_001)], "big.pdf");
+  drag("drop", page.$(".chat"), [big, pdfFile("b.pdf")]);
+  await tick(80);
+  assert.equal(docRows(page).length, 1);
+  assert.match(page.$(".documents-panel .notice.error").textContent, /big\.pdf: Files can be up to 4 MB\./);
+});
+
+test("a file dropped on the password screen neither uploads nor leaves the app", async () => {
+  const page = await boot();
+  page.click(page.$("#open-password"));
+  await tick(10);
+  assert.equal(drag("dragOver", page.$(".chat"), [pdfFile()]), false);
+  assert.ok(!page.$(".drop-hint"));
+  assert.equal(drag("drop", page.$(".chat"), [pdfFile()]), false);
+  await tick(30);
+  assert.equal(uploadCount(page), 0);
+});

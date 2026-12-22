@@ -174,6 +174,23 @@ export function createDocuments({
     if (answer.data) await load({ quiet: true });
   }
 
+  /** Dropped files, one after the other; a refused one is named and the rest go on. */
+  async function uploadDocuments(files) {
+    if (files.length < 2) return uploadDocument(files[0]);
+    const started = generation();
+    const refused = [];
+    for (const file of files) {
+      await uploadDocument(file);
+      if (started !== generation()) return undefined;
+      if (state.documents.notice) refused.push(`${file.name}: ${state.documents.notice}`);
+    }
+    if (refused.length && state.documents.open) {
+      state.documents.notice = refused.join(" ");
+      emit();
+    }
+    return undefined;
+  }
+
   /** From the chat's attach button: the line above the input follows it. */
   async function addDocumentFromChat(file) {
     if (!file) return;
@@ -257,7 +274,7 @@ export function createDocuments({
   return {
     load, close, reset, stop,
     actions: {
-      openDocuments, searchDocuments, uploadDocument, renameDocument, deleteDocument,
+      openDocuments, searchDocuments, uploadDocument, uploadDocuments, renameDocument, deleteDocument,
       addDocumentFromChat, dismissAdded, openPassage, closePassage,
       retryDocument, toggleDocument, editDocument,
       loadDocuments: load,
