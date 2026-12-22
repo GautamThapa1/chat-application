@@ -88,6 +88,9 @@ VAPID_SUBJECT=mailto:you@example.com
 # Optional logging: LOG_LEVEL (default INFO), LOG_FORMAT text (default) or json
 LOG_LEVEL=INFO
 LOG_FORMAT=text
+# Documents: 1 lets users upload PDF, text and Markdown files (needs `make rag`
+# when run without Compose). Off by default.
+DOCUMENTS_ENABLED=0
 # Zone for log times (IANA name; default UTC). Compose and Render use Nepal time.
 LOG_TIMEZONE=Asia/Kathmandu
 ```

@@ -35,6 +35,9 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
     monkeypatch.setattr(main.records_pb2_grpc, "RecordsServiceStub",
                         Mock(return_value=fake_records_stub))
     monkeypatch.setenv("RECORDS_TARGET", "records:50052")
+    fake_rag_stub = object()
+    monkeypatch.setattr(main.rag_pb2_grpc, "RagServiceStub", Mock(return_value=fake_rag_stub))
+    monkeypatch.setenv("RAG_TARGET", "rag:50054")
     setup_logging = Mock()
     monkeypatch.setattr(main, "setup_logging", setup_logging)
     # Turns run in the web app (plan 3): a Gemini client and a sync chat channel.
@@ -59,8 +62,9 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
 
         assert app.state.auth_stub is fake_auth_stub
         assert app.state.records_stub is fake_records_stub
+        assert app.state.rag_stub is fake_rag_stub
         assert [c.args for c in fake_channel_factory.call_args_list] == [
-            ("service:50051",), ("auth:50053",), ("records:50052",)]
+            ("service:50051",), ("auth:50053",), ("records:50052",), ("rag:50054",)]
         assert fake_channel_factory.call_args_list[0].kwargs == {
             "options": main.GRPC_MESSAGE_OPTIONS}
         assert [c.args for c in fake_stub_factory.call_args_list] == [
@@ -72,7 +76,7 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
 
         assert fake_channel.close.await_count == 0
 
-    assert fake_channel.close.await_count == 3  # the chat, auth and records channels
+    assert fake_channel.close.await_count == 4  # the chat, auth, records and RAG channels
     assert fake_sync_channel.close.call_count == 2  # chat's and records' sync channels
     worker.stop.assert_called_once()
     reminders.stop.assert_called_once()
@@ -96,6 +100,7 @@ async def test_lifespan_requires_gemini_api_key(monkeypatch):
     )
     monkeypatch.setattr(main.auth_pb2_grpc, "AuthServiceStub", Mock(return_value=object()))
     monkeypatch.setattr(main.records_pb2_grpc, "RecordsServiceStub", Mock(return_value=object()))
+    monkeypatch.setattr(main.rag_pb2_grpc, "RagServiceStub", Mock(return_value=object()))
 
     with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
         async with main.lifespan(FastAPI()):

@@ -26,10 +26,10 @@ async def identity(request: Request) -> Identity:
     try:
         return await authenticate(request.app.state.auth_stub, token)
     except grpc.aio.AioRpcError as exc:
-        raise _http_error("AuthenticateSession", exc) from exc
+        raise http_error("AuthenticateSession", exc) from exc
 
 
-def _http_error(method: str, exc: grpc.aio.AioRpcError) -> HTTPException:
+def http_error(method: str, exc: grpc.aio.AioRpcError) -> HTTPException:
     log_rpc_failure(method, exc)
     status = {
         grpc.StatusCode.INVALID_ARGUMENT: 400,
@@ -49,7 +49,7 @@ async def call(request: Request, method: str, message, who: Identity | None = No
         return await getattr(request.app.state.records_stub, method)(
             message, metadata=internal_metadata(who.user_id, who.timezone))
     except grpc.aio.AioRpcError as exc:
-        raise _http_error(method, exc) from exc
+        raise http_error(method, exc) from exc
 
 
 async def forget_unparked(request: Request, who: Identity) -> None:

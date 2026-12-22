@@ -33,10 +33,10 @@ from backend.orchestrator import proposals, records_client
 from backend.orchestrator.llm_ports import RecordsAdapter
 from backend.orchestrator.news_worker import NewsWorker
 from backend.orchestrator.reminders_worker import ReminderWorker
-from backend.generated import auth_pb2_grpc, chat_pb2_grpc, records_pb2_grpc
+from backend.generated import auth_pb2_grpc, chat_pb2_grpc, rag_pb2_grpc, records_pb2_grpc
 from backend.orchestrator import (
     clear_cards,
-    attachments, auth, books, conversations, journal, memories, news, notes, record_proposals, records, reminders, tasks,
+    attachments, auth, books, conversations, documents, journal, memories, news, notes, record_proposals, records, reminders, tasks,
     trackers,
 )
 from backend.orchestrator.grpc_session import SessionStub
@@ -81,6 +81,11 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     records_channel = grpc.aio.insecure_channel(
         os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
     app.state.records_stub = records_pb2_grpc.RecordsServiceStub(records_channel)
+    # The RAG service: uploaded documents. Connects on first use, so the app
+    # starts and runs without it.
+    rag_channel = grpc.aio.insecure_channel(
+        os.getenv("RAG_TARGET", documents.DEFAULT_RAG_TARGET), options=GRPC_MESSAGE_OPTIONS)
+    app.state.rag_stub = rag_pb2_grpc.RagServiceStub(rag_channel)
     # Turns run here (plan 3): Gemini is called from this process only. The
     # library's ports run in worker threads, so they use a synchronous channel.
     sync_channel = grpc.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS)
@@ -125,6 +130,7 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
         records_sync_channel.close()
         sync_channel.close()
         gemini_client.close()
+        await rag_channel.close()
         await records_channel.close()
         await auth_channel.close()
         await channel.close()
@@ -211,6 +217,7 @@ app.include_router(journal.router)
 app.include_router(trackers.router)
 app.include_router(books.router)
 app.include_router(news.router)
+app.include_router(documents.router)
 app.include_router(record_proposals.router)
 app.include_router(clear_cards.router)
 app.include_router(memories.router)
