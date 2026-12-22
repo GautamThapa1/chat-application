@@ -31,3 +31,20 @@ def test_the_cases_are_complete():
     assert len(cases["unanswerable"]) >= 10
     for case in cases["answerable"]:  # each quote names exactly one passage
         assert sum(case["quote"] in page for page in pages) == 1, case["question"]
+
+
+def test_the_scores_and_what_search_returns_agree():
+    cases = {"documents": [{"title": "Lease", "pages": ["Rent is due.", "No dogs."]}],
+             "answerable": [{"question": "rent", "quote": "Rent"}], "unanswerable": ["cup"]}
+    axis = {"r": 0, "d": 1, "c": 2}
+
+    def embed(text, task_type):
+        word = next(w for w in ("dogs", "Rent", "rent", "cup") if w in text)
+        return [float(n == axis[word[0].lower()]) for n in range(768)]
+
+    before = ev.document_text.extract
+    scores = ev.collect(cases, embed)
+    (row,) = scores["answerable"]
+    assert row["expect"] == "Lease#1" and row["vector"][0] == ["Lease#1", 1.0]
+    assert ev.found(cases, embed) == {"rent": ["Lease#1"], "cup": []}
+    assert ev.document_text.extract is before  # put back

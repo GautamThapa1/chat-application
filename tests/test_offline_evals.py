@@ -156,3 +156,144 @@ def test_a_recording_holds_no_secret(tmp_path, monkeypatch):
     saved = (tmp_path / "routing" / "notes-a.json").read_text()
     assert "very-secret-key" not in saved and "test-internal-token" not in saved
     assert set(json.loads(saved)) == {"case", "model", "recorded_at", "passed", "calls", "vectors"}
+
+
+# --- whole agent turns -------------------------------------------------------
+
+def turn(case_id, message, expect, setup=None):
+    return {"id": case_id, "message": message, "expect": expect, "setup": setup or {}}
+
+
+MILK = turn("task-milk", "remind me to buy milk tomorrow", {"tools": ["create_task"], "tasks": 1})
+MILK_ANSWERS = (
+    [call("transfer_to_tasks", instruction="Add it.")],
+    [call("create_task", title="Buy milk", due_at_local="2026-12-23T09:00")],
+    [text("Task added.")],
+)
+WIFI = turn("note-wifi", "Save a note called Wifi: ask at the desk", {"tools": ["save_note"], "notes": 1})
+WIFI_ANSWERS = (
+    TO_NOTES, [call("save_note", title="Wifi", content="ask at the desk")], [text("Saved.")])
+
+
+def agents(folder, cases, *answers, **options):
+    return record(folder, cases, *answers, suite="agents", **options)
+
+
+def test_tomorrow_is_still_tomorrow_a_year_later(tmp_path):
+    with ev.replay.at(1_797_930_000):  # 2026-12-22
+        _, lines = agents(tmp_path, [MILK], *MILK_ANSWERS)
+    assert "task-milk: ok" in lines[0], lines
+    with ev.replay.at(1_830_000_000):  # 2027-12
+        (result,) = ev.run_suite("agents", tmp_path, [MILK])
+    assert (result.now, result.stale) == (True, False), result
+
+
+def test_each_case_starts_with_its_own_ids(tmp_path):
+    seeded = {"notes": [["Old", "text"]]}
+    first = turn("note-first", "Save a note called Wifi: ask at the desk", {"notes": 2}, seeded)
+    delete = turn("note-delete", "Delete my note called Old",
+                  {"tools": ["delete_note"], "notes": 1}, seeded)
+    _, lines = agents(tmp_path, [first, delete], *WIFI_ANSWERS, TO_NOTES,
+                      [call("search_notes", keyword="Old")], [call("delete_note", note_id=1)],
+                      [text("Press Delete on the card.")])
+    assert "ok" in lines[0] and "ok" in lines[1], lines
+    for cases in ([first, delete], [delete]):
+        assert all(r.now for r in ev.run_suite("agents", tmp_path, cases))
+
+
+def test_a_memory_search_replays_its_embedding(tmp_path):
+    case = turn("memory-find", "What do you remember about my allergy?",
+                {"tools": ["search_memories"], "reply_has": ["peanuts"]},
+                {"memories": [["Allergy", "peanuts"]]})
+    client, lines = agents(tmp_path, [case], [call("transfer_to_search", instruction="Look.")],
+                           [call("search_memories", keyword="allergy")], [text("Peanuts.")])
+    assert "ok" in lines[0], lines
+    saved = json.loads((tmp_path / "agents" / "memory-find.json").read_text())
+    assert len(saved["vectors"]) == 1 and client.calls == 4
+    (result,) = ev.run_suite("agents", tmp_path, [case])
+    assert (result.now, result.stale) == (True, False), result
+
+
+def test_a_broken_tool_is_a_regression_though_later_requests_changed(tmp_path, monkeypatch):
+    from backend.llm import gemini_chat
+
+    _, lines = agents(tmp_path, [WIFI], *WIFI_ANSWERS)
+    assert "ok" in lines[0], lines
+    from backend.orchestrator.llm_ports import RemoteData
+
+    def broken(self, *_, **__):
+        raise gemini_chat.ports.InvalidInput("Broken.")
+
+    monkeypatch.setattr(RemoteData, "run_turn_create", broken)
+    results = ev.run_suite("agents", tmp_path, [WIFI])
+    assert [r.id for r in ev.regressions(results)] == ["note-wifi"]
+    assert "InvalidInput: Broken." in results[0].reason
+
+
+def test_one_call_too_many_or_too_few_fails_with_a_reason(tmp_path):
+    agents(tmp_path, [WIFI], *WIFI_ANSWERS)
+    path = tmp_path / "agents" / "note-wifi.json"
+    saved = json.loads(path.read_text())
+    path.write_text(json.dumps(saved | {"calls": saved["calls"][:2]}))
+    (result,) = ev.run_suite("agents", tmp_path, [WIFI])
+    assert not result.now and "ran out of recorded answers" in result.reason
+    path.write_text(json.dumps(saved | {"calls": saved["calls"] + saved["calls"][-1:]}))
+    (result,) = ev.run_suite("agents", tmp_path, [WIFI])
+    assert not result.now and "1 recorded answers not used" in result.reason
+
+
+# --- document search ---------------------------------------------------------
+
+DOCS = {
+    "documents": [{"title": "Lease", "pages": ["The rent is due on the fifth.",
+                                               "Dogs are not allowed in the flat."]}],
+    "answerable": [{"question": "When must I pay my landlord?", "quote": "fifth"},
+                   {"question": "Are dogs allowed?", "quote": "Dogs"}],
+    "unanswerable": ["Who won the cup?"],
+}
+_MEANING = {"rent": 0, "landlord": 0, "ogs": 1, "cup": 2}
+
+
+class Embedder(Gemini):
+    """Texts about the same thing point the same way."""
+
+    def embed_content(self, *, model, contents, config):
+        self.calls += 1
+        axis = next(axis for word, axis in _MEANING.items() if word in str(contents))
+        return types.EmbedContentResponse(embeddings=[types.ContentEmbedding(
+            values=[1.0 if n == axis else 0.0 for n in range(768)])])
+
+
+def test_document_search_replays_without_gemini(tmp_path):
+    client = Embedder()
+    ev.record_documents(DOCS, client, tmp_path, delay=0, echo=lambda line: None)
+    assert client.calls == 5  # two passages, three questions
+    results = ev.run_documents(tmp_path, DOCS)
+    assert [(r.id, r.was, r.now, r.stale) for r in results] == [
+        ("When must I pay my landlord?", True, True, False),
+        ("Are dogs allowed?", True, True, False), ("Who won the cup?", True, True, False)]
+    assert client.calls == 5
+
+
+def test_a_worse_cutoff_is_a_regression(tmp_path, monkeypatch):
+    ev.record_documents(DOCS, Embedder(), tmp_path, delay=0, echo=lambda line: None)
+    monkeypatch.setattr(ev.evaluate_documents.search.limits, "min_score", lambda: 1.01)
+    worse = ev.regressions(ev.run_documents(tmp_path, DOCS))
+    assert [r.id for r in worse] == ["When must I pay my landlord?"]  # no word in common
+
+
+def test_a_new_question_or_passage_is_stale(tmp_path):
+    ev.record_documents(DOCS, Embedder(), tmp_path, delay=0, echo=lambda line: None)
+    more = {**DOCS, "unanswerable": ["Who won the cup?", "Who lost the cup?"]}
+    results = by_id(ev.run_documents(tmp_path, more))
+    assert results["Who lost the cup?"].was is None
+    assert results["Are dogs allowed?"].now is True
+    edited = {**DOCS, "documents": [{"title": "Lease", "pages": [
+        "The rent is due on the fifth.", "Dogs are not allowed."]}]}
+    results = ev.run_documents(tmp_path, edited)
+    assert all(r.stale for r in results) and ev.regressions(results) == []
+
+
+def test_documents_never_recorded_do_not_fail(tmp_path):
+    results = ev.run_documents(tmp_path, DOCS)
+    assert {r.was for r in results} == {None} and ev.regressions(results) == []

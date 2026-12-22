@@ -19,13 +19,19 @@ import re
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.rag import search  # noqa: E402
+from backend.llm.embeddings import (  # noqa: E402
+    DOCUMENT_TASK_TYPE, QUERY_TASK_TYPE, embedding_model,
+)
+from backend.rag import document_text, documents, search, store  # noqa: E402
+from backend.rag.vector_index import VectorIndex  # noqa: E402
+from backend.rag.worker import EMBED_INTERVAL, IndexWorker  # noqa: E402
 from backend.text_match import keyword_score  # noqa: E402
 from scripts.eval_budget import Budget, is_quota_error  # noqa: E402
 
@@ -58,14 +64,10 @@ def ranked(row: dict, side: str, min_score: float, min_keyword: float) -> list[s
     return {"vector": vector, "keyword": keyword, "both": search.merge(vector, keyword)}[side]
 
 
-def _live_embedder(budget: Budget):
-    from dotenv import load_dotenv
-    from google import genai
-
+def embedder(client, budget: Budget, delay: float = 0.7):
+    """embed(text, task type) with live Gemini. SystemExit when the budget or
+    the quota is used up: the indexing worker retries any ordinary error."""
     from backend.llm.embeddings import embed_text
-
-    load_dotenv(ROOT / ".env")
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
     def embed(text: str, task_type: str) -> list[float]:
         if not budget.allows():
@@ -78,55 +80,83 @@ def _live_embedder(budget: Budget):
                 raise SystemExit("Stopped: Gemini's quota is used up (429).") from None
             raise
         finally:
-            time.sleep(0.7)  # under 100 requests a minute
+            time.sleep(delay)  # under 100 requests a minute
 
     return embed
 
 
-def run(label: str, max_calls: int | None) -> Path:
+@contextmanager
+def _indexed(cases: dict, embed):
+    """The case documents in a temporary rag.db and an in-memory Qdrant:
+    (index, passages, {point id: "title#page"})."""
     from qdrant_client import QdrantClient
 
-    from backend.llm.embeddings import DOCUMENT_TASK_TYPE, QUERY_TASK_TYPE, embedding_model
-    from backend.rag import document_text, documents, store
-    from backend.rag.vector_index import VectorIndex
-    from backend.rag.worker import EMBED_INTERVAL, IndexWorker
-
-    cases, budget = load_cases(), Budget(max_calls)
-    embed = _live_embedder(budget)
+    extract, path = document_text.extract, store.DB_PATH
     index, clock = VectorIndex(QdrantClient(":memory:")), [time.time()]
-    # One passage per page, without building PDF files.
-    document_text.extract = lambda name, data: (
-        "pdf", len(json.loads(data)), list(enumerate(json.loads(data), 1)))
-    with tempfile.TemporaryDirectory() as folder:
-        store.DB_PATH = str(Path(folder) / "rag.db")
-        store.init_db()
-        for doc in cases["documents"]:
-            documents.add(1, doc["title"], json.dumps(doc["pages"]).encode())
-        worker = IndexWorker(index, lambda text: embed(text, DOCUMENT_TASK_TYPE),
-                             embedding_model(), clock=lambda: clock[0])
-        for _ in range(100):
-            worker.run_once()
-            clock[0] += EMBED_INTERVAL
-            if not documents.pending(1):
-                break
-        passages = documents.ready_passages(1)
-        assert len(passages) == sum(len(d["pages"]) for d in cases["documents"])
+    try:
+        # One passage per page, without building PDF files.
+        document_text.extract = lambda name, data: (
+            "pdf", len(json.loads(data)), list(enumerate(json.loads(data), 1)))
+        with tempfile.TemporaryDirectory() as folder:
+            store.DB_PATH = str(Path(folder) / "rag.db")
+            store.init_db()
+            for doc in cases["documents"]:
+                documents.add(1, doc["title"], json.dumps(doc["pages"]).encode())
+            worker = IndexWorker(index, lambda text: embed(text, DOCUMENT_TASK_TYPE),
+                                 embedding_model(), clock=lambda: clock[0])
+            for _ in range(100):
+                worker.run_once()
+                clock[0] += EMBED_INTERVAL
+                if not documents.pending(1):
+                    break
+            passages = documents.ready_passages(1)
+            assert len(passages) == sum(len(d["pages"]) for d in cases["documents"])
+            yield index, passages, {p["point_id"]: f"{p['title']}#{p['page']}" for p in passages}
+    finally:
+        document_text.extract, store.DB_PATH = extract, path
 
-    names = {p["point_id"]: f"{p['title']}#{p['page']}" for p in passages}
 
-    def scores(question: str) -> dict:
-        hits = index.search(1, embed(question, QUERY_TASK_TYPE), len(passages))
-        words = [(names[p["point_id"]], keyword_score(question, p["title"], p["text"]))
-                 for p in passages]
-        return {"question": question, "vector": [[names[i], round(s, 4)] for i, s in hits],
-                "keyword": sorted(([n, round(s, 4)] for n, s in words if s > 0),
-                                  key=lambda pair: -pair[1])}
+def expected(cases: dict, case: dict) -> str:
+    """The "title#page" that answers an answerable case."""
+    return next(f"{doc['title']}#{number}" for doc in cases["documents"]
+                for number, page in enumerate(doc["pages"], 1) if case["quote"] in page)
 
-    data = {"label": label, "model": embedding_model(), "answerable": [], "unanswerable": []}
-    for case in cases["answerable"]:
-        right = next(names[p["point_id"]] for p in passages if case["quote"] in p["text"])
-        data["answerable"].append(scores(case["question"]) | {"expect": right})
-    data["unanswerable"] = [scores(question) for question in cases["unanswerable"]]
+
+def collect(cases: dict, embed) -> dict:
+    """Every passage's score for every question, without cut-offs."""
+    with _indexed(cases, embed) as (index, passages, names):
+        def scores(question: str) -> dict:
+            hits = index.search(1, embed(question, QUERY_TASK_TYPE), len(passages))
+            words = [(names[p["point_id"]], keyword_score(question, p["title"], p["text"]))
+                     for p in passages]
+            return {"question": question, "vector": [[names[i], round(s, 4)] for i, s in hits],
+                    "keyword": sorted(([n, round(s, 4)] for n, s in words if s > 0),
+                                      key=lambda pair: -pair[1])}
+
+        return {
+            "answerable": [scores(case["question"]) | {"expect": expected(cases, case)}
+                           for case in cases["answerable"]],
+            "unanswerable": [scores(question) for question in cases["unanswerable"]],
+        }
+
+
+def found(cases: dict, embed, limit: int = 6) -> dict[str, list[str]]:
+    """What the service's own search returns for each question."""
+    questions = [case["question"] for case in cases["answerable"]] + cases["unanswerable"]
+    with _indexed(cases, embed) as (index, _, names):
+        return {question: [names[p["point_id"]] for p in search.search(
+            1, question, 0, limit, index, lambda text: embed(text, QUERY_TASK_TYPE))]
+            for question in questions}
+
+
+def run(label: str, max_calls: int | None) -> Path:
+    from dotenv import load_dotenv
+    from google import genai
+
+    load_dotenv(ROOT / ".env")
+    budget = Budget(max_calls)
+    embed = embedder(genai.Client(api_key=os.environ["GEMINI_API_KEY"]), budget)
+    data = {"label": label, "model": embedding_model()} | collect(load_cases(), embed)
     out = RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{re.sub(r'[^A-Za-z0-9_-]+', '-', label)}"
     out.mkdir(parents=True)
     (out / "scores.json").write_text(json.dumps(data, indent=1, ensure_ascii=False))

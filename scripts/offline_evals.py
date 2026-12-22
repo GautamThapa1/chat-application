@@ -29,18 +29,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from backend.chat import db, local_users  # noqa: E402
 from backend.chat.grpc_test_support import make_user  # noqa: E402
 from backend.llm import ports  # noqa: E402
+from backend.llm.embeddings import DOCUMENT_TASK_TYPE, embed_text  # noqa: E402
 from backend.llm.graph import book_question  # noqa: E402
 from backend.orchestrator import proposals as card_answers  # noqa: E402
 from backend.orchestrator import records_client  # noqa: E402
 from backend.orchestrator.llm_ports import RecordsAdapter  # noqa: E402
 from backend.records import store as records_store  # noqa: E402
-from scripts import eval_documents_port, evaluate_agents, evaluate_routing, replay  # noqa: E402
+from scripts import (  # noqa: E402
+    eval_documents_port, evaluate_agents, evaluate_documents, evaluate_routing, replay,
+)
 from scripts.eval_budget import NEWS_EVAL_FEED, Budget, is_quota_error, pick  # noqa: E402
 from tests.records_inprocess import InProcessStub  # noqa: E402
 
@@ -53,6 +58,9 @@ _SETTINGS = {
     "GEMINI_MAX_INPUT_TOKENS": "24000", "GEMINI_API_KEY": "", "TAVILY_API_KEY": "",
     "NEWS_FEEDS": NEWS_EVAL_FEED, "RECORDS_BOOKS_ENABLED": "1",
     "INTERNAL_SERVICE_TOKEN": "offline-evals",
+    # Empty: the shipped cut-offs and limits.
+    "DOCUMENT_MIN_SCORE": "", "DOCUMENT_MIN_KEYWORD": "",
+    "DOCUMENT_MAX_EMBEDS_PER_DAY": "", "DOCUMENT_USER_EMBEDS_PER_DAY": "",
 }
 
 
@@ -72,15 +80,27 @@ def regressions(results: Iterable[Result]) -> list[Result]:
 # --- one case ------------------------------------------------------------------
 
 @contextlib.contextmanager
+def _settings() -> Iterator[None]:
+    settings = _SETTINGS | {"DATABASE_KEY": secrets.token_hex(16)}
+    before = {name: os.environ.get(name) for name in settings}
+    os.environ.update(settings)
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+@contextlib.contextmanager
 def isolated(folder: Path) -> Iterator[int]:
     """Fresh chat and records databases with one user, records in this process;
-    every setting and default is put back."""
-    settings = _SETTINGS | {"DATABASE_KEY": secrets.token_hex(16)}
-    environ = {name: os.environ.get(name) for name in settings}
+    every default is put back."""
     paths = db.DB_PATH, records_store.DB_PATH
     before = (records_client._client, ports._default, ports._records, ports._documents,
               card_answers._backend, evaluate_agents._records_stub)
-    os.environ.update(settings)
     db.DB_PATH, records_store.DB_PATH = str(folder / "chat.db"), str(folder / "records.db")
     stub = InProcessStub()
     evaluate_agents._records_stub = stub
@@ -104,11 +124,6 @@ def isolated(folder: Path) -> Iterator[int]:
         ports.set_default_documents(documents)
         local_users.forget_cache()
         book_question._cache.clear()
-        for name, value in environ.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
 
 
 def _route(case: dict, client: Any, user_id: int) -> tuple[str, list[str]]:
@@ -120,6 +135,11 @@ def _route(case: dict, client: Any, user_id: int) -> tuple[str, list[str]]:
     return record["error"], ["routed to " + evaluate_routing._route_text(record["agents"])]
 
 
+def _turn(case: dict, client: Any, user_id: int) -> tuple[str, list[str]]:
+    record = asyncio.run(evaluate_agents.run_case(case, client, client.aio, MODEL, user_id))
+    return record["error"], evaluate_agents.failed_checks(case["expect"], record)
+
+
 @dataclass
 class Suite:
     load: Callable[[], list[dict]]
@@ -129,24 +149,29 @@ class Suite:
 
 SUITES = {
     "routing": Suite(evaluate_routing.load_cases, _route, 4.5),
+    "agents": Suite(evaluate_agents.load_cases, _turn, 12.0),
 }
+
+
+DOCUMENTS = "documents"  # one recording for all its questions: see record_documents
+NAMES = (*SUITES, DOCUMENTS)
 
 
 def _play(suite: str, case: dict, client: Any, moment: int) -> tuple[str, list[str]]:
     with tempfile.TemporaryDirectory() as folder, replay.at(moment), \
-            isolated(Path(folder)) as user_id:
+            _settings(), isolated(Path(folder)) as user_id:
         return SUITES[suite].run(case, client, user_id)
 
 
 def _replay(suite: str, case: dict, saved: dict) -> tuple[replay.Player, list[str]]:
     player = replay.Player(saved["calls"], saved["vectors"])
     error, failed = _play(suite, case, player, saved["recorded_at"])
+    if error:
+        failed = [error]
     if player.missing:
         failed = ["ran out of recorded answers", *failed]
     elif player.unused():
         failed = [f"{player.unused()} recorded answers not used", *failed]
-    elif error:
-        failed = [error]
     return player, failed
 
 
@@ -210,6 +235,72 @@ def record_suite(suite: str, cases: list[dict], client: Any, folder: Path, *,
     echo(f"Calls: {budget.used}")
 
 
+# --- document search ----------------------------------------------------------------
+# One recording for all questions: vectors in documents.npz, the rest beside it.
+
+class _PassageMissing(BaseException):
+    """Not an Exception: the indexing worker would retry it."""
+
+
+def _questions_passed(cases: dict, embed: Callable) -> dict[str, bool]:
+    found = evaluate_documents.found(cases, embed)
+    passed = {case["question"]: evaluate_documents.expected(cases, case)
+              in found[case["question"]][:5] for case in cases["answerable"]}
+    return passed | {question: not found[question] for question in cases["unanswerable"]}
+
+
+def record_documents(cases: dict, client: Any, folder: Path, *, max_calls: int | None = None,
+                     delay: float = 0.7, echo: Callable[[str], None] = print) -> None:
+    recorder, budget = replay.Recorder(client), Budget(max_calls)
+    try:
+        with _settings():
+            passed = _questions_passed(
+                cases, evaluate_documents.embedder(recorder, budget, delay))
+    except SystemExit as stopped:
+        echo(f"{stopped} Nothing was saved.")
+        return
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    vectors = np.array(list(recorder.vectors.values()), dtype=np.float32)
+    with open(folder / "documents.part", "wb") as part:
+        np.savez_compressed(part, vectors=vectors)
+    os.replace(folder / "documents.part", folder / "documents.npz")
+    _save(folder / "documents.json", {
+        "model": _SETTINGS["GEMINI_EMBEDDING_MODEL"], "recorded_at": int(time.time()),
+        "passed": passed, "keys": list(recorder.vectors)})
+    echo(f"{sum(passed.values())} of {len(passed)} questions pass. Calls: {budget.used}")
+
+
+def run_documents(folder: Path, cases: dict | None = None) -> list[Result]:
+    cases = cases or evaluate_documents.load_cases()
+    questions = [case["question"] for case in cases["answerable"]] + cases["unanswerable"]
+    saved = _load(Path(folder) / "documents.json")
+    if saved is None:
+        return [Result(question, None, False, reason="not recorded") for question in questions]
+    with np.load(Path(folder) / "documents.npz") as stored:
+        player = replay.Player([], dict(zip(saved["keys"], stored["vectors"].tolist())))
+    unknown: set[str] = set()
+
+    def embed(text: str, task_type: str) -> list[float]:
+        try:
+            return embed_text(player, text, task_type=task_type)
+        except replay.NoRecording:
+            if task_type == DOCUMENT_TASK_TYPE:
+                raise _PassageMissing from None
+            unknown.add(text)
+            raise
+
+    try:
+        with _settings():
+            now = _questions_passed(cases, embed)
+    except _PassageMissing:
+        return [Result(question, saved["passed"].get(question), False, True,
+                       "a document changed since the recording") for question in questions]
+    return [Result(question, None if question in unknown else saved["passed"].get(question),
+                   now[question], reason="" if now[question] else "wrong passages found")
+            for question in questions]
+
+
 # --- replaying and reporting -------------------------------------------------------
 
 def run_suite(suite: str, folder: Path, cases: list[dict] | None = None) -> list[Result]:
@@ -223,6 +314,10 @@ def run_suite(suite: str, folder: Path, cases: list[dict] | None = None) -> list
         results.append(Result(case["id"], saved["passed"], not failed,
                               player.stale or saved["case"] != case, "; ".join(failed)))
     return results
+
+
+def _run(name: str) -> list[Result]:
+    return run_documents(RECORDINGS) if name == DOCUMENTS else run_suite(name, RECORDINGS)
 
 
 def scorecard(results_by_suite: dict[str, list[Result]]) -> str:
@@ -252,17 +347,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     runs = commands.add_parser("run", help="replay the recordings (no API call)")
-    runs.add_argument("--suite", choices=SUITES)
+    runs.add_argument("--suite", choices=NAMES)
     records = commands.add_parser("record", help="record from live Gemini")
-    records.add_argument("--suite", choices=SUITES, required=True)
+    records.add_argument("--suite", choices=NAMES, required=True)
     records.add_argument("--core", action="store_true")
     records.add_argument("--only", help="record these again: id prefixes, comma separated")
     records.add_argument("--stale", action="store_true")
     records.add_argument("--max-calls", type=int)
     args = parser.parse_args(argv)
     if args.command == "run":
-        results = {name: run_suite(name, RECORDINGS)
-                   for name in ([args.suite] if args.suite else SUITES)}
+        results = {name: _run(name) for name in ([args.suite] if args.suite else NAMES)}
         print(scorecard(results))
         return int(any(regressions(found) for found in results.values()))
     from dotenv import load_dotenv
@@ -271,6 +365,10 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv(ROOT / ".env")
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
                           http_options=genai.types.HttpOptions(timeout=60_000))
+    if args.suite == DOCUMENTS:
+        record_documents(evaluate_documents.load_cases(), client, RECORDINGS,
+                         max_calls=args.max_calls)
+        return 0
     record_suite(args.suite, pick(SUITES[args.suite].load(), core=args.core, only=args.only),
                  client, RECORDINGS, stale=args.stale, again=bool(args.only),
                  max_calls=args.max_calls)
