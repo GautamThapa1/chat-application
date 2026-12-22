@@ -51,7 +51,7 @@ class StoredIndex:
         rows = store.read(lambda conn: conn.execute(
             """SELECT c.point_id, c.vector
                  FROM document_chunks c JOIN documents d ON d.id = c.document_id
-                WHERE c.user_id = ? AND c.vector_model = ? AND length(c.vector) = ?
+                WHERE d.replaces IS NULL AND c.user_id = ? AND c.vector_model = ? AND length(c.vector) = ?
                   AND (? IS NULL OR d.document_key = ?) ORDER BY c.id""",
             (user_id, self._model, query.nbytes, document_key, document_key)).fetchall())
         if not rows:

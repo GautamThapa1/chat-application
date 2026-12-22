@@ -46,8 +46,9 @@ def init_db() -> None:
             data BLOB NOT NULL)"""), write=True)
 
 
-def keep(user_id: int, document_key: str, data: bytes) -> bool:
-    """Keep a document's file. False: there is no room for it."""
+def keep(user_id: int, document_key: str, data: bytes, instead_of: str = "") -> bool:
+    """Keep a document's file. False: there is no room for it, even once the file
+    of the document `instead_of` is gone."""
     def work(conn):
         if conn.execute("SELECT 1 FROM files WHERE document_key = ?",
                         (document_key,)).fetchone():
@@ -56,7 +57,7 @@ def keep(user_id: int, document_key: str, data: bytes) -> bool:
         total, own = conn.execute(
             """SELECT COALESCE(SUM(size_bytes), 0),
                       COALESCE(SUM(CASE WHEN user_id = ? THEN size_bytes END), 0)
-                 FROM files""", (user_id,)).fetchone()
+                 FROM files WHERE document_key != ?""", (user_id, instead_of)).fetchone()
         if own + len(data) > limits.user_file_bytes() \
                 or total + len(data) > limits.total_file_bytes():
             return False

@@ -47,6 +47,11 @@ class RagServiceStub:
                 request_serializer=rag__pb2.ListDocumentsRequest.SerializeToString,
                 response_deserializer=rag__pb2.Documents.FromString,
                 _registered_method=True)
+        self.ReplaceDocument = channel.unary_unary(
+                '/rag.RagService/ReplaceDocument',
+                request_serializer=rag__pb2.ReplaceDocumentRequest.SerializeToString,
+                response_deserializer=rag__pb2.Document.FromString,
+                _registered_method=True)
         self.RenameDocument = channel.unary_unary(
                 '/rag.RagService/RenameDocument',
                 request_serializer=rag__pb2.RenameDocumentRequest.SerializeToString,
@@ -111,6 +116,15 @@ class RagServiceServicer:
 
     def ListDocuments(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReplaceDocument(self, request, context):
+        """A newer version of a document. The old one answers until this is ready and
+        stays if it is refused or fails; the answer is the document to show. The
+        new version has an id of its own, which Retry and Delete also take.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -186,6 +200,11 @@ def add_RagServiceServicer_to_server(servicer, server):
                     servicer.ListDocuments,
                     request_deserializer=rag__pb2.ListDocumentsRequest.FromString,
                     response_serializer=rag__pb2.Documents.SerializeToString,
+            ),
+            'ReplaceDocument': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReplaceDocument,
+                    request_deserializer=rag__pb2.ReplaceDocumentRequest.FromString,
+                    response_serializer=rag__pb2.Document.SerializeToString,
             ),
             'RenameDocument': grpc.unary_unary_rpc_method_handler(
                     servicer.RenameDocument,
@@ -290,6 +309,33 @@ class RagService:
             '/rag.RagService/ListDocuments',
             rag__pb2.ListDocumentsRequest.SerializeToString,
             rag__pb2.Documents.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReplaceDocument(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/ReplaceDocument',
+            rag__pb2.ReplaceDocumentRequest.SerializeToString,
+            rag__pb2.Document.FromString,
             options,
             channel_credentials,
             insecure,

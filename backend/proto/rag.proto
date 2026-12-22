@@ -11,6 +11,10 @@ service RagService {
   // same content again returns the document already there, so a retry is safe.
   rpc AddDocument(AddDocumentRequest) returns (Document);
   rpc ListDocuments(ListDocumentsRequest) returns (Documents);
+  // A newer version of a document. The old one answers until this is ready and
+  // stays if it is refused or fails; the answer is the document to show. The
+  // new version has an id of its own, which Retry and Delete also take.
+  rpc ReplaceDocument(ReplaceDocumentRequest) returns (Document);
   rpc RenameDocument(RenameDocumentRequest) returns (Document);
   rpc DeleteDocument(DocumentRef) returns (Deleted);
   // Index a failed document again; any other is returned as it is.
@@ -46,6 +50,20 @@ message Document {
   string created_at = 9;  // UTC, YYYY-MM-DD HH:MM:SS
   int32 embed_calls = 10;  // embedding calls Gemini answered for it
   bool has_file = 11;  // GetDocumentFile can answer
+  Replacement replacement = 12;  // a newer version on its way
+}
+
+message Replacement {
+  int64 id = 1;
+  string status = 2;  // uploaded, indexing or failed
+  int32 chunks = 3;
+  int32 chunks_done = 4;
+}
+
+message ReplaceDocumentRequest {
+  int64 document_id = 1;
+  string filename = 2;
+  bytes data = 3;
 }
 
 message DocumentFile {

@@ -56,7 +56,11 @@ def _document(doc) -> dict:
     return {"id": doc.id, "title": doc.title, "kind": doc.kind, "pages": doc.pages,
             "size_bytes": doc.size_bytes, "status": doc.status, "chunks": doc.chunks,
             "chunks_done": doc.chunks_done, "created_at": doc.created_at,
-            "embed_calls": doc.embed_calls, "has_file": doc.has_file}
+            "embed_calls": doc.embed_calls, "has_file": doc.has_file,
+            "replacement": {"id": doc.replacement.id, "status": doc.replacement.status,
+                            "chunks": doc.replacement.chunks,
+                            "chunks_done": doc.replacement.chunks_done}
+            if doc.HasField("replacement") else None}
 
 
 @router.get("")
@@ -72,10 +76,11 @@ async def list_documents(request: Request, query: str = Query("", max_length=200
             "total": found.total}
 
 
-@router.post("", status_code=201)
-@limiter.limit("20 per 15 minutes")
-async def upload_document(request: Request):
-    who = await _identity(request)
+_upload_limit = limiter.shared_limit("20 per 15 minutes", scope="document-uploads")
+
+
+async def _uploaded_file(request: Request) -> tuple[str, bytes]:
+    """(name, bytes) of the one file in the request's bounded body."""
     limit = _max_bytes()
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit + MULTIPART_OVERHEAD:
@@ -92,8 +97,27 @@ async def upload_document(request: Request):
     name = name.replace("\\", "/").rsplit("/", 1)[-1]
     if len(name) > MAX_FILENAME_CHARS:
         name = name[:MAX_FILENAME_CHARS - 10] + name[-10:]
+    return name, data
+
+
+@router.post("", status_code=201)
+@_upload_limit
+async def upload_document(request: Request):
+    who = await _identity(request)
+    name, data = await _uploaded_file(request)
     return _document(await _call(request, "AddDocument", rag_pb2.AddDocumentRequest(
         filename=name, data=data), who, UPLOAD_TIMEOUT_SECONDS))
+
+
+@router.put("/{document_id}/file")
+@_upload_limit
+async def replace_document(request: Request, document_id: int = Path(gt=0)):
+    who = await _identity(request)
+    name, data = await _uploaded_file(request)
+    shown = _document(await _call(request, "ReplaceDocument", rag_pb2.ReplaceDocumentRequest(
+        document_id=document_id, filename=name, data=data), who, UPLOAD_TIMEOUT_SECONDS))
+    await records.forget_unparked(request, who)  # saved graph states may quote the old one
+    return shown
 
 
 @router.patch("/{document_id}")

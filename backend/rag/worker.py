@@ -11,7 +11,7 @@ import time
 from typing import Callable
 
 from backend.llm.embeddings import note_embedding_text
-from backend.rag import documents
+from backend.rag import documents, files
 from backend.rag.index import WrongSize
 
 logger = logging.getLogger(__name__)
@@ -93,8 +93,12 @@ class IndexWorker:
                 if not points:
                     return True
                 self._index.upsert(points)
-                if documents.mark_indexed([p["id"] for p in points]) < len(points):
+                found, replaced = documents.mark_indexed([p["id"] for p in points])
+                if found < len(points):
                     self._reconcile.set()  # one was deleted meanwhile
+                for key in replaced:
+                    files.forget(key)
+                    self._index.delete_document(key)
         except WrongSize:
             self._disabled = True
             logger.error("The Qdrant collection has another vector size; indexing is off.")

@@ -207,3 +207,30 @@ def test_a_pdf_is_only_ever_downloaded_never_shown_inline(on, rag_port):
     assert other.get(f"/api/documents/{doc['id']}/file").status_code == 404
     api.cookies.clear()
     assert api.get(f"/api/documents/{doc['id']}/file").status_code == 401
+
+
+def test_replace_answers_the_document_with_its_new_version(on, rag_port):
+    api, chat = client(rag_port)
+    doc = upload(api).json()
+    assert doc["replacement"] is None
+    put = lambda data, i=doc["id"]: api.put(  # noqa: E731
+        f"/api/documents/{i}/file", files={"file": ("b.txt", data, "text/plain")})
+    # Not indexed yet, so it answers nothing: replaced at once.
+    new = put(b"newer words").json()
+    assert (new["title"], new["replacement"], new["id"] != doc["id"]) == ("a.txt", None, True)
+    chat.ForgetUnparked.assert_awaited_once()
+    store.write(lambda conn: conn.execute("UPDATE documents SET status = 'ready'"))
+    waiting = put(b"newest words", new["id"]).json()
+    assert waiting["id"] == new["id"]
+    assert {k: v for k, v in waiting["replacement"].items() if k != "id"} \
+        == {"status": "uploaded", "chunks": 1, "chunks_done": 0}
+    same = put(b"newer words", new["id"])
+    assert (same.status_code, same.json()["detail"]) == (400, "This is the same file.")
+    gone = api.get(f"/api/documents/{doc['id']}/passages/0")
+    assert (gone.status_code, gone.json()["detail"]) \
+        == (404, "This document was replaced by a newer version.")
+    assert put(b"", new["id"]).status_code == 400
+    assert put(b"x" * 4_200_000, new["id"]).status_code == 413
+    other, _ = client(rag_port, user_id=8)
+    assert other.put(f"/api/documents/{new['id']}/file",
+                     files={"file": ("b.txt", b"z", "text/plain")}).status_code == 404

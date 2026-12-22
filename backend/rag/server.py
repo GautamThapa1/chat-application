@@ -94,9 +94,21 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
                            request.document_id, request.title)
 
     async def DeleteDocument(self, request, context):
-        key = await _call(context, documents.delete, current_user_id(), request.document_id)
-        await asyncio.to_thread(self._forget_points, key)
+        for key in await _call(context, documents.delete, current_user_id(), request.document_id):
+            await asyncio.to_thread(self._forget_points, key)
         return rag_pb2.Deleted()
+
+    async def ReplaceDocument(self, request, context):
+        def work(user_id):
+            shown, new_key, removed = documents.replace(
+                user_id, request.document_id, request.filename, request.data)
+            for key in removed:
+                self._forget_points(key)
+            if request.data.startswith(b"%PDF-"):
+                files.keep(user_id, new_key, request.data, instead_of=shown["document_key"])
+            return _documents([shown])[0]
+
+        return await _call(context, work, current_user_id())
 
     async def RetryDocument(self, request, context):
         return await _call(context, _one(documents.retry), current_user_id(),

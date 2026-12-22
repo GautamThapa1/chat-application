@@ -58,13 +58,25 @@ _SCHEMA = (
         count INTEGER NOT NULL,  -- indexing calls: the daily limits use these alone
         questions INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, user_id))""",
+    # Ids that sources in old replies still name.
+    """CREATE TABLE IF NOT EXISTS replaced_documents (
+        old_id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        new_id INTEGER NOT NULL)""",
 )
+
+# A new version waits as a row of its own whose `replaces` names the document it
+# will take over from; until then no list, count or search shows it.
+_SHOWN = "d.replaces IS NULL"
 
 _SELECT = """SELECT d.*,
     (SELECT COUNT(*) FROM document_chunks c WHERE c.document_id = d.id) AS chunks,
     (SELECT COUNT(*) FROM document_chunks c
-      WHERE c.document_id = d.id AND c.indexed = 1) AS chunks_done
-    FROM documents d"""
+      WHERE c.document_id = d.id AND c.indexed = 1) AS chunks_done,
+    r.id AS new_id, r.status AS new_status,
+    (SELECT COUNT(*) FROM document_chunks c WHERE c.document_id = r.id) AS new_chunks,
+    (SELECT COUNT(c.vector) FROM document_chunks c WHERE c.document_id = r.id) AS new_done
+    FROM documents d LEFT JOIN documents r ON r.replaces = d.id"""
 _FIELDS = ("id", "title", "kind", "pages", "size_bytes", "status", "chunks", "chunks_done",
            "created_at", "embed_calls", "document_key")
 
@@ -78,30 +90,47 @@ def create_tables(conn) -> None:
             SELECT COUNT(c.vector) + COALESCE(SUM(c.attempts), 0)
             FROM document_chunks c WHERE c.document_id = documents.id)""")
     _add_column(conn, "embed_usage", "questions")
+    _add_column(conn, "documents", "replaces", "INTEGER")
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS documents_replaces
+                    ON documents (replaces) WHERE replaces IS NOT NULL""")
 
 
-def _add_column(conn, table: str, column: str) -> bool:
+def _add_column(conn, table: str, column: str,
+                kind: str = "INTEGER NOT NULL DEFAULT 0") -> bool:
     if column in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
         return False
-    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     return True
 
 
 def _document(row) -> dict:
-    return {name: row[name] for name in _FIELDS}
+    waiting = None if row["new_id"] is None else {
+        "id": row["new_id"], "status": row["new_status"], "chunks": row["new_chunks"],
+        "chunks_done": row["new_done"]}
+    return {name: row[name] for name in _FIELDS} | {"replacement": waiting}
+
+
+def _missing(conn, user_id: int, document_id: int) -> store.NotFound:
+    replaced = conn.execute("SELECT 1 FROM replaced_documents WHERE old_id = ? AND user_id = ?",
+                            (document_id, user_id)).fetchone()
+    return store.NotFound("This document was replaced by a newer version." if replaced
+                          else "Document not found.")
 
 
 def _get(conn, user_id: int, document_id: int) -> dict:
     row = conn.execute(f"{_SELECT} WHERE d.id = ? AND d.user_id = ?",
                        (document_id, user_id)).fetchone()
     if row is None:
-        raise store.NotFound("Document not found.")
+        raise _missing(conn, user_id, document_id)
     return _document(row)
 
 
 def _same_content(conn, user_id: int, content_hash: str) -> dict | None:
     row = conn.execute(f"{_SELECT} WHERE d.user_id = ? AND d.content_hash = ?",
                        (user_id, content_hash)).fetchone()
+    if row and row["replaces"]:
+        raise store.InvalidInput(
+            "This file is already being added as a new version of another document.")
     return _document(row) if row else None
 
 
@@ -117,58 +146,157 @@ def _file_title(filename: str) -> str:
     return _clean_title(name) or "Document"
 
 
-def add(user_id: int, filename: str, data: bytes) -> dict:
-    """Store the file's text, or return the document that already has it."""
+def _hash(data: bytes) -> str:
     if len(data) > limits.max_bytes():
         raise store.InvalidInput("This file is too large.")
-    content_hash = hashlib.sha256(data).hexdigest()
-    existing = store.read(lambda conn: _same_content(conn, user_id, content_hash))
-    if existing is not None:
-        return existing
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_file(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, str]]]:
+    """(kind, pages, [(page, passage)])"""
     kind, pages, texts = document_text.extract(filename, data)
     chunks = [(page, chunk) for page, text in texts
               for chunk in split_text(text, limits.CHUNK_CHARS, limits.CHUNK_OVERLAP)]
     if len(chunks) > limits.max_chunks():
         raise store.InvalidInput(document_text.TOO_LONG)
+    return kind, pages, chunks
+
+
+def _check_room(conn, user_id: int, new: int, instead_of: int = 0) -> None:
+    """Room for `new` passages, once those of the document `instead_of` (and of a
+    version waiting to replace it) are gone."""
+    # Counted over all users: how much room is left, never whose it is.
+    total, own = conn.execute(
+        """SELECT COUNT(*), COALESCE(SUM(c.user_id = ?), 0)
+             FROM document_chunks c JOIN documents d ON d.id = c.document_id
+            WHERE d.id != ? AND COALESCE(d.replaces, 0) != ?""",
+        (user_id, instead_of, instead_of or -1)).fetchone()
+    if own + new > limits.max_chunks_per_user():
+        raise store.InvalidInput(
+            "Your document storage is full. Delete a document to add another.")
+    if total + new > limits.max_total_chunks():
+        raise store.InvalidInput("Document storage is full.")
+
+
+def _insert(conn, user_id: int, title: str, kind: str, pages: int, size: int,
+            content_hash: str, chunks: list[tuple[int, str]], replaces: int | None = None) -> int:
+    document_id = conn.execute(
+        """INSERT INTO documents (document_key, user_id, title, kind, pages, size_bytes,
+                                  status, content_hash, replaces)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), user_id, title, kind, pages, size,
+         "uploaded" if chunks else "no_text", content_hash, replaces)).lastrowid
+    conn.executemany(
+        """INSERT INTO document_chunks (point_id, document_id, user_id, chunk_no, page, text)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        [(str(uuid.uuid4()), document_id, user_id, number, page, text)
+         for number, (page, text) in enumerate(chunks)])
+    return document_id
+
+
+def add(user_id: int, filename: str, data: bytes) -> dict:
+    """Store the file's text, or return the document that already has it."""
+    content_hash = _hash(data)
+    existing = store.read(lambda conn: _same_content(conn, user_id, content_hash))
+    if existing is not None:
+        return existing
+    kind, pages, chunks = _read_file(filename, data)
 
     def work(conn):
         found = _same_content(conn, user_id, content_hash)
         if found is not None:  # uploaded twice at once
             return found
-        owned = conn.execute("SELECT COUNT(*) FROM documents WHERE user_id = ?",
+        owned = conn.execute(f"SELECT COUNT(*) FROM documents d WHERE user_id = ? AND {_SHOWN}",
                              (user_id,)).fetchone()[0]
         if owned >= limits.max_per_user():
             raise store.InvalidInput(
                 f"You have reached the limit of {limits.max_per_user()} documents.")
-        used = conn.execute("SELECT COUNT(*) FROM document_chunks WHERE user_id = ?",
-                            (user_id,)).fetchone()[0]
-        if used + len(chunks) > limits.max_chunks_per_user():
-            raise store.InvalidInput(
-                "Your document storage is full. Delete a document to add another.")
-        # Counted over all users: how much room is left, never whose it is.
-        total = conn.execute("SELECT COUNT(*) FROM document_chunks").fetchone()[0]
-        if total + len(chunks) > limits.max_total_chunks():
-            raise store.InvalidInput("Document storage is full.")
-        document_id = conn.execute(
-            """INSERT INTO documents (document_key, user_id, title, kind, pages, size_bytes,
-                                      status, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (str(uuid.uuid4()), user_id, _file_title(filename), kind, pages, len(data),
-             "uploaded" if chunks else "no_text", content_hash)).lastrowid
-        conn.executemany(
-            """INSERT INTO document_chunks (point_id, document_id, user_id, chunk_no, page, text)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            [(str(uuid.uuid4()), document_id, user_id, number, page, text)
-             for number, (page, text) in enumerate(chunks)])
-        return _get(conn, user_id, document_id)
+        _check_room(conn, user_id, len(chunks))
+        return _get(conn, user_id, _insert(conn, user_id, _file_title(filename), kind, pages,
+                                           len(data), content_hash, chunks))
 
     return store.write(work)
+
+
+def replace(user_id: int, document_id: int, filename: str,
+            data: bytes) -> tuple[dict, str, list[str]]:
+    """Queue a newer version of a document; the old one answers until that is
+    ready. One that answers nothing (not `ready`) is replaced at once. Returns
+    (the document to show, the new version's key, the keys of what was removed)."""
+    content_hash = _hash(data)
+
+    def check(conn) -> tuple[dict, str | None]:
+        """(the document, the key of this same file if it is waiting already)"""
+        old = _get(conn, user_id, document_id)
+        same = conn.execute("""SELECT id, document_key, replaces FROM documents
+                               WHERE user_id = ? AND content_hash = ?""",
+                            (user_id, content_hash)).fetchone()
+        if same is None:
+            return old, None
+        if same["id"] == document_id:
+            raise store.InvalidInput("This is the same file.")
+        if same["replaces"] != document_id:
+            raise store.InvalidInput("You already have this file in another document.")
+        return old, same["document_key"]
+
+    old, waiting = store.read(check)
+    if waiting:  # the request was sent twice
+        return old, waiting, []
+    kind, pages, chunks = _read_file(filename, data)
+    if not chunks:
+        raise store.InvalidInput(
+            "No text was found in this file, so the current version was kept.")
+
+    def work(conn):
+        old, waiting = check(conn)
+        if waiting:
+            return old, waiting, []
+        _check_room(conn, user_id, len(chunks), document_id)
+        removed = _delete_version(conn, document_id)
+        new_id = _insert(conn, user_id, old["title"], kind, pages, len(data), content_hash,
+                         chunks, document_id)
+        # A passage with the same words keeps its vector: no call to Gemini.
+        conn.execute(
+            """UPDATE document_chunks AS n SET (vector, vector_model) = (
+                 SELECT o.vector, o.vector_model FROM document_chunks o
+                  WHERE o.document_id = ? AND o.text = n.text AND o.vector IS NOT NULL LIMIT 1)
+               WHERE n.document_id = ?""", (document_id, new_id))
+        new_key = _get(conn, user_id, new_id)["document_key"]
+        shown = document_id
+        if old["status"] != "ready":
+            removed.append(_take_over(conn, new_id))
+            shown = new_id
+        return _get(conn, user_id, shown), new_key, removed
+
+    return store.write(work)
+
+
+def _delete_version(conn, document_id: int) -> list[str]:
+    """Drop the version waiting to replace this document, if any; its key."""
+    return [row[0] for row in conn.execute(
+        "DELETE FROM documents WHERE replaces = ? RETURNING document_key", (document_id,)).fetchall()]
+
+
+def _take_over(conn, new_id: int) -> str:
+    """The waiting version becomes the document; the key of the old one."""
+    old = conn.execute("""SELECT o.id, o.user_id, o.title, o.document_key FROM documents o
+                          JOIN documents n ON n.replaces = o.id WHERE n.id = ?""",
+                       (new_id,)).fetchone()
+    conn.execute("UPDATE replaced_documents SET new_id = ? WHERE new_id = ?", (new_id, old["id"]))
+    conn.execute("INSERT INTO replaced_documents VALUES (?, ?, ?)",
+                 (old["id"], old["user_id"], new_id))
+    # The title may have been changed while the new version waited.
+    conn.execute("UPDATE documents SET replaces = NULL, title = ? WHERE id = ?",
+                 (old["title"], new_id))
+    conn.execute("DELETE FROM documents WHERE id = ?", (old["id"],))
+    return old["document_key"]
 
 
 def list_documents(user_id: int, query: str = "", limit: int = PAGE,
                    offset: int = 0) -> tuple[list[dict], int]:
     """(one page, newest first; how many match). `query` is part of a title."""
     escaped = re.sub(r"([\\%_])", r"\\\1", query.strip())
-    where, values = "d.user_id = ? AND d.title LIKE ? ESCAPE '\\'", (user_id, f"%{escaped}%")
+    where, values = f"{_SHOWN} AND d.user_id = ? AND d.title LIKE ? ESCAPE '\\'", (user_id, f"%{escaped}%")
 
     def work(conn):
         rows = conn.execute(f"{_SELECT} WHERE {where} ORDER BY d.id DESC LIMIT ? OFFSET ?",
@@ -193,16 +321,20 @@ def rename(user_id: int, document_id: int, title: str) -> dict:
     return store.write(work)
 
 
-def delete(user_id: int, document_id: int) -> str:
-    """Remove the document and its passages; returns its key."""
+def delete(user_id: int, document_id: int) -> list[str]:
+    """Remove the document, its passages and a version waiting to replace it;
+    returns their keys. Given a waiting version's id, removes only that."""
     def work(conn):
         row = conn.execute("SELECT document_key FROM documents WHERE id = ? AND user_id = ?",
                            (document_id, user_id)).fetchone()
         if row is None:
-            raise store.NotFound("Document not found.")
+            raise _missing(conn, user_id, document_id)
+        removed = _delete_version(conn, document_id)
         conn.execute("DELETE FROM documents WHERE id = ? AND user_id = ?",
                      (document_id, user_id))
-        return row["document_key"]
+        conn.execute("DELETE FROM replaced_documents WHERE new_id = ? AND user_id = ?",
+                     (document_id, user_id))
+        return [row["document_key"], *removed]
 
     return store.write(work)
 
@@ -222,14 +354,17 @@ def retry(user_id: int, document_id: int) -> dict:
 
 
 def passage(user_id: int, document_id: int, chunk_no: int) -> dict:
-    row = store.read(lambda conn: conn.execute(
-        """SELECT c.document_id, c.chunk_no, c.page, d.title, c.text, d.document_key
-           FROM document_chunks c JOIN documents d ON d.id = c.document_id
-           WHERE c.document_id = ? AND c.chunk_no = ? AND d.user_id = ?""",
-        (document_id, chunk_no, user_id)).fetchone())
-    if row is None:
-        raise store.NotFound("Document not found.")
-    return dict(row)
+    def work(conn):
+        row = conn.execute(
+            """SELECT c.document_id, c.chunk_no, c.page, d.title, c.text, d.document_key
+               FROM document_chunks c JOIN documents d ON d.id = c.document_id
+               WHERE c.document_id = ? AND c.chunk_no = ? AND d.user_id = ?""",
+            (document_id, chunk_no, user_id)).fetchone()
+        if row is None:
+            raise _missing(conn, user_id, document_id)
+        return dict(row)
+
+    return store.read(work)
 
 
 # ---------- Answering ----------
@@ -239,12 +374,7 @@ _PASSAGE = """SELECT c.point_id, c.document_id, c.chunk_no, c.page, d.title, c.t
 
 
 def document_key(user_id: int, document_id: int) -> str:
-    row = store.read(lambda conn: conn.execute(
-        "SELECT document_key FROM documents WHERE id = ? AND user_id = ?",
-        (document_id, user_id)).fetchone())
-    if row is None:
-        raise store.NotFound("Document not found.")
-    return row["document_key"]
+    return file_ref(user_id, document_id)[0]
 
 
 def file_ref(user_id: int, document_id: int) -> tuple[str, str]:
@@ -262,7 +392,7 @@ def keys() -> set[str]:
 def ready_passages(user_id: int, document_id: int = 0) -> list[dict]:
     """Every passage of the user's ready documents, or of one (0: all)."""
     return [dict(row) for row in store.read(lambda conn: conn.execute(
-        f"""{_PASSAGE} WHERE d.user_id = ? AND d.status = 'ready' AND (? = 0 OR d.id = ?)
+        f"""{_PASSAGE} WHERE {_SHOWN} AND d.user_id = ? AND d.status = 'ready' AND (? = 0 OR d.id = ?)
             ORDER BY c.document_id, c.chunk_no""",
         (user_id, document_id, document_id)).fetchall())]
 
@@ -270,7 +400,7 @@ def ready_passages(user_id: int, document_id: int = 0) -> list[dict]:
 def pending(user_id: int, document_id: int = 0) -> int:
     """How many of these documents are still waiting or being indexed."""
     return store.read(lambda conn: conn.execute(
-        """SELECT COUNT(*) FROM documents WHERE user_id = ? AND (? = 0 OR id = ?)
+        f"""SELECT COUNT(*) FROM documents d WHERE {_SHOWN} AND user_id = ? AND (? = 0 OR id = ?)
            AND status IN ('uploaded', 'indexing')""",
         (user_id, document_id, document_id)).fetchone()[0])
 
@@ -278,7 +408,7 @@ def pending(user_id: int, document_id: int = 0) -> int:
 def titles(user_id: int, limit: int = 30) -> list[str]:
     """The user's document titles, newest first (the router reads them each turn)."""
     return [row[0] for row in store.read(lambda conn: conn.execute(
-        "SELECT title FROM documents WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+        f"SELECT title FROM documents d WHERE {_SHOWN} AND user_id = ? ORDER BY id DESC LIMIT ?",
         (user_id, limit)).fetchall())]
 
 
@@ -341,7 +471,7 @@ def usage(day: str, days: int = 1) -> dict:
                 users.setdefault(row["user_id"], blank).update(dict(row))
 
         add(conn.execute(
-            """SELECT user_id, COUNT(*) AS documents, SUM(size_bytes) AS bytes,
+            """SELECT user_id, SUM(d.replaces IS NULL) AS documents, SUM(size_bytes) AS bytes,
                       (SELECT COUNT(*) FROM document_chunks c WHERE c.user_id = d.user_id) AS chunks
                  FROM documents d GROUP BY user_id""").fetchall())
         add(conn.execute(
@@ -416,18 +546,23 @@ def fail_chunk(chunk_id: int, next_attempt: int, day: str) -> None:
 
 
 def next_to_index(model: str, limit: int) -> list[dict]:
-    """Passages whose vector is not in Qdrant yet."""
+    """Passages whose vector is not in Qdrant yet. A waiting version's come once it
+    has them all: sooner, they would take the old one's places among the hits."""
     rows = store.read(lambda conn: conn.execute(
         """SELECT c.id, c.point_id, c.user_id, c.chunk_no, c.vector, d.document_key
            FROM document_chunks c JOIN documents d ON d.id = c.document_id
            WHERE c.indexed = 0 AND c.vector IS NOT NULL AND c.vector_model = ?
-           ORDER BY c.id LIMIT ?""", (model, limit)).fetchall())
+             AND (d.replaces IS NULL OR NOT EXISTS (
+                   SELECT 1 FROM document_chunks o WHERE o.document_id = d.id
+                      AND (o.vector IS NULL OR o.vector_model != ?)))
+           ORDER BY c.id LIMIT ?""", (model, model, limit)).fetchall())
     return [dict(row) | {"vector": array("f", row["vector"]).tolist()} for row in rows]
 
 
-def mark_indexed(chunk_ids: list[int]) -> int:
-    """Note that Qdrant holds these; a document with all of them is ready.
-    Returns how many still exist."""
+def mark_indexed(chunk_ids: list[int]) -> tuple[int, list[str]]:
+    """Note that Qdrant holds these; a document with all of them is ready, and
+    takes the place of the one it replaces. Returns how many still exist, and
+    the keys of the documents replaced."""
     def work(conn):
         marks = ",".join("?" * len(chunk_ids))
         found = conn.execute(f"UPDATE document_chunks SET indexed = 1 WHERE id IN ({marks})",
@@ -438,7 +573,11 @@ def mark_indexed(chunk_ids: list[int]) -> int:
                 AND NOT EXISTS (SELECT 1 FROM document_chunks c
                                 WHERE c.document_id = documents.id AND c.indexed = 0)""",
             chunk_ids)
-        return found
+        done = conn.execute(
+            f"""SELECT id FROM documents WHERE replaces IS NOT NULL AND status = 'ready'
+                AND id IN (SELECT document_id FROM document_chunks WHERE id IN ({marks}))""",
+            chunk_ids).fetchall()
+        return found, [_take_over(conn, row[0]) for row in done]
 
     return store.write(work)
 
