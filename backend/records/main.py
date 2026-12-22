@@ -37,15 +37,27 @@ async def main() -> None:
     # Once: chat's journal entries and tracker records, ids kept (D7).
     await asyncio.to_thread(
         legacy_import.import_from_chat_db, os.getenv("RECORDS_IMPORT_FROM", ""))
-    if backup is not None:
-        backup.start()
     host, _, port = os.getenv("RECORDS_BIND", "127.0.0.1:50052").rpartition(":")
     server = create_server(port=int(port), host=host or "127.0.0.1")
-    asyncio.get_running_loop().add_signal_handler(
-        signal.SIGTERM, lambda: asyncio.ensure_future(server.stop(grace=5)))
+    stopping = []
+
+    def _on_sigterm():
+        logger.info("SIGTERM received; shutting down...")
+        stopping.append(asyncio.create_task(server.stop(grace=5)))
+
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, _on_sigterm)
     await server.start()
+    if backup is not None:
+        backup.start()
     logger.info("RecordsService listening on %s:%s", host, port)
-    await server.wait_for_termination()
+    try:
+        await server.wait_for_termination()
+    finally:
+        for task in stopping:
+            await task
+        await server.stop(grace=1)
+        if backup is not None:  # Render wipes the disk: keep the last changes
+            await asyncio.to_thread(backup.stop)
 
 
 if __name__ == "__main__":
