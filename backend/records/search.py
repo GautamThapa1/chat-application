@@ -14,6 +14,7 @@ from backend.text_match import keyword_score
 MIN_SIMILARITY: float | None = None
 _FORMAT = "<f4"
 
+
 def content_hash(title: str, content: str) -> str:
     """The same hash chat's embeddings use (title, blank line, content)."""
     return hashlib.sha256(f"{title}\n\n{content}".encode("utf-8")).hexdigest()

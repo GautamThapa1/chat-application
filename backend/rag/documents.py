@@ -217,6 +217,62 @@ def passage(user_id: int, document_id: int, chunk_no: int) -> dict:
     return dict(row)
 
 
+# ---------- Answering ----------
+
+_PASSAGE = """SELECT c.point_id, c.document_id, c.chunk_no, c.page, d.title, c.text
+              FROM document_chunks c JOIN documents d ON d.id = c.document_id"""
+
+
+def document_key(user_id: int, document_id: int) -> str:
+    row = store.read(lambda conn: conn.execute(
+        "SELECT document_key FROM documents WHERE id = ? AND user_id = ?",
+        (document_id, user_id)).fetchone())
+    if row is None:
+        raise store.NotFound("Document not found.")
+    return row["document_key"]
+
+
+def ready_passages(user_id: int, document_id: int = 0) -> list[dict]:
+    """Every passage of the user's ready documents, or of one (0: all)."""
+    return [dict(row) for row in store.read(lambda conn: conn.execute(
+        f"""{_PASSAGE} WHERE d.user_id = ? AND d.status = 'ready' AND (? = 0 OR d.id = ?)
+            ORDER BY c.document_id, c.chunk_no""",
+        (user_id, document_id, document_id)).fetchall())]
+
+
+def pending(user_id: int, document_id: int = 0) -> int:
+    """How many of these documents are still waiting or being indexed."""
+    return store.read(lambda conn: conn.execute(
+        """SELECT COUNT(*) FROM documents WHERE user_id = ? AND (? = 0 OR id = ?)
+           AND status IN ('uploaded', 'indexing')""",
+        (user_id, document_id, document_id)).fetchone()[0])
+
+
+def has_any(user_id: int) -> bool:
+    return store.read(lambda conn: conn.execute(
+        "SELECT 1 FROM documents WHERE user_id = ? LIMIT 1", (user_id,)).fetchone()) is not None
+
+
+def read_in_order(user_id: int, document_id: int, from_chunk: int, max_chars: int) -> dict:
+    """Whole passages from `from_chunk` on, as many as fit (at least one)."""
+    def work(conn):
+        doc = _get(conn, user_id, document_id)
+        rows = conn.execute(
+            f"{_PASSAGE} WHERE d.id = ? AND d.user_id = ? AND c.chunk_no >= ? ORDER BY c.chunk_no",
+            (document_id, user_id, from_chunk)).fetchall()
+        return doc, rows
+
+    doc, rows = store.read(work)
+    chosen, size = [], 0
+    for row in rows:
+        size += len(row["text"])
+        if chosen and size > max_chars:
+            break
+        chosen.append(dict(row))
+    return {"title": doc["title"], "pages": doc["pages"], "total_chunks": doc["chunks"],
+            "passages": chosen}
+
+
 # ---------- Indexing (the worker's side: every user's passages) ----------
 
 def quota_day(now: float) -> str:

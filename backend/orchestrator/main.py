@@ -40,6 +40,7 @@ from backend.orchestrator import (
     trackers,
 )
 from backend.orchestrator.grpc_session import SessionStub
+from backend.orchestrator.rag_client import RagClient
 from backend.orchestrator.rate_limit import (
     client_address,
     default_limit_retry_after,
@@ -101,6 +102,11 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     records_sync = records_pb2_grpc.RecordsServiceStub(records_sync_channel)
     records_client.use(records_client.RecordsClient(records_sync))
     ports.set_default_records(RecordsAdapter())
+    # The library's port to uploaded documents, only while they are switched on.
+    rag_sync_channel = grpc.insecure_channel(
+        os.getenv("RAG_TARGET", documents.DEFAULT_RAG_TARGET), options=GRPC_MESSAGE_OPTIONS)
+    ports.set_default_documents(
+        RagClient(rag_pb2_grpc.RagServiceStub(rag_sync_channel)) if documents.enabled() else None)
     # Card answers resume graph state kept in chat (its checkpoint RPCs).
     proposals.use(proposals.ChatBackend(sync_stub))
     app.state.turn_runner = turns.TurnRunner(
@@ -127,6 +133,8 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
             await asyncio.to_thread(reminders.stop)
         if news is not None:
             await asyncio.to_thread(news.stop)
+        ports.set_default_documents(None)
+        rag_sync_channel.close()
         records_sync_channel.close()
         sync_channel.close()
         gemini_client.close()

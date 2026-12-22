@@ -9,7 +9,7 @@ import grpc
 
 from backend.generated import rag_pb2, rag_pb2_grpc
 from backend.internal_auth import InternalInterceptor, current_user_id
-from backend.rag import documents, store
+from backend.rag import documents, search, store
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +27,14 @@ async def _call(context, work, *args):
         await context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
 
 
+def _passage(row: dict) -> rag_pb2.Passage:
+    return rag_pb2.Passage(**{name: row[name] for name in
+                              ("document_id", "chunk_no", "page", "title", "text")})
+
+
 class RagServicer(rag_pb2_grpc.RagServiceServicer):
-    def __init__(self, index=None, worker=None):
-        self._index, self._worker = index, worker
+    def __init__(self, index=None, worker=None, embed_query=None):
+        self._index, self._worker, self._embed_query = index, worker, embed_query
 
     def _forget_points(self, document_key: str) -> None:
         """The document is gone from rag.db already, so a failure here only
@@ -71,17 +76,39 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
             context, documents.passage, current_user_id(), request.document_id,
             request.chunk_no))
 
+    async def SearchDocuments(self, request, context):
+        def find(user_id):
+            return (search.search(user_id, request.query, request.document_id,
+                                  min(request.limit or 6, 20), self._index, self._embed_query,
+                                  self._worker and self._worker.request_reconcile),
+                    documents.pending(user_id, request.document_id))
+
+        found, pending = await _call(context, find, current_user_id())
+        return rag_pb2.SearchDocumentsResponse(passages=map(_passage, found), pending=pending)
+
+    async def ReadDocument(self, request, context):
+        read = await _call(context, documents.read_in_order, current_user_id(),
+                           request.document_id, max(request.from_chunk, 0),
+                           min(request.max_chars or 12_000, 50_000))
+        return rag_pb2.ReadDocumentResponse(
+            title=read["title"], pages=read["pages"], total_chunks=read["total_chunks"],
+            passages=map(_passage, read["passages"]))
+
+    async def HasDocuments(self, request, context):
+        return rag_pb2.HasDocumentsResponse(
+            any=await _call(context, documents.has_any, current_user_id()))
+
     async def DocumentUsage(self, request, context):
         return rag_pb2.DocumentUsageResponse()
 
 
 def create_server(port: int = 50054, host: str = "127.0.0.1", *,
-                  index=None, worker=None) -> grpc.aio.Server:
+                  index=None, worker=None, embed_query=None) -> grpc.aio.Server:
     server = grpc.aio.server(
         interceptors=[InternalInterceptor(token_only_methods=TOKEN_ONLY_METHODS)],
         options=[("grpc.max_receive_message_length", MAX_MESSAGE_BYTES),
                  ("grpc.max_send_message_length", MAX_MESSAGE_BYTES)],
     )
-    rag_pb2_grpc.add_RagServiceServicer_to_server(RagServicer(index, worker), server)
+    rag_pb2_grpc.add_RagServiceServicer_to_server(RagServicer(index, worker, embed_query), server)
     server.add_insecure_port(f"{host}:{port}")
     return server

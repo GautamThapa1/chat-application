@@ -40,3 +40,13 @@ def embeds_per_day() -> int:
 
 def user_embeds_per_day() -> int:
     return _setting("DOCUMENT_USER_EMBEDS_PER_DAY", 300)
+
+
+def min_score() -> float:
+    """The lowest vector similarity that counts as a match."""
+    return float(os.getenv("DOCUMENT_MIN_SCORE") or 0)
+
+
+def min_keyword() -> float:
+    """The lowest keyword score (share of the question's words) that counts."""
+    return float(os.getenv("DOCUMENT_MIN_KEYWORD") or 0)

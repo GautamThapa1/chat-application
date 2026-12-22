@@ -38,6 +38,10 @@ class RecordsUnavailable(Exception):
     """The store that saves records could not be reached; try again later."""
 
 
+class DocumentsUnavailable(Exception):
+    """The service that holds uploaded documents could not be reached."""
+
+
 @runtime_checkable
 class ChatData(Protocol):
     # Notes
@@ -157,6 +161,34 @@ def records() -> RecordsPort:
     if _records is None:
         raise RuntimeError("No records access registered (ports.set_default_records).")
     return _records
+
+
+@runtime_checkable
+class DocumentsPort(Protocol):
+    """The user's uploaded documents, read-only. Raises InvalidInput ("Document
+    not found." too) or DocumentsUnavailable."""
+
+    # {"passages": [{document_id, chunk_no, page, title, text}], "pending": n}
+    def search_documents(self, user_id: int, query: str, document_id: int = 0,
+                         limit: int = 6) -> dict: ...
+    # {"title", "pages", "total_chunks", "passages"}, in order from `from_chunk`
+    def read_document(self, user_id: int, document_id: int, from_chunk: int = 0,
+                      max_chars: int = 12000) -> dict: ...
+    def list_documents(self, user_id: int) -> list[dict]: ...  # document_id, title, pages, status
+    def has_documents(self, user_id: int) -> bool: ...
+
+
+_documents: DocumentsPort | None = None
+
+
+def set_default_documents(documents: DocumentsPort | None) -> None:
+    """The host's documents access (None: documents are switched off)."""
+    global _documents
+    _documents = documents
+
+
+def documents() -> DocumentsPort | None:
+    return _documents
 
 
 _current: ContextVar[ChatData | None] = ContextVar("llm_chat_data", default=None)

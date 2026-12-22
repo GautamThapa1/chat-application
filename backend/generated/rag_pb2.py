@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\trag.proto\x12\x03rag\"4\n\x12\x41\x64\x64\x44ocumentRequest\x12\x10\n\x08\x66ilename\x18\x01 \x01(\t\x12\x0c\n\x04\x64\x61ta\x18\x02 \x01(\x0c\"\x9f\x01\n\x08\x44ocument\x12\n\n\x02id\x18\x01 \x01(\x03\x12\r\n\x05title\x18\x02 \x01(\t\x12\x0c\n\x04kind\x18\x03 \x01(\t\x12\r\n\x05pages\x18\x04 \x01(\x05\x12\x12\n\nsize_bytes\x18\x05 \x01(\x03\x12\x0e\n\x06status\x18\x06 \x01(\t\x12\x0e\n\x06\x63hunks\x18\x07 \x01(\x05\x12\x13\n\x0b\x63hunks_done\x18\x08 \x01(\x05\x12\x12\n\ncreated_at\x18\t \x01(\t\"D\n\x14ListDocumentsRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\r\n\x05limit\x18\x02 \x01(\x05\x12\x0e\n\x06offset\x18\x03 \x01(\x05\"<\n\tDocuments\x12 \n\tdocuments\x18\x01 \x03(\x0b\x32\r.rag.Document\x12\r\n\x05total\x18\x02 \x01(\x05\"\"\n\x0b\x44ocumentRef\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\";\n\x15RenameDocumentRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\x12\r\n\x05title\x18\x02 \x01(\t\"\t\n\x07\x44\x65leted\"B\n\x19GetDocumentPassageRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\x12\x10\n\x08\x63hunk_no\x18\x02 \x01(\x05\"[\n\x07Passage\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\x12\x10\n\x08\x63hunk_no\x18\x02 \x01(\x05\x12\x0c\n\x04page\x18\x03 \x01(\x05\x12\r\n\x05title\x18\x04 \x01(\t\x12\x0c\n\x04text\x18\x05 \x01(\t\"\x16\n\x14\x44ocumentUsageRequest\"R\n\rUserDocuments\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\x12\x11\n\tdocuments\x18\x02 \x01(\x05\x12\x0e\n\x06\x63hunks\x18\x03 \x01(\x05\x12\r\n\x05\x62ytes\x18\x04 \x01(\x03\":\n\x15\x44ocumentUsageResponse\x12!\n\x05users\x18\x01 \x03(\x0b\x32\x12.rag.UserDocuments2\xac\x03\n\nRagService\x12\x35\n\x0b\x41\x64\x64\x44ocument\x12\x17.rag.AddDocumentRequest\x1a\r.rag.Document\x12:\n\rListDocuments\x12\x19.rag.ListDocumentsRequest\x1a\x0e.rag.Documents\x12;\n\x0eRenameDocument\x12\x1a.rag.RenameDocumentRequest\x1a\r.rag.Document\x12\x30\n\x0e\x44\x65leteDocument\x12\x10.rag.DocumentRef\x1a\x0c.rag.Deleted\x12\x30\n\rRetryDocument\x12\x10.rag.DocumentRef\x1a\r.rag.Document\x12\x42\n\x12GetDocumentPassage\x12\x1e.rag.GetDocumentPassageRequest\x1a\x0c.rag.Passage\x12\x46\n\rDocumentUsage\x12\x19.rag.DocumentUsageRequest\x1a\x1a.rag.DocumentUsageResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\trag.proto\x12\x03rag\"4\n\x12\x41\x64\x64\x44ocumentRequest\x12\x10\n\x08\x66ilename\x18\x01 \x01(\t\x12\x0c\n\x04\x64\x61ta\x18\x02 \x01(\x0c\"\x9f\x01\n\x08\x44ocument\x12\n\n\x02id\x18\x01 \x01(\x03\x12\r\n\x05title\x18\x02 \x01(\t\x12\x0c\n\x04kind\x18\x03 \x01(\t\x12\r\n\x05pages\x18\x04 \x01(\x05\x12\x12\n\nsize_bytes\x18\x05 \x01(\x03\x12\x0e\n\x06status\x18\x06 \x01(\t\x12\x0e\n\x06\x63hunks\x18\x07 \x01(\x05\x12\x13\n\x0b\x63hunks_done\x18\x08 \x01(\x05\x12\x12\n\ncreated_at\x18\t \x01(\t\"D\n\x14ListDocumentsRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\r\n\x05limit\x18\x02 \x01(\x05\x12\x0e\n\x06offset\x18\x03 \x01(\x05\"<\n\tDocuments\x12 \n\tdocuments\x18\x01 \x03(\x0b\x32\r.rag.Document\x12\r\n\x05total\x18\x02 \x01(\x05\"\"\n\x0b\x44ocumentRef\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\";\n\x15RenameDocumentRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\x12\r\n\x05title\x18\x02 \x01(\t\"\t\n\x07\x44\x65leted\"B\n\x19GetDocumentPassageRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\x12\x10\n\x08\x63hunk_no\x18\x02 \x01(\x05\"[\n\x07Passage\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\x12\x10\n\x08\x63hunk_no\x18\x02 \x01(\x05\x12\x0c\n\x04page\x18\x03 \x01(\x05\x12\r\n\x05title\x18\x04 \x01(\t\x12\x0c\n\x04text\x18\x05 \x01(\t\"K\n\x16SearchDocumentsRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\x13\n\x0b\x64ocument_id\x18\x02 \x01(\x03\x12\r\n\x05limit\x18\x03 \x01(\x05\"J\n\x17SearchDocumentsResponse\x12\x1e\n\x08passages\x18\x01 \x03(\x0b\x32\x0c.rag.Passage\x12\x0f\n\x07pending\x18\x02 \x01(\x05\"Q\n\x13ReadDocumentRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\x03\x12\x12\n\nfrom_chunk\x18\x02 \x01(\x05\x12\x11\n\tmax_chars\x18\x03 \x01(\x05\"j\n\x14ReadDocumentResponse\x12\r\n\x05title\x18\x01 \x01(\t\x12\r\n\x05pages\x18\x02 \x01(\x05\x12\x14\n\x0ctotal_chunks\x18\x03 \x01(\x05\x12\x1e\n\x08passages\x18\x04 \x03(\x0b\x32\x0c.rag.Passage\"\x15\n\x13HasDocumentsRequest\"#\n\x14HasDocumentsResponse\x12\x0b\n\x03\x61ny\x18\x01 \x01(\x08\"\x16\n\x14\x44ocumentUsageRequest\"R\n\rUserDocuments\x12\x0f\n\x07user_id\x18\x01 \x01(\x03\x12\x11\n\tdocuments\x18\x02 \x01(\x05\x12\x0e\n\x06\x63hunks\x18\x03 \x01(\x05\x12\r\n\x05\x62ytes\x18\x04 \x01(\x03\":\n\x15\x44ocumentUsageResponse\x12!\n\x05users\x18\x01 \x03(\x0b\x32\x12.rag.UserDocuments2\x84\x05\n\nRagService\x12\x35\n\x0b\x41\x64\x64\x44ocument\x12\x17.rag.AddDocumentRequest\x1a\r.rag.Document\x12:\n\rListDocuments\x12\x19.rag.ListDocumentsRequest\x1a\x0e.rag.Documents\x12;\n\x0eRenameDocument\x12\x1a.rag.RenameDocumentRequest\x1a\r.rag.Document\x12\x30\n\x0e\x44\x65leteDocument\x12\x10.rag.DocumentRef\x1a\x0c.rag.Deleted\x12\x30\n\rRetryDocument\x12\x10.rag.DocumentRef\x1a\r.rag.Document\x12\x42\n\x12GetDocumentPassage\x12\x1e.rag.GetDocumentPassageRequest\x1a\x0c.rag.Passage\x12L\n\x0fSearchDocuments\x12\x1b.rag.SearchDocumentsRequest\x1a\x1c.rag.SearchDocumentsResponse\x12\x43\n\x0cReadDocument\x12\x18.rag.ReadDocumentRequest\x1a\x19.rag.ReadDocumentResponse\x12\x43\n\x0cHasDocuments\x12\x18.rag.HasDocumentsRequest\x1a\x19.rag.HasDocumentsResponse\x12\x46\n\rDocumentUsage\x12\x19.rag.DocumentUsageRequest\x1a\x1a.rag.DocumentUsageResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -49,12 +49,24 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GETDOCUMENTPASSAGEREQUEST']._serialized_end=540
   _globals['_PASSAGE']._serialized_start=542
   _globals['_PASSAGE']._serialized_end=633
-  _globals['_DOCUMENTUSAGEREQUEST']._serialized_start=635
-  _globals['_DOCUMENTUSAGEREQUEST']._serialized_end=657
-  _globals['_USERDOCUMENTS']._serialized_start=659
-  _globals['_USERDOCUMENTS']._serialized_end=741
-  _globals['_DOCUMENTUSAGERESPONSE']._serialized_start=743
-  _globals['_DOCUMENTUSAGERESPONSE']._serialized_end=801
-  _globals['_RAGSERVICE']._serialized_start=804
-  _globals['_RAGSERVICE']._serialized_end=1232
+  _globals['_SEARCHDOCUMENTSREQUEST']._serialized_start=635
+  _globals['_SEARCHDOCUMENTSREQUEST']._serialized_end=710
+  _globals['_SEARCHDOCUMENTSRESPONSE']._serialized_start=712
+  _globals['_SEARCHDOCUMENTSRESPONSE']._serialized_end=786
+  _globals['_READDOCUMENTREQUEST']._serialized_start=788
+  _globals['_READDOCUMENTREQUEST']._serialized_end=869
+  _globals['_READDOCUMENTRESPONSE']._serialized_start=871
+  _globals['_READDOCUMENTRESPONSE']._serialized_end=977
+  _globals['_HASDOCUMENTSREQUEST']._serialized_start=979
+  _globals['_HASDOCUMENTSREQUEST']._serialized_end=1000
+  _globals['_HASDOCUMENTSRESPONSE']._serialized_start=1002
+  _globals['_HASDOCUMENTSRESPONSE']._serialized_end=1037
+  _globals['_DOCUMENTUSAGEREQUEST']._serialized_start=1039
+  _globals['_DOCUMENTUSAGEREQUEST']._serialized_end=1061
+  _globals['_USERDOCUMENTS']._serialized_start=1063
+  _globals['_USERDOCUMENTS']._serialized_end=1145
+  _globals['_DOCUMENTUSAGERESPONSE']._serialized_start=1147
+  _globals['_DOCUMENTUSAGERESPONSE']._serialized_end=1205
+  _globals['_RAGSERVICE']._serialized_start=1208
+  _globals['_RAGSERVICE']._serialized_end=1852
 # @@protoc_insertion_point(module_scope)

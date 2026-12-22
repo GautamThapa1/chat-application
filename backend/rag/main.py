@@ -13,7 +13,12 @@ from google import genai
 from google.genai import types
 
 from backend import db_backup
-from backend.llm.embeddings import DOCUMENT_TASK_TYPE, embed_text, embedding_model
+from backend.llm.embeddings import (
+    DOCUMENT_TASK_TYPE,
+    QUERY_TASK_TYPE,
+    embed_text,
+    embedding_model,
+)
 from backend.rag import store, vector_index
 from backend.rag.server import create_server
 from backend.rag.worker import IndexWorker
@@ -49,7 +54,9 @@ async def main() -> None:
     index = vector_index.from_env()
     worker = IndexWorker(index, lambda text: embed_text(
         gemini, text, task_type=DOCUMENT_TASK_TYPE, model=model), model)
-    server = create_server(port=int(port), host=host or "127.0.0.1", index=index, worker=worker)
+    server = create_server(port=int(port), host=host or "127.0.0.1", index=index, worker=worker,
+                           embed_query=lambda text: embed_text(
+                               gemini, text, task_type=QUERY_TASK_TYPE, model=model))
     stopping = []
 
     def _on_sigterm():

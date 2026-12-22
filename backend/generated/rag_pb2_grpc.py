@@ -67,6 +67,21 @@ class RagServiceStub:
                 request_serializer=rag__pb2.GetDocumentPassageRequest.SerializeToString,
                 response_deserializer=rag__pb2.Passage.FromString,
                 _registered_method=True)
+        self.SearchDocuments = channel.unary_unary(
+                '/rag.RagService/SearchDocuments',
+                request_serializer=rag__pb2.SearchDocumentsRequest.SerializeToString,
+                response_deserializer=rag__pb2.SearchDocumentsResponse.FromString,
+                _registered_method=True)
+        self.ReadDocument = channel.unary_unary(
+                '/rag.RagService/ReadDocument',
+                request_serializer=rag__pb2.ReadDocumentRequest.SerializeToString,
+                response_deserializer=rag__pb2.ReadDocumentResponse.FromString,
+                _registered_method=True)
+        self.HasDocuments = channel.unary_unary(
+                '/rag.RagService/HasDocuments',
+                request_serializer=rag__pb2.HasDocumentsRequest.SerializeToString,
+                response_deserializer=rag__pb2.HasDocumentsResponse.FromString,
+                _registered_method=True)
         self.DocumentUsage = channel.unary_unary(
                 '/rag.RagService/DocumentUsage',
                 request_serializer=rag__pb2.DocumentUsageRequest.SerializeToString,
@@ -120,6 +135,26 @@ class RagServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SearchDocuments(self, request, context):
+        """Answering: passages by meaning and keywords, a document in order, and
+        whether the user has any document at all. Read-only.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReadDocument(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def HasDocuments(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def DocumentUsage(self, request, context):
         """Counts per user for the admin usage page (token only; no titles).
         """
@@ -159,6 +194,21 @@ def add_RagServiceServicer_to_server(servicer, server):
                     servicer.GetDocumentPassage,
                     request_deserializer=rag__pb2.GetDocumentPassageRequest.FromString,
                     response_serializer=rag__pb2.Passage.SerializeToString,
+            ),
+            'SearchDocuments': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchDocuments,
+                    request_deserializer=rag__pb2.SearchDocumentsRequest.FromString,
+                    response_serializer=rag__pb2.SearchDocumentsResponse.SerializeToString,
+            ),
+            'ReadDocument': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadDocument,
+                    request_deserializer=rag__pb2.ReadDocumentRequest.FromString,
+                    response_serializer=rag__pb2.ReadDocumentResponse.SerializeToString,
+            ),
+            'HasDocuments': grpc.unary_unary_rpc_method_handler(
+                    servicer.HasDocuments,
+                    request_deserializer=rag__pb2.HasDocumentsRequest.FromString,
+                    response_serializer=rag__pb2.HasDocumentsResponse.SerializeToString,
             ),
             'DocumentUsage': grpc.unary_unary_rpc_method_handler(
                     servicer.DocumentUsage,
@@ -331,6 +381,87 @@ class RagService:
             '/rag.RagService/GetDocumentPassage',
             rag__pb2.GetDocumentPassageRequest.SerializeToString,
             rag__pb2.Passage.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchDocuments(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/SearchDocuments',
+            rag__pb2.SearchDocumentsRequest.SerializeToString,
+            rag__pb2.SearchDocumentsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadDocument(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/ReadDocument',
+            rag__pb2.ReadDocumentRequest.SerializeToString,
+            rag__pb2.ReadDocumentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def HasDocuments(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/rag.RagService/HasDocuments',
+            rag__pb2.HasDocumentsRequest.SerializeToString,
+            rag__pb2.HasDocumentsResponse.FromString,
             options,
             channel_credentials,
             insecure,

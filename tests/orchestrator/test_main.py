@@ -77,7 +77,7 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
         assert fake_channel.close.await_count == 0
 
     assert fake_channel.close.await_count == 4  # the chat, auth, records and RAG channels
-    assert fake_sync_channel.close.call_count == 2  # chat's and records' sync channels
+    assert fake_sync_channel.close.call_count == 3  # chat's, records' and RAG's sync channels
     worker.stop.assert_called_once()
     reminders.stop.assert_called_once()
     news.stop.assert_called_once()
