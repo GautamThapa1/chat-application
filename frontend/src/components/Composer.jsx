@@ -104,7 +104,9 @@ function DocumentLine() {
       <Icon name="file" />
       <span className="document-line-title">{added.title}</span>
       <span className="document-line-status">{added.error || documentStatus(added)}</span>
-      <button type="button" className="link-button" onClick={() => void actions.openDocuments()}>Open Documents</button>
+      {!added.error && (
+        <button type="button" className="link-button" onClick={() => void actions.openDocuments()}>Open Documents</button>
+      )}
       <button type="button" className="icon-button" title="Dismiss" aria-label="Dismiss" onClick={actions.dismissAdded}>
         <Icon name="failed" />
       </button>

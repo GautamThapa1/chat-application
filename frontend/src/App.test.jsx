@@ -5629,6 +5629,7 @@ test("documents from chat: a refusal shows its message", async () => {
   pickDocument(page, "plan.md", "#chat-document-file");
   await tick(30);
   assert.match(chatLine(page).textContent, /plan\.md.*Document storage is full\./);
+  assert.equal(chatLine(page).querySelector(".link-button"), null); // the room goes to the reason
 });
 
 test("documents from chat: a document deleted on its screen leaves no line", async () => {
