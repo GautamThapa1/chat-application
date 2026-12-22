@@ -905,8 +905,10 @@ on it, and remove it once fixed.
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
 - Documents: replies keep what they quoted from a document deleted later. An address written in a document
-  is stripped from answers like any model-written link. Not yet run: a real Qdrant server or Qdrant
-  Cloud, a 4 MB upload through Vercel, and memory on Render with the service on.
+  is stripped from answers like any model-written link. Checked on a real
+  Qdrant 2026-12-22 (Compose, browser, live Gemini): upload, indexing, a cited answer, keyword search
+  while Qdrant was down, refill after a wipe, delete. Not yet run: Qdrant Cloud, a 4 MB upload through
+  Vercel, and memory on Render with the service on.
 - News: the daily cap lives in memory (a restart resets it) and a day is claimed before its fetch,
   so a feed or store failure waits until tomorrow. Purge goes by fetch time, so a very old entry
   that stays in the feed is fetched again after its purge. The agent news cases share one records
