@@ -389,3 +389,8 @@ def test_the_call_budget_is_never_passed(tmp_path):
     ev.record_suite("agents", [BOTH], client, tmp_path, delay=0, max_calls=2,
                     echo=lambda line: None)
     assert client.calls == 2 and not (tmp_path / "agents").exists()
+
+
+def test_the_memory_check_prompts_are_listed():
+    # A recording that used an unlisted prompt cannot be judged stale or not.
+    assert {"memory check", "memory rewrite"} <= set(ev.shipped_prompts())

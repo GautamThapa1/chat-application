@@ -120,6 +120,10 @@ class TurnControl:
     # The tasks specialist's {"snapshot", "at"} for this turn (Task 6b).
     task_snapshot: dict = field(default_factory=dict)
 
+    # Memories a web answer of this turn was not checked against. Here and not in
+    # the graph state, which is saved: a deleted memory must not stay there.
+    unchecked_memories: list = field(default_factory=list)
+
     # Parts of the message the router had no room for.
     skipped: list = field(default_factory=list)
     # True while an edited message is being answered.

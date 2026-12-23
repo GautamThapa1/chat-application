@@ -26,6 +26,7 @@ from langgraph.config import get_stream_writer
 from backend.llm import ports
 from backend.llm import web_search
 from backend.llm import flow
+from backend.llm.graph import memory_check
 from backend.llm.graph.nodes import (
     _content_from_stream,
     _incomplete_note,
@@ -193,6 +194,9 @@ async def web_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     app_context["control"].checkpoint()
     question = state.get("handoff_note", "").strip()[:web_search.MAX_QUESTION_CHARS]
     reply = await _answer(question, app_context)
+    unchecked = app_context["control"].unchecked_memories
+    if unchecked and reply not in (UNAVAILABLE, LIMIT_REACHED):
+        reply = f"{reply}\n\n{memory_check.web_line(unchecked)}"
     if state.get("emitted_text"):
         reply = f"\n\n{reply}"
     writer({"kind": "chunk", "text": reply})

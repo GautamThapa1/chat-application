@@ -29,10 +29,11 @@ from langgraph.prebuilt import tools_condition
 
 from backend.llm import ports
 from backend.llm import document_tools, journal_tools, tracker_tools
-from backend.llm.graph import book_question
+from backend.llm.graph import book_question, memory_check
 from backend.llm.graph.nodes import (
     EMPTY_REPLY,
     AgentSpec,
+    _held,
     _incomplete_note,
     _with_time,
     app_context_from,
@@ -587,6 +588,14 @@ async def _keep_to_the_user(route: list[dict], app_context) -> list[dict]:
     return kept
 
 
+# How a direct answer that a saved memory rules out is written again: the
+# router's own shared sections, no tools and no hand-offs.
+_SECTIONS = prompt_sections(SYSTEM_INSTRUCTION)
+MEMORY_REWRITE_CONFIG = types.GenerateContentConfig(system_instruction="\n\n".join([
+    *(_SECTIONS[heading] for heading in COMMON + CARE),
+    (PROMPTS_DIR / "memory_rewrite.txt").read_text(encoding="utf-8").strip()]))
+
+
 async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Answer directly (streamed), or plan the hand-offs for this turn."""
     writer = get_stream_writer()
@@ -614,11 +623,23 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     if saved:  # a copy: the fixed configs are shared by every user
         prompt = prompt.model_copy(update={"system_instruction": "\n".join(
             [prompt.system_instruction, memory_lines(saved, saved_total)])})
+    limits = memory_check.limiting(saved)
+    if limits and memory_check.about_what_is_safe(app_context["user_message"]):
+        control.unchecked_memories[:] = limits
+    hold = bool(limits) and not memory_check.small_talk(app_context["user_message"])
+    contents = list(state.get("contents", []))
     _, calls, streamed_text, finish_reason, empty = await stream_model_call(
-        app_context, contents=list(state.get("contents", [])),
+        app_context, contents=contents,
         config=_with_time(prompt, control.time_context),
-        writer=writer, agent="router",
+        writer=_held(writer)[0] if hold else writer, agent="router",
     )
+    if hold and calls:
+        streamed_text = ""  # words beside a hand-off: not asked for, not checked
+    elif hold and not empty:
+        streamed_text, kept = await memory_check.checked(
+            app_context, contents, limits, streamed_text, MEMORY_REWRITE_CONFIG)
+        finish_reason = finish_reason if kept else None  # a cut-off note is the draft's
+        writer({"kind": "chunk", "text": streamed_text})
     if empty:  # answered directly with the fixed reply
         streamed_text, finish_reason = EMPTY_REPLY, None
         writer({"kind": "chunk", "text": streamed_text})

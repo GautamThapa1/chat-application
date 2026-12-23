@@ -41,7 +41,7 @@ from backend.chat import db, local_users  # noqa: E402
 from backend.chat.grpc_test_support import make_user  # noqa: E402
 from backend.llm import ports  # noqa: E402
 from backend.llm.embeddings import DOCUMENT_TASK_TYPE, embed_text  # noqa: E402
-from backend.llm.graph import book_question, journal_question, supervisor, web  # noqa: E402
+from backend.llm.graph import book_question, journal_question, memory_check, supervisor, web  # noqa: E402
 from backend.orchestrator import proposals as card_answers  # noqa: E402
 from backend.orchestrator import records_client  # noqa: E402
 from backend.orchestrator.llm_ports import RecordsAdapter  # noqa: E402
@@ -95,6 +95,8 @@ def shipped_prompts() -> dict[str, tuple[str, str]]:
             "router with documents": [supervisor.router_config(True, True)],
             "web reader": [web.READER_CONFIG],
             "journal reader": [journal_question.READER_CONFIG],
+            "memory check": [memory_check.CHECK_CONFIG],
+            "memory rewrite": [supervisor.MEMORY_REWRITE_CONFIG],
         } | {name: [spec.tool_config, spec.final_config]
              for name, spec in supervisor.SPECIALIST_SPECS.items()}
     return {name: (str(found[0].system_instruction), replay.fingerprint(found))
