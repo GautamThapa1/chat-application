@@ -10,7 +10,7 @@ PNG/JPEG/PDF attachments, and questions about uploaded documents (behind a switc
 frontend talks to a FastAPI web app, which calls four gRPC services: auth (users and sessions), chat (conversations, attachments and the agent's
 saved state), records (notes, memories, tasks, journal entries, tracker records and books,
 with the rules for extracting them) and rag (uploaded documents). Each owns its own SQLCipher file. The web app runs
-the LangGraph agent on Gemini and calls the outside APIs (Gemini, Tavily, Web Push). The services
+the LangGraph agent on Gemini and calls the outside APIs (Gemini, Tavily, Open-Meteo, Web Push). The services
 call only their own S3 backup, except rag, which also calls Gemini (embeddings only) and Qdrant.
 
 [README.md](README.md) covers features and deployment but is stale in places. When this file
@@ -34,7 +34,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | One frontend test | `cd frontend && npx vitest run -t "memory card"` |
 | Frontend build | `cd frontend && npm run build` |
 | Regenerate gRPC code | `make proto` |
-| Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>`; grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
+| Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>` (`--core`: 12 questions, `--max-calls`); grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
 | Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks; on the free tier use `--core --repeats 2` (about 40 calls) |
 | Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing any prompt; on the free tier use `--core --repeats 1` (about 30 calls) |
 | Evaluate document search (live embeddings, about 75) | `uv run python scripts/evaluate_documents.py run --label <change>`; `report <run>` tries other cut-offs with no call. Run after changing the embedding model, `backend/rag/search.py` or `CHUNK_CHARS`; it set `DOCUMENT_MIN_SCORE` and `DOCUMENT_MIN_KEYWORD` |
@@ -164,7 +164,8 @@ read the turn marker with chat's `GetTurnMarker`.
    messages only). The files (images or PDFs) are loaded and validated at the start of the turn and
    sent to Gemini only on that turn. Edit and regenerate re-send the target message's files.
    History replays a blank user message as `[File attached]` (`ATTACHMENT_PLACEHOLDER`).
-5. **Events:** `start`, `chunk` (with an offset), `tool_result`, then exactly one of `complete`,
+5. **Events:** `start`, `status` (a web answer's step: `searching`, `reading` with a page count,
+   `writing`, `checking`; replaces "Thinking…", never saved, the browser owns the words), `chunk` (with an offset), `tool_result`, then exactly one of `complete`,
    `cancelled` or `error`.
 6. **Saving:** the service writes to the database after generation and *before* sending
    `completed`, so `complete` means the reply is saved. Attachments are linked to the user message
@@ -209,7 +210,7 @@ read the turn marker with chat's `GetTurnMarker`.
 Flow: [runner.py](backend/llm/runner.py) → [graph.py](backend/llm/graph/graph.py)
 → [supervisor.py](backend/llm/graph/supervisor.py) → [nodes.py](backend/llm/graph/nodes.py).
 There is one graph shape. A **router** makes one streamed call and either answers directly or calls
-`transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` (and `_news` while `NEWS_FEEDS` is set, `_documents` for a user who has some) (at most 3, run in order; it never gets control back).
+`transfer_to_notes` / `_tasks` / `_search` / `_journal` / `_trackers` / `_web` / `_task_list` (and `_news` while `NEWS_FEEDS` is set, `_weather` while `WEATHER_ENABLED` is on, `_documents` for a user who has some) (at most 3, run in order; it never gets control back).
 Each specialist runs a Gemini → tools loop with only its tools (`AGENTS` map), starting from the
 conversation, never another agent's tool calls; the router's instruction is added to its prompt.
 Replies are joined with a blank line. Each turn logs its route (`log_route`: agent names, skipped
@@ -395,25 +396,31 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `GET /api/tasks` (`TasksCard.jsx`, the sidebar's chips and groups), so an old reply shows the
   tasks as they are now. The marker is removed from the history the model reads
   (`without_task_cards`). Changes and questions about particular tasks stay with `tasks`.
-- **Web search** (`transfer_to_web`, at most once per turn;
-  [web.py](backend/llm/graph/web.py), [web_search.py](backend/llm/web_search.py)):
-  not a tool loop. Code checks the quota (`web_searches` table) and calls Tavily; one Gemini call
-  with **no tools and no history** reads the router's question and the results and returns JSON
-  naming passages (`passages`/`quote_for`; weather JSON is first written as sentences,
-  `web_weather.py`);
-  `compose_reply` builds a paragraph, or a bulleted list for news (`wants_list`) cut to the number
-  asked for (`requested_count`, read from the user message), with inline citations
-  (`[1](<url> "page title · date · unconfirmed")`, one number per page, drawn as badges with the
-  Sources pill, which counts the unconfirmed ones ("Sources · 4 · 2 unconfirmed"); nothing
-  beside the badge says so, and the date shows only in the list),
-  strips every other link and adds only the search's own URLs. A sentence is shown only if the cited
-  passages (looked up by code) hold it: its numbers are in them or the title, or form the publication date (a year
-  may be nearby) and its names are there, near the quote or in the site name (`_supported`); this
-  does not check meaning (a dropped "not" can pass). Questions about recent events get a Tavily
-  `time_range` (`time_range_for`; none for a forecast or today's weather, retried without it if empty) and dated citations. Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
-  under listed ones (`is_trusted`), are labelled unconfirmed. Keep it that way: pages are
-  untrusted, raw results must stay out of graph state, history and logs, and nothing from that call
-  is streamed. Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs.
+- **Web search** (`transfer_to_web`, at most once per turn; [web.py](backend/llm/graph/web.py)):
+  not a tool loop. The router gives the question and up to three `queries`. Code reserves the
+  Tavily credits, runs the searches together, reads the best four pages whole
+  ([web_search.py](backend/llm/web_search.py): `search_all`, `pick_pages`, `extract`) and numbers them
+  as sources ([web_evidence.py](backend/llm/web_evidence.py)). One Gemini call with **no tools, history
+  or memories** (`web.txt`) writes a connected Markdown answer with `[n]` marks, as JSON; if it says
+  the pages do not answer, one more round searches again. [web_check.py](backend/llm/web_check.py) then
+  checks each sentence with a number, date, name, quotation or command against its sources
+  (`problems`; one with no mark uses the next mark in its paragraph or table), one repair call
+  (`web_repair.txt`) rewrites what failed, and what still fails is removed (`without`). It does not
+  check meaning (a dropped "not" can pass). `render` turns marks into links (`[1](<url> "page title ·
+  date · unconfirmed")`), only to the search's own URLs, and strips every other link. At most 3 Gemini calls
+  and 6 credits. Time limits: 60 s in all, 25 s for a second round, 12 s for a repair. Questions
+  about recent events get a Tavily `time_range` (`time_range_for`) and dated citations. Sites outside
+  `WEB_SEARCH_TRUSTED_DOMAINS`, and forums under listed ones (`is_trusted`), are labelled unconfirmed.
+  Keep it that way: pages are untrusted, raw results must stay out of graph state, history and logs,
+  and nothing from those calls is streamed; the browser only gets `status` events (see Events).
+  Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs. Each step logs
+  `Web outcome=… queries= pages= credits= rounds= problems= removed= repaired= ms=`.
+- **Weather** (only while `WEATHER_ENABLED` is on; [weather.py](backend/llm/weather.py),
+  [graph/weather.py](backend/llm/graph/weather.py)): `transfer_to_weather(place, day)` has no model call.
+  Code finds the place and reads the forecast from Open-Meteo and writes the reply with a credit link
+  (its terms ask for it; free for non-commercial use only). A day outside the 16-day forecast goes to
+  the web node. No place, an unknown place and an outage get fixed replies. The place comes from the
+  conversation, never a memory (prompt only). httpx logs request addresses, so a filter cuts their query.
 - **Checkpointer** (always on): the graph state is saved per conversation, thread
   `"<user_id>:<conversation_id>"`, by `SqlCipherSaver` ([checkpoint_store.py](backend/chat/checkpoint_store.py))
   in the encrypted database. Apart from pending record proposals (see Record proposals) it is a
@@ -730,7 +737,7 @@ Preserve these when changing code:
 
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
-- Only the web app calls outside APIs (Gemini, Tavily, Web Push), with one exception: `backend/rag`
+- Only the web app calls outside APIs (Gemini, Tavily, Open-Meteo, Web Push), with one exception: `backend/rag`
   calls Gemini for embeddings and Qdrant, nothing else. The other services import no outside client
   (`test_services_import_no_outside_client`) and sit on an `internal: true` network in Compose;
   every service's own S3 backup (`backend/db_backup.py`) is allowed.
@@ -923,8 +930,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `websocket.py` and `chatStore.js`, and 4,000,000 bytes also in `chatStore.js`, so the env var alone
   does not change them.
 - **Web search:** `TAVILY_API_KEY` (secret), `WEB_SEARCH_DAILY_LIMIT` (20 per user),
-  `WEB_SEARCH_MONTHLY_LIMIT` (800), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
+  `WEB_SEARCH_MONTHLY_LIMIT` (900 Tavily **credits**, 2 to 6 a question; the others count questions), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
   `WEB_SEARCH_MAX_RESULTS` (5), `WEB_SEARCH_TRUSTED_DOMAINS`.
+- **Weather:** `WEATHER_ENABLED` (`0` in code, `1` in `compose.yaml` and `render.yaml`; web app only).
 - **News:** `NEWS_FEEDS` (up to three `http`/`https` URLs, space or comma separated, empty = off; more is refused at startup),
   `NEWS_RUN_AT` (`06:00`), `NEWS_TIMEZONE` (else `LOG_TIMEZONE`, else `UTC`), `NEWS_RETENTION_DAYS`
   (14), `NEWS_MAX_ARTICLES_PER_RUN` (30, per feed), `NEWS_MAX_EMBEDS_PER_DAY` (60, all feeds), `NEWS_MAX_TEXT_CHARS`
@@ -964,9 +972,8 @@ on it, and remove it once fixed.
 - Chat's old item tables are still created (unread) and in its backups; drop them one release
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
-- Weather is still often not answered: without the date range the search finds weather sites, but the
-  reader may find no sentence that states today's (live 2026-12-23: one of two "weather in Kathmandu
-  today" questions answered). A weather service would fix it.
+- The web answers written from whole pages, and weather through the router, are tested only with fakes
+  and recorded answers since 2026-12-23: no live Gemini or Tavily run yet, and no browser check.
 - The memory check is a model too and lowers the risk, no more. It misses unusual wording ("peanuts
   make my throat swell") and memories past the newest 50, and does not cover web, news or documents
   answers. Live 2026-12-23, 10 calls only: 5 of 5 replies judged right, one turn safe, one bad draft

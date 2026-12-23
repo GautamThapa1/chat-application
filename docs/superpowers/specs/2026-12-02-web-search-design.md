@@ -1,6 +1,7 @@
 # Web Search With Sources: Design
 
 Status: built, then revised on 2026-12-03 (see Revision). Where they differ, the Revision wins.
+Superseded on 2026-12-23 by `docs/superpowers/plans/2026-12-23-web-search-natural-answers.md`: whole pages, one connected answer, a check with one repair.
 
 ## Revision (2026-12-03)
 The reply was a list of claims with quotes and a source list. The user wanted a summary in Luma's own words with inline citations.

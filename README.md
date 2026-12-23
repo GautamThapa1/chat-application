@@ -199,10 +199,9 @@ Open [http://localhost:8000](http://localhost:8000).
 Luma can answer from the web with inline citations, using
 [Tavily](https://tavily.com).
 
-Web pages are untrusted: one Gemini call with no tools and no chat history reads
-the results, and the server writes the reply itself, with links only to the URLs
-Tavily returned. A page can still make an answer wrong, so check the sources.
-The search question, written by the model, is sent to Tavily.
+Web pages are untrusted: the Gemini calls that read them have no tools, chat history
+or memories, and the server adds the links itself, only to URLs Tavily returned. A page can still make an answer wrong, so check the sources.
+The search queries, written by the model, are sent to Tavily.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -213,14 +212,15 @@ The search question, written by the model, is sent to Tavily.
 | `WEB_SEARCH_MAX_RESULTS` | `5` | Results read per search (1 to 10) |
 | `WEB_SEARCH_TRUSTED_DOMAINS` | built-in list | Comma-separated domains preferred in searches and labelled trusted (replaces the list in `web_search.py`) |
 
-The answer is a short summary with a citation link after each sentence. A
-sentence is shown only if a quote behind it is found in its source, its numbers
-are in that quote or the page title, and its names are there or close by.
-News comes back as a list with the number of items you ask for; other answers
-are a paragraph. Questions about recent events search recent pages and show their dates. If
-nothing passes, the reply says so and offers the closest pages. Other sites, and forums on trusted sites, are marked
-unconfirmed. This does not prove the sentence means what the page means, or that
-it is true, so open the link when it matters.
+A question becomes up to three searches, and the best four pages are read whole
+(a second, smaller round follows if they do not answer it). Gemini then writes one
+connected answer in the form that fits (a short reply, a table, steps or a list),
+with numbered citations. Code checks every sentence with a number, date, name or
+quotation against the pages: what fails is rewritten once, and removed if it still
+fails. While you wait, the chat says what it is doing ("Reading 4 pages…"). Sites
+outside the trusted list, and forums on it, are marked unconfirmed. This does not
+prove that a sentence means what the page means, or that the page is true, so open
+the link when it matters.
 
 ## 📰 News
 
