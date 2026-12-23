@@ -191,9 +191,18 @@ async def _post(client, body: dict, headers: dict) -> list[Result]:
     raise SearchError("No answer from the search.")  # pragma: no cover
 
 
+_WEATHER = re.compile(
+    r"\b(?:weather|temperature|(?:will|does|is)\s+it\s+(?:going\s+to\s+)?(?:rain|snow)(?:ing)?)\b")
+
+
 def time_range_for(question: str, today: date) -> str:
-    """The Tavily time range for a question about recent events, else ""."""
+    """The Tavily time range for a question about recent events, else "".
+
+    None for the weather: the range goes by when a page was published, and
+    forecast pages carry an old date or none."""
     text = question.casefold()
+    if _WEATHER.search(text) and not _NEWS.search(text):
+        return ""
     if any(int(year) != today.year for year in re.findall(r"\b(?:19|20)\d\d\b", text)):
         return ""
     if re.search(r"\b(?:today|tonight|this morning)\b", text):

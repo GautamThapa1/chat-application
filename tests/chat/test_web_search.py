@@ -403,6 +403,12 @@ def test_recent_answers_date_their_sources(published, shown):
 
 @pytest.mark.parametrize("question,expected", [
     ("biggest world news today", "day"),
+    ("weather disaster news today", "day"),
+    # Seen live: pages published today about Kathmandu's weather were a tide
+    # table and a moon phase.
+    ("What is the weather in Kathmandu today?", ""),
+    ("temperature in Pokhara tonight", ""),
+    ("will it rain in London this week", ""),
     ("what did OpenAI announce this week", "week"),
     ("WHO warnings December 2026", "month"),
     ("latest news from NASA", "month"),
