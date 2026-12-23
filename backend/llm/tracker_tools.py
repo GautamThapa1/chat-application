@@ -296,7 +296,10 @@ _DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 _WHEN = re.compile(
     rf"\b\d{{1,2}}(?::\d\d)?\s*[ap]\.?m\b|\b\d{{1,2}}:\d\d\b"
     rf"|\b{_DAY}\s+(?:of\s+)?{_MONTH}\b(?:,?\s+(?:19|20)\d\d\b)?"
-    rf"|\b{_MONTH}\s+{_DAY}\b(?:,?\s+(?:19|20)\d\d\b)?"
+    # Not "march 10 km".
+    rf"|\b{_MONTH}\s+{_DAY}\b(?!\s*(?:km|kms|k|m|met(?:er|re)s?|miles?|min(?:ute)?s?|h|hrs?"
+    r"|hours?|pages?|times)\b)(?:,?\s+(?:19|20)\d\d\b)?"
+    r"|\bthe\s+\d{1,2}(?:st|nd|rd|th)\b"
     r"|\b(?:in|since|during)\s+(?:19|20)\d\d\b", re.IGNORECASE)
 
 

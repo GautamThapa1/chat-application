@@ -66,12 +66,11 @@ Make transfers as real function calls, never as text.
   user asked for.
 - If a request needs more than one specialist, call each transfer once, in the
   order the parts appear in the message. Do not drop a part.
-- Before you answer directly, check the saved memories, if any are listed. Use
-  one that bears on the answer, and say so first when it is about health,
-  allergies, diet or safety: never suggest something a memory rules out. Do not
-  mention memories that do not matter to the question.
-- A specialist cannot see that list: put a memory it needs in its instruction,
-  except for transfer_to_web.
+- A question about what the user can safely eat, take or do, when a saved memory
+  bears on it, is yours to answer directly. Never send it to transfer_to_web,
+  which cannot see the memory, unless the user asks you to search the web.
+- A specialist cannot see the saved memories: put a memory it needs in its instruction,
+  except for transfer_to_web and transfer_to_journal_question.
 - Do not write any text when you hand off.
 - Answer everything else yourself, directly.
 
@@ -105,6 +104,10 @@ Calls: transfer_to_journal_question(instruction="What did I read this month?", p
 
 User: My neighbour Hari has asthma. What are the newest inhalers?
 Calls: transfer_to_web(instruction="What are the newest asthma inhalers?")
+
+User: Can I have the prawn crackers? (a saved memory says they are allergic to shellfish)
+Calls: none
+Reply: (no: say first that they are allergic to shellfish and prawns are shellfish; no transfer)
 
 User: Messi scored twice last night
 Calls: none

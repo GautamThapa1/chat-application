@@ -274,12 +274,15 @@ def web_searches(monkeypatch):
     return seen
 
 
-@pytest.mark.parametrize("args", [{"period": "all"}, {"follow_up": True}])
-def test_a_question_about_someone_else_is_searched_instead(user, chat, web_searches, args):
+@pytest.mark.parametrize("args, searched", [
+    ({"period": "all"}, "did sudan gurng got bitten by a dog"),  # the user's own words
+    ({"follow_up": True}, "x"),  # the router's: a follow-up may not stand alone
+])
+def test_a_question_about_someone_else_is_searched_instead(user, chat, web_searches, args, searched):
     add(user, "Dog", content="bitten by a dog")
     models = Models([args])
     reply = ask(user, chat, models, "did sudan gurng got bitten by a dog")
-    assert web_searches == ["x"]  # the router's search question
+    assert web_searches == [searched]
     assert "journal" not in reply and models.reads == []
 
 
