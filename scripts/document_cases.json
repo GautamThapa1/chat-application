@@ -67,107 +67,211 @@
  "answerable": [
   {
    "question": "How much is the rent for the Hill Road flat?",
-   "quote": "Rent is Rs 28,000"
+   "quote": "Rent is Rs 28,000",
+   "also": [
+    "monthly rent Hill Road",
+    "Hill Road flat rent amount"
+   ]
   },
   {
    "question": "When do I get my deposit back for the Hill Road flat?",
-   "quote": "returned within thirty days after the flat"
+   "quote": "returned within thirty days after the flat",
+   "also": [
+    "security deposit refund time",
+    "return of deposit after moving out"
+   ]
   },
   {
    "question": "Can I have a puppy in flat 4B?",
-   "quote": "Dogs are not permitted"
+   "quote": "Dogs are not permitted",
+   "also": [
+    "are dogs allowed in the flat",
+    "pets policy in the lease"
+   ]
   },
   {
    "question": "Who fixes a leaking pipe in the Hill Road flat?",
-   "quote": "keeps the roof, outer walls, plumbing"
+   "quote": "keeps the roof, outer walls, plumbing",
+   "also": [
+    "plumbing repair responsibility",
+    "landlord or tenant pays for leaking pipe"
+   ]
   },
   {
    "question": "Which day should I put the trash out?",
-   "quote": "rubbish is collected on Mondays"
+   "quote": "rubbish is collected on Mondays",
+   "also": [
+    "rubbish collection days",
+    "garbage pickup schedule"
+   ]
   },
   {
    "question": "Can I put my flat on Airbnb?",
-   "quote": "short-stay websites"
+   "quote": "short-stay websites",
+   "also": [
+    "subletting on short-term rental sites",
+    "is short-term letting allowed"
+   ]
   },
   {
    "question": "How early must I say I'm moving out of 4B?",
-   "quote": "sixty days of notice"
+   "quote": "sixty days of notice",
+   "also": [
+    "notice period to end the lease",
+    "termination notice flat 4B"
+   ]
   },
   {
    "question": "How much is the deposit for the Lake View studio?",
-   "quote": "One month's payment is held"
+   "quote": "One month's payment is held",
+   "also": [
+    "Lake View studio security deposit",
+    "studio deposit amount"
+   ]
   },
   {
    "question": "What does the studio cost per month?",
-   "quote": "Rs 16,500"
+   "quote": "Rs 16,500",
+   "also": [
+    "studio monthly rent",
+    "price of the studio per month"
+   ]
   },
   {
    "question": "Can I smoke in the studio?",
-   "quote": "Smoking is not allowed indoors"
+   "quote": "Smoking is not allowed indoors",
+   "also": [
+    "smoking policy in the studio",
+    "is smoking allowed indoors"
+   ]
   },
   {
    "question": "How many vacation days do I get at Northwind?",
-   "quote": "eighteen days of paid annual leave"
+   "quote": "eighteen days of paid annual leave",
+   "also": [
+    "annual leave entitlement",
+    "paid holiday days per year"
+   ]
   },
   {
    "question": "Do I need a note from a physician when I'm off sick?",
-   "quote": "doctor's certificate"
+   "quote": "doctor's certificate",
+   "also": [
+    "medical certificate for sick leave",
+    "doctor's note requirement"
+   ]
   },
   {
    "question": "How long can a new dad stay off work?",
-   "quote": "Fathers and partners"
+   "quote": "Fathers and partners",
+   "also": [
+    "paternity leave length",
+    "parental leave for fathers"
+   ]
   },
   {
    "question": "Can I do my job remotely?",
-   "quote": "work from home up to two days"
+   "quote": "work from home up to two days",
+   "also": [
+    "work from home policy",
+    "remote working days"
+   ]
   },
   {
    "question": "Will the company pay me back for a cab?",
-   "quote": "Taxis are paid back"
+   "quote": "Taxis are paid back",
+   "also": [
+    "taxi expense reimbursement",
+    "claiming travel costs"
+   ]
   },
   {
    "question": "When is payday?",
-   "quote": "paid on the 25th"
+   "quote": "paid on the 25th",
+   "also": [
+    "salary payment date",
+    "when are wages paid"
+   ]
   },
   {
    "question": "What does error E4 mean?",
-   "quote": "E4: water has reached"
+   "quote": "E4: water has reached",
+   "also": [
+    "dishwasher error code E4",
+    "E4 fault"
+   ]
   },
   {
    "question": "My glasses come out cloudy, what should I do?",
-   "quote": "White film on glasses"
+   "quote": "White film on glasses",
+   "also": [
+    "cloudy glasses after dishwasher",
+    "limescale film on glassware"
+   ]
   },
   {
    "question": "How often should the dishwasher filter be cleaned?",
-   "quote": "Every month lift out the filter"
+   "quote": "Every month lift out the filter",
+   "also": [
+    "dishwasher filter cleaning frequency",
+    "filter maintenance"
+   ]
   },
   {
    "question": "Which programme is the fastest?",
-   "quote": "Quick takes thirty-five minutes"
+   "quote": "Quick takes thirty-five minutes",
+   "also": [
+    "shortest dishwasher cycle",
+    "quick wash programme duration"
+   ]
   },
   {
    "question": "Does my insurance cover a stolen bike?",
-   "quote": "Bicycles are covered away"
+   "quote": "Bicycles are covered away",
+   "also": [
+    "bicycle theft cover",
+    "insurance for stolen bicycle"
+   ]
   },
   {
    "question": "What is the excess on an earthquake claim?",
-   "quote": "For earthquake damage"
+   "quote": "For earthquake damage",
+   "also": [
+    "earthquake deductible",
+    "amount I pay on an earthquake claim"
+   ]
   },
   {
    "question": "How soon must I tell the insurer about a burglary?",
-   "quote": "within seventy-two hours"
+   "quote": "within seventy-two hours",
+   "also": [
+    "deadline to report theft to insurer",
+    "time limit for claims after a burglary"
+   ]
   },
   {
    "question": "How cold a sleeping bag do I need for the trek?",
-   "quote": "rated to minus ten"
+   "quote": "rated to minus ten",
+   "also": [
+    "sleeping bag temperature rating",
+    "trek packing list sleeping bag"
+   ]
   },
   {
    "question": "What if a hiker feels ill up high?",
-   "quote": "bad headache or vomits"
+   "quote": "bad headache or vomits",
+   "also": [
+    "altitude sickness what to do",
+    "symptoms of altitude sickness"
+   ]
   },
   {
    "question": "What papers do I need for Mardi Himal?",
-   "quote": "ACAP entry permit"
+   "quote": "ACAP entry permit",
+   "also": [
+    "trekking permits required",
+    "documents needed for the trek"
+   ]
   }
  ],
  "unanswerable": [
@@ -185,5 +289,290 @@
   "What did the doctor say about my blood pressure?",
   "When is my sister's wedding?",
   "How do I reset my phone?"
+ ],
+ "unanswerable_also": {
+  "What is the name of the landlord's lawyer?": [
+   "landlord's legal representative",
+   "lawyer contact"
+  ],
+  "Is there a swimming pool at Hill Road?": [
+   "pool facilities in the building",
+   "amenities at Hill Road"
+  ],
+  "How much does it cost to paint the studio?": [
+   "painting costs for the studio",
+   "redecoration charge"
+  ],
+  "What is the Wi-Fi password at the Northwind office?": [
+   "office wireless network password",
+   "internet login at work"
+  ],
+  "Does Northwind offer a pension plan?": [
+   "retirement benefits",
+   "provident fund or pension contribution"
+  ],
+  "How loud is the AquaSpin in decibels?": [
+   "dishwasher noise level",
+   "AquaSpin sound rating"
+  ],
+  "Does my home insurance cover my car?": [
+   "vehicle insurance cover",
+   "car damage policy"
+  ],
+  "Which airline should we fly to Pokhara?": [
+   "flights to Pokhara",
+   "recommended airline"
+  ],
+  "What is the capital of Portugal?": [
+   "Portugal capital city",
+   "Lisbon"
+  ],
+  "How do I bake sourdough bread?": [
+   "sourdough bread recipe",
+   "baking bread at home"
+  ],
+  "Who won the 2018 World Cup?": [
+   "2018 football World Cup winner",
+   "World Cup champion"
+  ],
+  "What did the doctor say about my blood pressure?": [
+   "blood pressure results",
+   "medical check-up report"
+  ],
+  "When is my sister's wedding?": [
+   "sister's wedding date",
+   "wedding invitation"
+  ],
+  "How do I reset my phone?": [
+   "factory reset phone",
+   "restart a mobile phone"
+  ]
+ },
+ "hard": [
+  {
+   "kind": "words",
+   "question": "What happens if I'm broke and pay my landlord on the 15th?",
+   "quotes": [
+    "a late charge of 2 percent"
+   ],
+   "also": [
+    "late rent payment penalty",
+    "fee for overdue rent"
+   ]
+  },
+  {
+   "kind": "words",
+   "question": "Can my cousin crash at my place for a month?",
+   "quotes": [
+    "Guests may stay for up to fourteen"
+   ],
+   "also": [
+    "how long guests can stay in the flat",
+    "visitor stay limit in lease"
+   ]
+  },
+  {
+   "kind": "words",
+   "question": "Do I get anything extra in my pocket around the big autumn holidays?",
+   "quotes": [
+    "A festival allowance"
+   ],
+   "also": [
+    "holiday bonus",
+    "festival bonus for employees"
+   ]
+  },
+  {
+   "kind": "words",
+   "question": "The plates are still greasy with stuck-on curry, what setting helps?",
+   "quotes": [
+    "Intensive washes at 70"
+   ],
+   "also": [
+    "dishwasher programme for heavily soiled dishes",
+    "intensive wash cycle"
+   ]
+  },
+  {
+   "kind": "words",
+   "question": "I went abroad for two months, am I still protected if someone breaks in?",
+   "quotes": [
+    "Cover is suspended when the home"
+   ],
+   "also": [
+    "insurance cover while the home is unoccupied",
+    "burglary cover when away for a long time"
+   ]
+  },
+  {
+   "kind": "words",
+   "question": "Where can I get money out on the hike?",
+   "quotes": [
+    "no cash machine after Kande"
+   ],
+   "also": [
+    "ATM on the trek route",
+    "cash withdrawal during the trek"
+   ]
+  },
+  {
+   "kind": "vague",
+   "question": "leaving early",
+   "quotes": [
+    "Either party may end this agreement early"
+   ],
+   "also": [
+    "ending the lease before the term is over",
+    "early termination notice"
+   ]
+  },
+  {
+   "kind": "vague",
+   "question": "the water thing under the machine",
+   "quotes": [
+    "water has reached the base tray"
+   ],
+   "also": [
+    "water leak under the dishwasher",
+    "dishwasher error water in base"
+   ]
+  },
+  {
+   "kind": "vague",
+   "question": "keys",
+   "quotes": [
+    "The cost of a lost key"
+   ],
+   "also": [
+    "lost key charge",
+    "replacement of keys"
+   ]
+  },
+  {
+   "kind": "vague",
+   "question": "altitude",
+   "quotes": [
+    "rest in the afternoon to get used to the altitude"
+   ],
+   "also": [
+    "acclimatisation on the trek",
+    "altitude sickness symptoms"
+   ]
+  },
+  {
+   "kind": "vague",
+   "question": "probation",
+   "quotes": [
+    "after your probation of three months"
+   ],
+   "also": [
+    "probation period for new employees",
+    "length of probation"
+   ]
+  },
+  {
+   "kind": "two",
+   "question": "How much is the Hill Road rent and who pays for electricity there?",
+   "quotes": [
+    "Rent is Rs 28,000",
+    "Electricity, internet and cooking gas"
+   ],
+   "also": [
+    "monthly rent Hill Road flat",
+    "electricity bill paid by tenant or landlord"
+   ]
+  },
+  {
+   "kind": "two",
+   "question": "How many sick days do I get and how many holidays?",
+   "quotes": [
+    "Twelve days of paid sick leave",
+    "eighteen days of paid annual leave"
+   ],
+   "also": [
+    "paid sick leave days per year",
+    "annual leave entitlement"
+   ]
+  },
+  {
+   "kind": "two",
+   "question": "What is the most my insurance pays, and what part do I pay myself?",
+   "quotes": [
+    "The most we pay in one year",
+    "You pay the first Rs 5,000"
+   ],
+   "also": [
+    "maximum cover limit of home insurance",
+    "policy excess or deductible"
+   ]
+  },
+  {
+   "kind": "two",
+   "question": "How do I start using the dishwasher and how long is it under warranty?",
+   "quotes": [
+    "Before the first wash remove",
+    "The guarantee lasts twenty-four"
+   ],
+   "also": [
+    "dishwasher installation first use",
+    "dishwasher warranty period"
+   ]
+  },
+  {
+   "kind": "two",
+   "question": "What does the trek permit cost and how much money do I need per day?",
+   "quotes": [
+    "ACAP entry permit",
+    "Expect to spend about Rs 3,500"
+   ],
+   "also": [
+    "trekking permit fee",
+    "daily budget for food and lodging on the trek"
+   ]
+  },
+  {
+   "kind": "nepali",
+   "question": "कम्पनीमा तलब कहिले आउँछ?",
+   "quotes": [
+    "paid on the 25th"
+   ],
+   "also": [
+    "when are salaries paid",
+    "salary payment date"
+   ]
+  },
+  {
+   "kind": "nepali",
+   "question": "हिल रोडको फ्ल्याटमा कुकुर पाल्न मिल्छ?",
+   "quotes": [
+    "Dogs are not permitted"
+   ],
+   "also": [
+    "are dogs allowed in the Hill Road flat",
+    "pets policy in lease"
+   ]
+  },
+  {
+   "kind": "nepali",
+   "question": "bhukampa le ghar bigryo bhane insurance le kati kaatchha?",
+   "quotes": [
+    "For earthquake damage"
+   ],
+   "also": [
+    "earthquake damage claim excess",
+    "amount deducted for earthquake insurance claim"
+   ]
+  },
+  {
+   "kind": "nepali",
+   "question": "trek ma tato pani le nuhauna kati lagcha?",
+   "quotes": [
+    "Hot showers cost Rs 300"
+   ],
+   "also": [
+    "hot shower price on the trek",
+    "cost of a hot shower"
+   ]
+  }
  ]
 }

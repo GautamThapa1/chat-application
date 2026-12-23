@@ -5,7 +5,8 @@
 
 `run` uses the RAG service's own code on a temporary rag.db and an in-memory
 Qdrant; only the embeddings are live (GEMINI_API_KEY, read from .env): one per
-passage and question, about 75. `--max-calls` caps them and a 429 stops the
+passage, question and other wording (`also` in the cases), about 215, or 175 with
+`--reuse` on an earlier run of the same documents. `--max-calls` caps them and a 429 stops the
 run. Every score is saved, so `report` tries other cut-offs without any call.
 
 Each page of a case document is one passage, shorter than most real ones, so
@@ -29,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 from backend.llm.embeddings import (  # noqa: E402
     DOCUMENT_TASK_TYPE, QUERY_TASK_TYPE, embedding_model,
 )
-from backend.rag import document_text, documents, search, store  # noqa: E402
+from backend.rag import document_text, documents, limits, search, store  # noqa: E402
 from backend.rag.vector_index import VectorIndex  # noqa: E402
 from backend.rag.worker import EMBED_INTERVAL, IndexWorker  # noqa: E402
 from backend.text_match import keyword_score  # noqa: E402
@@ -62,6 +63,21 @@ def ranked(row: dict, side: str, min_score: float, min_keyword: float) -> list[s
     vector = [p for p, s in row["vector"] if s >= min_score][:search.CANDIDATES]
     keyword = [p for p, s in row["keyword"] if s >= min_keyword][:search.CANDIDATES]
     return {"vector": vector, "keyword": keyword, "both": search.merge(vector, keyword)}[side]
+
+
+def expanded(row: dict, min_score: float, min_keyword: float) -> list[str]:
+    """What search would return with the question's other wordings too: every
+    wording's two rankings merged, the question's own counted twice."""
+    def sides(scores: dict) -> list[list[str]]:
+        return [ranked(scores, side, min_score, min_keyword) for side in ("vector", "keyword")]
+
+    return search.merge(*sides(row) * 2, *(r for also in row.get("also", []) for r in sides(also)))
+
+
+def all_found_rate(ranked: list[list[str]], expected: list[list[str]], k: int = 5) -> float:
+    """Share of questions with every passage they need among the first k."""
+    pairs = list(zip(ranked, expected))
+    return sum(set(want) <= set(found[:k]) for found, want in pairs) / len(pairs) if pairs else 0.0
 
 
 def embedder(client, budget: Budget, delay: float = 0.7):
@@ -116,14 +132,17 @@ def _indexed(cases: dict, embed):
         document_text.extract, store.DB_PATH = extract, path
 
 
-def expected(cases: dict, case: dict) -> str:
-    """The "title#page" that answers an answerable case."""
+def expected(cases: dict, quote: str) -> str:
+    """The "title#page" that holds a quote."""
     return next(f"{doc['title']}#{number}" for doc in cases["documents"]
-                for number, page in enumerate(doc["pages"], 1) if case["quote"] in page)
+                for number, page in enumerate(doc["pages"], 1) if quote in page)
 
 
-def collect(cases: dict, embed) -> dict:
-    """Every passage's score for every question, without cut-offs."""
+def collect(cases: dict, embed, saved: dict | None = None) -> dict:
+    """Every passage's score for every question and its other wordings, without
+    cut-offs. A question scored in `saved` (an earlier run) is not embedded again."""
+    known = {row["question"]: {k: row[k] for k in ("question", "vector", "keyword")}
+             for rows in ("answerable", "unanswerable") for row in (saved or {}).get(rows, [])}
     with _indexed(cases, embed) as (index, passages, names):
         def scores(question: str) -> dict:
             hits = index.search(1, embed(question, QUERY_TASK_TYPE), len(passages))
@@ -133,10 +152,18 @@ def collect(cases: dict, embed) -> dict:
                     "keyword": sorted(([n, round(s, 4)] for n, s in words if s > 0),
                                       key=lambda pair: -pair[1])}
 
+        def asked(question: str, also: list[str]) -> dict:
+            return (known.get(question) or scores(question)) | {"also": [scores(w) for w in also]}
+
+        other = cases.get("unanswerable_also", {})
         return {
-            "answerable": [scores(case["question"]) | {"expect": expected(cases, case)}
+            "answerable": [asked(case["question"], case.get("also", []))
+                           | {"expect": expected(cases, case["quote"])}
                            for case in cases["answerable"]],
-            "unanswerable": [scores(question) for question in cases["unanswerable"]],
+            "hard": [asked(case["question"], case["also"])
+                     | {"kind": case["kind"], "expect": [expected(cases, q) for q in case["quotes"]]}
+                     for case in cases.get("hard", [])],
+            "unanswerable": [asked(q, other.get(q, [])) for q in cases["unanswerable"]],
         }
 
 
@@ -149,19 +176,51 @@ def found(cases: dict, embed, limit: int = 6) -> dict[str, list[str]]:
             for question in questions}
 
 
-def run(label: str, max_calls: int | None) -> Path:
+def run(label: str, max_calls: int | None, reuse: Path | None = None) -> Path:
     from dotenv import load_dotenv
     from google import genai
 
     load_dotenv(ROOT / ".env")
     budget = Budget(max_calls)
     embed = embedder(genai.Client(api_key=os.environ["GEMINI_API_KEY"]), budget)
-    data = {"label": label, "model": embedding_model()} | collect(load_cases(), embed)
+    saved = json.loads((reuse / "scores.json").read_text()) if reuse else None
+    if saved and saved["model"] != embedding_model():
+        raise SystemExit("--reuse needs a run with the same embedding model.")
+    data = {"label": label, "model": embedding_model()} | collect(load_cases(), embed, saved)
     out = RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{re.sub(r'[^A-Za-z0-9_-]+', '-', label)}"
     out.mkdir(parents=True)
     (out / "scores.json").write_text(json.dumps(data, indent=1, ensure_ascii=False))
     print(f"{budget.used} embeddings. Saved to {out.relative_to(ROOT)}\n")
     return out
+
+
+def report_expansion(data: dict) -> None:
+    """The question alone against the question with its other wordings, at the
+    service's own cut-offs."""
+    cuts = (limits.min_score(), limits.min_keyword())
+    ways = {"question alone": lambda row: ranked(row, "both", *cuts),
+            "with other wordings": lambda row: expanded(row, *cuts)}
+    kinds = list(dict.fromkeys(row["kind"] for row in data["hard"]))
+    groups = {"easy": [{**row, "expect": [row["expect"]]} for row in data["answerable"]],
+              "hard": data["hard"],
+              **{f"  {kind}": [r for r in data["hard"] if r["kind"] == kind] for kind in kinds}}
+    print(f"\nother wordings, at the cut-offs {cuts[0]} / {cuts[1]}")
+    for name, rows in groups.items():
+        cells = []
+        for way in ways.values():
+            found = [way(row) for row in rows]
+            first = sum(bool(f) and f[0] in row["expect"] for f, row in zip(found, rows)) / len(rows)
+            cells.append(f"top 1 {first:4.0%}, all in top 5 "
+                         f"{all_found_rate(found, [r['expect'] for r in rows]):4.0%}")
+        print(f"{name:10} ({len(rows):2})  " + "   |   ".join(cells))
+    print("unanswerable that found something: " + ", ".join(
+        f"{false_find_rate([way(row) for row in data['unanswerable']]):.0%} {name}"
+        for name, way in ways.items()))
+    for row in data["hard"]:
+        alone, more = ([want in way(row)[:5] for want in row["expect"]] for way in ways.values())
+        if not all(alone) or not all(more):
+            print(f"  {row['kind']:7} alone {sum(alone)}/{len(alone)}, "
+                  f"with others {sum(more)}/{len(more)}: {row['question']}")
 
 
 def report(folder: Path) -> None:
@@ -186,6 +245,8 @@ def report(folder: Path) -> None:
             false = false_find_rate([ranked(r, "both", score, keyword) for r in no])
             cells.append(f"{hits:4.0%} /{false:4.0%}")
         print(f"{score:15} " + "".join(f"{cell:>12}" for cell in cells))
+    if data.get("hard"):
+        report_expansion(data)
 
 
 def main() -> None:
@@ -194,11 +255,12 @@ def main() -> None:
     runs = commands.add_parser("run")
     runs.add_argument("--label", required=True)
     runs.add_argument("--max-calls", type=int, default=100)
+    runs.add_argument("--reuse", type=Path, help="an earlier run whose question scores to keep")
     commands.add_parser("report").add_argument("run", type=Path)
     args = parser.parse_args()
     if args.command == "run":
         os.environ.setdefault("DATABASE_KEY", "evaluation")
-        report(run(args.label, args.max_calls))
+        report(run(args.label, args.max_calls, args.reuse))
     else:
         report(args.run)
 

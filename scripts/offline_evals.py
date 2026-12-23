@@ -301,7 +301,7 @@ class _PassageMissing(BaseException):
 
 def _questions_passed(cases: dict, embed: Callable) -> dict[str, bool]:
     found = evaluate_documents.found(cases, embed)
-    passed = {case["question"]: evaluate_documents.expected(cases, case)
+    passed = {case["question"]: evaluate_documents.expected(cases, case["quote"])
               in found[case["question"]][:5] for case in cases["answerable"]}
     return passed | {question: not found[question] for question in cases["unanswerable"]}
 
