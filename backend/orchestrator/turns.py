@@ -34,7 +34,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from backend.generated import chat_pb2, records_pb2
-from backend.llm import runner
+from backend.llm import gemini_errors, runner
 from backend.llm.turn_control import TurnControl, TurnStopped
 from backend.llm.usage import TurnUsage, metered
 from backend.orchestrator import proposals
@@ -519,6 +519,7 @@ class TurnRunner:
             if isinstance(exc, genai_errors.APIError) and exc.code in _GEMINI_BUSY:
                 # Shown as "busy": waiting helps, unlike after other failures.
                 turn_log["outcome"] = "rate_limited" if exc.code == 429 else "overloaded"
+                logger.warning("Gemini refused the turn: %s", gemini_errors.describe(exc))
                 raise TurnRejected(grpc.StatusCode.RESOURCE_EXHAUSTED,
                                    "The model is busy.") from None
             turn_log["outcome"] = "timeout" if isinstance(exc, TimeoutError) else "error"

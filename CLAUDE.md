@@ -408,7 +408,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   (`web_repair.txt`) rewrites what failed, and what still fails is removed (`without`). It does not
   check meaning (a dropped "not" can pass). `render` turns marks into links (`[1](<url> "page title ·
   date · unconfirmed")`), only to the search's own URLs, and strips every other link. At most 3 Gemini calls
-  and 6 credits, plus one more try of a writer call that failed. Time limits: 60 s in all, 25 s for a second round, 12 s for a repair. Questions
+  and 6 credits, plus one more try of a writer call that failed. Not after a
+  429: then the reply says the assistant is busy or at its limit for today (`BUSY`, `DAY_LIMIT`), not that
+  search failed. A refused call is logged with its code and limit (`code=429 limit=day`,
+  [gemini_errors.py](backend/llm/gemini_errors.py)). Time limits: 60 s in all, 25 s for a second round, 12 s for a repair. Questions
   about recent events get a Tavily `time_range` (`time_range_for`) and dated citations. Sites outside
   `WEB_SEARCH_TRUSTED_DOMAINS`, and forums under listed ones (`is_trusted`), are labelled unconfirmed.
   Keep it that way: pages are untrusted, raw results must stay out of graph state, history and logs,

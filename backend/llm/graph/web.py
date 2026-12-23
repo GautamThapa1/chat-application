@@ -22,12 +22,12 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from google.genai import types
+from google.genai import errors, types
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 
-from backend.llm import flow, ports, web_check, web_evidence, web_search
+from backend.llm import flow, gemini_errors, ports, web_check, web_evidence, web_search
 from backend.llm.graph import memory_check
 from backend.llm.graph.nodes import (
     _content_from_stream,
@@ -40,6 +40,11 @@ from backend.llm.graph.supervisor import PROMPTS_DIR, agent_prompt
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Web search is unavailable right now."
+# The search worked, but Gemini would not write the answer.
+BUSY = ("I found some pages, but the assistant is busy right now. "
+        "Please try again in a few minutes.")
+DAY_LIMIT = ("I found some pages, but the assistant has reached its limit for today, "
+             "so I can't write the answer. Please try again later.")
 LIMIT_REACHED = "You have reached the web search limit. Try again later."
 
 _TEXT = types.Schema(type="STRING")
@@ -148,9 +153,19 @@ def _queries(asked: Any, instruction: str) -> list[str]:
         instruction[:web_search.MAX_QUESTION_CHARS]]
 
 
+class GeminiBusy(Exception):
+    """Gemini refused a call: a limit (429) or an overload (503)."""
+
+    def __init__(self, error: errors.APIError):
+        super().__init__(gemini_errors.describe(error))
+        self.limited = error.code == 429
+        self.reply = DAY_LIMIT if gemini_errors.limit(error) == "day" else BUSY
+
+
 async def _ask_model(app_context, name: str, config, content: types.Content,
                      seconds: float) -> dict | None:
-    """The JSON object one isolated call wrote, or None. Never shown as it comes."""
+    """The JSON object one isolated call wrote, or None. Never shown as it comes.
+    Raises GeminiBusy if Gemini refused it."""
     app_context["control"].checkpoint()  # no model call after Stop
     started, before = time.monotonic(), flow.usage_now(app_context)
     try:
@@ -160,7 +175,9 @@ async def _ask_model(app_context, name: str, config, content: types.Content,
             _, _, raw, finish_reason = await _content_from_stream(stream, lambda event: None)
         flow.model_step(app_context, name, started, before, finish_reason, [])
     except Exception as exc:  # the rest of the turn must not fail with it
-        logger.warning("Web call %s failed: %s", name, type(exc).__name__)
+        logger.warning("Web call %s failed: %s", name, gemini_errors.describe(exc))
+        if isinstance(exc, errors.APIError) and exc.code in (429, 503):
+            raise GeminiBusy(exc) from None
         return None
     try:
         data = None if _incomplete_note(finish_reason) else json.loads(raw)
@@ -180,11 +197,19 @@ async def _write(app_context, question, today, sources, count, seconds) -> Draft
     payload["pages"] = web_evidence.for_model(sources)
     _say("writing")
     started, content = time.monotonic(), web_evidence.as_content(payload)
-    data = await _ask_model(app_context, "web_writer", WRITER_CONFIG, content, seconds)
+    data = busy = None
+    try:
+        data = await _ask_model(app_context, "web_writer", WRITER_CONFIG, content, seconds)
+    except GeminiBusy as exc:
+        if exc.limited:
+            raise  # seconds do not lift a limit, and a refused call may count too
+        busy = exc
     left = seconds - (time.monotonic() - started) - RETRY_WAIT_SECONDS
     if data is None and left > REPAIR_SECONDS:
         await asyncio.sleep(RETRY_WAIT_SECONDS)
         data = await _ask_model(app_context, "web_writer", WRITER_CONFIG, content, left)
+    elif busy:
+        raise busy
     if data is None:
         return None
     again = data.get("search_again")
@@ -197,11 +222,15 @@ async def _write(app_context, question, today, sources, count, seconds) -> Draft
 
 async def _repair(app_context, question, today, sources, answer, found, seconds) -> str | None:
     _say("checking")
-    data = await _ask_model(app_context, "web_repair", REPAIR_CONFIG, web_evidence.as_content({
+    content = web_evidence.as_content({
         "question": question, "today": today.isoformat(),
         "pages": web_evidence.for_model(sources), "draft": answer,
         "problems": [{"text": p.sentence, "problem": p.reason} for p in found],
-    }), seconds)
+    })
+    try:
+        data = await _ask_model(app_context, "web_repair", REPAIR_CONFIG, content, seconds)
+    except GeminiBusy:
+        return None  # what failed the check is removed instead
     return data["answer"] if data else None
 
 
@@ -289,7 +318,11 @@ async def _answer(question: str, asked_queries: Any, app_context: dict[str, Any]
 
     count = web_search.requested_count(app_context.get("user_message", "")) or (
         web_search.requested_count(question))
-    draft = await _write(app_context, question, today, sources, count, work.left())
+    try:
+        draft = await _write(app_context, question, today, sources, count, work.left())
+    except GeminiBusy as exc:
+        work.outcome = "busy"
+        return exc.reply
     if draft is None:
         return UNAVAILABLE
     if (draft.status != "answered" and draft.search_again and work.left() > ROUND_SECONDS
@@ -297,8 +330,11 @@ async def _answer(question: str, asked_queries: Any, app_context: dict[str, Any]
         more = await _second_round(app_context, draft.search_again, question, api_key, work, sources)
         if more:
             sources = [*sources, *more]
-            draft = await _write(
-                app_context, question, today, sources, count, work.left()) or draft
+            try:
+                draft = await _write(
+                    app_context, question, today, sources, count, work.left()) or draft
+            except GeminiBusy:
+                pass  # the first draft stands
 
     answer = await _checked(app_context, question, today, sources, draft.answer, work)
     trusted = _trusted_domains()
@@ -355,7 +391,7 @@ async def web_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     finally:
         work.log()
     unchecked = app_context["control"].unchecked_memories
-    if unchecked and reply not in (UNAVAILABLE, LIMIT_REACHED):
+    if unchecked and reply not in (UNAVAILABLE, LIMIT_REACHED, BUSY, DAY_LIMIT):
         reply = f"{reply}\n\n{memory_check.web_line(unchecked)}"
     if state.get("emitted_text"):
         reply = f"\n\n{reply}"

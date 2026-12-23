@@ -284,3 +284,14 @@ def test_a_broken_run_stops_after_two_failures(tmp_path, monkeypatch):
     monkeypatch.setattr(ev, "run_turn_async", broken)
     questions = [{"id": i, "type": "fact", "question": "q"} for i in "abc"]
     assert list(ev.read_records(ev.run(questions, client(), "m", tmp_path, delay=0))) == ["a", "b"]
+
+
+def test_a_quota_error_inside_the_web_step_stops_the_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def limited(question, *args, **kwargs):
+        ev.logging.getLogger("backend.llm.x").warning("Web call failed: ClientError code=429")
+        yield ("chunk", ev.web.DAY_LIMIT)
+    monkeypatch.setattr(ev, "run_turn_async", limited)
+    questions = [{"id": i, "type": "fact", "question": "q"} for i in "ab"]
+    assert ev.read_records(ev.run(questions, client(), "m", tmp_path, delay=0)) == {}

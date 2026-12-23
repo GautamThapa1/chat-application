@@ -289,7 +289,8 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
                 await asyncio.sleep(delay)  # free-tier rate limits
             record = await _ask(question, client, model, user_id)
             budget.spend(record["calls"])
-            if is_quota_error(record["error"]):
+            if is_quota_error(record["error"]) or any(
+                    "code=429" in warning for warning in record["warnings"]):
                 echo("Stopped: the Gemini quota is used up. Finish later with --resume.")
                 return
             with open(run_dir / "records.jsonl", "a") as handle:
@@ -314,7 +315,7 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
 
 def _failed(record: dict) -> bool:
     return bool(record["error"]) or record["reply"].endswith(
-        (web.UNAVAILABLE, web.LIMIT_REACHED))
+        (web.UNAVAILABLE, web.LIMIT_REACHED, web.BUSY, web.DAY_LIMIT))
 
 
 def score(question: dict, record: dict) -> dict:

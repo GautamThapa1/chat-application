@@ -559,3 +559,44 @@ def test_a_command_no_page_holds_is_not_pointed_at(user, searches):
     answer = "It shipped today. [1]\n\n```\nrm -rf /\n```"
     text, _ = run(user, Models(to_web(), writing(answer), repaired(answer)))
     assert text.startswith("It shipped today.") and web.COMMAND_LEFT_OUT not in text
+
+
+def gemini_error(code, quota=""):
+    from google.genai import errors
+    details = {"error": {"code": code, "message": "SECRET-MESSAGE", "details": [
+        {"violations": [{"quotaId": quota}]}]}}
+    return (errors.ClientError if code < 500 else errors.ServerError)(code, details)
+
+
+PER_DAY = "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+PER_MINUTE = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
+
+
+@pytest.mark.parametrize("quota,limit,reply", [
+    (PER_DAY, "day", "DAY_LIMIT"), (PER_MINUTE, "minute", "BUSY"), ("", "unknown", "BUSY")])
+def test_a_gemini_limit_is_named_and_not_tried_again(user, searches, caplog, quota, limit, reply):
+    models = Models(to_web(), gemini_error(429, quota))  # a second try would find no stream
+    with caplog.at_level(logging.INFO):
+        text, _ = run(user, models)
+    assert text == getattr(web, reply) and "unavailable" not in text
+    assert len(models.calls) == 2  # the router and one writer
+    assert f"code=429 limit={limit}" in caplog.text and "outcome=busy" in caplog.text
+    assert "SECRET-MESSAGE" not in caplog.text
+
+
+def test_an_overloaded_gemini_is_tried_again_then_named(user, searches, monkeypatch):
+    monkeypatch.setattr(web, "RETRY_WAIT_SECONDS", 0)
+    models = Models(to_web(), gemini_error(503), writing("It shipped today. [1]"))
+    assert run(user, models)[0].startswith("It shipped today.")
+    models = Models(to_web(), gemini_error(503), gemini_error(503))
+    assert run(user, models)[0] == web.BUSY
+
+
+def test_a_limit_after_the_first_draft_keeps_the_draft(user, searches):
+    second_search(searches, [Result("More", B, "x")])
+    text, _ = run(user, Models(
+        to_web(), writing("It shipped today. [1]", "partial", "more"), gemini_error(429, PER_DAY)))
+    assert text.startswith("It shipped today.")
+    text, _ = run(user, Models(
+        to_web(), writing("It shipped today. [1] It has 77 users. [1]"), gemini_error(429, PER_DAY)))
+    assert text.startswith("It shipped today.") and "77" not in text
