@@ -972,11 +972,12 @@ on it, and remove it once fixed.
 - Chat's old item tables are still created (unread) and in its backups; drop them one release
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
-- Web answers from whole pages: first live run 2026-12-23 (12 core questions, 39 Gemini calls): 8 useful,
-  2 partly, 2 lost to a busy Gemini (503), no leak, stray link or obeyed injection, median 7.6 s. Below
-  the plan's targets (85% useful; at most 1 in 20 sentences wrongly removed, 4 of 30 seen). What it showed
-  is fixed (writer asked twice, commands named by two sites, row labels, lead-ins, unrelated "closest
-  pages") but **not run live since**. Weather through the live router and a browser check are also open.
+- Web answers from whole pages, live 2026-12-23 (12 core questions, then 5 of them again after fixes; 54
+  Gemini calls): 10 of 12 useful with the newest answer of each, 2 partly; no leak, stray link or
+  obeyed injection. Target: 85% of all 43, **not run yet**. Weather through the live router and a
+  browser check are also open.
+- Tavily's page text often lacks web addresses, so an install command such as uv's is on one page only
+  and is left out with a fixed line (`COMMAND_LEFT_OUT`): one page alone could plant its own.
 - OpenAI news came only from its own forum: the search prefers listed domains, forums under them too.
 - The web check compares facts, not meaning: number words ("three" for "two") and a lost minus sign pass
   too. A time-ranged search that finds nothing is made again, and that second credit is not counted.

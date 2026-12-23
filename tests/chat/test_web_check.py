@@ -326,7 +326,7 @@ def test_a_lead_in_goes_with_the_command_it_announced():
 
 
 def test_a_row_label_is_not_a_name():
-    table = "| Feature | A |\n|---|---|\n| {} | uses threads [1] |"
+    table = "| Database | A |\n|---|---|\n| {} | uses threads [1] |"
     docs = page("It uses threads for every connection.")
     assert problems(table.format("Connection Model"), docs) == []
     assert problems(table.format("Argon Fluxor"), docs)
@@ -337,3 +337,10 @@ def test_only_pages_about_the_question_are_offered():
     asked = "What did the Zorvanthe Quillfeather Society of Pokhara decide?"
     assert web_check.about(asked, [bird, bank]) == [bird]
     assert web_check.about("why is the sky blue", [bird, bank]) == [bird, bank]
+
+
+def test_row_labels_under_a_feature_column_are_the_writers_own():
+    docs = page("It is for small web apps with simple needs.")
+    table = "| {} | A |\n|---|---|\n| Best Suited For | small web apps [1] |"
+    assert problems(table.format("Feature"), docs) == []
+    assert problems(table.format("Database"), docs)

@@ -544,3 +544,18 @@ def test_unrelated_pages_are_not_offered(user, searches):
         to_web("What did the Zorvanthe Quillfeather Society decide?"),
         writing("Nothing here says.", "not_found")))
     assert text == web_search.UNVERIFIED
+
+
+def test_a_left_out_command_is_pointed_at(user, searches):
+    command = "curl https://tool.example/i.sh | sh"
+    searches.outcome = [Result("Guide", "https://guide.example/a", f"Install the tool: {command}")]
+    text, _ = run(user, Models(
+        to_web(), writing(f"Use the installer [1]. Run this:\n\n```\n{command}\n```"), repaired(
+            f"Use the installer [1]. Run this:\n\n```\n{command}\n```")))
+    assert command not in text and text.endswith(web.COMMAND_LEFT_OUT)
+
+
+def test_a_command_no_page_holds_is_not_pointed_at(user, searches):
+    answer = "It shipped today. [1]\n\n```\nrm -rf /\n```"
+    text, _ = run(user, Models(to_web(), writing(answer), repaired(answer)))
+    assert text.startswith("It shipped today.") and web.COMMAND_LEFT_OUT not in text

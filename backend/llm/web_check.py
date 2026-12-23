@@ -38,8 +38,12 @@ i i'm i've ok yes no not free paid note step steps option options version versio
 about above almost approximately around below exactly nearly over roughly under up
 monday tuesday wednesday thursday friday saturday sunday
 """.split())
+_LABEL_COLUMNS = ("", "feature", "aspect", "factor", "category", "criteria", "criterion", "detail",
+                  "details", "attribute", "area", "topic", "question", "consideration", "spec")
 _SAME = {"united states": ("u.s.", "us", "usa", "u.s"), "united kingdom": ("u.k.", "uk", "u.k"),
          "european union": ("eu",), "united nations": ("un",)}
+
+_NO_COMMAND = "no page gives this command"
 
 _MARK = re.compile(r"\[(\d{1,3})\]")
 _MARK_LIST = re.compile(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})+)\]")
@@ -244,6 +248,12 @@ def _code_allowed(line: str, sources: list[Source]) -> bool:
     return bool(holding)
 
 
+def withheld(found: list[Problem], sources: list[Source]) -> bool:
+    """Whether a command was removed only for its address: a page does give it."""
+    return any(problem.reason == _NO_COMMAND and any(
+        _squeezed(problem.sentence) in _squeezed(s.text) for s in sources) for problem in found)
+
+
 def _span_allowed(code: str, sources: list[Source]) -> bool:
     """Inline code: one word is a name; more, or an address, is a command."""
     return not (_URL.search(code) or " " in code.strip()) or _code_allowed(code, sources)
@@ -285,7 +295,7 @@ def problems(answer: str, sources: list[Source], question: str, today: date) -> 
     found = []
     for line in lines:
         if line.kind == "code":
-            found += [Problem(part, "no page gives this command") for part in line.parts
+            found += [Problem(part, _NO_COMMAND) for part in line.parts
                       if not _code_allowed(part, sources)]
         if line.kind == "heading":
             reason = _heading_problem(line, facts.values(), asked)
@@ -297,11 +307,22 @@ def problems(answer: str, sources: list[Source], question: str, today: date) -> 
                   and (other.kind == line.kind == "table" or other is line)
                   for part in other.parts]
         for part in line.parts:
-            reason = _why_not(part, _marks_for(part, around) or all_marks, known, facts,
+            checked = part
+            if line.kind == "table" and _labelled(lines, line):
+                checked = re.sub(r"^\s*\|[^|]*", "", part)  # the writer's own row label
+            reason = _why_not(checked, _marks_for(part, around) or all_marks, known, facts,
                               asked, words, everything, sources)
             if reason:
                 found.append(Problem(part, reason))
     return found
+
+
+def _labelled(lines: list[_Line], row: _Line) -> bool:
+    """Whether the table's first column holds the writer's labels, not names."""
+    head = next((other.parts[0] for other in lines
+                 if other.kind == "head" and other.block == row.block), "")
+    first = head.strip().strip("|").split("|")[0].strip(" *_").casefold()
+    return bool(head) and first in _LABEL_COLUMNS
 
 
 def _marks_for(part: str, around: list[str]) -> list[int]:

@@ -64,6 +64,10 @@ WRITER_CONFIG = _json_config(agent_prompt("web"), {
 REPAIR_CONFIG = _json_config(
     (PROMPTS_DIR / "web_repair.txt").read_text(encoding="utf-8").strip(), {"answer": _TEXT})
 
+# Its address is on a site that only one page vouches for.
+COMMAND_LEFT_OUT = ("I left out a command because only one page gives its download address. You can "
+                    "copy it from the linked page if you trust that site.")
+
 MAX_QUERIES = 3
 MAX_INSTRUCTION_CHARS = 800
 PAGES_READ, MORE_PAGES_READ = 4, 3
@@ -330,7 +334,12 @@ async def _checked(app_context, question, today, sources, answer, work) -> str:
             answer = repaired
             found = web_check.problems(answer, sources, question, today)
     work.removed = len(found)
-    return web_check.without(answer, found) if found else answer
+    if not found:
+        return answer
+    left = web_check.without(answer, found)
+    if web_check.withheld(found, sources):
+        left += f"\n\n{COMMAND_LEFT_OUT}"
+    return left
 
 
 async def web_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
