@@ -617,3 +617,13 @@ def test_weather_claims_are_checked_against_the_sentences(claim, line, expected)
 def test_the_publication_day_counts_only_as_part_of_the_date(claim, expected):
     quote = web_search.quote_for(DATED, [1])
     assert web_search._supported(claim, quote, DATED) is expected
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("How hot is it in Delhi today?", ""), ("Is rain expected in Kathmandu today?", ""),
+    ("forecast for Kathmandu today", ""), ("Weather in Pokhara tonight", ""),
+    ("Which cities broke temperature records this week?", "week"),
+    ("What damage did the severe weather cause in Texas yesterday?", "week"),
+])
+def test_only_a_question_about_todays_weather_loses_its_range(question, expected):
+    assert web_search.time_range_for(question, datetime.date(2026, 12, 23)) == expected

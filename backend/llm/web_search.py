@@ -191,21 +191,27 @@ async def _post(client, body: dict, headers: dict) -> list[Result]:
     raise SearchError("No answer from the search.")  # pragma: no cover
 
 
-_WEATHER = re.compile(
-    r"\b(?:weather|temperature|(?:will|does|is)\s+it\s+(?:going\s+to\s+)?(?:rain|snow)(?:ing)?)\b")
+# What the weather is or will be, whatever the period asked about.
+_FORECAST = re.compile(
+    r"\bforecast\b|\b(?:will|does|is)\s+it\s+(?:going\s+to\s+)?(?:rain|snow)(?:ing)?\b"
+    r"|\b(?:rain|snow)\s+(?:is\s+)?(?:expected|likely|coming)\b"
+    r"|\bhow\s+(?:hot|warm|cold|humid|windy)\s+(?:is|will)\s+it\b")
+_WEATHER = re.compile(r"\b(?:weather|temperature)\b")
+_TODAY = re.compile(r"\b(?:today|tonight|this morning)\b")
 
 
 def time_range_for(question: str, today: date) -> str:
     """The Tavily time range for a question about recent events, else "".
 
-    None for the weather: the range goes by when a page was published, and
-    forecast pages carry an old date or none."""
+    None for a forecast or today's weather: the range goes by when a page was
+    published, and forecast pages carry an old date or none."""
     text = question.casefold()
-    if _WEATHER.search(text) and not _NEWS.search(text):
+    if not _NEWS.search(text) and (
+            _FORECAST.search(text) or _WEATHER.search(text) and _TODAY.search(text)):
         return ""
     if any(int(year) != today.year for year in re.findall(r"\b(?:19|20)\d\d\b", text)):
         return ""
-    if re.search(r"\b(?:today|tonight|this morning)\b", text):
+    if _TODAY.search(text):
         return "day"
     if re.search(r"\b(?:this week|yesterday)\b", text):
         return "week"
