@@ -1,12 +1,14 @@
 """The journal and tracker cards' routes: list, Save and Dismiss, answered in
 the web app (plan 2b) over records and chat's graph state, both in process."""
 
+import grpc
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.chat import db
 from backend.chat.grpc_test_support import make_user
+from backend.orchestrator import proposals
 from backend.orchestrator.record_proposals import router
 from tests.orchestrator.fake_auth import FakeAuth
 from tests.proposal_testing import (
@@ -122,3 +124,28 @@ def test_book_card_save_sends_the_edits(setup, monkeypatch):
     assert done.json()["status"] == "saved"
     [book] = client().book_list(user_id)[0]
     assert (book["title"], book["author"], book["rating"]) == ("Dune Messiah", "Frank Herbert", 4)
+
+
+class _Refused(grpc.RpcError):
+    def __init__(self, status):
+        self._status = status
+
+    def code(self):
+        return self._status
+
+
+@pytest.mark.parametrize("status, http, detail", [
+    (grpc.StatusCode.NOT_FOUND, 404, "Conversation not found."),
+    (grpc.StatusCode.UNAVAILABLE, 503, "Service temporarily unavailable."),
+])
+def test_a_chat_the_service_refuses_is_not_a_server_error(setup, monkeypatch, status, http, detail):
+    # Seen live: a missing chat's cards answered 500.
+    api, _, _ = setup
+
+    def refuse(self, who, conversation_id):
+        raise _Refused(status)
+
+    monkeypatch.setattr(type(proposals._get()), "marker", refuse)
+    for response in (api.get("/api/conversations/999/record-proposals"),
+                     _post(api, 999, "p1", {"decision": "save"})):
+        assert (response.status_code, response.json()["detail"]) == (http, detail)

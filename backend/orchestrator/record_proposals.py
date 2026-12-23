@@ -8,16 +8,26 @@ message says it is no longer pending or expired. Answered here, in the web app
 
 from typing import Literal
 
+import grpc
 from fastapi import APIRouter, HTTPException, Path, Request
 from pydantic import BaseModel
 
 from backend.llm import ports
 from backend.llm.tracker_units import to_x100
 from backend.orchestrator import books, journal, proposals, records, trackers
+from backend.orchestrator.rpc_log import log_rpc_failure
 
 router = APIRouter(prefix="/api", tags=["record-proposals"])
 
 _UNAVAILABLE = "Service temporarily unavailable."
+
+
+def _refused(exc: grpc.RpcError) -> HTTPException:
+    """The chat service's refusal: the chat is missing or another user's, or it is down."""
+    log_rpc_failure("record cards", exc)
+    if exc.code() == grpc.StatusCode.NOT_FOUND:
+        return HTTPException(status_code=404, detail="Conversation not found.")
+    return HTTPException(status_code=503, detail=_UNAVAILABLE)
 
 
 class Answer(BaseModel):
@@ -65,6 +75,8 @@ async def list_proposals(request: Request, conversation_id: int = Path(gt=0)):
         cards = await proposals.list_pending(who, conversation_id)
     except ports.RecordsUnavailable:
         raise HTTPException(status_code=503, detail=_UNAVAILABLE) from None
+    except grpc.RpcError as exc:
+        raise _refused(exc) from None
     return {
         "journal": [_card(c) for c in cards if c["type"] == "journal"],
         "trackers": [_card(c) for c in cards if c["type"] == "tracker"],
@@ -95,6 +107,8 @@ async def answer(
         done = await proposals.resolve(who, conversation_id, proposal_id, body.decision, edits)
     except ports.InvalidInput as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    except grpc.RpcError as exc:
+        raise _refused(exc) from None
     if done["status"] == "refused":
         raise HTTPException(status_code=409, detail=done["message"])
     record = done["record"] or {}
