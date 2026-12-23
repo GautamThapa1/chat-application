@@ -217,7 +217,7 @@ def test_replace_answers_the_document_with_its_new_version(on, rag_port):
         f"/api/documents/{i}/file", files={"file": ("b.txt", data, "text/plain")})
     # Not indexed yet, so it answers nothing: replaced at once.
     new = put(b"newer words").json()
-    assert (new["title"], new["replacement"], new["id"] != doc["id"]) == ("a.txt", None, True)
+    assert (new["title"], new["replacement"], new["id"] != doc["id"]) == ("b.txt", None, True)
     chat.ForgetUnparked.assert_awaited_once()
     store.write(lambda conn: conn.execute("UPDATE documents SET status = 'ready'"))
     waiting = put(b"newest words", new["id"]).json()
