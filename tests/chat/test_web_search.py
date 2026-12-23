@@ -53,7 +53,7 @@ async def test_search_sends_the_documented_request():
     assert request.headers["authorization"] == "Bearer tvly-key"
     assert json.loads(request.content) == {
         "query": "what is new", "search_depth": "basic", "max_results": 5,
-        "include_published_date": True,
+        "include_published_date": True, "chunks_per_source": 3,
     }
 
 
@@ -107,6 +107,76 @@ async def test_failures_raise_search_error_without_more_retries(answers):
     with pytest.raises(web_search.SearchError):
         await web_search.search("q", "k", 5, transport=transport)
     assert len(seen) == len(answers)
+
+
+def _by_query(answers):
+    """Answers each search by its query, whatever the order; also notes requests."""
+    seen = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        return answers[body["query"]]
+
+    return httpx.MockTransport(handle), seen
+
+
+@pytest.mark.asyncio
+async def test_search_all_merges_the_same_address():
+    transport, seen = _by_query({
+        "a": _ok([{**GOOD, "score": 0.4}, {**GOOD, "url": "https://b.example/", "score": 0.5}]),
+        "b": _ok([{**GOOD, "content": "more", "score": 0.9}])})
+    found = await web_search.search_all(["a", "b"], "k", 5, transport=transport)
+    assert [(r.url, r.score) for r in found] == [
+        ("https://example.com/a", 0.9), ("https://b.example/", 0.5)]
+    assert "text" in found[0].content and "more" in found[0].content
+    assert len(seen) == 2
+
+
+@pytest.mark.asyncio
+async def test_search_all_survives_one_failed_query():
+    transport, _ = _by_query({"a": httpx.Response(401), "b": _ok([GOOD])})
+    assert len(await web_search.search_all(["a", "b"], "k", 5, transport=transport)) == 1
+
+
+@pytest.mark.asyncio
+async def test_search_all_raises_when_all_fail():
+    transport, _ = _by_query({"a": httpx.Response(401), "b": httpx.Response(401)})
+    with pytest.raises(web_search.SearchError):
+        await web_search.search_all(["a", "b"], "k", 5, transport=transport)
+
+
+def test_pick_pages_prefers_trusted_and_caps_a_site_at_two():
+    pages = [Result("", f"https://blog.example/{n}", "x", score=0.9 - n / 100) for n in range(4)]
+    pages.append(Result("", "https://python.org/a", "x", score=0.8))
+    chosen = web_search.pick_pages(pages, ("python.org",), limit=4)
+    assert [r.url for r in chosen] == [
+        "https://python.org/a", "https://blog.example/0", "https://blog.example/1"]
+
+
+@pytest.mark.asyncio
+async def test_extract_returns_only_requested_addresses():
+    transport, seen = _transport(httpx.Response(200, json={"results": [
+        {"url": "https://a.example/", "raw_content": "y" * 9000},
+        {"url": "https://evil.example/", "raw_content": "x"},
+        {"url": "https://b.example/", "raw_content": None}, "junk"]}))
+    urls = ["https://a.example/", "https://b.example/"]
+    pages = await web_search.extract(urls, "what", "tvly-key", transport=transport)
+    assert list(pages) == ["https://a.example/"]
+    assert len(pages["https://a.example/"]) == web_search.MAX_PAGE_CHARS
+    assert str(seen[0].url) == "https://api.tavily.com/extract"
+    assert json.loads(seen[0].content) == {
+        "urls": urls, "query": "what", "chunks_per_source": 5, "extract_depth": "basic"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    httpx.Response(500), httpx.ReadTimeout("slow"), httpx.Response(200, content=b"no"),
+    httpx.Response(200, json=[])])
+async def test_extract_failure_returns_nothing(answer):
+    transport, seen = _transport(answer)
+    assert await web_search.extract(["https://a.example/"], "q", "k", transport=transport) == {}
+    assert len(seen) == 1
 
 
 # --- quotas ------------------------------------------------------------------

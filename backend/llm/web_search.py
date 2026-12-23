@@ -8,9 +8,10 @@ really in the cited page and the page has the sentence's names and numbers.
 That does not prove the sentence means what the page means, or that it is true.
 """
 
+import asyncio
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
@@ -20,10 +21,15 @@ import httpx
 from backend.llm import web_weather
 
 SEARCH_URL = "https://api.tavily.com/search"
+EXTRACT_URL = "https://api.tavily.com/extract"
 TIMEOUT_SECONDS = 10
+EXTRACT_TIMEOUT_SECONDS = 12
 ATTEMPTS = 2
 MAX_QUESTION_CHARS = 400
-MAX_RESULT_CHARS = 1_500
+MAX_RESULT_CHARS = 2_000
+MAX_PAGE_CHARS = 6_000  # of a page that was read
+MAX_PAGES_PER_SITE = 2
+TRUSTED_BONUS = 0.15  # added to the search's own score (0 to 1)
 MAX_CLAIMS = 6  # shown when no number is asked for
 MAX_CLAIM_CHARS = 300
 MAX_TITLE_CHARS = 150
@@ -110,6 +116,7 @@ class Result:
     url: str
     content: str
     published: str = ""
+    score: float = 0.0
 
 
 def _safe_url(url) -> bool:
@@ -139,12 +146,13 @@ def _results(payload) -> list[Result]:
         content, title = item.get("content"), item.get("title")
         if not isinstance(content, str) or not content.strip():
             continue
-        published = item.get("published_date")
+        published, score = item.get("published_date"), item.get("score")
         found.append(Result(
             title if isinstance(title, str) else "",
             item["url"],
             web_weather.readable(content)[:MAX_RESULT_CHARS],
             published if isinstance(published, str) else "",
+            float(score) if type(score) in (int, float) else 0.0,
         ))
     return found
 
@@ -158,7 +166,7 @@ async def search(
     A time range that finds nothing is dropped and the search made again."""
     body = {
         "query": question, "search_depth": "basic", "max_results": max_results,
-        "include_published_date": True,
+        "include_published_date": True, "chunks_per_source": 3,
     }
     if trusted:  # ranked first; other sites can still appear
         body.update(include_domains=list(trusted), include_domains_mode="prefer")
@@ -189,6 +197,72 @@ async def _post(client, body: dict, headers: dict) -> list[Result]:
             raise SearchError("The search answer was not JSON.") from exc
         return _results(payload)
     raise SearchError("No answer from the search.")  # pragma: no cover
+
+
+async def search_all(
+    queries: list[str], api_key: str, max_results: int, trusted=(), time_range: str = "",
+    transport=None,
+) -> list[Result]:
+    """Every query searched at once, as one list, best first. A page found twice
+    keeps both snippets and its better score. Raises only if every search failed."""
+    options = {"trusted": trusted, "transport": transport}
+    if time_range:
+        options["time_range"] = time_range
+    answers = await asyncio.gather(
+        *(search(query, api_key, max_results, **options) for query in queries),
+        return_exceptions=True)
+    failed = [a for a in answers if isinstance(a, BaseException)]
+    for error in failed:
+        if not isinstance(error, SearchError):
+            raise error
+    if failed and len(failed) == len(answers):
+        raise failed[0]
+    pages: dict[str, Result] = {}
+    for result in (r for answer in answers if isinstance(answer, list) for r in answer):
+        known = pages.get(result.url)
+        if known is None:
+            pages[result.url] = result
+            continue
+        content = known.content if result.content in known.content else (
+            f"{known.content}\n{result.content}")
+        pages[result.url] = replace(
+            known, content=content[:MAX_RESULT_CHARS], score=max(known.score, result.score),
+            published=known.published or result.published)
+    return sorted(pages.values(), key=lambda r: -r.score)
+
+
+def pick_pages(results: list[Result], trusted, limit: int = 4) -> list[Result]:
+    """The pages worth reading: best score first, trusted sites helped along."""
+    per_site: dict[str, int] = {}
+    chosen = []
+    for result in sorted(
+            results, key=lambda r: -(r.score + TRUSTED_BONUS * is_trusted(r.url, trusted))):
+        site = _host(result.url).removeprefix("www.")
+        if per_site.get(site, 0) < MAX_PAGES_PER_SITE and len(chosen) < limit:
+            per_site[site] = per_site.get(site, 0) + 1
+            chosen.append(result)
+    return chosen
+
+
+async def extract(urls: list[str], query: str, api_key: str, transport=None) -> dict[str, str]:
+    """The parts of each page that bear on `query`, by address. Tavily opens the
+    pages, never this server. A page that cannot be read is left out, and a
+    failure returns {}: the search's snippets are then used."""
+    body = {"urls": urls, "query": query, "chunks_per_source": 5, "extract_depth": "basic"}
+    try:
+        async with httpx.AsyncClient(
+                transport=transport, timeout=EXTRACT_TIMEOUT_SECONDS) as client:
+            response = await client.post(
+                EXTRACT_URL, json=body, headers={"Authorization": f"Bearer {api_key}"})
+        items = response.json()["results"] if response.status_code == 200 else []
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return {}
+    return {
+        item["url"]: web_weather.readable(item["raw_content"])[:MAX_PAGE_CHARS]
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict) and item.get("url") in urls
+        and isinstance(item.get("raw_content"), str) and item["raw_content"].strip()
+    }
 
 
 # What the weather is or will be, whatever the period asked about.
