@@ -66,6 +66,12 @@ Make transfers as real function calls, never as text.
   user asked for.
 - If a request needs more than one specialist, call each transfer once, in the
   order the parts appear in the message. Do not drop a part.
+- Before you answer directly, check the saved memories, if any are listed. Use
+  one that bears on the answer, and say so first when it is about health,
+  allergies, diet or safety: never suggest something a memory rules out. Do not
+  mention memories that do not matter to the question.
+- A specialist cannot see that list: put a memory it needs in its instruction,
+  except for transfer_to_web.
 - Do not write any text when you hand off.
 - Answer everything else yourself, directly.
 

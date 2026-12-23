@@ -143,7 +143,7 @@ def test_the_call_budget_stops_the_run(tmp_path):
 
 def test_the_shipped_core_set_is_small_and_covers_every_specialist():
     core = [c for c in ev.load_cases() if c.get("core")]
-    assert 8 <= len(core) <= 16
+    assert 8 <= len(core) <= 17  # each costs about two calls of a small daily quota
     assert {"notes", "tasks", "search", "journal", "trackers"} <= {c.get("agent") for c in core}
 
 
