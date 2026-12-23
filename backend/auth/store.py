@@ -12,9 +12,10 @@ import hmac
 import os
 import re
 import secrets
-import sqlite3
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import sqlcipher3
 
 from backend import sqlcipher
 
@@ -145,7 +146,7 @@ def register_user(username: str, password: str) -> int:
                         (user_id, username, password_hash),
                     )
                 return user_id
-            except sqlite3.IntegrityError as exc:
+            except sqlcipher3.IntegrityError as exc:
                 if conn.execute("SELECT 1 FROM users WHERE username = ?",
                                 (username,)).fetchone():
                     raise UsernameTaken("Username already taken.") from exc

@@ -173,6 +173,14 @@ def test_auth_backup_uses_its_own_object_names(auth_db):
     assert sorted(objects.objects) == ["p/auth-owner.json", "p/auth.db.enc"]
 
 
+def test_a_taken_username_is_refused_with_its_message(auth_db):
+    # Seen live: the encrypted database raises its own IntegrityError, so a
+    # second sign-up said "Service temporarily unavailable."
+    store.register_user("maya", "long-enough-1")
+    with pytest.raises(store.UsernameTaken, match="Username already taken."):
+        store.register_user("maya", "long-enough-2")
+
+
 def test_username_taken_is_shown_to_users():
     # It reaches the browser through Register's ALREADY_EXISTS, with its message.
     assert issubclass(store.UsernameTaken, store.InvalidInput)
