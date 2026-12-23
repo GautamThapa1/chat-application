@@ -94,7 +94,7 @@ def _tools_node(spec: AgentSpec):
 def build_graph(checkpointer=None):
     """Compile the agent graph."""
     from backend.llm.graph import (
-        book_question, confirm, journal_question, supervisor, task_list, tracker_question, web,
+        book_question, confirm, journal_question, supervisor, task_list, tracker_question, weather, web,
     )
 
     def after_specialist(state: AgentState) -> str:
@@ -126,6 +126,11 @@ def build_graph(checkpointer=None):
     builder.add_node(supervisor.TRACKER_QUESTION, tracker_question.tracker_question_node)
     builder.add_conditional_edges(
         supervisor.TRACKER_QUESTION, after_specialist,
+        {"handoff": "handoff", confirm.PARK: confirm.PARK},
+    )
+    builder.add_node(supervisor.WEATHER, weather.weather_node)
+    builder.add_conditional_edges(
+        supervisor.WEATHER, after_specialist,
         {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
     builder.add_node(supervisor.TASK_LIST, task_list.task_list_node)

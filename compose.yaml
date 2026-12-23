@@ -163,6 +163,7 @@ services:
       WEB_SEARCH_USER_MONTHLY_LIMIT: ${WEB_SEARCH_USER_MONTHLY_LIMIT:-100}
       WEB_SEARCH_MAX_RESULTS: ${WEB_SEARCH_MAX_RESULTS:-5}
       WEB_SEARCH_TRUSTED_DOMAINS: ${WEB_SEARCH_TRUSTED_DOMAINS:-}
+      WEATHER_ENABLED: ${WEATHER_ENABLED:-1}   # Open-Meteo: free for non-commercial use only
       ADMIN_USER_IDS: ${ADMIN_USER_IDS:-}   # accounts that see the Usage page
       DAILY_MESSAGE_LIMIT: ${DAILY_MESSAGE_LIMIT:-30}   # messages per user a day; 0: none
       NEWS_FEEDS: ${NEWS_FEEDS:-}   # empty: news is off; up to three feed URLs, space separated

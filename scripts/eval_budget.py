@@ -87,5 +87,6 @@ def _wants_news(case: dict) -> bool:
 def news_on_for(cases) -> None:
     """Turn the news hand-off on for a run that has news cases: the router only
     offers it while NEWS_FEEDS is set. An existing setting is kept."""
+    os.environ.setdefault("WEATHER_ENABLED", "1")  # on wherever the app is deployed
     if any(_wants_news(case) for case in cases):
         os.environ.setdefault("NEWS_FEEDS", NEWS_EVAL_FEED)

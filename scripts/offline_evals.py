@@ -62,7 +62,7 @@ _MEMORY = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
 _SETTINGS = {
     "GEMINI_MODEL": MODEL, "GEMINI_EMBEDDING_MODEL": "gemini-embedding-001",
     "GEMINI_MAX_INPUT_TOKENS": "24000", "GEMINI_API_KEY": "", "TAVILY_API_KEY": "",
-    "NEWS_FEEDS": NEWS_EVAL_FEED, "RECORDS_BOOKS_ENABLED": "1",
+    "NEWS_FEEDS": NEWS_EVAL_FEED, "RECORDS_BOOKS_ENABLED": "1", "WEATHER_ENABLED": "1",
     "INTERNAL_SERVICE_TOKEN": "offline-evals",
     # Empty: the shipped cut-offs and limits.
     "DOCUMENT_MIN_SCORE": "", "DOCUMENT_MIN_KEYWORD": "",

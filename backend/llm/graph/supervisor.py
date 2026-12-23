@@ -27,7 +27,7 @@ from langgraph.graph import END
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.prebuilt import tools_condition
 
-from backend.llm import ports
+from backend.llm import ports, weather
 from backend.llm import document_tools, journal_tools, tracker_tools
 from backend.llm.graph import book_question, memory_check
 from backend.llm.graph.nodes import (
@@ -105,20 +105,22 @@ JOURNAL_AGENTS = ("journal", QUESTION)
 TRACKER_QUESTION = "tracker_question"  # code only: no model call (tracker_question.py)
 BOOK_QUESTION = "book_question"  # code only: no model call (book_question.py)
 TASK_LIST = "task_list"  # code only: no model call (task_list.py)
+WEATHER = "weather"  # code only; offered only while WEATHER_ENABLED is on
 BOOK_AGENTS = ("books", BOOK_QUESTION)  # offered only while records lists books
-ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST)
-ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST)
+ROUTABLE = SPECIALISTS + (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST, WEATHER)
+ONCE_PER_TURN = (WEB, QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST, WEATHER)
 _PAGE_WORDS = {"more", "show more", "next page"}
 # How a part that did not fit is named to the user.
 _LABELS = {"search": "search and memory", WEB: "web search", QUESTION: "journal question",
            TRACKER_QUESTION: "totals question", BOOK_QUESTION: "books question",
-           NEWS: "news search", DOCUMENTS: "documents question", TASK_LIST: "task list"}
+           NEWS: "news search", DOCUMENTS: "documents question", TASK_LIST: "task list", WEATHER: "weather"}
 _SELF = re.compile(r"\b(?:i|me|my|mine|we|us|our|journal|log|logged|entry|entries)\b", re.IGNORECASE)
 _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 _TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
 _BOOK_QUERY_FIELDS = ("period", "start", "end")
 _TASK_QUERY_FIELDS = ("show",)
 _WEB_QUERY_FIELDS = ("queries",)
+_WEATHER_QUERY_FIELDS = ("place", "day")
 
 
 def prompt_sections(prompt: str) -> dict[str, str]:
@@ -252,6 +254,33 @@ TRANSFERS = [
         ),
     ),
 ]
+
+
+WEATHER_TRANSFERS = [types.FunctionDeclaration(
+    name=f"transfer_to_{WEATHER}",
+    description="Get the weather now, or the forecast for up to 15 days ahead.",
+    parameters=types.Schema(
+        type="OBJECT",
+        properties={
+            "instruction": types.Schema(
+                type="STRING", description="The user's weather question, complete on its own."),
+            "place": types.Schema(
+                type="STRING",
+                description="The city, with its country if known, such as \"Paris, France\". "
+                            "Empty if the conversation names none."),
+            "day": types.Schema(
+                type="STRING", description="today, tomorrow, week, or a date as YYYY-MM-DD."),
+        },
+        required=["instruction", "place", "day"],
+    ),
+)]
+WEATHER_ROUTER_LINES = """## Weather
+- transfer_to_weather: the weather now or in the next 15 days (temperature, rain,
+  wind, "do I need an umbrella?"). Use it, not transfer_to_web, for these. For a
+  named day, work out its date.
+- Take the place only from the conversation, never from a saved memory: it leaves
+  the app. If the conversation names none, leave place empty.
+- Past weather, climate, or news about a storm goes to transfer_to_web."""
 
 
 def news_enabled() -> bool:
@@ -476,6 +505,7 @@ def router_lines(with_books: bool, with_news: bool, with_documents: bool = False
     return "\n\n".join([agent_prompt("router"),
                          *([BOOK_ROUTER_LINES] if with_books else []),
                          *([news_router_lines()] if with_news else []),
+                         *([WEATHER_ROUTER_LINES] if weather.enabled() else []),
                          *([DOCUMENT_ROUTER_LINES] if with_documents else [])])
 
 
@@ -485,6 +515,7 @@ def _router_config(with_books: bool, with_news: bool = False,
         system_instruction=router_lines(with_books, with_news, with_documents),
         tools=[types.Tool(function_declarations=TRANSFERS + (
             BOOK_TRANSFERS if with_books else []) + (news_transfers() if with_news else [])
+            + (WEATHER_TRANSFERS if weather.enabled() else [])
             + (DOCUMENT_TRANSFERS if with_documents else []))],
         tool_config=types.ToolConfig(
             function_calling_config=types.FunctionCallingConfig(mode="AUTO")
@@ -492,6 +523,7 @@ def _router_config(with_books: bool, with_news: bool = False,
     )
 
 
+# Used only while weather, news and documents are off (see router_config).
 ROUTER_CONFIG = _router_config(False)
 ROUTER_CONFIG_WITH_BOOKS = _router_config(True)
 
@@ -500,7 +532,7 @@ def router_config(with_books: bool, with_documents: bool = False,
                   titles: Sequence[str] = ()) -> types.GenerateContentConfig:
     """This turn's router: the fixed configs, or one rebuilt while news is on
     or the user has documents, whose titles come last."""
-    if news_enabled() or with_documents:
+    if news_enabled() or with_documents or weather.enabled():
         config = _router_config(with_books, news_enabled(), with_documents)
         if titles:
             config.system_instruction += "\n" + document_titles_lines(titles)
@@ -669,6 +701,8 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
             agent = None  # books were not offered this turn
         if agent == NEWS and not news_enabled():
             agent = None  # news was not offered this turn
+        if agent == WEATHER and not weather.enabled():
+            agent = None  # weather was not offered this turn
         if agent == DOCUMENTS and not titles:
             agent = None  # documents were not offered this turn
         if agent is None:
@@ -684,11 +718,13 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         elif agent in ROUTABLE:
             instruction = str((call.args or {}).get("instruction", "")).strip()
             step = {"agent": agent, "instruction": instruction}
-            if agent in (QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST, WEB):
+            if agent in (QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST, WEB,
+                         WEATHER):
                 args = call.args or {}
                 fields = {QUESTION: _QUERY_FIELDS, TRACKER_QUESTION: _TRACKER_QUERY_FIELDS,
                           BOOK_QUESTION: _BOOK_QUERY_FIELDS,
-                          TASK_LIST: _TASK_QUERY_FIELDS, WEB: _WEB_QUERY_FIELDS}[agent]
+                          TASK_LIST: _TASK_QUERY_FIELDS, WEB: _WEB_QUERY_FIELDS,
+                          WEATHER: _WEATHER_QUERY_FIELDS}[agent]
                 step["query"] = {name: args[name] for name in fields if name in args}
             route.append(step)
     if calls and not route:

@@ -78,6 +78,9 @@ services:
       # Messages each user may send a day (admins are not limited); 0: no limit
       - key: DAILY_MESSAGE_LIMIT
         value: "30"
+      # Weather from Open-Meteo (no key; free for non-commercial use only)
+      - key: WEATHER_ENABLED
+        value: "1"
       # News from up to three feeds (off while NEWS_FEEDS is empty)
       - key: NEWS_FEEDS
         sync: false          # feed URLs, space separated (a GitHub releases.atom, https://dev.to/feed)

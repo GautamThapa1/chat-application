@@ -8,6 +8,9 @@ import pytest
 from backend.chat.grpc_test_support import make_user
 from tests.proposal_testing import add_journal_entry, delete_journal_entry
 from backend.chat import db, journal
+# Loaded before `today_for` is replaced below: these copy it when first imported,
+# and a copy of the fake one would stay for every later test in the process.
+from backend.llm.graph import task_list, tracker_question  # noqa: F401
 from backend.llm import journal_tools, web_search
 from backend.llm.graph import supervisor
 from backend.llm.fake_async import collect_turn
