@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import grpc
 import pytest
+from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slowapi import _rate_limit_exceeded_handler
@@ -88,14 +89,19 @@ def test_the_default_limit_allows_twenty_page_loads_a_minute(app_client):
     assert {app_client.get("/api/me").status_code for _ in range(200)} == {401}
 
 
-def test_the_page_and_its_files_are_not_counted(app_client):
+def test_the_page_and_its_files_are_not_counted(app_client, tmp_path, monkeypatch):
+    # Its own page: CI runs these tests without building the frontend.
+    for name in ("index.html", "service-worker.js"):
+        (tmp_path / name).write_text("page")
+    [mount] = [r for r in app_client.app.routes if getattr(r, "name", "") == "frontend"]
+    monkeypatch.setattr(mount, "app", StaticFiles(directory=tmp_path, html=True))
     for path in ("/", "/service-worker.js", "/api/health"):
         app_client.get(path)
     for _ in range(DEFAULT_LIMIT.amount):
         assert app_client.get("/api/me").status_code == 401
     assert app_client.get("/api/me").status_code == 429
     for path in ("/", "/service-worker.js", "/api/health"):
-        assert app_client.get(path).status_code != 429, path
+        assert app_client.get(path).status_code == 200, path
 
 
 def test_login_keeps_its_own_stricter_limit(app_client):
