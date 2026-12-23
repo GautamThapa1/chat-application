@@ -259,8 +259,9 @@ def replace(user_id: int, document_id: int, filename: str,
             return old, waiting, []
         _check_room(conn, user_id, len(chunks), document_id)
         removed = _delete_version(conn, document_id)
-        new_id = _insert(conn, user_id, _file_title(filename), kind, pages, len(data),
-                         content_hash, chunks, document_id)
+        new_id = _insert(conn, user_id,
+                         _title_after_replace(old["title"], _file_title(filename)),
+                         kind, pages, len(data), content_hash, chunks, document_id)
         # A passage with the same words keeps its vector: no call to Gemini.
         conn.execute(
             """UPDATE document_chunks AS n SET (vector, vector_model) = (

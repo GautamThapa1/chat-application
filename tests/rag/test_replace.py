@@ -133,6 +133,14 @@ def test_a_title_the_user_chose_is_kept(env):
     assert [d["title"] for d in listed()] == ["House rules"]
 
 
+def test_passages_are_embedded_with_the_title_the_user_chose(env):
+    old = ready(env, name="House rules")
+    before = len(env.texts)
+    replace(old, b"Tomatoes go in bed four.", name="scan0023.txt")
+    env.passes()
+    assert env.texts[before:] == ["House rules\n\nTomatoes go in bed four."]
+
+
 def test_a_file_name_renamed_meanwhile_keeps_the_users_title(env):
     old = ready(env, name="handbook.pdf")
     replace(old, b"Tomatoes go in bed four.", name="garden.md")
