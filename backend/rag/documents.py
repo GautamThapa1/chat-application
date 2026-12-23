@@ -146,6 +146,12 @@ def _file_title(filename: str) -> str:
     return _clean_title(name) or "Document"
 
 
+def _title_after_replace(old_title: str, new_title: str) -> str:
+    """A title that is still a file name follows the file; one the user chose stays."""
+    is_file_name = old_title.lower().endswith((".pdf", ".txt", ".md"))
+    return new_title if is_file_name else old_title
+
+
 def _hash(data: bytes) -> str:
     if len(data) > limits.max_bytes():
         raise store.InvalidInput("This file is too large.")
@@ -253,8 +259,8 @@ def replace(user_id: int, document_id: int, filename: str,
             return old, waiting, []
         _check_room(conn, user_id, len(chunks), document_id)
         removed = _delete_version(conn, document_id)
-        new_id = _insert(conn, user_id, old["title"], kind, pages, len(data), content_hash,
-                         chunks, document_id)
+        new_id = _insert(conn, user_id, _file_title(filename), kind, pages, len(data),
+                         content_hash, chunks, document_id)
         # A passage with the same words keeps its vector: no call to Gemini.
         conn.execute(
             """UPDATE document_chunks AS n SET (vector, vector_model) = (
@@ -279,7 +285,8 @@ def _delete_version(conn, document_id: int) -> list[str]:
 
 def _take_over(conn, new_id: int) -> str:
     """The waiting version becomes the document; the key of the old one."""
-    old = conn.execute("""SELECT o.id, o.user_id, o.title, o.document_key FROM documents o
+    old = conn.execute("""SELECT o.id, o.user_id, o.title, o.document_key,
+                                 n.title AS new_title FROM documents o
                           JOIN documents n ON n.replaces = o.id WHERE n.id = ?""",
                        (new_id,)).fetchone()
     conn.execute("UPDATE replaced_documents SET new_id = ? WHERE new_id = ?", (new_id, old["id"]))
@@ -287,7 +294,7 @@ def _take_over(conn, new_id: int) -> str:
                  (old["id"], old["user_id"], new_id))
     # The title may have been changed while the new version waited.
     conn.execute("UPDATE documents SET replaces = NULL, title = ? WHERE id = ?",
-                 (old["title"], new_id))
+                 (_title_after_replace(old["title"], old["new_title"]), new_id))
     conn.execute("DELETE FROM documents WHERE id = ?", (old["id"],))
     return old["document_key"]
 

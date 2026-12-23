@@ -89,7 +89,7 @@ def test_unchanged_passages_are_not_embedded_again(env):
     replace(old, make_pdf(*pages), name="b.pdf")
     assert listed()[0]["replacement"]["chunks_done"] == 7
     env.passes()
-    assert env.texts[8:] == ["a.pdf\n\nPage 4 changed."]
+    assert env.texts[8:] == ["b.pdf\n\nPage 4 changed."]
     [new] = listed()
     assert (new["status"], new["chunks"], new["chunks_done"], new["embed_calls"]) == ("ready", 8, 8, 1)
 
@@ -116,6 +116,29 @@ def test_a_rename_meanwhile_is_kept(env):
     documents.rename(1, old["id"], "Flat lease")
     env.passes()
     assert [d["title"] for d in listed()] == ["Flat lease"]
+
+
+def test_a_file_name_title_becomes_the_new_files_name(env):
+    # Seen live: garden.md was listed as juniper-house-handbook.pdf.
+    old = ready(env, name="handbook.pdf")
+    assert replace(old, b"Tomatoes go in bed four.", name="garden.md")["title"] == "handbook.pdf"
+    env.passes()
+    assert [d["title"] for d in listed()] == ["garden.md"]
+
+
+def test_a_title_the_user_chose_is_kept(env):
+    old = ready(env, name="House rules")
+    replace(old, b"Tomatoes go in bed four.", name="garden.md")
+    env.passes()
+    assert [d["title"] for d in listed()] == ["House rules"]
+
+
+def test_a_file_name_renamed_meanwhile_keeps_the_users_title(env):
+    old = ready(env, name="handbook.pdf")
+    replace(old, b"Tomatoes go in bed four.", name="garden.md")
+    documents.rename(1, old["id"], "House rules")
+    env.passes()
+    assert [d["title"] for d in listed()] == ["House rules"]
 
 
 @pytest.mark.parametrize("data, message", [
@@ -193,7 +216,7 @@ def test_a_document_that_does_not_answer_is_replaced_at_once(env):
     old = documents.add(1, "Scan.pdf", make_pdf(""))
     assert old["status"] == "no_text"
     new = replace(old, b"Real words.")
-    assert (new["title"], new["status"], new["replacement"]) == ("Scan.pdf", "uploaded", None)
+    assert (new["title"], new["status"], new["replacement"]) == ("new.txt", "uploaded", None)
     assert [d["id"] for d in listed()] == [new["id"]]
 
 
