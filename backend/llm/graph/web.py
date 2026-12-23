@@ -70,6 +70,7 @@ PAGES_READ, MORE_PAGES_READ = 4, 3
 TIME_LIMIT_SECONDS = 60
 # Less than this left: no second round, no repair.
 ROUND_SECONDS, REPAIR_SECONDS = 25, 12
+RETRY_WAIT_SECONDS = 3  # Gemini is often busy for a moment, and the search is already paid for
 SEARCH_SECONDS = 20  # with its retries, so that a slow search leaves time to write
 MAX_ANSWER_CHARS = 12_000  # a runaway answer would hold up the only web process
 
@@ -174,8 +175,12 @@ async def _write(app_context, question, today, sources, count, seconds) -> Draft
         payload["items"] = count
     payload["pages"] = web_evidence.for_model(sources)
     _say("writing")
-    data = await _ask_model(app_context, "web_writer", WRITER_CONFIG,
-                            web_evidence.as_content(payload), seconds)
+    started, content = time.monotonic(), web_evidence.as_content(payload)
+    data = await _ask_model(app_context, "web_writer", WRITER_CONFIG, content, seconds)
+    left = seconds - (time.monotonic() - started) - RETRY_WAIT_SECONDS
+    if data is None and left > REPAIR_SECONDS:
+        await asyncio.sleep(RETRY_WAIT_SECONDS)
+        data = await _ask_model(app_context, "web_writer", WRITER_CONFIG, content, left)
     if data is None:
         return None
     again = data.get("search_again")
@@ -295,7 +300,8 @@ async def _answer(question: str, asked_queries: Any, app_context: dict[str, Any]
     trusted = _trusted_domains()
     if not web_check.cites(answer, sources):
         work.outcome = "not_found"
-        return f"{web_search.UNVERIFIED} {web_search.closest(sources, trusted)}"
+        near = web_search.closest(web_check.about(question, sources), trusted)
+        return f"{web_search.UNVERIFIED} {near}".rstrip()
     work.outcome = draft.status
     return web_check.render(answer, sources, trusted, dated=bool(time_range))
 

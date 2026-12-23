@@ -523,3 +523,24 @@ def test_a_slow_search_leaves_time_to_answer(user, searches, monkeypatch):
     monkeypatch.setattr(web, "SEARCH_SECONDS", 0.05, raising=False)
     monkeypatch.setattr(web_search, "search_all", slow)
     assert run(user, Models(to_web()))[0] == web.UNAVAILABLE
+
+
+def test_a_busy_writer_is_asked_once_more(user, searches, monkeypatch):
+    monkeypatch.setattr(web, "RETRY_WAIT_SECONDS", 0, raising=False)
+    models = Models(to_web(), writing("It shipped today. [1]"))
+    real, calls = web._ask_model, []
+
+    async def busy(app_context, name, *args):
+        calls.append(name)
+        return None if len(calls) == 1 else await real(app_context, name, *args)
+    monkeypatch.setattr(web, "_ask_model", busy)
+    assert run(user, models)[0].startswith("It shipped today.")
+    assert calls == ["web_writer", "web_writer"]
+
+
+def test_unrelated_pages_are_not_offered(user, searches):
+    searches.outcome = [Result("Rates", "https://bank.example/a", "The bank kept its rate.")]
+    text, _ = run(user, Models(
+        to_web("What did the Zorvanthe Quillfeather Society decide?"),
+        writing("Nothing here says.", "not_found")))
+    assert text == web_search.UNVERIFIED

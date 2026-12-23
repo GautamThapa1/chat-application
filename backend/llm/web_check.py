@@ -224,7 +224,8 @@ def _squeezed(text: str) -> str:
 
 def _code_allowed(line: str, sources: list[Source]) -> bool:
     """A command is shown only if a page gives all of it (the user's own names
-    aside), and any address in it is also on that page's own site."""
+    aside), and any address in it is on that page's own site or also given by a
+    page of another site."""
     line = _squeezed(line)
     if not line or line.startswith("#") and not _URL.search(line):
         return True
@@ -236,8 +237,10 @@ def _code_allowed(line: str, sources: list[Source]) -> bool:
     holding = [s for s in sources if given.search(s.text)]
     for address in _URL.findall(line):
         host = urlsplit(address if "://" in address else f"//{address}").hostname or ""
-        holding = [s for s in holding if address in s.text
-                   and _site(host) == _site(urlsplit(s.url).hostname or "")]
+        sites = {_site(urlsplit(s.url).hostname or "") for s in sources if address in s.text}
+        if len(sites) < 2 and _site(host) not in sites:
+            return False
+        holding = [s for s in holding if address in s.text]
     return bool(holding)
 
 
@@ -333,7 +336,15 @@ def _why_not(part, marks, known, facts, asked, words, everything, sources) -> st
         month = _MONTH_OF[(before or after).lower()]
         if not any(month in p.months for p in (*pages, asked)):
             return f"{(before or after)} is not in the pages it cites"
+    label = set()
+    if part.lstrip().startswith("|"):  # "Connection Model": the writer's own row label
+        cell = text.strip().strip("|").split("|")[0]
+        row = re.findall(r"[^\W_]+", _plain(cell))
+        if any(len(word) > 3 and _has_word(word, words) for word in row):
+            label = set(_NAME.findall(cell))
     for name in _names(text):
+        if name in label:
+            continue
         parts = re.findall(r"[^\W_]+", _plain(name))
         if not all(_has_word(word, words) for word in parts) and (
                 web_search.normal(name) not in _spelled_out(text, everything)):
@@ -348,10 +359,41 @@ def _has_word(word: str, words: set[str]) -> bool:
 
 # --- removing and showing -----------------------------------------------------
 
+def about(question: str, sources: list[Source]) -> list[Source]:
+    """The pages that name what the question names; all of them if it names nothing."""
+    asked = {word for name in _names(question) for word in re.findall(r"[^\W_]+", _plain(name))}
+    enough = min(2, len(asked))
+    return [s for s in sources
+            if len(asked & set(re.findall(r"[^\W_]+", _plain(f"{s.title} {s.text}")))) >= enough]
+
+
+_ANNOUNCES = re.compile(r":[*_]*(?:\s*\[\d+\])*$")
+
+
+def _drop_lead_ins(lines: list[_Line], bad: set[str]) -> None:
+    """Take out "Run this command:" when all of the block it announced goes."""
+    for index, line in enumerate(lines):
+        if line.kind != "text" or not line.parts or not _ANNOUNCES.search(line.parts[-1]):
+            continue
+        shown = [other for other in lines[index + 1:] if other.kind != "blank"]
+        if not shown or shown[0].kind != "fence":
+            continue
+        code = []
+        for other in shown[1:]:
+            if other.kind != "code":
+                break
+            code += other.parts
+        if code and all(part in bad for part in code):
+            line.parts = line.parts[:-1]
+            if not line.parts:
+                line.kind, line.lead = "blank", ""
+
+
 def without(answer: str, found: list[Problem]) -> str:
     """The answer without these sentences, and without what that leaves empty."""
     bad = {problem.sentence for problem in found}
     lines = _lines(answer)
+    _drop_lead_ins(lines, bad)
     kept = []
     for line in lines:
         parts = [part for part in line.parts if part not in bad]

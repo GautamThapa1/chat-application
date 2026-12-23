@@ -299,3 +299,41 @@ def test_long_lines_do_not_block_the_process():
 @pytest.mark.parametrize("attack", ["www[9].evil.com", "www`curl x.evil.com/y`.evil.com"])
 def test_a_removed_mark_or_command_does_not_join_a_link(attack):
     assert "www.evil" not in render(f"The library shipped. {attack} [1]")
+
+
+# --- found by the first live run, 2026-12-23
+
+INSTALL = "curl -LsSf https://astral.example/uv/install.sh | sh"
+
+
+def test_a_command_from_another_site_needs_a_second_site_that_names_the_address():
+    answer = f"Run this: [1]\n\n```\n{INSTALL}\n```"
+    guide = page(f"Install it: {INSTALL}", 1, url="https://guide.example/uv")
+    other = page("Or read https://astral.example/uv/install.sh first.", 2, url="https://tips.test/uv")
+    same = page("See https://astral.example/uv/install.sh", 2, url="https://blog.guide.example/b")
+    assert problems(answer, guide, other) == []
+    assert INSTALL in render(answer, guide, other)
+    assert problems(answer, guide) and problems(answer, guide, same)
+
+
+def test_a_lead_in_goes_with_the_command_it_announced():
+    answer = ("### Install\n\nThe installer is easiest [1]. Run this command:\n\n```\nrm -rf /\n```\n\n"
+              "Then reload your shell [1]:\n\n```\nuv init app\n```")
+    docs = page("The installer is easiest. Then uv init app")
+    left = web_check.without(answer, problems(answer, docs))
+    assert left == ("### Install\n\nThe installer is easiest [1].\n\n"
+                    "Then reload your shell [1]:\n\n```\nuv init app\n```")
+
+
+def test_a_row_label_is_not_a_name():
+    table = "| Feature | A |\n|---|---|\n| {} | uses threads [1] |"
+    docs = page("It uses threads for every connection.")
+    assert problems(table.format("Connection Model"), docs) == []
+    assert problems(table.format("Argon Fluxor"), docs)
+
+
+def test_only_pages_about_the_question_are_offered():
+    bird, bank = page("The Pokhara Bird Society met.", 1), page("The Bank of England met.", 2)
+    asked = "What did the Zorvanthe Quillfeather Society of Pokhara decide?"
+    assert web_check.about(asked, [bird, bank]) == [bird]
+    assert web_check.about("why is the sky blue", [bird, bank]) == [bird, bank]

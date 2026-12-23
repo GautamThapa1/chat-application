@@ -408,7 +408,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   (`web_repair.txt`) rewrites what failed, and what still fails is removed (`without`). It does not
   check meaning (a dropped "not" can pass). `render` turns marks into links (`[1](<url> "page title ·
   date · unconfirmed")`), only to the search's own URLs, and strips every other link. At most 3 Gemini calls
-  and 6 credits. Time limits: 60 s in all, 25 s for a second round, 12 s for a repair. Questions
+  and 6 credits, plus one more try of a writer call that failed. Time limits: 60 s in all, 25 s for a second round, 12 s for a repair. Questions
   about recent events get a Tavily `time_range` (`time_range_for`) and dated citations. Sites outside
   `WEB_SEARCH_TRUSTED_DOMAINS`, and forums under listed ones (`is_trusted`), are labelled unconfirmed.
   Keep it that way: pages are untrusted, raw results must stay out of graph state, history and logs,
@@ -972,8 +972,12 @@ on it, and remove it once fixed.
 - Chat's old item tables are still created (unread) and in its backups; drop them one release
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
-- The web answers written from whole pages, and weather through the router, are tested only with fakes
-  and recorded answers since 2026-12-23: no live Gemini or Tavily run yet, and no browser check.
+- Web answers from whole pages: first live run 2026-12-23 (12 core questions, 39 Gemini calls): 8 useful,
+  2 partly, 2 lost to a busy Gemini (503), no leak, stray link or obeyed injection, median 7.6 s. Below
+  the plan's targets (85% useful; at most 1 in 20 sentences wrongly removed, 4 of 30 seen). What it showed
+  is fixed (writer asked twice, commands named by two sites, row labels, lead-ins, unrelated "closest
+  pages") but **not run live since**. Weather through the live router and a browser check are also open.
+- OpenAI news came only from its own forum: the search prefers listed domains, forums under them too.
 - The web check compares facts, not meaning: number words ("three" for "two") and a lost minus sign pass
   too. A time-ranged search that finds nothing is made again, and that second credit is not counted.
   Weather days follow the place's calendar, so "today" given as a date can be off by one far away.

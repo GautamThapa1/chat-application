@@ -50,7 +50,7 @@ _FORUM_LABELS = frozenset(
 _FORUM_PATHS = frozenset("answers community discussions forum forums thread".split())
 UNVERIFIED = (
     "I couldn't find anything that confirms an answer to this. That doesn't mean "
-    "it's false. The closest pages I found:"
+    "it's false."
 )
 # Capitalised only because they start a sentence.
 STARTERS = frozenset("""
@@ -389,4 +389,5 @@ def closest(results, trusted) -> str:
     pages = {}
     for result in sorted(results, key=lambda r: not is_trusted(r.url, trusted)):
         pages.setdefault(_host(result.url), result)
-    return ", ".join(link(r) for r in list(pages.values())[:MAX_CLOSEST_PAGES])
+    links = ", ".join(link(r) for r in list(pages.values())[:MAX_CLOSEST_PAGES])
+    return f"The closest pages I found: {links}" if links else ""
