@@ -989,9 +989,11 @@ on it, and remove it once fixed.
   link or obeyed injection. Median 12.2 s for a searched answer, over the 10 s target. The misses: "the
   latest iPhone Pro" in a comparison was answered with the one before it (its own page named the
   successor); a limit per day given as per month; an old launch listed as news, since a listing page's date
-  is not its items' date. The first
-  is now caught by `newer` and the correction made shorter, both checked only on the saved pages, not live. Not
-  yet done: a browser check.
+  is not its items' date. After
+  the `newer` check and shorter corrections, 8 questions again live the same day (18 calls): the iPhone comparison
+  and the plan limits are right, 4 useful, 4 partly, median 10.5 s (14.6 s before for the same 8). Left: old
+  launches in "latest news", OpenAI news from a video and its forum, and a version table from pages older than
+  the newest release (`newer` needs a page that names a successor). Not yet done: a browser check.
 - Tavily's page text often lacks web addresses, so an install command such as uv's is on one page only
   and is left out with a fixed line (`COMMAND_LEFT_OUT`): one page alone could plant its own.
 - OpenAI news came only from its own forum: the search prefers listed domains, forums under them too.
