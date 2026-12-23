@@ -402,10 +402,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   ([web_search.py](backend/llm/web_search.py): `search_all`, `pick_pages`, `extract`) and numbers them
   as sources ([web_evidence.py](backend/llm/web_evidence.py)). One Gemini call with **no tools, history
   or memories** (`web.txt`) writes a connected Markdown answer with `[n]` marks, as JSON; if it says
-  the pages do not answer, one more round searches again. [web_check.py](backend/llm/web_check.py) then
+  the pages do not answer, one more round searches again. So does code
+  (`web_check.newer`) when the question asks for the latest and a page names a successor to the version answered. [web_check.py](backend/llm/web_check.py) then
   checks each sentence with a number, date, name, quotation or command against its sources
   (`problems`; one with no mark uses the next mark in its paragraph or table), one repair call
-  (`web_repair.txt`) rewrites what failed, and what still fails is removed (`without`). It does not
+  (`web_repair.txt`) returns only the numbered parts to change (`web_check.parts`, `replaced`), and what still fails is removed (`without`). It does not
   check meaning (a dropped "not" can pass). `render` turns marks into links (`[1](<url> "page title ·
   date · unconfirmed")`), only to the search's own URLs, and strips every other link. At most 3 Gemini calls
   and 6 credits, plus one more try of a writer call that failed. Not after a
@@ -417,7 +418,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   Keep it that way: pages are untrusted, raw results must stay out of graph state, history and logs,
   and nothing from those calls is streamed; the browser only gets `status` events (see Events).
   Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs. Each step logs
-  `Web outcome=… queries= pages= credits= rounds= problems= removed= repaired= ms=`.
+  `Web outcome=… queries= pages= credits= rounds= problems= removed= repaired= ms= search_ms= read_ms=`.
 - **Weather** (only while `WEATHER_ENABLED` is on; [weather.py](backend/llm/weather.py),
   [graph/weather.py](backend/llm/graph/weather.py)): `transfer_to_weather(place, day)` has no model call.
   Code finds the place and reads the forecast from Open-Meteo and writes the reply with a credit link
@@ -988,7 +989,9 @@ on it, and remove it once fixed.
   link or obeyed injection. Median 12.2 s for a searched answer, over the 10 s target. The misses: "the
   latest iPhone Pro" in a comparison was answered with the one before it (its own page named the
   successor); a limit per day given as per month; an old launch listed as news, since a listing page's date
-  is not its items' date. Not yet done: a browser check.
+  is not its items' date. The first
+  is now caught by `newer` and the correction made shorter, both checked only on the saved pages, not live. Not
+  yet done: a browser check.
 - Tavily's page text often lacks web addresses, so an install command such as uv's is on one page only
   and is left out with a fixed line (`COMMAND_LEFT_OUT`): one page alone could plant its own.
 - OpenAI news came only from its own forum: the search prefers listed domains, forums under them too.

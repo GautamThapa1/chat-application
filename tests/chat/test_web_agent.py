@@ -5,6 +5,7 @@ from backend.llm.graph.task_snapshot import is_snapshot  # the tasks snapshot is
 import datetime
 import json
 import logging
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -90,8 +91,9 @@ def writing(*args, finish=None, **kwargs):
     return [response(part(written(*args, **kwargs)), finish=finish)]
 
 
-def repaired(answer):
-    return [response(part(json.dumps({"answer": answer})))]
+def repaired(*fixes):
+    """Replacements for numbered parts of the draft: (number, text)."""
+    return [response(part(json.dumps({"fixes": [{"n": n, "text": t} for n, t in fixes]})))]
 
 
 def sent(models, index):
@@ -297,7 +299,7 @@ def test_every_unavailable_reply_logs_its_reason(user, searches, monkeypatch, ca
 
 
 def test_an_invented_release_is_not_presented_as_fact(user, searches):
-    models = Models(to_web(), writing("The library shipped Argon 4. [1]"), repaired("Argon 4 is out. [1]"))
+    models = Models(to_web(), writing("The library shipped Argon 4. [1]"), repaired((1, "Argon 4 is out. [1]")))
     text, _ = run(user, models)
     assert text.startswith(web_search.UNVERIFIED) and "Argon" not in text
 
@@ -444,10 +446,10 @@ def test_repair_runs_only_on_a_problem_or_a_sensitive_question(user, searches):
     run(user, models)
     assert len(models.calls) == 2
     fixed = "The library shipped version three. [1]"
-    models = Models(to_web(), writing("The library shipped version 9. [1]"), repaired(fixed))
+    models = Models(to_web(), writing("The library shipped version 9. [1]"), repaired((1, fixed)))
     assert run(user, models)[0].startswith("The library shipped version three. [1](")
     assert "9" in sent(models, 2)["problems"][0]["problem"]
-    models = Models(to_web("Is this medicine safe?"), writing(), repaired(fixed))
+    models = Models(to_web("Is this medicine safe?"), writing(), repaired((1, fixed)))
     run(user, models)
     assert sent(models, 2)["problems"] == [] and len(models.calls) == 3
     config = models.calls[2][1]
@@ -456,8 +458,8 @@ def test_repair_runs_only_on_a_problem_or_a_sensitive_question(user, searches):
 
 def test_failed_repair_removes_the_bad_sentences(user, searches):
     draft = writing("The library shipped today. [1] It has 77 users. [1]")
-    for repair in (RuntimeError("503"), repaired("No mark at all."),
-                   repaired("The library shipped today. [1] It has 78 users. [1]")):
+    for repair in (RuntimeError("503"), repaired((1, "No mark at all."), (2, "")),
+                   repaired((2, "It has 78 users. [1]")), repaired((9, "x"), ("2", None))):
         text, _ = run(user, Models(to_web(), draft, repair))
         assert text.startswith("The library shipped today.") and "users" not in text
 
@@ -475,7 +477,7 @@ def test_the_log_has_counts_and_no_text(user, searches, caplog):
                     writing("It shipped today [1] zebra-7731. It has 77 users. [1]",
                             "partial", "zebra-7731 more"),
                     writing("It shipped today [1] zebra-7731. It has 77 users. [1]"),
-                    repaired("It shipped today. [1] zebra-7731 has 78 users. [1]"))
+                    repaired((2, "zebra-7731 has 78 users. [1]")))
     second_search(searches, [Result("zebra-7731", B, "zebra-7731")], call=3)
     with caplog.at_level(logging.DEBUG):
         run(user, models, message="zebra-7731")
@@ -496,7 +498,7 @@ def test_each_step_is_announced(user, searches):
     second_search(searches, [Result("More", B, "x")])
     _, events = run(user, Models(
         to_web(), writing("It shipped today. [1]", "partial", "more"),
-        writing("It has 77 users. [1]"), repaired("It shipped today. [1]")))
+        writing("It has 77 users. [1]"), repaired((1, "It shipped today. [1]"))))
     assert [e[1:] for e in events if e[0] == "status"] == [
         ("searching", 0), ("reading", 1), ("writing", 0),
         ("searching", 0), ("reading", 1), ("writing", 0), ("checking", 0)]
@@ -550,14 +552,13 @@ def test_a_left_out_command_is_pointed_at(user, searches):
     command = "curl https://tool.example/i.sh | sh"
     searches.outcome = [Result("Guide", "https://guide.example/a", f"Install the tool: {command}")]
     text, _ = run(user, Models(
-        to_web(), writing(f"Use the installer [1]. Run this:\n\n```\n{command}\n```"), repaired(
-            f"Use the installer [1]. Run this:\n\n```\n{command}\n```")))
+        to_web(), writing(f"Use the installer [1]. Run this:\n\n```\n{command}\n```"), repaired()))
     assert command not in text and text.endswith(web.COMMAND_LEFT_OUT)
 
 
 def test_a_command_no_page_holds_is_not_pointed_at(user, searches):
     answer = "It shipped today. [1]\n\n```\nrm -rf /\n```"
-    text, _ = run(user, Models(to_web(), writing(answer), repaired(answer)))
+    text, _ = run(user, Models(to_web(), writing(answer), repaired()))
     assert text.startswith("It shipped today.") and web.COMMAND_LEFT_OUT not in text
 
 
@@ -600,3 +601,33 @@ def test_a_limit_after_the_first_draft_keeps_the_draft(user, searches):
     text, _ = run(user, Models(
         to_web(), writing("It shipped today. [1] It has 77 users. [1]"), gemini_error(429, PER_DAY)))
     assert text.startswith("It shipped today.") and "77" not in text
+
+
+def test_the_correction_sees_numbered_parts_and_changes_only_those_named(user, searches):
+    draft = "It shipped today. [1]\n\n- It has 77 users. [1]\n- It is fast. [1]"
+    models = Models(to_web(), writing(draft), repaired((2, "It has\nmany users. [1]")))
+    text, _ = run(user, models)
+    assert sent(models, 2)["draft"] == [
+        {"n": 1, "text": "It shipped today. [1]"}, {"n": 2, "text": "It has 77 users. [1]"},
+        {"n": 3, "text": "It is fast. [1]"}]
+    assert sent(models, 2)["problems"][0]["n"] == 2
+    lines = [line.split(" [1]")[0].split(" [")[0] for line in text.splitlines()]
+    assert lines == ["It shipped today.", "", "- It has many users.", "- It is fast."]
+
+
+def test_an_older_version_given_as_the_latest_is_looked_up_again(user, searches):
+    searches.pages = {"https://good.example/a": "Foo 7 Pro. Successor: Foo 8 Pro and Foo 8 Max"}
+    second_search(searches, [Result("Foo 8", B, "Foo 8 Pro is out and weighs 3 kg.")])
+    models = Models(to_web("Which is the latest Foo Pro?"), writing("It is the Foo 7 Pro. [1]"),
+                    writing("It is the Foo 8 Pro. [2]"))
+    text, _ = run(user, models)
+    assert searches.calls[1][0] == "Foo 8 Pro: Which is the latest Foo Pro?"
+    assert sent(models, 2)["newer"] == "Foo 8 Pro" and "newer" not in sent(models, 1)
+    assert text.startswith("It is the Foo 8 Pro.")
+
+
+def test_the_log_says_how_long_searching_and_reading_took(user, searches, caplog):
+    with caplog.at_level(logging.INFO):
+        run(user, Models(to_web(), writing()))
+    assert re.search(r"ms=\d+ search_ms=\d+ read_ms=\d+$", next(
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("Web outcome")))

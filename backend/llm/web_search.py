@@ -21,7 +21,7 @@ from backend.llm import api_keys, web_weather
 SEARCH_URL = "https://api.tavily.com/search"
 EXTRACT_URL = "https://api.tavily.com/extract"
 TIMEOUT_SECONDS = 10
-EXTRACT_TIMEOUT_SECONDS = 12
+EXTRACT_TIMEOUT_SECONDS = 6  # most take 1 to 3; the snippets do if it is slow
 ATTEMPTS = 2
 MAX_QUESTION_CHARS = 400
 MAX_RESULT_CHARS = 2_000

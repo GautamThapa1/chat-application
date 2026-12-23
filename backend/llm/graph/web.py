@@ -67,7 +67,10 @@ WRITER_CONFIG = _json_config(agent_prompt("web"), {
     "search_again": _TEXT,
 })
 REPAIR_CONFIG = _json_config(
-    (PROMPTS_DIR / "web_repair.txt").read_text(encoding="utf-8").strip(), {"answer": _TEXT})
+    (PROMPTS_DIR / "web_repair.txt").read_text(encoding="utf-8").strip(),
+    {"fixes": types.Schema(type="ARRAY", items=types.Schema(
+        type="OBJECT", properties={"n": types.Schema(type="INTEGER"), "text": _TEXT},
+        required=["n", "text"], property_ordering=["n", "text"]))})
 
 # Its address is on a site that only one page vouches for.
 COMMAND_LEFT_OUT = ("I left out a command because only one page gives its download address. You can "
@@ -110,6 +113,8 @@ class _Work:
     problems: int = 0
     removed: int = 0
     repaired: bool = False
+    search_ms: int = 0
+    read_ms: int = 0
 
     def left(self) -> float:
         return TIME_LIMIT_SECONDS - (time.monotonic() - self.started)
@@ -117,10 +122,14 @@ class _Work:
     def log(self) -> None:
         logger.info(
             "Web outcome=%s queries=%d pages=%d credits=%d rounds=%d problems=%d "
-            "removed=%d repaired=%s ms=%d",
+            "removed=%d repaired=%s ms=%d search_ms=%d read_ms=%d",
             self.outcome, self.queries, self.pages, self.credits, self.rounds, self.problems,
             self.removed, "yes" if self.repaired else "no",
-            int((time.monotonic() - self.started) * 1000))
+            _ms_since(self.started), self.search_ms, self.read_ms)
+
+
+def _ms_since(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
 
 
 def _setting(name: str, default: int) -> int:
@@ -163,7 +172,7 @@ class GeminiBusy(Exception):
 
 
 async def _ask_model(app_context, name: str, config, content: types.Content,
-                     seconds: float) -> dict | None:
+                     seconds: float, wanted: tuple[str, type] = ("answer", str)) -> dict | None:
     """The JSON object one isolated call wrote, or None. Never shown as it comes.
     Raises GeminiBusy if Gemini refused it."""
     app_context["control"].checkpoint()  # no model call after Stop
@@ -183,17 +192,20 @@ async def _ask_model(app_context, name: str, config, content: types.Content,
         data = None if _incomplete_note(finish_reason) else json.loads(raw)
     except ValueError:
         data = None
-    if not isinstance(data, dict) or not isinstance(data.get("answer"), str):
+    if not isinstance(data, dict) or not isinstance(data.get(wanted[0]), wanted[1]):
         # The model's text is untrusted, so it is not logged.
         logger.warning("Web call %s gave no usable answer (finish: %s).", name, finish_reason)
         return None
-    return {**data, "answer": data["answer"][:MAX_ANSWER_CHARS]}
+    return data
 
 
-async def _write(app_context, question, today, sources, count, seconds) -> Draft | None:
+async def _write(app_context, question, today, sources, count, seconds,
+                 newer: str = "") -> Draft | None:
     payload = {"question": question, "today": today.isoformat()}
     if count:
         payload["items"] = count
+    if newer:
+        payload["newer"] = newer
     payload["pages"] = web_evidence.for_model(sources)
     _say("writing")
     started, content = time.monotonic(), web_evidence.as_content(payload)
@@ -216,22 +228,28 @@ async def _write(app_context, question, today, sources, count, seconds) -> Draft
     status = data.get("status")
     return Draft(
         status if status in ("answered", "partial", "not_found") else "answered",
-        data["answer"],
+        data["answer"][:MAX_ANSWER_CHARS],
         " ".join(again.split())[:web_search.MAX_QUESTION_CHARS] if isinstance(again, str) else "")
 
 
 async def _repair(app_context, question, today, sources, answer, found, seconds) -> str | None:
     _say("checking")
+    parts = web_check.parts(answer)
     content = web_evidence.as_content({
         "question": question, "today": today.isoformat(),
-        "pages": web_evidence.for_model(sources), "draft": answer,
-        "problems": [{"text": p.sentence, "problem": p.reason} for p in found],
+        "pages": web_evidence.for_model(sources),
+        "draft": [{"n": n, "text": part} for n, part in enumerate(parts, 1)],
+        "problems": [{"n": parts.index(p.sentence) + 1, "problem": p.reason} for p in found],
     })
     try:
-        data = await _ask_model(app_context, "web_repair", REPAIR_CONFIG, content, seconds)
+        data = await _ask_model(app_context, "web_repair", REPAIR_CONFIG, content, seconds,
+                                ("fixes", list))
     except GeminiBusy:
         return None  # what failed the check is removed instead
-    return data["answer"] if data else None
+    fixes = {fix["n"]: fix["text"] for fix in (data or {}).get("fixes", ())
+             if isinstance(fix, dict) and type(fix.get("n")) is int
+             and isinstance(fix.get("text"), str)}
+    return web_check.replaced(answer, fixes)[:MAX_ANSWER_CHARS] if fixes else None
 
 
 async def _gather(app_context, queries, question, api_key, work, *, known=(), limit=PAGES_READ,
@@ -240,6 +258,7 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
     control, trusted = app_context["control"], _trusted_domains()
     control.checkpoint()  # no search after Stop
     _say("searching")
+    started = time.monotonic()
     try:
         async with asyncio.timeout(SEARCH_SECONDS):
             results = await web_search.search_all(
@@ -247,6 +266,8 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
                 trusted=trusted, time_range=time_range)
     except TimeoutError as exc:
         raise web_search.SearchError("TimeoutError") from exc
+    finally:
+        work.search_ms += _ms_since(started)
     seen = {source.url for source in known}
     results = [result for result in results if result.url not in seen]
     chosen = web_search.pick_pages(results, trusted, limit)
@@ -254,7 +275,9 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
         return []
     control.checkpoint()  # nor a page read
     _say("reading", len(chosen))
+    started = time.monotonic()
     pages = await web_search.extract([r.url for r in chosen], question, api_key)
+    work.read_ms += _ms_since(started)
     work.pages += len(pages)
     room = web_evidence.MAX_SOURCES if not known else limit
     rest = [result for result in results if result not in chosen]
@@ -326,14 +349,17 @@ async def _answer(question: str, asked_queries: Any, app_context: dict[str, Any]
         return exc.reply
     if draft is None:
         return UNAVAILABLE
-    if (draft.status != "answered" and draft.search_again and work.left() > ROUND_SECONDS
-            and await _reserve_more(app_context, work)):
-        more = await _second_round(app_context, draft.search_again, question, api_key, work, sources)
+    newer = web_check.newer(draft.answer, sources, question)
+    again = f"{newer}: {question}"[:web_search.MAX_QUESTION_CHARS] if newer else (
+        draft.search_again if draft.status != "answered" else "")
+    if again and work.left() > ROUND_SECONDS and await _reserve_more(app_context, work):
+        more = await _second_round(app_context, again, question, api_key, work, sources)
         if more:
             sources = [*sources, *more]
             try:
                 draft = await _write(
-                    app_context, question, today, sources, count, work.left()) or draft
+                    app_context, question, today, sources, count, work.left(),
+                    newer) or draft
             except GeminiBusy:
                 pass  # the first draft stands
 

@@ -344,3 +344,56 @@ def test_row_labels_under_a_feature_column_are_the_writers_own():
     table = "| {} | A |\n|---|---|\n| Best Suited For | small web apps [1] |"
     assert problems(table.format("Feature"), docs) == []
     assert problems(table.format("Database"), docs)
+
+
+@pytest.mark.parametrize("label", ["Feature / Attribute", "Feature", "Aspect & detail"])
+def test_a_joined_label_column_holds_the_writers_own_labels(label):
+    docs = page("It is for small web apps with simple needs.")
+    table = f"| {label} | A |\n|---|---|\n| Best Suited For | small web apps [1] |"
+    assert problems(table, docs) == []
+
+
+def test_an_abbreviation_of_a_name_in_the_pages_is_known():
+    docs = page("a warning from the US National Security Agency about encryption")
+    assert problems("They moved after an NSA warning. [1]", docs) == []
+    assert problems("They moved after an NSB warning. [1]", docs)
+    assert problems("They moved after an NS warning. [1]", docs)
+
+
+def test_lakh_and_crore_are_numbers():
+    docs = page("Japan welcomed 3.20 lakh visitors, who spent Rs 2.5 crore.")
+    assert problems("Japan welcomed 320,000 visitors, who spent 25 million rupees. [1]", docs) == []
+    assert problems("Japan welcomed 3.2 lakh visitors. [1]", page("320,000 visitors")) == []
+    assert problems("Japan welcomed 420,000 visitors. [1]", docs)
+
+
+LATEST = "What is the latest Foo?"
+
+
+@pytest.mark.parametrize("answer,text,question,found", [
+    ("It is the Foo 7 Pro. [1]", "- Successor: Foo 8 Pro and Pro Max - Related: Foo 6", LATEST,
+     "Foo 8 Pro"),
+    ("It is the Foo 7 Pro. [1]", "The Foo 7 Pro was succeeded by the Foo 8 Pro in May.", LATEST,
+     "Foo 8 Pro"),
+    ("It is Foo 3.9. [1]", "Foo 3.9 was replaced by Foo 3.10.", LATEST, "Foo 3.10"),
+    ("| Feature | iPhone 17 Pro | Galaxy |\n|---|---|---|\n| RAM | 12 GB [1] | 16 GB |",
+     "- Predecessor: iPhone 16 Pro and Pro Max - Successor: iPhone 18 Pro and Pro Max - Related: "
+     "iPhone 17; iPhone Air", "Compare the latest iPhone Pro and Galaxy Ultra", "iPhone 18 Pro"),
+    ("It is the Foo 7. [1]", "It was replaced by about 80 of them.", LATEST, ""),
+    ("It is the Foo 8 Pro. [1]", "Successor: Foo 8 Pro", LATEST, ""),
+    ("It is the Foo 9. [1]", "The Foo 7 was succeeded by the Foo 8.", LATEST, ""),
+    ("It is the Foo 7. [1]", "Successor: Bar 8", LATEST, ""),
+    ("It is the Foo 7. [1]", "Successor: Foo 8", "When did the Foo 7 come out?", ""),
+    ("It is the Foo 7. [1]", "Successor: " + "Foo x " * 30 + "8", LATEST, ""),
+])
+def test_a_newer_version_than_the_answers_is_noticed(answer, text, question, found):
+    assert web_check.newer(answer, [page(text)], question) == found
+
+
+def test_parts_can_be_replaced_or_taken_out():
+    answer = "# Top 99\n\nOne. [1] Two. [1]\n\n| A | B |\n|---|---|\n| x | 5 [1] |"
+    parts = web_check.parts(answer)
+    assert parts == ["# Top 99", "One. [1]", "Two. [1]", "| A | B |", "| x | 5 [1] |"]
+    fixed = web_check.replaced(answer, {1: "# Top", 3: "", 5: "| x | 6 [1] |"})
+    assert fixed == "# Top\n\nOne. [1]\n\n| A | B |\n|---|---|\n| x | 6 [1] |"
+    assert web_check.replaced(answer, {5: "not a row", 1: "not a heading", 40: "x"}) == answer

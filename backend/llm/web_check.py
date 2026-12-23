@@ -23,9 +23,9 @@ _MONTH_OF = {name[:length]: number for number, name in enumerate(_MONTHS, 1)
              for length in (3, 4, len(name))}
 _NUMBER_WORDS = web_search.NUMBER_WORDS
 _SCALES = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12, "mn": 1e6,
-           "bn": 1e9, "tn": 1e12, "K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
+           "bn": 1e9, "tn": 1e12, "lakh": 1e5, "lakhs": 1e5, "crore": 1e7, "crores": 1e7, "K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
 _NUMBER = re.compile(
-    r"\d[\d,]*(?:\.\d+)*(?:(?:[\s-]?(?:thousand|million|billion|trillion|mn|bn|tn)|[KMBT])\b)?|\d")
+    r"\d[\d,]*(?:\.\d+)*(?:(?:[\s-]?(?:thousand|million|billion|trillion|mn|bn|tn|lakhs?|crores?)|[KMBT])\b)?|\d")
 _ISO_DATE = re.compile(r"\b\d{4}-(\d\d)-\d\d")
 _SLASH_DATE = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.]\d{2,4}\b")
 _MONTH_NAMES = "|".join(sorted(_MONTH_OF, key=len, reverse=True))
@@ -199,6 +199,12 @@ def _spelled_out(claim: str, pages: str) -> set[str]:
     return found
 
 
+def _is_short_for(name: str, pages: str) -> bool:
+    """Whether the pages write out this abbreviation: NSA, National Security Agency."""
+    return bool(re.fullmatch(r"[A-Z]{3,6}", name) and re.search(
+        r"\b" + r"[\w'’-]*\s+(?:(?:of|for|and|the|on|in)\s+){0,2}".join(name) + r"\w", pages))
+
+
 def _names(text: str) -> Iterable[str]:
     """Capitalised words that name something. A first word counts only before
     another capital or a number, since every first word has a capital."""
@@ -322,7 +328,8 @@ def _labelled(lines: list[_Line], row: _Line) -> bool:
     head = next((other.parts[0] for other in lines
                  if other.kind == "head" and other.block == row.block), "")
     first = head.strip().strip("|").split("|")[0].strip(" *_").casefold()
-    return bool(head) and first in _LABEL_COLUMNS
+    return bool(head) and all(
+        part.strip() in _LABEL_COLUMNS for part in re.split(r"/|&|\band\b|\bor\b", first))
 
 
 def _marks_for(part: str, around: list[str]) -> list[int]:
@@ -368,7 +375,8 @@ def _why_not(part, marks, known, facts, asked, words, everything, sources) -> st
             continue
         parts = re.findall(r"[^\W_]+", _plain(name))
         if not all(_has_word(word, words) for word in parts) and (
-                web_search.normal(name) not in _spelled_out(text, everything)):
+                web_search.normal(name) not in _spelled_out(text, everything)) and (
+                not _is_short_for(name, everything)):
             return f"{name} is in none of the pages"
     return ""
 
@@ -421,6 +429,10 @@ def without(answer: str, found: list[Problem]) -> str:
         if line.parts and not parts or line.kind == "heading" and line.lead in bad:
             continue
         kept.append(_Line(line.kind, line.lead, parts, line.block))
+    return _joined(kept)
+
+
+def _joined(kept: list[_Line]) -> str:
     while True:
         smaller = [line for index, line in enumerate(kept) if not _empty(kept, index)]
         if len(smaller) == len(kept):
@@ -452,6 +464,72 @@ def _empty(lines: list[_Line], index: int) -> bool:
             r":[*_]*(?:\s*\[\d+\])*$", line.parts[-1]):
         return after is None or after.kind == "heading"
     return False
+
+
+def parts(answer: str) -> list[str]:
+    """What the correcting call may change, numbered from 1: the headings,
+    sentences, table rows and code lines, as `problems` names them."""
+    return [part for line in _lines(answer)
+            for part in ([line.lead] if line.kind == "heading" else line.parts)]
+
+
+def replaced(answer: str, fixes: dict[int, str]) -> str:
+    """The answer with these numbered parts reworded, or taken out if empty. A
+    fix that would change what kind of line it is on is ignored."""
+    lines, number, kept = _lines(answer), 0, []
+    for line in lines:
+        if line.kind == "heading":
+            number += 1
+            fixed = " ".join(fixes.get(number, line.lead).split())
+            if not fixed:
+                continue
+            line.lead = fixed if _HEADING.match(fixed) else line.lead
+        elif line.parts:
+            now = []
+            for part in line.parts:
+                number += 1
+                fixed = fixes.get(number, part)
+                if line.kind != "code":
+                    fixed = " ".join(fixed.split())
+                if fixed and (line.kind in ("table", "head") and not fixed.startswith("|")
+                              or line.kind == "code" and "\n" in fixed):
+                    fixed = part
+                if line.kind == "text" and line.lead and not now:
+                    fixed = fixed.removeprefix(line.lead.strip()).lstrip()
+                now.append(fixed)
+            line.parts = [part for part in now if part]
+            if not line.parts:
+                continue
+        kept.append(line)
+    return _joined(kept)
+
+
+# --- the latest version ---------------------------------------------------------
+
+_LATEST = re.compile(r"(?i)\b(?:latest|newest|current|most recent)\b")
+_NEXT = re.compile(r"\b(?i:successor|(?:succeeded|superseded|replaced) by)[\s:|*]*(?i:the\s+)?"
+                   r"(?P<family>[a-z]?[A-Z][A-Za-z .-]{0,30}?)(?P<number>\d+(?:\.\d+)*)"
+                   r"(?P<rest>(?: [A-Z][a-z]+){0,2})")
+
+
+def newer(answer: str, sources: list[Source], question: str) -> str:
+    """What a page names as the successor of the version the answer gives as the
+    latest, or "". The answer may have been written from pages about an old one."""
+    if not _LATEST.search(question):
+        return ""
+    text = _MARK.sub("", answer)
+    for source in sources:
+        for match in _NEXT.finditer(source.text):
+            given = re.findall(
+                rf"(?i)(?<!\w){re.escape(match['family'])}(\d+(?:\.\d+)*)", text)
+            number = _version(match["number"])
+            if given and max(map(_version, given)) < number:
+                return f"{match['family']}{match['number']}{match['rest']}"
+    return ""
+
+
+def _version(number: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in number.split("."))
 
 
 def marks(text: str) -> list[int]:
