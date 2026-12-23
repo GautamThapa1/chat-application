@@ -13,7 +13,7 @@ from google.genai import types
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.llm import web_search
-from backend.llm.graph import supervisor
+from backend.llm.graph import supervisor, web
 from backend.llm.graph.graph import build_graph
 from backend.llm.fake_async import collect_turn
 from backend.llm.turn_control import TurnControl, TurnStopped
@@ -500,3 +500,26 @@ def test_each_step_is_announced(user, searches):
     assert [e[1:] for e in events if e[0] == "status"] == [
         ("searching", 0), ("reading", 1), ("writing", 0),
         ("searching", 0), ("reading", 1), ("writing", 0), ("checking", 0)]
+
+
+def test_a_failing_second_reservation_keeps_the_first_draft(user, searches, monkeypatch):
+    real, reserved = db.reserve_web_search, []
+
+    def reserve(*args, **kwargs):
+        reserved.append(args[-1])  # `extra`
+        if args[-1]:
+            raise RuntimeError("store down")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(db, "reserve_web_search", reserve)
+    text, _ = run(user, Models(to_web(), writing("It shipped today. [1]", "partial", "more")))
+    assert text.startswith("It shipped today.") and reserved[-1] is True
+
+
+def test_a_slow_search_leaves_time_to_answer(user, searches, monkeypatch):
+    import asyncio
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(5)
+    monkeypatch.setattr(web, "SEARCH_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(web_search, "search_all", slow)
+    assert run(user, Models(to_web()))[0] == web.UNAVAILABLE

@@ -266,10 +266,12 @@ WEATHER_TRANSFERS = [types.FunctionDeclaration(
                 type="STRING", description="The user's weather question, complete on its own."),
             "place": types.Schema(
                 type="STRING",
-                description="The city, with its country if known, such as \"Paris, France\". "
+                description="The city, then its state or country in full if known, such as "
+                            "\"Paris, France\". "
                             "Empty if the conversation names none."),
             "day": types.Schema(
-                type="STRING", description="today, tomorrow, week, or a date as YYYY-MM-DD."),
+                type="STRING",
+                description="today, tomorrow, week, a weekday, or a date as YYYY-MM-DD."),
         },
         required=["instruction", "place", "day"],
     ),

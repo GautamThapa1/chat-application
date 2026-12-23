@@ -45,10 +45,12 @@ _MARK = re.compile(r"\[(\d{1,3})\]")
 _MARK_LIST = re.compile(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})+)\]")
 _LEAD = re.compile(r"\s*(?:(?:[-*+]|\d{1,3}[.)])\s+|>\s*)*")
 _HEADING = re.compile(r"\s*#{1,6}\s")
-_TABLE_RULE = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")
-_FENCE = re.compile(r"\s*(?:```|~~~)")
+_FENCE = re.compile(r"\s*(?:```[^`]*$|~~~)")
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
-_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"`|)>]+|\bwww\.\S+")
+_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"`|)>]+|\bwww\.\S+"
+                  r"|(?<![\w/.-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s'\"`|)>]*")
+# The user's own thing in a command, which the page names otherwise.
+_PLACEHOLDER = re.compile(r"(?i)<[\w -]+>|(?:my|your|example)[-_]?\w[\w.-]*|(?:my|your)")
 # The end of a sentence, with the marks that follow it.
 _END = re.compile(r"[.!?][\"'”’)*_]*(?:\s*\[\d{1,3}\])*(?=\s+[^\s\[]|\s*$)")
 _ABBREVIATION = re.compile(
@@ -99,7 +101,7 @@ def _lines(answer: str) -> list[_Line]:
         elif _HEADING.match(raw):
             lines.append(_Line("heading", raw, [], block))
         elif raw.lstrip().startswith("|"):
-            if _TABLE_RULE.fullmatch(raw):
+            if "-" in raw and not raw.strip(" \t:|-"):
                 if lines and lines[-1].kind == "table":
                     lines[-1].kind = "head"
                 lines.append(_Line("rule", raw, [], block))
@@ -151,15 +153,18 @@ class _Facts:
         if plain in self.numbers:
             return True
         year = re.fullmatch(r"(?:19|20)\d\d", plain)
-        if value is None or year or not (value >= 100 or scaled or percent):
-            return False  # a small number or a version must be written the same
+        if plain.count(".") == 1 and any(n.startswith(f"{plain}.") for n in self.numbers):
+            return True  # version 3.14, from a page that says 3.14.2
+        if not value or year or not (value >= 100 or scaled or percent):
+            return False  # zero, a small number or a version must be written the same
         if scaled:
             return any(abs(v - value) <= value * 0.05 for v in self.values)
         if "." in plain:
             places = len(plain.split(".")[1])
         else:
-            places = -(len(plain) - len(plain.rstrip("0")))
-        return any(round(v, places) == value for v in self.values)
+            places = 0 if percent else -(len(plain) - len(plain.rstrip("0")))
+        return any(round(v, places) == value and (percent or abs(v - value) <= value * 0.05)
+                   for v in self.values)
 
 
 def _plain(text: str) -> str:
@@ -218,18 +223,40 @@ def _squeezed(text: str) -> str:
 
 
 def _code_allowed(line: str, sources: list[Source]) -> bool:
-    """A command is shown only if a page gives it: its first two words, and any
-    address in it, which must also be on that page's own site."""
+    """A command is shown only if a page gives all of it (the user's own names
+    aside), and any address in it is also on that page's own site."""
     line = _squeezed(line)
     if not line or line.startswith("#") and not _URL.search(line):
         return True
-    start = " ".join(line.removeprefix("$ ").split(" ")[:2])
-    holding = [s for s in sources if start in _squeezed(s.text)]
+    if not _URL.search(line.partition(" #")[2]):
+        line = line.partition(" #")[0]  # a comment
+    words = line.removeprefix("$ ").split()
+    given = re.compile(r"(?<!\S)[`$(]*" + r"\s+".join(
+        r"\S+" if _PLACEHOLDER.fullmatch(word) else re.escape(word) for word in words))
+    holding = [s for s in sources if given.search(s.text)]
     for address in _URL.findall(line):
         host = urlsplit(address if "://" in address else f"//{address}").hostname or ""
         holding = [s for s in holding if address in s.text
                    and _site(host) == _site(urlsplit(s.url).hostname or "")]
     return bool(holding)
+
+
+def _span_allowed(code: str, sources: list[Source]) -> bool:
+    """Inline code: one word is a name; more, or an address, is a command."""
+    return not (_URL.search(code) or " " in code.strip()) or _code_allowed(code, sources)
+
+
+def _heading_problem(line: _Line, facts: Iterable[_Facts], asked: _Facts) -> str:
+    """Headings have no marks, so any page will do. Small counts ("Top 5") and
+    numbering are the writer's own."""
+    text = _MARK.sub("", _strip_code(re.sub(r"^\s*#+\s*(?:\d+[.)]\s)?", "", line.lead)))
+    for match in _NUMBER.finditer(text):
+        percent = text[match.end():].lstrip().startswith(("%", "percent"))
+        small = re.fullmatch(r"\d|10", match[0]) and not percent and (
+            text[:match.start()][-1:] not in ("$", "€", "£"))
+        if not small and not any(p.has_number(match[0], percent) for p in (*facts, asked)):
+            return f"{match[0].strip()} is in none of the pages"
+    return ""
 
 
 def _strip_code(text: str) -> str:
@@ -257,6 +284,10 @@ def problems(answer: str, sources: list[Source], question: str, today: date) -> 
         if line.kind == "code":
             found += [Problem(part, "no page gives this command") for part in line.parts
                       if not _code_allowed(part, sources)]
+        if line.kind == "heading":
+            reason = _heading_problem(line, facts.values(), asked)
+            if reason:
+                found.append(Problem(line.lead, reason))
         if line.kind not in ("text", "table"):
             continue
         around = [part for other in lines if other.block == line.block
@@ -286,16 +317,19 @@ def _why_not(part, marks, known, facts, asked, words, everything, sources) -> st
     if any(int(n) not in known for n in _MARK.findall(part)):
         return "it cites a page that does not exist"
     for code in _CODE_SPAN.findall(part):
-        if _URL.search(code) and not _code_allowed(code, sources):
-            return "no page gives this address"
+        if not _span_allowed(code, sources):
+            return "no page gives this command or address"
     text = _MARK.sub("", _strip_code(part))
     pages = [facts[n] for n in marks if n in facts]
     for match in _NUMBER.finditer(text):
-        percent = text[match.end():].lstrip().startswith(("%", "percent"))
+        percent = text[match.end():].lstrip().startswith(("%", "percent")) or (
+            "." in match[0] and text[:match.start()][-1:] in ("$", "€", "£"))  # $5.5, $5.50
         if not any(p.has_number(match[0], percent) for p in (*pages, asked)):
             return f"{match[0].strip()} is not in the pages it cites" if pages else (
                 "it states a number and cites no page")
     for before, after in _DATED_MONTH.findall(text):
+        if (before or after).islower():
+            continue  # "the best 3 may win"
         month = _MONTH_OF[(before or after).lower()]
         if not any(month in p.months for p in (*pages, asked)):
             return f"{(before or after)} is not in the pages it cites"
@@ -321,7 +355,7 @@ def without(answer: str, found: list[Problem]) -> str:
     kept = []
     for line in lines:
         parts = [part for part in line.parts if part not in bad]
-        if line.parts and not parts:
+        if line.parts and not parts or line.kind == "heading" and line.lead in bad:
             continue
         kept.append(_Line(line.kind, line.lead, parts, line.block))
     while True:
@@ -379,18 +413,24 @@ def _clean(text: str) -> str:
     text = re.sub(r"\\(?![|*_])", "", text)
     text = re.sub(r"&(?=#?\w+;)", "and", text)
     text = re.sub(r"<(?:(?i:https?|mailto|www)[^>\n]*|/?[A-Za-z!][^>\n]*)>", "", text)
-    text = web_search.clean_text(text)
+    # "<" and "~" can start HTML or strike text out, but they carry a meaning.
+    text = text.replace("<=", "≤")
+    text = re.sub(r"<\s*(?=[$€£]?\d)", "under ", text)
+    text = re.sub(r"(?<=\s)<(?=\s)", "less than", text)
+    text = re.sub(r"(?<!~)~\s?(?=[$€£]?\d)", "about ", text)
     text = re.sub(r"[<~`]", "", text)
     text = re.sub(r"!+(?=\s*\[)", "", text)
-    return re.sub(r"^\s*\[[^\]\n]+\]:.*$", "", text)
+    text = re.sub(r"^\s*\[[^\]\n]+\]:.*$", "", text)
+    while (cleaner := web_search.clean_text(text)) != text:
+        text = cleaner  # last, and until nothing changes: a removal can join a new link
+    return text
 
 
 def _clean_keeping_code(text: str, sources: list[Source]) -> str:
     pieces, at = [], 0
     for span in _CODE_SPAN.finditer(text):
         pieces.append(_clean_piece(text[at:span.start()]))
-        if not _URL.search(span[1]) or _code_allowed(span[1], sources):
-            pieces.append(span[0])
+        pieces.append(span[0] if _span_allowed(span[1], sources) else " ")
         at = span.end()
     pieces.append(_clean_piece(text[at:]))
     return "".join(pieces)
@@ -403,6 +443,15 @@ def _clean_piece(text: str) -> str:
     before = text[:len(text) - len(text.lstrip())]
     after = text[len(text.rstrip()):]
     return f"{before}{_clean(text)}{after}"
+
+
+def _outside_code(pattern: re.Pattern, replace, text: str) -> str:
+    """`pattern.sub(replace, text)`, leaving inline code as it is."""
+    pieces, at = [], 0
+    for span in _CODE_SPAN.finditer(text):
+        pieces += [pattern.sub(replace, text[at:span.start()]), span[0]]
+        at = span.end()
+    return "".join([*pieces, pattern.sub(replace, text[at:])])
 
 
 def render(answer: str, sources: list[Source], trusted, dated: bool) -> str:
@@ -433,9 +482,10 @@ def render(answer: str, sources: list[Source], trusted, dated: bool) -> str:
             marks = _MARK.findall(parts[index])
             if marks and marks == _MARK.findall(parts[index + 1]):
                 parts[index] = _MARK.sub("", parts[index]).rstrip()
-        text = _clean_keeping_code(line.lead + " ".join(parts), sources)
-        text = _MARK.sub(lambda m: m[0] if int(m[1]) in known else "", text)
+        text = _outside_code(_MARK, lambda m: m[0] if int(m[1]) in known else " ",
+                             line.lead + " ".join(parts))
+        text = _clean_keeping_code(text, sources)
         text = re.sub(r"(?<=\S)[ \t]+(?=[.,;:!?)](?:\s|$))", "", text)
         text = re.sub(r"(?<=\S)[ \t]{2,}", " ", text)
-        out.append(_MARK.sub(cite, text.rstrip()))
+        out.append(_outside_code(_MARK, cite, text.rstrip()))
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()

@@ -974,6 +974,9 @@ on it, and remove it once fixed.
   reply, so a crash between the two loses the cards (not the reply).
 - The web answers written from whole pages, and weather through the router, are tested only with fakes
   and recorded answers since 2026-12-23: no live Gemini or Tavily run yet, and no browser check.
+- The web check compares facts, not meaning: number words ("three" for "two") and a lost minus sign pass
+  too. A time-ranged search that finds nothing is made again, and that second credit is not counted.
+  Weather days follow the place's calendar, so "today" given as a date can be off by one far away.
 - The memory check is a model too and lowers the risk, no more. It misses unusual wording ("peanuts
   make my throat swell") and memories past the newest 50, and does not cover web, news or documents
   answers. Live 2026-12-23, 10 calls only: 5 of 5 replies judged right, one turn safe, one bad draft

@@ -343,6 +343,7 @@ def link(result: Result) -> str:
 def _url(result: Result) -> str:
     """The result's address, made safe to stand between `<` and `>`."""
     url = result.url.replace("\\", "%5C").replace("<", "%3C").replace(">", "%3E")
+    url = url.replace("|", "%7C")  # it would end a table cell
     return re.sub(r"&(?=#?\w+;)", "%26", url)
 
 
@@ -369,6 +370,7 @@ def _source_title(result: Result, trusted, dated: bool) -> str:
     """What the Sources pill says about a page: its title, date and standing."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", result.title)  # a link keeps its words
     title = " ".join(re.sub(r"[\[\]<>]", "", clean_text(text)).split())[:MAX_TITLE_CHARS]
+    title = re.sub(r"\s*\|\s*", " - ", title).strip(" -")  # a bar would end a table cell
     title = title or clean_text(_host(result.url).removeprefix("www.")) or "source"
     when = _date(result.published) if dated else ""
     note = "" if is_trusted(result.url, trusted) else "unconfirmed"

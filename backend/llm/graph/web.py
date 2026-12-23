@@ -70,6 +70,8 @@ PAGES_READ, MORE_PAGES_READ = 4, 3
 TIME_LIMIT_SECONDS = 60
 # Less than this left: no second round, no repair.
 ROUND_SECONDS, REPAIR_SECONDS = 25, 12
+SEARCH_SECONDS = 20  # with its retries, so that a slow search leaves time to write
+MAX_ANSWER_CHARS = 12_000  # a runaway answer would hold up the only web process
 
 # Being wrong here can hurt someone, so the draft is always read again.
 _SENSITIVE = re.compile(
@@ -163,7 +165,7 @@ async def _ask_model(app_context, name: str, config, content: types.Content,
         # The model's text is untrusted, so it is not logged.
         logger.warning("Web call %s gave no usable answer (finish: %s).", name, finish_reason)
         return None
-    return data
+    return {**data, "answer": data["answer"][:MAX_ANSWER_CHARS]}
 
 
 async def _write(app_context, question, today, sources, count, seconds) -> Draft | None:
@@ -200,9 +202,13 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
     control, trusted = app_context["control"], _trusted_domains()
     control.checkpoint()  # no search after Stop
     _say("searching")
-    results = await web_search.search_all(
-        queries, api_key, max(1, min(10, _setting("WEB_SEARCH_MAX_RESULTS", 5))),
-        trusted=trusted, time_range=time_range)
+    try:
+        async with asyncio.timeout(SEARCH_SECONDS):
+            results = await web_search.search_all(
+                queries, api_key, max(1, min(10, _setting("WEB_SEARCH_MAX_RESULTS", 5))),
+                trusted=trusted, time_range=time_range)
+    except TimeoutError as exc:
+        raise web_search.SearchError("TimeoutError") from exc
     seen = {source.url for source in known}
     results = [result for result in results if result.url not in seen]
     chosen = web_search.pick_pages(results, trusted, limit)
@@ -233,6 +239,15 @@ async def _reserve(app_context, credits: int, work: _Work, extra: bool = False) 
     )
     work.credits += credits if allowed else 0
     return allowed
+
+
+async def _reserve_more(app_context, work: _Work) -> bool:
+    """A second round's credits. A failure must not lose the first draft."""
+    try:
+        return await _reserve(app_context, 2, work, extra=True)
+    except Exception as exc:
+        logger.warning("Reserving a second web search failed: %s", type(exc).__name__)
+        return False
 
 
 async def _answer(question: str, asked_queries: Any, app_context: dict[str, Any],
@@ -269,7 +284,7 @@ async def _answer(question: str, asked_queries: Any, app_context: dict[str, Any]
     if draft is None:
         return UNAVAILABLE
     if (draft.status != "answered" and draft.search_again and work.left() > ROUND_SECONDS
-            and await _reserve(app_context, 2, work, extra=True)):
+            and await _reserve_more(app_context, work)):
         more = await _second_round(app_context, draft.search_again, question, api_key, work, sources)
         if more:
             sources = [*sources, *more]

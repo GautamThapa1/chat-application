@@ -112,8 +112,56 @@ def test_unknown_place_asks_for_a_city(user, service):
         "I couldn't find a place called \"Zorvanthe\". Which city is it in or near?")
 
 
-def test_a_country_after_the_comma_is_not_required_to_match(user, service):
-    assert "Kathmandu, Nepal" in ask(user, place="Kathmandu, NP region")
+BIRMINGHAM = [
+    KATHMANDU | {"name": "Birmingham", "country": "United Kingdom", "admin1": "England",
+                 "country_code": "GB"},
+    KATHMANDU | {"name": "Birmingham", "country": "United States", "admin1": "Alabama",
+                 "country_code": "US"}]
+
+
+@pytest.mark.parametrize("place,country", [
+    ("Birmingham", "United Kingdom"), ("Birmingham, USA", "United States"),
+    ("Birmingham, Alabama, US", "United States"), ("Birmingham, UK", "United Kingdom"),
+    ("Birmingham, England", "United Kingdom"), ("Birmingham, AL", "United States")])
+def test_the_country_or_state_named_decides(user, service, place, country):
+    service.places["Birmingham"] = BIRMINGHAM
+    assert f"Birmingham, {country}" in ask(user, place=place)
+
+
+def test_a_country_with_a_formal_name(user, service):
+    service.places["Istanbul"] = [KATHMANDU | {
+        "name": "Istanbul", "country": "Republic of Türkiye", "country_code": "TR"}]
+    for place in ("Istanbul, Turkey", "Istanbul, Türkiye"):
+        assert "in Istanbul, Republic of Türkiye" in ask(user, place=place)
+
+
+def test_a_city_that_is_not_in_the_country_named_is_asked_about(user, service):
+    service.places["Birmingham"] = BIRMINGHAM
+    assert ask(user, place="Birmingham, Peru").startswith("I couldn't find a place called")
+
+
+def test_raining_now_is_answered_from_now(user, service):
+    service.forecast = forecast(precipitation_probability_max=[85] * len(DAYS))
+    text = ask(user, instruction="Is it raining in Kathmandu right now?")
+    assert text.startswith("No, not right now. It's 17°C and overcast")
+    assert "with an 85% chance of rain" in text
+    service.forecast = forecast(precipitation_probability_max=[10] * len(DAYS))
+    service.forecast["current"]["weather_code"] = 61
+    text = ask(user, instruction="Is it raining in Kathmandu right now?")
+    assert text.startswith("Yes. It's 17°C and rainy") and "unlikely" not in text
+
+
+def test_snow_is_not_called_rain(user, service):
+    service.forecast = forecast(weather_code=[73] * len(DAYS),
+                                precipitation_probability_max=[80] * len(DAYS))
+    text = ask(user, day="tomorrow", instruction="Will it rain tomorrow?")
+    assert text.startswith("It looks like snow rather than rain. Tomorrow")
+    assert "an 80% chance of snow" in text
+
+
+def test_a_weekday_and_an_unknown_day(user, service):
+    assert ask(user, day="friday").startswith("Friday 25 December in Kathmandu")
+    assert ask(user, day="this weekend").startswith("Here's the week ahead")
 
 
 def test_service_down_gives_a_fixed_reply(user, service):
@@ -143,9 +191,10 @@ def test_date_past_the_forecast_goes_to_web(user, service, monkeypatch, day):
 
     monkeypatch.setattr(web_search, "search", search)
     monkeypatch.setattr(web_search, "extract", extract)
-    models = Models([response(call("transfer_to_weather", instruction="Weather then?",
+    models = Models([response(call("transfer_to_weather", instruction="Weather for Ramesh Karki's wedding?",
                                    place="Kathmandu", day=day))], writing("March is mild. [1]"))
-    assert run(user, models)[0].startswith("March is mild.") and seen == ["Weather then?"]
+    assert run(user, models)[0].startswith("March is mild.") and (
+        seen == [f"Kathmandu weather {'1 March 2027' if day > '2027' else '1 December 2025'}"])
 
 
 def test_off_means_not_offered(user, monkeypatch):
