@@ -1,5 +1,7 @@
 """The agent evaluation script, run with a fake Gemini."""
 
+import sys
+import subprocess
 import json
 import os
 from types import SimpleNamespace
@@ -170,3 +172,12 @@ def test_news_cases_seed_shared_articles_and_turn_news_on(tmp_path, monkeypatch)
     [record] = ev.read_records(run_dir)
     assert record["error"] == "" and record["tools"] == ["search_news"]
     assert url in record["reply"] and record["failed"] == []
+
+
+def test_the_first_turn_of_a_run_can_keep_its_cards():
+    # The saver was registered by the first chat-data call, so the first case a
+    # process ran lost its draft card. A new process: here it is registered already.
+    code = ("from scripts import evaluate_agents; from backend.llm import ports; "
+            "assert ports.default_checkpoints(1, 2)[0] is not None")
+    done = subprocess.run([sys.executable, "-c", code], cwd=ev.ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-500:]

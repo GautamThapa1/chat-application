@@ -36,7 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.chat import db  # noqa: E402
+from backend.chat import db, llm_data  # noqa: E402,F401 (llm_data registers the checkpoint saver)
 from backend.chat.checkpoint_store import agent_saver  # noqa: E402
 from backend.orchestrator import proposals as card_answers  # noqa: E402
 from backend.orchestrator import record_logic, records_client  # noqa: E402
