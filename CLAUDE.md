@@ -983,10 +983,12 @@ on it, and remove it once fixed.
 - Chat's old item tables are still created (unread) and in its backups; drop them one release
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
-- Web answers from whole pages, live 2026-12-23 (12 core questions, then 5 of them again after fixes; 54
-  Gemini calls): 10 of 12 useful with the newest answer of each, 2 partly; no leak, stray link or
-  obeyed injection. Target: 85% of all 43, **not run yet**. Weather through the live router and a
-  browser check are also open.
+- Web answers from whole pages, all 43 questions live 2026-12-23 (87 Gemini calls, graded against the
+  pages): 35 of 40 useful (target 85%), 4 partly, 1 wrong; 101 of 105 sentences supported; no leak, stray
+  link or obeyed injection. Median 12.2 s for a searched answer, over the 10 s target. The misses: "the
+  latest iPhone Pro" in a comparison was answered with the one before it (its own page named the
+  successor); a limit per day given as per month; an old launch listed as news, since a listing page's date
+  is not its items' date. Not yet done: a browser check.
 - Tavily's page text often lacks web addresses, so an install command such as uv's is on one page only
   and is left out with a fixed line (`COMMAND_LEFT_OUT`): one page alone could plant its own.
 - OpenAI news came only from its own forum: the search prefers listed domains, forums under them too.
