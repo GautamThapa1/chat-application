@@ -50,7 +50,7 @@ def test_tasks_turn_fetches_the_snapshot_before_the_first_call(user):
 
 def test_snapshot_reflects_a_change_made_after_the_earlier_reply(user):
     task = records_data.remote(user).create_task_idempotent(user, "Meeting", "2026-12-12T11:00", "k1")
-    records_data.remote(user).update_task_deadline_idempotent(user, task["id"], "2026-12-12T15:00", "k2")
+    records_data.remote(user).update_task_idempotent(user, task["id"], None, "2026-12-12T15:00", "k2")
     _, models = ask_tasks(user)
     [found] = snapshot_parts(models.contents[1])
     [current] = found.response["current_tasks"]

@@ -224,11 +224,13 @@ class RemoteData(_Remote):
         return json.loads(self._rpc("CreateTask", records_pb2.CreateTaskRequest(
             title=title, due_at_local=due_at_local, key=idempotency_key)).task_json)
 
-    def update_task_deadline_idempotent(self, user_id, task_id, due_at_local,
-                                        idempotency_key):
+    def update_task_idempotent(self, user_id, task_id, title, due_at_local,
+                               idempotency_key):
+        """None keeps the title or the deadline; an empty deadline clears it."""
         self._own(user_id)
         return json.loads(self._rpc("UpdateTask", records_pb2.UpdateTaskRequest(
-            id=task_id, due_at_local=due_at_local, deadline_only=True,
+            id=task_id, title=title or "", due_at_local=due_at_local or "",
+            keep_deadline=due_at_local is None, deadline_only=True,
             key=idempotency_key)).task_json)
 
     def complete_task_idempotent(self, user_id, task_id, idempotency_key):

@@ -7,6 +7,7 @@ from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.llm import gemini_chat
 from backend.llm.turn_control import TurnControl
+from backend.orchestrator.turns import change_cards
 
 
 @pytest.fixture
@@ -348,7 +349,7 @@ def test_a_task_revision_reads_as_an_update_with_before(chat):
          control(chat))
     result = call(chat, "create_task",
                   {"title": "Phone Sam", "due_at_local": "2030-02-02 10:00"}, control(chat))
-    assert result.response["status"] == "📅 Task deadline updated"
+    assert result.response["status"] == "📅 Task updated"
     before = result.browser["undo"]["before"]
     assert before["title"] == "Call Sam" and "2030-01-01" in before["due_at_utc"]
 
@@ -392,6 +393,9 @@ def test_a_bulk_revision_is_listed_as_updated_with_before(chat):
     shown = result.browser["updated"][0]
     assert shown["undo"]["before"]["title"] == "t1"
     assert shown["undo"]["after"]["title"] == "t1 new"
+    assert result.response["status"] == "📅 Task updated"
+    [card] = change_cards("create_tasks", {**result.response, **result.browser})
+    assert (card["tool"], card["result"]["status"]) == ("update_task", "📅 Task updated")
 
 
 

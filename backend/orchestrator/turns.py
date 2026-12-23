@@ -34,7 +34,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from backend.generated import chat_pb2, records_pb2
-from backend.llm import api_keys, gemini_errors, runner
+from backend.llm import api_keys, change_lines, gemini_errors, runner
 from backend.llm.turn_control import TurnControl, TurnStopped
 from backend.llm.usage import TurnUsage, metered
 from backend.orchestrator import proposals
@@ -74,7 +74,6 @@ CHANGE_CARDS = {
     "update_task": ("task", "task_id"),
     "create_task": ("task", "task_id"),
 }
-_BULK_UPDATE_STATUS = "📅 Task deadline updated"
 
 
 class TurnRejected(Exception):
@@ -121,7 +120,7 @@ def change_cards(tool: str, result) -> list[dict]:
         return [
             {"tool": "update_task", "result": {
                 **{k: v for k, v in entry.items() if k != "position"},
-                "status": _BULK_UPDATE_STATUS}}
+                "status": change_lines.task_status(entry.get("undo"))}}
             for entry in result.get("updated") or []
             if isinstance(entry, dict) and isinstance(entry.get("undo"), dict)
             and isinstance(entry.get("task_id"), int)

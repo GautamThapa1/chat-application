@@ -364,8 +364,10 @@ class RecordsServicer(records_pb2_grpc.RecordsServiceServicer):
             if not isinstance(expected, dict):
                 await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid request.")
         if request.deadline_only:
-            task = await _call(context, tasks.update_deadline, current_user_id(), request.id,
-                               request.due_at_local, current_timezone(), request.key)
+            task = await _call(context, tasks.update, current_user_id(), request.id,
+                               request.title or None,
+                               None if request.keep_deadline else request.due_at_local,
+                               current_timezone(), request.key)
         else:
             task = await _call(context, tasks.edit, current_user_id(), request.id,
                                request.title or None,

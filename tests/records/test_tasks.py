@@ -66,10 +66,64 @@ def test_update_task_stale_expected_or_done_is_refused(records_db):
 
 def test_update_deadline_keeps_title_and_returns_before(records_db):
     task = tasks.create(USER, "Call", "2030-01-15", ZONE, "c")
-    changed = tasks.update_deadline(USER, task["id"], "2030-01-16", ZONE, "u")
+    changed = tasks.update(USER, task["id"], None, "2030-01-16", ZONE, "u")
     assert changed["found"] and changed["title"] == "Call"
     assert changed["before"]["due_at_utc"] == "2030-01-15T03:15:00Z"
-    assert tasks.update_deadline(USER, 9999, "2030-01-16", ZONE, "u2") == {"found": False}
+    assert tasks.update(USER, 9999, None, "2030-01-16", ZONE, "u2") == {"found": False}
+
+
+def test_model_update_renames_and_keeps_deadline_and_reminder(records_db):
+    task = tasks.create(USER, "Gym", _local_in(60), ZONE, "c")
+    queued = dict(_reminder(task["id"]))
+    changed = tasks.update(USER, task["id"], " Swimming ", None, ZONE, "u")
+    assert changed["title"] == "Swimming" and changed["due_at_utc"] == task["due_at_utc"]
+    assert changed["before"]["title"] == "Gym"
+    assert dict(_reminder(task["id"])) == queued
+    assert len(tasks.list_all(USER)) == 1
+    # A retry gets the first answer.
+    assert tasks.update(USER, task["id"], " Swimming ", None, ZONE, "u") == changed
+
+
+def test_model_update_changes_both_at_once(records_db):
+    task = tasks.create(USER, "Gym", "2030-01-15", ZONE, "c")
+    changed = tasks.update(USER, task["id"], "Swimming", "2030-01-16", ZONE, "u")
+    assert (changed["title"], changed["due_at_utc"]) == ("Swimming", "2030-01-16T03:15:00Z")
+
+
+def test_renamed_task_is_reminded_by_its_new_name(records_db):
+    task = tasks.create(USER, "Gym", _local_in(10), ZONE, "c")
+    tasks.update(USER, task["id"], "Swimming", None, ZONE, "u")
+    assert [r["title"] for r in tasks.claim_due_task_reminders(5, "w")] == ["Swimming"]
+
+
+def test_undo_of_a_rename_is_refused_after_a_user_edit(records_db):
+    task = tasks.create(USER, "Gym", "", ZONE, "c")
+    tasks.update(USER, task["id"], "Swimming", None, ZONE, "u")
+    after = {"title": "Swimming", "due_at_utc": "", "legacy_due_date": ""}
+    tasks.edit(USER, task["id"], "Swim club", None, ZONE, "user-edit")
+    with pytest.raises(store.StaleVersion):
+        tasks.edit(USER, task["id"], "Gym", None, ZONE, "undo", expected=after)
+
+
+@pytest.mark.parametrize("title", ["  ", "x" * 201])
+def test_model_update_refuses_a_bad_title(records_db, title):
+    task = tasks.create(USER, "Gym", "", ZONE, "c")
+    with pytest.raises(store.InvalidInput):
+        tasks.update(USER, task["id"], title, None, ZONE, "u")
+    assert tasks.get(USER, task["id"])["title"] == "Gym"
+
+
+def test_update_rpc_from_the_model_renames(run_records):
+    async def scenario(stub, meta):
+        made = json.loads((await stub.CreateTask(records_pb2.CreateTaskRequest(
+            title="Gym", due_at_local="2030-01-15", key="k1"),
+            metadata=meta(USER, ZONE))).task_json)
+        changed = json.loads((await stub.UpdateTask(records_pb2.UpdateTaskRequest(
+            id=made["id"], title="Swimming", keep_deadline=True, deadline_only=True, key="k2"),
+            metadata=meta(USER, ZONE))).task_json)
+        assert (changed["title"], changed["due_at_utc"]) == ("Swimming", made["due_at_utc"])
+
+    run_records(scenario)
 
 
 def test_clear_and_delete_drop_reminders_and_blank_answers(records_db):

@@ -252,7 +252,8 @@ def test_task_tools_use_in_process_storage(monkeypatch):
         "completed": False,
     }
 
-    def update_deadline(user_id, task_id, due_at_local, idempotency_key):
+    def update_task(user_id, task_id, title, due_at_local, idempotency_key):
+        assert title is None
         calls.append(("update", user_id, task_id, due_at_local, idempotency_key))
         return {
             "found": True,
@@ -270,7 +271,7 @@ def test_task_tools_use_in_process_storage(monkeypatch):
         calls.append(("delete", user_id, task_id, idempotency_key))
         return {"success": True}
 
-    records_data.patch_port(monkeypatch, "update_task_deadline_idempotent", update_deadline)
+    records_data.patch_port(monkeypatch, "update_task_idempotent", update_task)
     records_data.patch_port(monkeypatch, "get_tasks", lambda user_id: [task])
     records_data.patch_port(monkeypatch, "complete_task_idempotent", complete_task)
     records_data.patch_port(monkeypatch, "task_title", lambda user_id, task_id: "Review")
@@ -337,6 +338,10 @@ def test_task_tools_use_in_process_storage(monkeypatch):
         ("search_notes", {"keyword": "  "}),
         ("search_memories", {"keyword": "  "}),
         ("complete_task", {"task_id": True}),
+        ("update_task", {"task_id": 3}),
+        ("update_task", {"task_id": 3, "title": "  "}),
+        ("update_task", {"task_id": 3, "title": 5}),
+        ("update_task", {"title": "Swimming"}),
         ("delete_task", {"task_id": 0}),
         ("clear_tasks", {"unexpected": True}),
         ("list_tasks", {"unexpected": True}),

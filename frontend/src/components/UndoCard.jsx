@@ -1,4 +1,4 @@
-import { undoKind } from "../chatStore.js";
+import { UNDO_TOOLS, undoKind } from "../chatStore.js";
 import { CardLabel } from "./draftParts.jsx";
 import { dueText } from "./library/TaskList.jsx";
 
@@ -30,8 +30,10 @@ function TextChange({ before, after }) {
   );
 }
 
-/** A task: its title, and the old deadline struck out before the new one. */
-function DeadlineChange({ before, after }) {
+/** A task: its old name if it was renamed, and the old deadline struck out
+ * before the new one if it moved. */
+function TaskChange({ before, after }) {
+  const moved = due(before) !== due(after);
   return (
     <>
     {before.title !== after.title && (
@@ -42,13 +44,19 @@ function DeadlineChange({ before, after }) {
     )}
     <div className="pending-body">
       <h3 className="pending-title">{after.title}</h3>
-      <div className="pending-meta">
-        <span>
-          <s className="pending-was">{due(before)}</s>
-          <span className="pending-arrow" aria-label="changed to"> → </span>
-          {due(after)}
-        </span>
-      </div>
+      {(moved || dueText(after)) && (
+        <div className="pending-meta">
+          <span>
+            {moved && (
+              <>
+                <s className="pending-was">{due(before)}</s>
+                <span className="pending-arrow" aria-label="changed to"> → </span>
+              </>
+            )}
+            {due(after)}
+          </span>
+        </div>
+      )}
     </div>
     </>
   );
@@ -58,10 +66,11 @@ function DeadlineChange({ before, after }) {
 export default function UndoCard({ item, onUndo }) {
   const { before, after } = item.result.undo;
   const kind = undoKind(item);
-  const Change = kind === "update_task" ? DeadlineChange : TextChange;
+  const label = item.result.status === UNDO_TOOLS[kind].renamed ? "Task updated" : LABELS[kind];
+  const Change = kind === "update_task" ? TaskChange : TextChange;
   return (
     <article className={`pending-card undo-card${item.undone ? " is-done" : ""}`}>
-      <CardLabel done>{item.undone ? "Change undone" : LABELS[kind]}</CardLabel>
+      <CardLabel done>{item.undone ? "Change undone" : label}</CardLabel>
       <Change before={before} after={after} />
       {item.undoError && <p className="pending-error" role="alert">{item.undoError}</p>}
       {!item.undone && !item.gone && (

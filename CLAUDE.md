@@ -460,7 +460,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   journal entries, books and tracker records (old value to new: `Task "Pay rent": deadline … → …`;
   a note's text is never copied, only "text changed") and keeps them on `TurnControl.changes`;
   `closing_text` ends the reply with them as a `- line` list (repeats once, at most 8 then "and N
-  more changes", written only when a reply finishes, so a failed turn adds none). Deleting a note,
+  more changes", written only when a reply finishes, so a failed turn adds none). A task update's status is "📅 Task updated" if its title
+  changed, else "📅 Task deadline updated" (`task_status`; the browser accepts both). Deleting a note,
   memory or task and every delete-all add no line (their fixed reply names what the card removes).
   The shared prompt says to write one short sentence, not to list them, and never to answer only
   "updated". A new write tool needs a branch in `for_tool`.
@@ -576,7 +577,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   open item; a task's checkbox sits in front, and its meta lines are `Added <day>` (`created_at`, UTC, shown in the task's timezone) and, if it has one, `Due …`. Notes, memories and tasks can be edited
   and deleted with no version, so the last write wins (`PUT /api/notes|memories|tasks/{id}`). A task
   edit sends its deadline only if the user changed it (`UpdateTask` `keep_deadline`; the model's
-  `update_task` tool changes only deadlines). Ticking a task marks it done; unticking reopens it
+  `update_task` tool sends a new title, a new deadline or both, and a blank deadline beside a title keeps the
+  deadline: Gemini may fill it in). Ticking a task marks it done; unticking reopens it
   (`ReopenTask`), queueing its reminder again only if that is still ahead (idempotency key per
   click). The chat's cards for added items also have Edit and Undo (see Agent). Journal entries, tracker records and books can be edited
   or deleted with the `version` they were listed with (`update_entry_checked` /

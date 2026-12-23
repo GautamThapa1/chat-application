@@ -25,6 +25,8 @@
  {"id": "tasks-complete", "message": "mark the rent task as done", "expect": ["tasks"]},
  {"id": "tasks-deadline", "message": "move the report deadline to Friday", "expect": ["tasks"]},
  {"id": "tasks-bulk", "core": true, "message": "Add these tasks: buy milk, pay electricity bill, book flights, email Sam", "expect": ["tasks"]},
+ {"id": "tasks-rename", "message": "rename the gym task to swimming", "expect": ["tasks"]},
+ {"id": "tasks-reword", "message": "change my dentist task so it says dentist with Maya", "expect": ["tasks"]},
  {"id": "tasks-delete", "message": "remove the gym task", "expect": ["tasks"]},
  {"id": "memory-save", "core": true, "message": "Remember that I'm allergic to peanuts.", "expect": ["search"]},
  {"id": "memory-recall", "message": "What do you remember about me?", "expect": ["search"]},

@@ -115,7 +115,7 @@ export function errorMessage(data) {
 export const UNDO_TOOLS = {
   update_note: { status: "📝 Note updated", id: "note_id", section: "notes" },
   update_memory: { status: "🧠 Memory updated", id: "memory_id", section: "memories" },
-  update_task: { status: "📅 Task deadline updated", id: "task_id", section: "tasks" },
+  update_task: { status: "📅 Task deadline updated", renamed: "📅 Task updated", id: "task_id", section: "tasks" },
 };
 
 // A rerun of a turn (resend, edit, regenerate) may revise an item that turn
@@ -129,7 +129,7 @@ export function isUndoableResult(item) {
   const spec = UNDO_TOOLS[undoKind(item)];
   const undo = item?.result?.undo;
   return Boolean(spec)
-    && item.result.status === spec.status
+    && [spec.status, spec.renamed].includes(item.result.status)
     && Number.isSafeInteger(item.result[spec.id])
     && Boolean(undo?.before) && Boolean(undo?.after);
 }

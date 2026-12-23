@@ -211,7 +211,7 @@ message UpdateTaskRequest {
   string title = 2;          // empty: keep the title
   string due_at_local = 3;   // empty clears the deadline, unless keep_deadline
   bool keep_deadline = 4;
-  bool deadline_only = 5;    // the model's update_task (operation update_task)
+  bool deadline_only = 5;    // the model's update_task (its name is older: it may carry a title too)
   string key = 6;
   string expected_json = 7;  // an Undo's undo.after; empty: the last write wins
 }

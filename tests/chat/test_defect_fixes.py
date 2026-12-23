@@ -582,3 +582,72 @@ def test_marking_a_task_done_shows_its_title_to_the_browser_for_an_undo(user):
     again = _result(user, "complete_task", {"task_id": task}, control=control,
                     idempotency_key="done-again")
     assert again.response["success"] is True and again.browser is None
+
+
+# ---- renaming a task (it used to add a second task and offer to delete the first) ---- #
+def _gym(user, due="2099-12-01T17:00"):
+    return dispatch(user, "create_task", {"title": "Gym", "due_at_local": due},
+                    idempotency_key="gym")
+
+
+def test_rename_keeps_the_deadline_even_with_a_blank_one(user):
+    # Gemini may fill the deadline with "" beside a title: that must not clear it.
+    gym = _gym(user)
+    for number, extra in enumerate(({}, {"due_at_local": ""})):
+        name = f"Swimming {number}"
+        renamed = _result(user, "update_task", {"task_id": gym["task_id"], "title": name, **extra},
+                          idempotency_key=f"u{number}")
+        assert renamed.response["status"] == "📅 Task updated"
+        assert renamed.response["due_at_utc"] == gym["due_at_utc"]
+        [task] = records_data.get_tasks(user)
+        assert (task["title"], task["due_at_utc"]) == (name, gym["due_at_utc"])
+    assert renamed.undo["before"]["title"] == "Swimming 0"
+    assert renamed.undo["after"]["title"] == "Swimming 1"
+
+
+def test_rename_and_move_is_one_change(user):
+    gym = _gym(user)
+    both = _result(user, "update_task", {"task_id": gym["task_id"], "title": "Swimming",
+                                         "due_at_local": "2099-12-02T09:00"}, idempotency_key="u")
+    assert both.response["status"] == "📅 Task updated"
+    assert both.undo["before"]["title"] == "Gym"
+    assert both.undo["before"]["due_at_utc"] != both.undo["after"]["due_at_utc"]
+
+
+def test_a_blank_deadline_alone_still_clears(user):
+    gym = _gym(user)
+    cleared = _result(user, "update_task", {"task_id": gym["task_id"], "due_at_local": ""},
+                      idempotency_key="u")
+    assert cleared.response["status"] == "📅 Task deadline updated"
+    assert records_data.get_tasks(user)[0]["due_at_utc"] == ""
+
+
+def test_a_blank_title_beside_a_deadline_keeps_the_title(user):
+    gym = _gym(user)
+    moved = dispatch(user, "update_task", {"task_id": gym["task_id"], "title": "",
+                                           "due_at_local": "2099-12-02T09:00"}, idempotency_key="u")
+    assert moved["title"] == "Gym" and moved["status"] == "📅 Task deadline updated"
+
+
+def test_an_update_that_changes_nothing_says_so(user):
+    gym = _gym(user)
+    same = _result(user, "update_task", {"task_id": gym["task_id"], "title": "Gym"},
+                   idempotency_key="u")
+    assert same.undo is None and "status" not in same.response
+    assert same.response["message"].startswith(
+        "The task already had these values, so nothing changed.")
+
+
+def test_renaming_a_past_task_does_not_warn_about_its_deadline(user):
+    gym = _gym(user, "2020-01-01T09:00")
+    renamed = dispatch(user, "update_task", {"task_id": gym["task_id"], "title": "Swimming"},
+                       idempotency_key="u")
+    assert renamed["status"] == "📅 Task updated" and "warning" not in renamed
+
+
+def test_a_title_that_is_too_long_is_returned_to_the_model(user):
+    gym = _gym(user)
+    refused = dispatch(user, "update_task", {"task_id": gym["task_id"], "title": "x" * 201},
+                       idempotency_key="u")
+    assert "200" in refused["error"]
+    assert records_data.get_tasks(user)[0]["title"] == "Gym"

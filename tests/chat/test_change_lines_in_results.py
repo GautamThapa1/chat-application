@@ -49,6 +49,20 @@ def test_a_task_added_and_its_deadline_changed(user, chat):
     assert line.startswith('Task "Pay rent": deadline ') and "→" in line and "26" in line
 
 
+def test_a_task_renamed(user, chat):
+    control = TurnControl(conversation_id=chat)
+    added = call(user, "create_task", {"title": "Gym"}, control)
+    control.seen_ids.setdefault("task_id", set()).add(added["task_id"])
+    renamed = call(user, "update_task", {"task_id": added["task_id"], "title": "Swimming"}, control)
+    assert renamed["changes"] == ['Task "Swimming": title "Gym" → "Swimming"']
+    both = call(user, "update_task", {"task_id": added["task_id"], "title": "Swim club",
+                                      "due_at_local": "2099-12-26 10:00"}, control)
+    [line] = both["changes"]
+    assert 'title "Swimming" → "Swim club"; deadline none → ' in line
+    same = call(user, "update_task", {"task_id": added["task_id"], "title": "Swim club"}, control)
+    assert not same.get("changes") and len(control.changes) == 3
+
+
 def test_clearing_adds_no_line(user, chat):
     control = TurnControl(conversation_id=chat)
     cleared = call(user, "clear_notes", {}, control)

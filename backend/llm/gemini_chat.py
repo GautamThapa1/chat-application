@@ -272,23 +272,29 @@ FUNCTION_DECLARATIONS = [
     types.FunctionDeclaration(
         name="update_task",
         description=(
-            "Change or clear a task deadline. Use list_tasks first if the "
-            "task's numeric ID is not known."
+            "Rename a task, change its deadline, or both, on the same task. Send "
+            "only what changes. Use list_tasks first if the task's numeric ID is "
+            "not known."
         ),
         parameters=_object_schema(
             {
                 "task_id": _schema(
                     "INTEGER", description="The task's numeric ID.", minimum=1
                 ),
+                "title": _schema(
+                    "STRING",
+                    description="The whole new title. Leave out to keep the title.",
+                ),
                 "due_at_local": _schema(
                     "STRING",
                     description=(
-                        "New ISO local date or datetime; an empty string "
-                        "clears the deadline. Date-only values mean 9:00 AM."
+                        "New ISO local date or datetime. Date-only values mean "
+                        "9:00 AM. Leave out to keep the deadline. To clear it, "
+                        "send an empty string and no title."
                     ),
                 ),
             },
-            required=["task_id", "due_at_local"],
+            required=["task_id"],
         ),
     ),
     types.FunctionDeclaration(
@@ -607,7 +613,7 @@ _TOOL_FIELDS = {
     "clear_notes": (set(), set()),
     "create_task": ({"title"}, {"title", "due_at_local"}),
     "create_tasks": ({"tasks"}, {"tasks"}),
-    "update_task": ({"task_id", "due_at_local"}, {"task_id", "due_at_local"}),
+    "update_task": ({"task_id"}, {"task_id", "title", "due_at_local"}),
     "list_tasks": (set(), set()),
     "complete_task": ({"task_id"}, {"task_id"}),
     "delete_task": ({"task_id"}, {"task_id"}),
@@ -918,6 +924,7 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
         if not isinstance(tasks, list) or not tasks:
             raise ValueError("The tasks must be a non-empty list.")
     elif name in {"create_task", "update_task"}:
+        titled, dated = "title" in arguments, "due_at_local" in arguments
         due_at_local = arguments.get("due_at_local", "")
         if not isinstance(due_at_local, str):
             raise ValueError("The due_at_local must be a string.")
@@ -930,6 +937,17 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
                 or not 1 <= task_id <= 2**63 - 1
             ):
                 raise ValueError("The task_id must be a positive 64-bit integer.")
+            title = arguments.pop("title", "")
+            if not isinstance(title, str):
+                raise ValueError("The title must be a string.")
+            if title.strip():
+                arguments["title"] = title.strip()
+                # The model may fill a deadline it was not asked about with "":
+                # beside a title that means "keep it", never "clear it".
+                if not arguments["due_at_local"]:
+                    del arguments["due_at_local"]
+            elif not arguments["due_at_local"] and (titled or not dated):
+                raise ValueError("Give a new title, a new deadline, or both.")
     elif name in {"complete_task", "delete_task", "delete_memory", "delete_note",
                   "delete_tracker_record", "update_book", "delete_book"}:
         id_field = {"delete_memory": "memory_id", "delete_note": "note_id",
@@ -1156,7 +1174,9 @@ def _create_tasks(
                                    else added[-1])
 
     if not failed:
-        status = "📌 Tasks added" if added or not updated else "📅 Task deadline updated"
+        labels = {change_lines.task_status(task.get("undo")) for task in shown_updated}
+        status = ("📌 Tasks added" if added or not updated
+                  else labels.pop() if len(labels) == 1 else "📅 Task updated")
     elif added or updated:
         status = "⚠️ Some tasks were not added"
     else:
@@ -1533,8 +1553,8 @@ def _dispatch_tool_call(
                 outcome, task = _run_create(
                     name, args, user_id, idempotency_key, control)
             else:
-                task = ports.data().update_task_deadline_idempotent(
-                    user_id, args["task_id"], args["due_at_local"],
+                task = ports.data().update_task_idempotent(
+                    user_id, args["task_id"], args.get("title"), args.get("due_at_local"),
                     _with_idempotency_key(idempotency_key),
                 )
         except ports.IdempotencyConflict:
@@ -1554,10 +1574,16 @@ def _dispatch_tool_call(
                  "status": "📌 Task added"},
                 browser={"changed_since": True} if changed else None)
         extra = {"message": _revised_message("task")} if outcome == "revised" else {}
+        fields, undo = _task_fields(task, args.get("due_at_local")), _undo(task, _TASK_UNDO_FIELDS)
+        if name == "update_task" and "due_at_local" not in args:
+            fields.pop("warning", None)  # an old deadline this call did not touch
+        if undo is None and name == "update_task" and isinstance(task.get("before"), dict):
+            return ToolExecutionResult({**fields, "message": (
+                "The task already had these values, so nothing changed. To clear a "
+                "deadline, send an empty due_at_local and no title.")})
         return ToolExecutionResult({
-            **_task_fields(task, args.get("due_at_local")),
-            "status": "📅 Task deadline updated", **extra,
-        }, browser=_undo(task, _TASK_UNDO_FIELDS))
+            **fields, "status": change_lines.task_status((undo or {}).get("undo")), **extra,
+        }, browser=undo)
 
     if name == "list_tasks":
         tasks = ports.data().get_tasks(user_id)

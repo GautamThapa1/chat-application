@@ -3929,6 +3929,51 @@ test("a deadline change can be undone to the exact old deadline", async () => {
   assert.ok(put.body.idempotency_key);
 });
 
+const renamedGym = (after = {}) => {
+  const task = { title: "Gym", legacy_due_date: "", timezone: "UTC", due_at_utc: "2099-01-07T11:15:00Z" };
+  const now = { ...task, title: "Swimming", ...after };
+  return { task_id: 5, title: now.title, due_at_utc: now.due_at_utc, status: "📅 Task updated",
+    undo: { before: task, after: now } };
+};
+
+test("a renamed task shows the old name and its unchanged deadline once, and can be undone", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "rename gym to swimming");
+  page.socket.serverSend(updateEvent(request_id, "update_task", renamedGym()));
+
+  assert.match(undoCard(page).querySelector(".pending-label").textContent, /^Task updated$/);
+  assert.match(undoCard(page).querySelector(".pending-before").textContent, /Was\s*Gym/);
+  assert.equal(undoCard(page).querySelector(".pending-title").textContent, "Swimming");
+  assert.ok(!undoCard(page).querySelector(".pending-was"), "the deadline did not change");
+  assert.equal(undoCard(page).querySelector(".pending-meta").textContent.match(/Due/g).length, 1);
+
+  page.click(undoButton(page));
+  await tick(20);
+  const put = page.db.library.sent.find((s) => s.method === "PUT");
+  assert.deepEqual([put.section, put.id, put.body.title, put.body.due_at_local],
+    ["tasks", 5, "Gym", "2099-01-07T11:15:00Z"]);
+  assert.equal(put.body.expected.title, "Swimming");
+});
+
+test("a renamed task with no deadline shows no deadline line", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  const result = renamedGym({ due_at_utc: "" });
+  result.undo.before.due_at_utc = "";
+  page.socket.serverSend(updateEvent(request_id, "update_task", result));
+  assert.ok(!undoCard(page).querySelector(".pending-meta"));
+  assert.doesNotMatch(undoCard(page).textContent, /No deadline/);
+});
+
+test("a task renamed and moved shows both changes on one card", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page);
+  page.socket.serverSend(updateEvent(request_id, "update_task", renamedGym({ due_at_utc: "2099-01-08T04:00:00Z" })));
+  assert.equal(page.$$(".undo-card").length, 1);
+  assert.match(undoCard(page).querySelector(".pending-before").textContent, /Gym/);
+  assert.match(undoCard(page).querySelector(".pending-was").textContent, /Due/);
+});
+
 test("undoing a change to a deadline that did not exist clears it", async () => {
   const page = await boot({ db: libraryDb() });
   const request_id = await sendInChatA(page);

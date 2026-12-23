@@ -584,13 +584,15 @@ def edit(user_id: int, task_id: int, title: str | None, due_at_local: str | None
                                     timezone_name, expected))
 
 
-def update_deadline(user_id: int, task_id: int, due_at_local: str, timezone_name: str,
-                    key: str) -> dict:
-    """The model's update_task: deadlines only."""
-    return items.run_idempotent(user_id, key, "update_task",
-                                {"task_id": task_id, "due_at_local": due_at_local},
+def update(user_id: int, task_id: int, title: str | None, due_at_local: str | None,
+           timezone_name: str, key: str) -> dict:
+    """The model's update_task: a new title, a new deadline or both (None keeps it)."""
+    payload = {"task_id": task_id, "due_at_local": due_at_local}
+    if title is not None:  # left out otherwise, so older deadline retries still match
+        payload["title"] = title
+    return items.run_idempotent(user_id, key, "update_task", payload,
                                 lambda conn: edit_in_transaction(
-                                    conn, user_id, task_id, None, due_at_local, timezone_name))
+                                    conn, user_id, task_id, title, due_at_local, timezone_name))
 
 
 def complete(user_id: int, task_id: int, key: str) -> dict:

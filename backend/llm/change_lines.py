@@ -61,6 +61,13 @@ def _text_edit(kind: str, before: dict, after: dict,
     return _join(f'{kind} "{_title(after.get("title"))}"', parts)
 
 
+def task_status(undo: dict | None) -> str:
+    """The status label of a task update, from its Undo's `before` and `after`."""
+    undo = undo or {}
+    renamed = (undo.get("before") or {}).get("title") != (undo.get("after") or {}).get("title")
+    return "📅 Task updated" if renamed else "📅 Task deadline updated"
+
+
 def _journal(response: dict) -> list[str]:
     action, entry = response.get("action"), response
     name = f'"{_title(entry.get("title"))}"'
