@@ -514,6 +514,15 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   stands beside the list, last in the prompt: further up the model did not follow it (seen live).
   Specialists do not see them: the router puts one they need in its instruction, never in a web
   search's. A read that fails or takes over 2 s means none are listed. Saving only when asked is enforced by the prompt, not the code.
+- **Memory check** ([memory_check.py](backend/llm/graph/memory_check.py)): the prompt alone did not stop
+  "Pad Thai with crushed peanuts" for a peanut allergy. If a saved memory names an allergy, diet,
+  illness or medicine (`_LIMITS`, words only) and the message is more than a greeting, the router's
+  direct answer is held; `judge` (JSON, no tools, sees only the message, the reply and those
+  memories) finds a conflict, one rewrite follows and is judged again: 2 Gemini calls, 4 with a
+  rewrite. Nothing fits: a fixed refusal. A check that fails: the text plus "I couldn't check this
+  against your saved memory". A Stop meanwhile saves no text. Text beside a hand-off is dropped. A web
+  answer about food, health or safety ends with "This was not checked against your saved memory"
+  (`TurnControl.unchecked_memories`). The log has `Memory check outcome=<ok|rewritten|refused|unchecked>`.
 - `search_memories` combines vector and keyword search and falls back to keywords if embedding
   fails. Keyword search for memories and notes matches individual words and ranks by how
   many match.
@@ -958,7 +967,10 @@ on it, and remove it once fixed.
 - Weather is still often not answered: without the date range the search finds weather sites, but the
   reader may find no sentence that states today's (live 2026-12-23: one of two "weather in Kathmandu
   today" questions answered). A weather service would fix it.
-- An allergy in a saved memory does not reach a web answer (the search must not carry it).
+- The memory check is a model too and lowers the risk, no more. It misses unusual wording ("peanuts
+  make my throat swell") and memories past the newest 50, and does not cover web, news or documents
+  answers. Live 2026-12-23, 10 calls only: 5 of 5 replies judged right, one turn safe, one bad draft
+  rewritten. Not run: the repeated `memory-` agent cases, and a browser check of a held reply.
 - Replacing a document whose title the user chose but which ends in `.pdf`, `.txt` or `.md` takes the
   new file's name.
 - Documents: replies keep what they quoted from a document deleted later. An address written in a document
