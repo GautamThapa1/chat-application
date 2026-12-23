@@ -43,14 +43,16 @@ _WEEKDAYS = {
 _DAY_WORD = r"today|tomorrow|(?:(?:on|this|next)\s+)?(?:" + "|".join(_WEEKDAYS) + ")"
 _DEADLINE_HELP = (
     'Deadline must be "today", "tomorrow" or a weekday ("sunday", "next friday"), '
-    'optionally followed by " at 3 PM", or ISO 8601 such as 2026-12-01 or 2026-12-01T09:00.'
+    'or a date (2026-12-01), optionally followed by " at 3 PM", or ISO 8601 such as 2026-12-01 or 2026-12-01T09:00.'
 )
 
 
 def _relative_day(word: str, today: date) -> date:
     """today, tomorrow, or a weekday: the next one coming (today counts,
-    except after "next")."""
+    except after "next"). A date is that date."""
     word = " ".join(word.lower().split())
+    if word[0].isdigit():
+        return date.fromisoformat(word)
     if word == "today":
         return today
     if word == "tomorrow":
@@ -73,7 +75,7 @@ def _parse_due_at(due_at_local: str, timezone_name: str) -> int:
 
     try:
         relative = re.fullmatch(
-            rf"({_DAY_WORD})(?:\s+at\s+(\d{{1,2}}(?::\d{{2}})?\s*[AaPp][Mm]|\d{{1,2}}:\d{{2}}))?",
+            rf"({_DAY_WORD}|\d{{4}}-\d{{2}}-\d{{2}}(?=\s+at\s))(?:\s+at\s+(\d{{1,2}}(?::\d{{2}})?\s*[AaPp][Mm]|\d{{1,2}}:\d{{2}}))?",
             value,
             re.IGNORECASE,
         )

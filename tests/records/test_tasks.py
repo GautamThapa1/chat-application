@@ -179,3 +179,22 @@ def test_task_rpcs_use_the_identity_timezone(run_records):
         assert list(claimed.reminders) == []  # its task is done
 
     run_records(scenario)
+
+
+@pytest.mark.parametrize("words, utc", [
+    ("2030-01-15 at 6pm", "2030-01-15T12:15:00Z"),
+    ("2030-01-15 at 5 PM", "2030-01-15T11:15:00Z"),
+    ("2030-01-15 at 6:30 pm", "2030-01-15T12:45:00Z"),
+    ("2030-01-15 at 18:00", "2030-01-15T12:15:00Z"),
+    ("2030-01-15 18:00", "2030-01-15T12:15:00Z"),
+    ("2030-01-15", "2030-01-15T03:15:00Z"),
+])
+def test_a_date_with_a_worded_time_is_read(records_db, words, utc):
+    # Seen live: the model sends "2027-01-22 at 6pm", was refused and asked again.
+    assert tasks.create(USER, "Gym", words, ZONE, "c")["due_at_utc"] == utc
+
+
+@pytest.mark.parametrize("words", ["2030-02-30 at 6pm", "2030-01-15 at 13pm", "2030-01-15 at noonish"])
+def test_a_date_or_time_that_does_not_exist_is_refused(records_db, words):
+    with pytest.raises(store.InvalidInput):
+        tasks.create(USER, "Gym", words, ZONE, "c")
