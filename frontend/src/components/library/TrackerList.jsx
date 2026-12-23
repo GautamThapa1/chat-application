@@ -26,7 +26,7 @@ function Record({ record }) {
     <ItemRow
       section="trackers"
       item={record}
-      title={amountsText(record.amounts)}
+      title={[amountsText(record.amounts), record.note].filter(Boolean).join(" · ")}
       onDelete={() => void actions.deleteLibraryItem("trackers", record.record_id)}
       meta={
         <span className="library-date">

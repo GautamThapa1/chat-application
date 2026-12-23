@@ -424,6 +424,13 @@ test("each starter does what its label says", async () => {
   assert.doesNotMatch(save, /remember/);
 });
 
+test("the starters are for anyone, and work for a new user", async () => {
+  const page = await boot();
+  const hints = page.$$(".prompt-hints button").map((b) => b.textContent);
+  assert.equal(hints.length, 6);
+  assert.doesNotMatch(hints.join(" "), /FastAPI|gRPC|task 1/i);
+});
+
 test("the page names its icon, so the browser does not ask for a missing favicon.ico", () => {
   // Seen live: every page load logged a 404 for /favicon.ico.
   const html = readFileSync(`${process.cwd()}/index.html`, "utf8");
@@ -1848,6 +1855,19 @@ test("logging out stops reminders for this device on the server", async () => {
   const removed = page.db.calls.indexOf("DELETE /api/push/subscription");
   assert.ok(removed >= 0 && removed < page.db.calls.indexOf("POST /api/logout"));
   assert.equal(unsubscribed, false, "the next login can restore reminders");
+});
+
+test("a reminder setup failure is explained in plain words", async () => {
+  // Seen live: "Failed to register a ServiceWorker for scope ('http://...')".
+  vi.stubGlobal("PushManager", class {});
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    value: { register: async () => { throw new Error("Failed to register a ServiceWorker for scope"); } },
+  });
+  const page = await boot();
+  await tick(20);
+  assert.equal(page.store.state.reminders.status,
+    "Task reminders are unavailable right now. Reload the page to try again.");
 });
 
 test("too many login attempts are explained", async () => {
@@ -4184,6 +4204,13 @@ async function openTask(page, title) {
   page.click(page.$$("#library-panel button").find((b) => b.textContent === "Edit"));
   await tick(5);
 }
+
+test("a tracker row says what the amount was for", async () => {
+  const page = await boot({ db: libraryDb() });
+  await openTab(page, "Trackers");
+  assert.deepEqual(page.$$("#library-panel .library-item-title").map((t) => t.textContent),
+    ["5 km, 28 min", "3 km · hill"]);
+});
 
 test("every sidebar section has the trash on the row and only Edit inside", async () => {
   const page = await boot({ db: libraryDb({ memories: [{ memory_id: 3, title: "Diet", content: "Veg", created_at: "c" }] }) });

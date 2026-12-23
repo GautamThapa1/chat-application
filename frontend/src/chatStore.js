@@ -29,11 +29,11 @@ const STOPPED = "Stopped.";
 const SESSION_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
 export const PROMPT_HINTS = [
-  ["Save a note: my backend uses FastAPI", "Save note"],
+  ["Save a note: the spare key is with Dana", "Save note"],
   ["Show my notes", "Retrieve notes"],
-  ["Create a task to finish gRPC", "Create task"],
+  ["Remind me to call the bank tomorrow at 5pm", "Create task"],
   ["Show my tasks", "List tasks"],
-  ["Mark task 1 completed", "Complete task"],
+  ["I ran 5 km in 28 min", "Track a number"],
   ["Hello", "General chat"],
 ];
 
@@ -1071,9 +1071,11 @@ export function createChatStore() {
       } else {
         setReminders({ visible: true, enabled: false });
       }
-    } catch (error) {
+    } catch {
       if (stale()) return;
-      setReminders({ status: `Task reminders unavailable: ${error.message}` });
+      setReminders({
+        status: "Task reminders are unavailable right now. Reload the page to try again.",
+      });
     }
   }
 
