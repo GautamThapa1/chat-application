@@ -490,3 +490,13 @@ def test_a_refused_search_is_logged_as_the_limit(user, searches, monkeypatch, ca
     with caplog.at_level(logging.INFO):
         assert run(user, Models(to_web()))[0] == LIMIT
     assert "Web outcome=limit" in caplog.text
+
+
+def test_each_step_is_announced(user, searches):
+    second_search(searches, [Result("More", B, "x")])
+    _, events = run(user, Models(
+        to_web(), writing("It shipped today. [1]", "partial", "more"),
+        writing("It has 77 users. [1]"), repaired("It shipped today. [1]")))
+    assert [e[1:] for e in events if e[0] == "status"] == [
+        ("searching", 0), ("reading", 1), ("writing", 0),
+        ("searching", 0), ("reading", 1), ("writing", 0), ("checking", 0)]

@@ -522,6 +522,29 @@ test("an address naming a missing chat falls back to a chat that exists", async 
   assert.doesNotMatch(page.threadText(), /Could not/);
 });
 
+test("a web answer says what it is waiting for until its text arrives", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await page.send("hello");
+  const { request_id } = page.socket.sentOfType("message")[0];
+  const status = (step, count = 0) => page.socket.serverSend(
+    { type: "status", conversation_id: 1, request_id, step, count });
+  assert.match(page.threadText(), /Thinking…/);
+  for (const [step, count, words] of [
+    ["searching", 0, /Searching the web…/], ["reading", 4, /Reading 4 pages…/],
+    ["reading", 1, /Reading 1 page…/], ["writing", 0, /Writing the answer…/],
+    ["checking", 0, /Checking the facts…/], ["dancing", 0, /Thinking…/]]) {
+    status(step, count);
+    assert.match(page.threadText(), words);
+  }
+  assert.doesNotMatch(page.threadText(), /dancing/);
+  page.socket.serverSend({ type: "status", conversation_id: 1, request_id: "other", step: "reading", count: 9 });
+  assert.doesNotMatch(page.threadText(), /Reading/);
+  page.socket.serverSend({ type: "chunk", conversation_id: 1, request_id, content: "Here it is", offset: 0 });
+  assert.match(page.threadText(), /Here it is/);
+  assert.doesNotMatch(page.threadText(), /Thinking…/);
+});
+
 test("a reply keeps streaming into its own conversation while another is open", async () => {
   const page = await boot();
   await page.open("Chat A");

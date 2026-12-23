@@ -449,6 +449,11 @@ class TurnRunner:
                                     index=tool_result_index, tool=tool,
                                     result_json=json.dumps(result)))
                             tool_result_index += 1
+                        elif kind == "status":
+                            step, count = payload
+                            yield chat_pb2.ChatEvent(
+                                request_id=request.request_id,
+                                status=chat_pb2.Status(step=step, count=count))
                         elif kind == "final":
                             chunks.append(payload[0])
                         else:

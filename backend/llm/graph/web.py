@@ -128,6 +128,11 @@ def _user_today(user_id: int) -> date:
     return datetime.now(ZoneInfo(ports.data().user_timezone(user_id))).date()
 
 
+def _say(step: str, count: int = 0) -> None:
+    """Tell the browser what is happening; it owns the words."""
+    get_stream_writer()({"kind": "status", "step": step, "count": count})
+
+
 def _queries(asked: Any, instruction: str) -> list[str]:
     """The router's search queries, or its instruction if it gave none."""
     given = [q for q in asked if isinstance(q, str)] if isinstance(asked, list) else []
@@ -166,6 +171,7 @@ async def _write(app_context, question, today, sources, count, seconds) -> Draft
     if count:
         payload["items"] = count
     payload["pages"] = web_evidence.for_model(sources)
+    _say("writing")
     data = await _ask_model(app_context, "web_writer", WRITER_CONFIG,
                             web_evidence.as_content(payload), seconds)
     if data is None:
@@ -179,6 +185,7 @@ async def _write(app_context, question, today, sources, count, seconds) -> Draft
 
 
 async def _repair(app_context, question, today, sources, answer, found, seconds) -> str | None:
+    _say("checking")
     data = await _ask_model(app_context, "web_repair", REPAIR_CONFIG, web_evidence.as_content({
         "question": question, "today": today.isoformat(),
         "pages": web_evidence.for_model(sources), "draft": answer,
@@ -192,6 +199,7 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
     """Search, read the best new pages and number them after the known ones."""
     control, trusted = app_context["control"], _trusted_domains()
     control.checkpoint()  # no search after Stop
+    _say("searching")
     results = await web_search.search_all(
         queries, api_key, max(1, min(10, _setting("WEB_SEARCH_MAX_RESULTS", 5))),
         trusted=trusted, time_range=time_range)
@@ -201,6 +209,7 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
     if not chosen:
         return []
     control.checkpoint()  # nor a page read
+    _say("reading", len(chosen))
     pages = await web_search.extract([r.url for r in chosen], question, api_key)
     work.pages += len(pages)
     room = web_evidence.MAX_SOURCES if not known else limit

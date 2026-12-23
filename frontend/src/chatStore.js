@@ -1561,6 +1561,12 @@ export function createChatStore() {
         emit();
         break;
 
+      case "status":
+        if (!isCurrent) break; // it only describes the wait: nothing to sync
+        gen.status = { step: msg.step, count: msg.count };
+        emit();
+        break;
+
       case "tool_result":
         if (!isCurrent) {
           wsSend({ type: "sync" });

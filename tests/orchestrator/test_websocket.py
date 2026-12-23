@@ -1218,3 +1218,16 @@ async def test_cancelled_and_completed_are_not_recorded():
     await wait_until(lambda: hub.get(1, 3) is None)
 
     assert (await sync_active())["failed"] == []
+
+
+@pytest.mark.asyncio
+async def test_status_events_reach_the_socket_and_are_never_saved():
+    status = chat_pb2.ChatEvent(status=chat_pb2.Status(step="reading", count=4))
+    stub = FakeStub(lambda request: events(started(), status, chunk("Hi", 0), completed("Hi")))
+    websocket = FakeWebSocket([create_message("Hello")])
+    await websocket_module.websocket_endpoint(websocket, stub, user_id=1)
+    await wait_until(lambda: hub.get(1, 3) is None and ended(websocket))
+    assert websocket.sent_messages[1] == {
+        "type": "status", "conversation_id": 3, "request_id": "request-1",
+        "step": "reading", "count": 4}
+    assert [m["type"] for m in websocket.sent_messages] == ["start", "status", "chunk", "complete"]

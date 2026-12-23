@@ -175,6 +175,16 @@ def test_a_tool_call_writes_to_records(chat, records_runtime):
     assert [n["title"] for n in items.search("note", user_id, "")] == ["Plan"]
 
 
+def test_a_status_is_sent_but_not_part_of_the_reply(chat, monkeypatch):
+    user_id, conversation, _, _ = chat
+    _fixed_events(monkeypatch, [("status", "reading", 4), ("chunk", "Done.")])
+    events = run_turn(chat, _Client([]))
+    assert [(e.status.step, e.status.count) for e in events
+            if e.WhichOneof("payload") == "status"] == [("reading", 4)]
+    assert events[-1].completed.full_text == "Done."
+    assert db.get_conversation_messages(user_id, conversation)[-1]["content"] == "Done."
+
+
 def test_a_saved_reply_keeps_its_cards_after_reload(chat, records_runtime, monkeypatch):
     from backend.records import turn_creates
     user_id, conversation, _, _ = chat

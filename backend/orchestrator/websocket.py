@@ -449,6 +449,9 @@ async def _run_generation_with_trace(
                 elif payload == "tool_result":
                     result = json.loads(event.tool_result.result_json)
                     await emit_tool_result(event.tool_result.tool, result)
+                elif payload == "status":
+                    if not gen.stopping:
+                        await emit("status", step=event.status.step, count=event.status.count)
                 elif payload == "completed":
                     full_text = event.completed.full_text
                     if not full_text:

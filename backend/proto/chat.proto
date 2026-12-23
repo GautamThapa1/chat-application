@@ -65,7 +65,14 @@ message ChatEvent {
     Completed completed = 5;
     Cancelled cancelled = 6;
     ChatError error = 7;
+    Status status = 8;
   }
+}
+
+// What a slow step is doing, shown while no text has arrived. Never saved.
+message Status {
+  string step  = 1; // searching, reading, writing or checking (a web answer)
+  int32  count = 2; // pages being read
 }
 
 message SaveConversationRequest {

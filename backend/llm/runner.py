@@ -142,6 +142,8 @@ async def _run_turn(message, gemini_client, gemini_aio, model, history, user_id,
                 yield ("chunk", event["text"])
             elif kind == "tool_result":
                 yield ("tool_result", event["tool"], event["result"])
+            elif kind == "status":
+                yield ("status", event["step"], event.get("count", 0))
             elif kind == "final":
                 shown.append(event["text"])
                 yield ("final", event["text"])
