@@ -498,9 +498,15 @@ def init_db():
                 CREATE TABLE IF NOT EXISTS web_searches (
                     search_id  INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    created_at INTEGER NOT NULL
+                    created_at INTEGER NOT NULL,
+                    credits    INTEGER NOT NULL DEFAULT 1,
+                    extra      INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            for column, default in (("credits", 1), ("extra", 0)):
+                if column not in _table_columns(conn, "web_searches"):  # a table from before them
+                    conn.execute(f"ALTER TABLE web_searches ADD COLUMN {column} "
+                                 f"INTEGER NOT NULL DEFAULT {default}")
             from backend.chat import usage_store  # it imports this module
             usage_store.create_tables(conn)
             _purge_expired(conn)
@@ -1814,9 +1820,13 @@ def reserve_web_search(
     monthly_limit: int,
     now: int | None = None,
     user_monthly_limit: int = 100,
+    credits: int = 1,
+    extra: bool = False,
 ) -> bool:
-    """Count one search attempt if every cap allows it (UTC day and month):
-    the user's day and month, and everyone's month."""
+    """Count one web question if every cap allows it (UTC day and month): the
+    user's questions this day and month, and the search credits everyone used
+    this month. `extra` is a second round of a question already counted: it uses
+    credits, not another of the user's questions."""
     now = int(time.time()) if now is None else now
     day_start = now - now % 86_400
     month = time.gmtime(now)
@@ -1830,22 +1840,26 @@ def reserve_web_search(
                 (now - WEB_SEARCH_KEEP_SECONDS,),
             )
             today = conn.execute(
-                "SELECT COUNT(*) FROM web_searches WHERE user_id = ? AND created_at >= ?",
+                "SELECT COUNT(*) FROM web_searches"
+                " WHERE user_id = ? AND created_at >= ? AND NOT extra",
                 (user_id, day_start),
             ).fetchone()[0]
             this_month = conn.execute(
-                "SELECT COUNT(*) FROM web_searches WHERE created_at >= ?", (month_start,)
+                "SELECT COALESCE(SUM(credits), 0) FROM web_searches WHERE created_at >= ?",
+                (month_start,),
             ).fetchone()[0]
             own_month = conn.execute(
-                "SELECT COUNT(*) FROM web_searches WHERE user_id = ? AND created_at >= ?",
+                "SELECT COUNT(*) FROM web_searches"
+                " WHERE user_id = ? AND created_at >= ? AND NOT extra",
                 (user_id, month_start),
             ).fetchone()[0]
-            if (today >= daily_limit or own_month >= user_monthly_limit
-                    or this_month >= monthly_limit):
+            over = not extra and (today >= daily_limit or own_month >= user_monthly_limit)
+            if over or this_month + credits > monthly_limit:
                 return False
             conn.execute(
-                "INSERT INTO web_searches (user_id, created_at) VALUES (?, ?)",
-                (user_id, now),
+                "INSERT INTO web_searches (user_id, created_at, credits, extra)"
+                " VALUES (?, ?, ?, ?)",
+                (user_id, now, credits, int(extra)),
             )
             return True
     finally:

@@ -201,6 +201,39 @@ def test_monthly_limit_is_shared_and_resets_next_month(users):
     assert db.reserve_web_search(alice, 10, 2, NOW + 40 * 86_400)
 
 
+def test_monthly_limit_counts_credits(users):
+    alice, bob = users
+    assert db.reserve_web_search(alice, 10, 5, NOW, credits=2)
+    assert db.reserve_web_search(bob, 10, 5, NOW, credits=2)
+    assert not db.reserve_web_search(alice, 10, 5, NOW, credits=2)
+    assert db.reserve_web_search(alice, 10, 5, NOW, credits=1)
+
+
+def test_extra_round_does_not_use_a_user_search(users):
+    alice, _ = users
+    assert db.reserve_web_search(alice, 1, 6, NOW, 1, credits=2)
+    assert db.reserve_web_search(alice, 1, 6, NOW, 1, credits=2, extra=True)
+    assert not db.reserve_web_search(alice, 1, 6, NOW, 1, credits=1)  # the user's own cap
+    assert not db.reserve_web_search(alice, 5, 6, NOW, 5, credits=3)  # credits: 4 are used
+
+
+def test_old_web_searches_table_gains_the_columns(users):
+    alice, _ = users
+    conn = db.get_connection()
+    with conn:
+        conn.execute("DROP TABLE web_searches")
+        conn.execute("""CREATE TABLE web_searches (
+            search_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL)""")
+        conn.execute("INSERT INTO web_searches (user_id, created_at) VALUES (?, ?)", (alice, NOW))
+    conn.close()
+    db.init_db()
+    db.init_db()
+    assert not db.reserve_web_search(alice, 10, 2, NOW, credits=2)
+    assert db.reserve_web_search(alice, 10, 3, NOW, credits=2)
+
+
 def test_concurrent_searches_cannot_pass_the_limit(users):
     alice, _ = users
     barrier, results = threading.Barrier(8), []

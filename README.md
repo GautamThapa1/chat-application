@@ -206,9 +206,9 @@ The search question, written by the model, is sent to Tavily.
 | Variable | Default | Purpose |
 |---|---|---|
 | `TAVILY_API_KEY` | none | Secret. Without it, web questions answer "Web search is unavailable right now." |
-| `WEB_SEARCH_DAILY_LIMIT` | `20` | Searches per user per UTC day |
-| `WEB_SEARCH_MONTHLY_LIMIT` | `800` | Searches in total per UTC month (Tavily's free plan has 1,000 credits; one search uses one, a retry may use another) |
-| `WEB_SEARCH_USER_MONTHLY_LIMIT` | `100` | Searches per user per UTC month |
+| `WEB_SEARCH_DAILY_LIMIT` | `20` | Web questions per user per UTC day |
+| `WEB_SEARCH_MONTHLY_LIMIT` | `900` | Tavily credits for all users per UTC month (the free plan has 1,000). A web question uses 2 to 6: one per search, one for reading the pages |
+| `WEB_SEARCH_USER_MONTHLY_LIMIT` | `100` | Web questions per user per UTC month |
 | `WEB_SEARCH_MAX_RESULTS` | `5` | Results read per search (1 to 10) |
 | `WEB_SEARCH_TRUSTED_DOMAINS` | built-in list | Comma-separated domains preferred in searches and labelled trusted (replaces the list in `web_search.py`) |
 

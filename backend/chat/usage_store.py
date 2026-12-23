@@ -112,7 +112,7 @@ def report(days: int, now: float | None = None) -> dict:
              GROUP BY user_id""", (f"{first:%Y-%m-%d}", today))}
         for row in conn.execute(
                 """SELECT user_id, COUNT(*) AS n FROM web_searches
-                    WHERE created_at >= ? AND created_at <= ? GROUP BY user_id""",
+                    WHERE created_at >= ? AND created_at <= ? AND NOT extra GROUP BY user_id""",
                 (int(first.timestamp()), int(now))):
             users.setdefault(row["user_id"], _nothing(row["user_id"]))["web_searches"] = row["n"]
         for row in conn.execute("SELECT user_id FROM blocked_users"):

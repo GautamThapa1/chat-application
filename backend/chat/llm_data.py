@@ -19,9 +19,10 @@ class ChatDataAdapter:
         return db.turn_seed(user_id, conversation_id, anchor, prompt, attachment_ids, mode)
 
     def reserve_web_search(self, user_id: int, daily_limit: int, monthly_limit: int,
-                           now: int | None = None, user_monthly_limit: int = 100) -> bool:
+                           now: int | None = None, user_monthly_limit: int = 100,
+                           credits: int = 1, extra: bool = False) -> bool:
         return db.reserve_web_search(
-            user_id, daily_limit, monthly_limit, now, user_monthly_limit)
+            user_id, daily_limit, monthly_limit, now, user_monthly_limit, credits, extra)
 
     def clear_card_request(self, user_id: int, conversation_id: int, action: str,
                            scope: str = "", ttl_seconds: int = 600) -> None:
