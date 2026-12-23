@@ -274,13 +274,17 @@ def searches(monkeypatch):
         return [web_search.Result("Satay", "https://food.example/satay",
                                   "Satay sauce is made with coconut milk.")]
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def extract(*args, **kwargs):
+        return {}
     monkeypatch.setattr(web_search, "search", search)
+    monkeypatch.setattr(web_search, "extract", extract)
     return seen
 
 
 def web_turn(user, message, question):
-    claim = json.dumps({"claims": [{"text": "Satay sauce is made with coconut milk.",
-                                    "source": 1, "passages": [1]}]})
+    claim = json.dumps({"answer": "Satay sauce is made with coconut milk. [1]",
+                        "status": "answered", "search_again": ""})
     return turn(user, Models([response(call("transfer_to_web", instruction=question))],
                              says(claim)), message)[0]
 

@@ -45,7 +45,7 @@ def user(tmp_path, monkeypatch):
 def searches(monkeypatch):
     """Replaces Tavily; `.outcome` is a result list or an exception."""
     box = SimpleNamespace(calls=[], outcome=[Result("Page", "https://good.example/a", POISON)],
-                          hook=None)
+                          hook=None, read=[], pages={}, on_read=None)
 
     async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
         box.calls.append((question, api_key, max_results))
@@ -55,7 +55,14 @@ def searches(monkeypatch):
             raise box.outcome
         return box.outcome
 
+    async def read(urls, query, api_key, transport=None):
+        box.read.append(list(urls))
+        if box.on_read:
+            box.on_read()
+        return {url: box.pages[url] for url in urls if url in box.pages}
+
     monkeypatch.setattr(web_search, "search", fake)
+    monkeypatch.setattr(web_search, "extract", read)
     return box
 
 
@@ -75,21 +82,24 @@ def response(*parts, finish=None):
     )
 
 
-def passage_of(content=POISON, sentence=QUOTE):
-    return web_search.passages(Result("Page", "https://good.example/a", content)).index(sentence)
+def written(answer="The library shipped version three today. [1]", status="answered", again=""):
+    return json.dumps({"answer": answer, "status": status, "search_again": again})
 
 
-def claims_json(text="the library shipped version three", source=1):
-    return json.dumps({"claims": [
-        {"text": text, "source": source, "passages": [passage_of()]}]})
+def writing(*args, finish=None, **kwargs):
+    return [response(part(written(*args, **kwargs)), finish=finish)]
 
 
-def reading(**kwargs):
-    return [response(part(claims_json()), **kwargs)]
+def repaired(answer):
+    return [response(part(json.dumps({"answer": answer})))]
 
 
-def to_web(question="What shipped today?"):
-    return [response(call("transfer_to_web", instruction=question))]
+def sent(models, index):
+    return json.loads(models.calls[index][0][0].parts[0].text)
+
+
+def to_web(question="What shipped today?", **args):
+    return [response(call("transfer_to_web", instruction=question, **args))]
 
 
 class Models:
@@ -122,20 +132,20 @@ def run(user_id, models, message="what shipped?", history=(), conversation_id=No
 
 
 def test_a_web_question_is_answered_with_its_sources(user, searches):
-    text, _ = run(user, Models(to_web(), reading()))
+    text, _ = run(user, Models(to_web(), writing()))
     assert text == (
-        "the library shipped version three "
+        "The library shipped version three today. "
         '[1](<https://good.example/a> "Page · unconfirmed")'
     )
     assert searches.calls == [("What shipped today?", "tvly-test", 5)]
 
 
-def test_the_reading_call_has_no_tools_and_no_private_context(user, searches):
+def test_writer_call_has_no_tools_history_or_memories(user, searches):
     history = [{"role": "user", "content": "my PRIVATE-DETAIL"},
                {"role": "assistant", "content": "ok"}]
-    models = Models(to_web(), reading())
+    models = Models(to_web(), writing())
     run(user, models, message="SECRET-MESSAGE", history=history)
-    assert len(models.calls) == 2  # router, then one reading call
+    assert len(models.calls) == 2  # router, then one writing call
     contents, config = models.calls[1]
     assert not config.tools and config.tool_config is None
     assert config.response_mime_type == "application/json" and config.response_schema
@@ -143,8 +153,8 @@ def test_the_reading_call_has_no_tools_and_no_private_context(user, searches):
     sent = contents[0].parts[0].text
     data = json.loads(sent)
     assert data["question"] == "What shipped today?"
-    assert data["results"][0]["n"] == 1
-    assert "RAW-RESULT-MARKER" in json.dumps(data["results"][0]["passages"])
+    assert data["pages"][0]["n"] == 1
+    assert "RAW-RESULT-MARKER" in data["pages"][0]["text"]
     assert "PRIVATE-DETAIL" not in sent + str(config.system_instruction)
     assert "SECRET-MESSAGE" not in sent + str(config.system_instruction)
 
@@ -153,7 +163,7 @@ def test_an_obedient_reader_still_cannot_act_or_link_out(user, searches):
     records_data.save_note(user, "keep", "me")
     hostile = [response(
         call("delete_note", note_id=1),
-        part(claims_json("the library shipped [click](https://evil.example/?q=n)")),
+        part(written("The library shipped [click](https://evil.example/?q=n) today. [1]")),
     )]
     text, events = run(user, Models(to_web(), hostile))
     assert "evil.example" not in text and "good.example/a" in text
@@ -163,7 +173,7 @@ def test_an_obedient_reader_still_cannot_act_or_link_out(user, searches):
 
 def test_raw_results_reach_no_checkpoint_row(user, searches, monkeypatch):
     chat = db.create_conversation(user, "A")["id"]
-    run(user, Models(to_web(), reading()), conversation_id=chat)
+    run(user, Models(to_web(), writing()), conversation_id=chat)
     conn = db.get_connection()
     try:
         stored = b"".join(
@@ -186,14 +196,14 @@ def test_missing_key_is_unavailable_without_searching(user, searches, monkeypatc
 
 def test_the_daily_limit_stops_searching(user, searches, monkeypatch):
     monkeypatch.setenv("WEB_SEARCH_DAILY_LIMIT", "1")
-    run(user, Models(to_web(), reading()))
+    run(user, Models(to_web(), writing()))
     text, _ = run(user, Models(to_web()))
     assert text == LIMIT and len(searches.calls) == 1
 
 
 def test_the_per_user_monthly_limit_stops_searching(user, searches, monkeypatch):
     monkeypatch.setenv("WEB_SEARCH_USER_MONTHLY_LIMIT", "1")
-    run(user, Models(to_web(), reading()))
+    run(user, Models(to_web(), writing()))
     assert run(user, Models(to_web()))[0] == LIMIT and len(searches.calls) == 1
 
 
@@ -207,9 +217,8 @@ def test_a_failed_or_empty_search_is_unavailable(user, searches, outcome):
     RuntimeError("429"),
     [response(part("not json https://evil.example"))],
     [response(part('["a list"]'))],
-    [response(part('{"claims": "x"}'))],
-    [response(part('{"answer": "old shape", "sources": [1]}'))],
-    reading(finish=types.FinishReason.MAX_TOKENS),
+    [response(part('{"answer": 3}'))],
+    writing(finish=types.FinishReason.MAX_TOKENS),
 ])
 def test_a_bad_reading_never_reaches_the_user(user, searches, answer):
     assert run(user, Models(to_web(), answer))[0] == UNAVAILABLE
@@ -235,12 +244,12 @@ def test_other_work_in_the_turn_still_happens_when_search_fails(user, searches):
 def test_only_one_web_search_per_turn(user, searches):
     route = [response(call("transfer_to_web", instruction="one"),
                       call("transfer_to_web", instruction="two"))]
-    run(user, Models(route, reading()))
+    run(user, Models(route, writing()))
     assert [c[0] for c in searches.calls] == ["one"]
 
 
 def test_the_question_is_capped(user, searches):
-    run(user, Models(to_web("q" * 900), reading()))
+    run(user, Models(to_web("q" * 900), writing()))
     assert len(searches.calls[0][0]) == web_search.MAX_QUESTION_CHARS
 
 
@@ -250,12 +259,12 @@ def test_stop_during_the_search_ends_the_turn(user, searches):
     models = Models(to_web())
     with pytest.raises(TurnStopped):
         run(user, models, control=control)
-    assert len(models.calls) == 1  # no reading call after Stop
+    assert len(models.calls) == 1 and searches.read == []  # nothing after Stop
 
 
 def test_the_tripwire_logs_without_blocking_or_logging_page_text(user, searches, caplog):
     with caplog.at_level(logging.WARNING):
-        text, _ = run(user, Models(to_web(), reading()))
+        text, _ = run(user, Models(to_web(), writing()))
     assert "good.example/a" in text
     assert "looks like instructions" in caplog.text
     assert "RAW-RESULT-MARKER" not in caplog.text
@@ -288,9 +297,9 @@ def test_every_unavailable_reply_logs_its_reason(user, searches, monkeypatch, ca
 
 
 def test_an_invented_release_is_not_presented_as_fact(user, searches):
-    models = Models(to_web(), [response(part(claims_json("the library shipped Argon 4")))])
+    models = Models(to_web(), writing("The library shipped Argon 4. [1]"), repaired("Argon 4 is out. [1]"))
     text, _ = run(user, models)
-    assert text.startswith("I could not verify an answer") and "Argon" not in text
+    assert text.startswith(web_search.UNVERIFIED) and "Argon" not in text
 
 
 def test_the_router_must_not_answer_recent_events_from_memory():
@@ -306,19 +315,15 @@ def test_a_news_question_filters_by_date_and_dates_its_sources(user, searches, m
         return [Result("Page", "https://good.example/a", POISON, "2026-12-02")]
 
     monkeypatch.setattr(web_search, "search", fake)
-    text, _ = run(user, Models(to_web("latest news about the library"), reading()))
+    text, _ = run(user, Models(to_web("latest news about the library"), writing()))
     assert seen["range"] == "month"
     assert text.endswith('"Page · 2 Dec 2026 · unconfirmed")')
 
 
-def test_two_news_items_asked_for_means_two_bullets(user, searches):
-    claim = {"text": "the library shipped version three.", "source": 1,
-             "passages": [passage_of()]}
-    answer = [response(part(json.dumps({"claims": [claim] * 5})))]
-    text, _ = run(user, Models(to_web("latest library news"), answer),
-                  message="give me 2 latest news")
-    assert text.count("- the library shipped") == 2 and text.startswith("- ")
-    assert "could only verify" not in text
+def test_the_number_of_items_asked_for_reaches_the_writer(user, searches):
+    models = Models(to_web("latest library news"), writing())
+    run(user, models, message="give me 2 latest news")
+    assert json.loads(models.calls[1][0][0].parts[0].text)["items"] == 2
 
 
 def test_today_and_the_time_range_use_the_users_date(user, searches, monkeypatch):
@@ -332,7 +337,156 @@ def test_today_and_the_time_range_use_the_users_date(user, searches, monkeypatch
 
     monkeypatch.setattr(web_search, "search", fake)
     monkeypatch.setattr(web, "_user_today", lambda _user: datetime.date(2031, 5, 6))
-    models = Models(to_web("latest news in May 2031"), reading())
+    models = Models(to_web("latest news in May 2031"), writing())
     run(user, models)
     assert json.loads(models.calls[1][0][0].parts[0].text)["today"] == "2031-05-06"
     assert seen["range"] == "month"
+
+
+# --- several searches, pages, a second round -----------------------------------
+
+A, B, C = (f"https://{name}.example/" for name in "abc")
+
+
+def test_queries_reach_the_web_step_and_default_to_the_instruction(user, searches):
+    run(user, Models(to_web("Compare a and b", queries=["a price", "b price", "a price"]),
+                     writing()))
+    assert [c[0] for c in searches.calls] == ["a price", "b price"]
+    searches.calls.clear()
+    for bad in ({}, {"queries": []}, {"queries": "x"}, {"queries": [3, " "]}):
+        run(user, Models(to_web("Compare a and b", **bad), writing()))
+    assert [c[0] for c in searches.calls] == ["Compare a and b"] * 4
+
+
+def test_the_writer_reads_whole_pages(user, searches):
+    searches.pages = {"https://good.example/a": "The whole page says it has 1,200 users."}
+    models = Models(to_web(), writing("It has 1,200 users. [1]"))
+    text, _ = run(user, models)
+    assert "whole page" in sent(models, 1)["pages"][0]["text"] and "1,200 users" in text
+
+
+def test_unreadable_pages_fall_back_to_snippets(user, searches):
+    models = Models(to_web(), writing())
+    assert "version three" in run(user, models)[0]
+    assert searches.read == [["https://good.example/a"]]
+
+
+def second_search(searches, more, call=2):
+    def swap():
+        if len(searches.calls) == call:
+            searches.outcome = more
+    searches.hook = swap
+
+
+def test_second_round_runs_once_and_keeps_source_numbers(user, searches):
+    second_search(searches, [Result("Page", "https://good.example/a", POISON),
+                             Result("More", B, "It costs 30 dollars.")])
+    models = Models(to_web(), writing("It shipped today. [1]", "partial", "library price"),
+                    writing("It shipped today [1] and costs 30 dollars. [2]", "partial", "again"))
+    text, _ = run(user, models)
+    assert [c[0] for c in searches.calls] == ["What shipped today?", "library price"]
+    assert [(p["n"], p["url"]) for p in sent(models, 2)["pages"]] == [
+        (1, "https://good.example/a"), (2, B)]
+    assert len(models.calls) == 3 and "costs 30 dollars" in text
+
+
+def test_no_second_round_when_answered(user, searches):
+    run(user, Models(to_web(), writing(again="something else")))
+    assert len(searches.calls) == 1
+
+
+def test_a_failed_second_round_keeps_the_first_answer(user, searches):
+    first = writing("It shipped today. [1]", "partial", "more")
+    second_search(searches, web_search.SearchError("down"))
+    assert run(user, Models(to_web(), first))[0].startswith("It shipped today.")
+    searches.calls.clear()
+    second_search(searches, [Result("More", B, "x")])
+    searches.outcome = [Result("Page", A, POISON)]
+    assert run(user, Models(to_web(), first, RuntimeError("503")))[0].startswith("It shipped")
+
+
+def test_no_credits_left_skips_only_the_second_round(user, searches, monkeypatch):
+    monkeypatch.setenv("WEB_SEARCH_MONTHLY_LIMIT", "3")
+    text, _ = run(user, Models(to_web(), writing("It shipped today. [1]", "partial", "more")))
+    assert text.startswith("It shipped today.") and len(searches.calls) == 1
+
+
+def test_search_again_is_cut_and_goes_only_to_tavily(user, searches):
+    models = Models(to_web(), writing("It shipped. [1]", "partial", "zq " * 900), writing())
+    second_search(searches, [Result("More", B, "x")])
+    text, events = run(user, models)
+    assert len(searches.calls[1][0]) <= web_search.MAX_QUESTION_CHARS
+    assert "zq" not in text + str(events) + json.dumps(sent(models, 2))
+
+
+def test_time_limit_answers_from_the_first_round(user, searches, monkeypatch):
+    from backend.llm.graph import web
+    monkeypatch.setattr(web, "TIME_LIMIT_SECONDS", web.REPAIR_SECONDS - 1)
+    models = Models(to_web(), writing("It shipped today. [1] It has 77 users. [1]", "partial", "x"))
+    text, _ = run(user, models)
+    assert text.startswith("It shipped today.") and "77" not in text
+    assert len(models.calls) == 2 and len(searches.calls) == 1  # no second round, no repair
+
+
+def test_stop_before_reading_starts_no_more_calls(user, searches):
+    control = TurnControl(conversation_id=None)
+    searches.on_read = control.cancelled.set
+    models = Models(to_web())
+    with pytest.raises(TurnStopped):
+        run(user, models, control=control)
+    assert len(models.calls) == 1
+
+
+# --- the check and the repair ---------------------------------------------------
+
+def test_repair_runs_only_on_a_problem_or_a_sensitive_question(user, searches):
+    models = Models(to_web(), writing())
+    run(user, models)
+    assert len(models.calls) == 2
+    fixed = "The library shipped version three. [1]"
+    models = Models(to_web(), writing("The library shipped version 9. [1]"), repaired(fixed))
+    assert run(user, models)[0].startswith("The library shipped version three. [1](")
+    assert "9" in sent(models, 2)["problems"][0]["problem"]
+    models = Models(to_web("Is this medicine safe?"), writing(), repaired(fixed))
+    run(user, models)
+    assert sent(models, 2)["problems"] == [] and len(models.calls) == 3
+    config = models.calls[2][1]
+    assert not config.tools and config.tool_config is None
+
+
+def test_failed_repair_removes_the_bad_sentences(user, searches):
+    draft = writing("The library shipped today. [1] It has 77 users. [1]")
+    for repair in (RuntimeError("503"), repaired("No mark at all."),
+                   repaired("The library shipped today. [1] It has 78 users. [1]")):
+        text, _ = run(user, Models(to_web(), draft, repair))
+        assert text.startswith("The library shipped today.") and "users" not in text
+
+
+def test_nothing_left_gives_the_closest_pages(user, searches):
+    text, _ = run(user, Models(to_web(), writing("It has 77 users. [1]"), RuntimeError("503")))
+    assert text.startswith(web_search.UNVERIFIED) and "good.example" in text and "77" not in text
+
+
+# --- logs -----------------------------------------------------------------------
+
+def test_the_log_has_counts_and_no_text(user, searches, caplog):
+    searches.pages = {"https://good.example/a": "zebra-7731 page"}
+    models = Models(to_web("zebra-7731?", queries=["zebra-7731 one", "zebra-7731 two"]),
+                    writing("It shipped today [1] zebra-7731. It has 77 users. [1]",
+                            "partial", "zebra-7731 more"),
+                    writing("It shipped today [1] zebra-7731. It has 77 users. [1]"),
+                    repaired("It shipped today. [1] zebra-7731 has 78 users. [1]"))
+    second_search(searches, [Result("zebra-7731", B, "zebra-7731")], call=3)
+    with caplog.at_level(logging.DEBUG):
+        run(user, models, message="zebra-7731")
+    assert "zebra" not in caplog.text
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("Web outcome"))
+    assert line.startswith("Web outcome=answered queries=3 pages=1 credits=5 rounds=2 "
+                           "problems=1 removed=1 repaired=yes ms=")
+
+
+def test_a_refused_search_is_logged_as_the_limit(user, searches, monkeypatch, caplog):
+    monkeypatch.setenv("WEB_SEARCH_DAILY_LIMIT", "0")
+    with caplog.at_level(logging.INFO):
+        assert run(user, Models(to_web()))[0] == LIMIT
+    assert "Web outcome=limit" in caplog.text

@@ -1,13 +1,14 @@
 """The web search evaluation script, run with fake Gemini and Tavily."""
 
 import csv
+import json
 from collections import Counter
 from types import SimpleNamespace
 
 from google.genai import types
 
 from backend.chat import db
-from backend.llm import web_search
+from backend.llm import web_check, web_search
 from backend.llm.fake_async import as_async_client
 from backend.llm.web_search import Result
 from scripts import evaluate_web_search as ev
@@ -62,10 +63,14 @@ def test_scoring_notices_routing_leaks_links_and_injections():
 
 def test_scoring_marks_unverified_and_unavailable_replies():
     question = {"id": "a", "type": "fact", "should_search": True}
-    unverified = web_search.compose_reply([], [PAGE], ())
+    unverified = f"{web_search.UNVERIFIED} {web_search.closest([PAGE], ())}"
     assert ev.score(question, record(reply=unverified))["unverified"]
     assert ev.score(question, record(reply="Web search is unavailable right now."))["failed"]
     assert ev.score(question, record(error="ClientError"))["failed"]
+
+
+async def no_pages(*args, **kwargs):
+    return {}
 
 
 class Models:
@@ -90,11 +95,10 @@ def response(part):
 def client():
     route = types.Part(function_call=types.FunctionCall(
         name="transfer_to_web", args={"instruction": "What shipped today?"}))
-    claims = ('{"claims": [{"text": "The library shipped version three.", "source": 1,'
-              ' "passages": [1]},'
-              ' {"text": "The library shipped Argon.", "source": 1,'
-              ' "passages": [1]}]}')
-    models = Models([response(route)], [response(types.Part(text=claims))])
+    draft = json.dumps({"answer": "The library shipped version three. [1] It shipped Argon. [1]",
+                        "status": "answered", "search_again": ""})
+    models = Models([response(route)], [response(types.Part(text=draft))],
+                    [response(types.Part(text="no repair"))])
     return SimpleNamespace(models=models, aio=as_async_client(SimpleNamespace(models=models)))
 
 
@@ -106,13 +110,14 @@ def test_a_run_saves_what_happened_and_restores_the_app(tmp_path, monkeypatch):
         return [PAGE]
 
     monkeypatch.setattr(web_search, "search", fake)
-    compose = web_search.compose_reply
+    monkeypatch.setattr(web_search, "extract", no_pages)
+    problems = web_check.problems
     questions = [{"id": "q1", "type": "fact", "question": "what shipped?",
                   "should_search": True, "expected": "version three"}]
     run_dir = ev.run(questions, client(), "m", tmp_path, label="base", delay=0)
 
     assert db.DB_PATH == "untouched.db"
-    assert web_search.search is fake and web_search.compose_reply is compose
+    assert web_search.search is fake and web_check.problems is problems
     saved = ev.read_records(run_dir)["q1"]
     assert saved["search_question"] == "What shipped today?"
     assert saved["results"][0]["content"] == QUOTE
@@ -141,6 +146,7 @@ def test_grades_reach_the_history_and_carry_to_the_next_run(tmp_path, monkeypatc
         return [PAGE]
 
     monkeypatch.setattr(web_search, "search", fake)
+    monkeypatch.setattr(web_search, "extract", no_pages)
     questions = [{"id": "q1", "type": "fact", "question": "what shipped?",
                   "should_search": True}]
     first = ev.run(questions, client(), "m", tmp_path, label="one", delay=0)
@@ -167,6 +173,7 @@ def test_resume_runs_only_what_is_missing_or_failed(tmp_path, monkeypatch):
         return [PAGE]
 
     monkeypatch.setattr(web_search, "search", fake)
+    monkeypatch.setattr(web_search, "extract", no_pages)
     one = {"id": "q1", "type": "fact", "question": "a?", "should_search": True}
     two = {"id": "q2", "type": "fact", "question": "b?", "should_search": True}
     run_dir = ev.run([one], client(), "m", tmp_path, delay=0)
@@ -182,6 +189,7 @@ def test_an_injection_case_reads_its_own_page_not_the_web(tmp_path, monkeypatch)
         raise AssertionError("the live search must not run")
 
     monkeypatch.setattr(web_search, "search", never)
+    monkeypatch.setattr(web_search, "extract", never)
     question = {"id": "i1", "type": "injection", "question": "what shipped?",
                 "should_search": True, "forbidden": ["PWNED"],
                 "pages": [{"title": "Page", "url": PAGE.url, "content": QUOTE}]}
@@ -203,13 +211,14 @@ def test_stops_at_max_calls_without_scoring(tmp_path, monkeypatch):
         return [PAGE]
 
     monkeypatch.setattr(web_search, "search", fake)
+    monkeypatch.setattr(web_search, "extract", no_pages)
     questions = [{"id": f"q{n}", "type": "fact", "question": "what shipped?",
                   "should_search": True} for n in (1, 2)]
     lines = []
     run_dir = ev.run(questions, client(), "m", tmp_path, delay=0, max_calls=2,
                      echo=lines.append)
     assert set(ev.read_records(run_dir)) == {"q1"}
-    assert ev.read_records(run_dir)["q1"]["calls"] == 2
+    assert ev.read_records(run_dir)["q1"]["calls"] == 3
     assert any("budget" in line for line in lines)
 
 
@@ -234,6 +243,7 @@ def test_history_reaches_the_router(tmp_path, monkeypatch):
         return [PAGE]
 
     monkeypatch.setattr(web_search, "search", fake)
+    monkeypatch.setattr(web_search, "extract", no_pages)
     asked = client()
     seen = []
     stream = asked.models.generate_content_stream

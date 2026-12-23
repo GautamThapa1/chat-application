@@ -93,7 +93,8 @@ def shipped_prompts() -> dict[str, tuple[str, str]]:
         configs = {
             "router": [supervisor.router_config(True)],
             "router with documents": [supervisor.router_config(True, True)],
-            "web reader": [web.READER_CONFIG],
+            "web writer": [web.WRITER_CONFIG],
+            "web repair": [web.REPAIR_CONFIG],
             "journal reader": [journal_question.READER_CONFIG],
             "memory check": [memory_check.CHECK_CONFIG],
             "memory rewrite": [supervisor.MEMORY_REWRITE_CONFIG],

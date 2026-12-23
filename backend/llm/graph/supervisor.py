@@ -118,6 +118,7 @@ _QUERY_FIELDS = ("period", "start", "end", "category", "topic", "follow_up")
 _TRACKER_QUERY_FIELDS = ("period", "start", "end", "category", "unit")
 _BOOK_QUERY_FIELDS = ("period", "start", "end")
 _TASK_QUERY_FIELDS = ("show",)
+_WEB_QUERY_FIELDS = ("queries",)
 
 
 def prompt_sections(prompt: str) -> dict[str, str]:
@@ -231,8 +232,25 @@ TRANSFERS = [
             required=["instruction"],
         ),
     ),
-    _transfer(WEB, "look up current information on the web; the instruction is "
-                   "one self-contained search question with no private details"),
+    types.FunctionDeclaration(
+        name=f"transfer_to_{WEB}",
+        description="Hand the request to the web specialist, which searches the web, "
+                    "reads the best pages and writes the answer.",
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={
+                "instruction": types.Schema(
+                    type="STRING",
+                    description="The whole question, complete on its own, with the form the "
+                                "user asked for and no private details."),
+                "queries": types.Schema(
+                    type="ARRAY", items=types.Schema(type="STRING"), min_items=1, max_items=3,
+                    description="Search queries: one for a simple question, two or three when "
+                                "it compares things or has several parts. No private details."),
+            },
+            required=["instruction", "queries"],
+        ),
+    ),
 ]
 
 
@@ -666,11 +684,11 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         elif agent in ROUTABLE:
             instruction = str((call.args or {}).get("instruction", "")).strip()
             step = {"agent": agent, "instruction": instruction}
-            if agent in (QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST):
+            if agent in (QUESTION, TRACKER_QUESTION, BOOK_QUESTION, TASK_LIST, WEB):
                 args = call.args or {}
                 fields = {QUESTION: _QUERY_FIELDS, TRACKER_QUESTION: _TRACKER_QUERY_FIELDS,
                           BOOK_QUESTION: _BOOK_QUERY_FIELDS,
-                          TASK_LIST: _TASK_QUERY_FIELDS}[agent]
+                          TASK_LIST: _TASK_QUERY_FIELDS, WEB: _WEB_QUERY_FIELDS}[agent]
                 step["query"] = {name: args[name] for name in fields if name in args}
             route.append(step)
     if calls and not route:

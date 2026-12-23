@@ -1,0 +1,441 @@
+"""Checking a written web answer against its pages, and showing it.
+
+`problems` compares the facts code can see: every number (and month) must be in
+a page the sentence cites, every name in some page read. It cannot see a
+changed meaning, such as a dropped "not". `without` removes what failed, and
+`render` turns `[n]` into the only links a reply can hold: the search's own.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date
+from urllib.parse import urlsplit
+
+from backend.llm import web_search
+from backend.llm.web_evidence import Source
+
+_MONTHS = web_search.MONTHS
+_MONTH_OF = {name[:length]: number for number, name in enumerate(_MONTHS, 1)
+             for length in (3, 4, len(name))}
+_NUMBER_WORDS = web_search.NUMBER_WORDS
+_SCALES = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12, "mn": 1e6,
+           "bn": 1e9, "tn": 1e12, "K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
+_NUMBER = re.compile(
+    r"\d[\d,]*(?:\.\d+)*(?:(?:[\s-]?(?:thousand|million|billion|trillion|mn|bn|tn)|[KMBT])\b)?|\d")
+_ISO_DATE = re.compile(r"\b\d{4}-(\d\d)-\d\d")
+_SLASH_DATE = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.]\d{2,4}\b")
+_MONTH_NAMES = "|".join(sorted(_MONTH_OF, key=len, reverse=True))
+_DATED_MONTH = re.compile(
+    rf"(?i)\b({_MONTH_NAMES})\.?,?\s+\d|\d(?:st|nd|rd|th)?\s+({_MONTH_NAMES})\b")
+_NAME = re.compile(r"[^\W\d_][\w'’]*(?:[.&][A-Za-z]\w*)*")
+# Written with a capital without naming anything.
+_ORDINARY = web_search.STARTERS | frozenset(_MONTH_OF) | frozenset("""
+i i'm i've ok yes no not free paid note step steps option options version versions pros cons
+about above almost approximately around below exactly nearly over roughly under up
+monday tuesday wednesday thursday friday saturday sunday
+""".split())
+_SAME = {"united states": ("u.s.", "us", "usa", "u.s"), "united kingdom": ("u.k.", "uk", "u.k"),
+         "european union": ("eu",), "united nations": ("un",)}
+
+_MARK = re.compile(r"\[(\d{1,3})\]")
+_MARK_LIST = re.compile(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})+)\]")
+_LEAD = re.compile(r"\s*(?:(?:[-*+]|\d{1,3}[.)])\s+|>\s*)*")
+_HEADING = re.compile(r"\s*#{1,6}\s")
+_TABLE_RULE = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")
+_FENCE = re.compile(r"\s*(?:```|~~~)")
+_CODE_SPAN = re.compile(r"`([^`\n]+)`")
+_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"`|)>]+|\bwww\.\S+")
+# The end of a sentence, with the marks that follow it.
+_END = re.compile(r"[.!?][\"'”’)*_]*(?:\s*\[\d{1,3}\])*(?=\s+[^\s\[]|\s*$)")
+_ABBREVIATION = re.compile(
+    r"(?:\b[A-Za-z]|\b(?:Dr|Mr|Mrs|Ms|St|vs|No|Inc|Ltd|Co|Corp|approx|Jr|Sr|etc))\.$")
+
+
+@dataclass(frozen=True)
+class Problem:
+    sentence: str
+    reason: str
+
+
+@dataclass
+class _Line:
+    kind: str  # text, table, head (of a table), rule, heading, code, fence or blank
+    lead: str  # the bullet or number before the first sentence
+    parts: list[str]
+    block: int  # lines next to each other share one
+
+    def text(self) -> str:
+        return self.lead + " ".join(self.parts)
+
+
+def _sentences(text: str) -> list[str]:
+    parts, start = [], 0
+    for end in _END.finditer(text):
+        if _ABBREVIATION.search(text[start:end.start() + 1]):
+            continue
+        parts.append(text[start:end.end()].strip())
+        start = end.end()
+    return [part for part in (*parts, text[start:].strip()) if part]
+
+
+def _lines(answer: str) -> list[_Line]:
+    answer = _MARK_LIST.sub(
+        lambda m: "".join(f"[{n}]" for n in re.findall(r"\d+", m[1])), answer)
+    lines, block, code = [], 0, False
+    for raw in answer.strip().splitlines():
+        raw = raw.rstrip()
+        if _FENCE.match(raw):
+            code = not code
+            lines.append(_Line("fence", raw, [], block))
+        elif code:
+            lines.append(_Line("code", "", [raw], block))
+        elif not raw.strip():
+            block += 1
+            lines.append(_Line("blank", "", [], block))
+        elif _HEADING.match(raw):
+            lines.append(_Line("heading", raw, [], block))
+        elif raw.lstrip().startswith("|"):
+            if _TABLE_RULE.fullmatch(raw):
+                if lines and lines[-1].kind == "table":
+                    lines[-1].kind = "head"
+                lines.append(_Line("rule", raw, [], block))
+            else:
+                lines.append(_Line("table", "", [raw], block))
+        else:
+            lead = _LEAD.match(raw)[0]
+            lines.append(_Line("text", lead, _sentences(raw[len(lead):]), block))
+    if code:
+        lines.append(_Line("fence", "```", [], block))
+    return lines
+
+
+# --- facts --------------------------------------------------------------------
+
+def _number(token: str) -> tuple[str, float | None, bool]:
+    """(the number as written, its value if it is one, whether it has a scale)."""
+    digits = re.match(r"\d[\d,]*(?:\.\d+)*", token)[0]
+    scale = _SCALES.get(token[len(digits):].strip(" -\u00a0"))
+    plain = re.sub(r"\.00$", "", digits.replace(",", "").rstrip(","))
+    plain = plain.lstrip("0") or "0" if "." not in plain else plain
+    value = float(plain) if plain.count(".") <= 1 else None
+    if scale and value is not None:
+        return f"{value * scale:.0f}", value * scale, True
+    return plain, value, False
+
+
+class _Facts:
+    """The numbers, months and words of some page text."""
+
+    def __init__(self, text: str):
+        found = [_number(token) for token in _NUMBER.findall(text)]
+        self.numbers = {plain for plain, _, _ in found}
+        self.values = [value for _, value, _ in found if value is not None]
+        self.words = set(re.findall(r"[^\W_]+", _plain(text)))
+        self.numbers |= {str(n) for word, n in _NUMBER_WORDS.items() if word in self.words}
+        self.months = {_MONTH_OF[w] for w in self.words if w in _MONTH_OF}
+        self.months |= {int(m) for m in _ISO_DATE.findall(text)}
+        for pair in _SLASH_DATE.findall(text):
+            self.months |= {int(n) for n in pair}
+
+    def add_date(self, when: date | None) -> None:
+        if when:
+            self.numbers |= {str(when.day), str(when.year)}
+            self.months.add(when.month)
+
+    def has_number(self, token: str, percent: bool) -> bool:
+        plain, value, scaled = _number(token)
+        if plain in self.numbers:
+            return True
+        year = re.fullmatch(r"(?:19|20)\d\d", plain)
+        if value is None or year or not (value >= 100 or scaled or percent):
+            return False  # a small number or a version must be written the same
+        if scaled:
+            return any(abs(v - value) <= value * 0.05 for v in self.values)
+        if "." in plain:
+            places = len(plain.split(".")[1])
+        else:
+            places = -(len(plain) - len(plain.rstrip("0")))
+        return any(round(v, places) == value for v in self.values)
+
+
+def _plain(text: str) -> str:
+    """For comparing words: lower case, no accents, no possessive."""
+    text = unicodedata.normalize("NFD", web_search.normal(text)).replace("'s", " ")
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def _known_words(text: str) -> set[str]:
+    words = set(re.findall(r"[^\W_]+", _plain(text)))
+    low = f" {_plain(text)} "
+    for name, short in _SAME.items():
+        if any(re.search(rf"(?<!\w){re.escape(s)}(?!\w)", low) for s in short):
+            words.update(name.split())
+        if name in low:
+            words.update(s for s in short)
+    return words
+
+
+def _spelled_out(claim: str, pages: str) -> set[str]:
+    """Words of the claim that write out an abbreviation in the pages."""
+    words, found = _NAME.findall(claim), set()
+    for short in re.findall(r"\b[A-Z]{2,6}\b", pages):
+        for start in range(len(words) - len(short) + 1):
+            run = words[start:start + len(short)]
+            if "".join(word[0] for word in run) == short:
+                found.update(web_search.normal(word) for word in run)
+    return found
+
+
+def _names(text: str) -> Iterable[str]:
+    """Capitalised words that name something. A first word counts only before
+    another capital or a number, since every first word has a capital."""
+    text = re.sub(r"\*\*[^*\n]{1,60}:\*\*|\*\*[^*\n]{1,60}\*\*:", ". ", text)  # a label
+    for piece in re.split(r"[.!?:;|]\s+|\|", _MARK.sub("", text)):
+        words = list(_NAME.finditer(piece))
+        for index, word in enumerate(words):
+            if not word[0][0].isupper() or word[0].casefold() in _ORDINARY:
+                continue
+            opens = not re.search(r"\w", piece[:word.start()])
+            after = piece[word.end():].lstrip()
+            if opens and not re.match(r"[A-Z0-9]", after):
+                continue
+            yield word[0]
+
+
+def _site(host: str) -> str:
+    """example.com for docs.example.com; example.co.uk for www.example.co.uk."""
+    labels = host.lower().rstrip(".").split(".")
+    short = len(labels) > 2 and len(labels[-2]) <= 3 and len(labels[-1]) == 2
+    return ".".join(labels[-3:] if short else labels[-2:])
+
+
+def _squeezed(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _code_allowed(line: str, sources: list[Source]) -> bool:
+    """A command is shown only if a page gives it: its first two words, and any
+    address in it, which must also be on that page's own site."""
+    line = _squeezed(line)
+    if not line or line.startswith("#") and not _URL.search(line):
+        return True
+    start = " ".join(line.removeprefix("$ ").split(" ")[:2])
+    holding = [s for s in sources if start in _squeezed(s.text)]
+    for address in _URL.findall(line):
+        host = urlsplit(address if "://" in address else f"//{address}").hostname or ""
+        holding = [s for s in holding if address in s.text
+                   and _site(host) == _site(urlsplit(s.url).hostname or "")]
+    return bool(holding)
+
+
+def _strip_code(text: str) -> str:
+    return _CODE_SPAN.sub(" ", text)
+
+
+def problems(answer: str, sources: list[Source], question: str, today: date) -> list[Problem]:
+    """The sentences, table rows and code lines whose facts the pages lack."""
+    known = {source.n: source for source in sources}
+    asked = _Facts(question)
+    asked.add_date(today)
+    facts: dict[int, _Facts] = {}
+    for source in sources:
+        facts[source.n] = _Facts(f"{source.title}\n{source.text}")
+        facts[source.n].add_date(web_search.published_on(source.published))
+    everything = " ".join([question, *(
+        f"{s.title} {s.text} {re.sub(r'[.-]', ' ', urlsplit(s.url).hostname or '')}"
+        for s in sources)])
+    words = _known_words(everything)
+
+    lines = _lines(answer)
+    all_marks = [int(n) for line in lines for part in line.parts for n in _MARK.findall(part)]
+    found = []
+    for line in lines:
+        if line.kind == "code":
+            found += [Problem(part, "no page gives this command") for part in line.parts
+                      if not _code_allowed(part, sources)]
+        if line.kind not in ("text", "table"):
+            continue
+        around = [part for other in lines if other.block == line.block
+                  and (other.kind == line.kind == "table" or other is line)
+                  for part in other.parts]
+        for part in line.parts:
+            reason = _why_not(part, _marks_for(part, around) or all_marks, known, facts,
+                              asked, words, everything, sources)
+            if reason:
+                found.append(Problem(part, reason))
+    return found
+
+
+def _marks_for(part: str, around: list[str]) -> list[int]:
+    """The pages a sentence rests on: its own marks, else the next ones in its
+    paragraph (or table), else the ones before it."""
+    own = _MARK.findall(part)
+    at = around.index(part)
+    for other in ([] if own else [*around[at + 1:], *reversed(around[:at])]):
+        own = _MARK.findall(other)
+        if own:
+            break
+    return [int(n) for n in own]
+
+
+def _why_not(part, marks, known, facts, asked, words, everything, sources) -> str:
+    if any(int(n) not in known for n in _MARK.findall(part)):
+        return "it cites a page that does not exist"
+    for code in _CODE_SPAN.findall(part):
+        if _URL.search(code) and not _code_allowed(code, sources):
+            return "no page gives this address"
+    text = _MARK.sub("", _strip_code(part))
+    pages = [facts[n] for n in marks if n in facts]
+    for match in _NUMBER.finditer(text):
+        percent = text[match.end():].lstrip().startswith(("%", "percent"))
+        if not any(p.has_number(match[0], percent) for p in (*pages, asked)):
+            return f"{match[0].strip()} is not in the pages it cites" if pages else (
+                "it states a number and cites no page")
+    for before, after in _DATED_MONTH.findall(text):
+        month = _MONTH_OF[(before or after).lower()]
+        if not any(month in p.months for p in (*pages, asked)):
+            return f"{(before or after)} is not in the pages it cites"
+    for name in _names(text):
+        parts = re.findall(r"[^\W_]+", _plain(name))
+        if not all(_has_word(word, words) for word in parts) and (
+                web_search.normal(name) not in _spelled_out(text, everything)):
+            return f"{name} is in none of the pages"
+    return ""
+
+
+def _has_word(word: str, words: set[str]) -> bool:
+    """The word, or its plain singular or plural."""
+    return bool({word, word.removesuffix("s"), f"{word}s"} & words) or len(word) == 1
+
+
+# --- removing and showing -----------------------------------------------------
+
+def without(answer: str, found: list[Problem]) -> str:
+    """The answer without these sentences, and without what that leaves empty."""
+    bad = {problem.sentence for problem in found}
+    lines = _lines(answer)
+    kept = []
+    for line in lines:
+        parts = [part for part in line.parts if part not in bad]
+        if line.parts and not parts:
+            continue
+        kept.append(_Line(line.kind, line.lead, parts, line.block))
+    while True:
+        smaller = [line for index, line in enumerate(kept) if not _empty(kept, index)]
+        if len(smaller) == len(kept):
+            break
+        kept = smaller
+    text = "\n".join(line.text() for line in kept)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _empty(lines: list[_Line], index: int) -> bool:
+    """A heading, lead-in, table head or code fence with nothing left under it."""
+    line = lines[index]
+    after = next((other for other in lines[index + 1:] if other.kind != "blank"), None)
+    if line.kind == "heading":
+        level = len(line.lead.split()[0])
+        return after is None or (
+            after.kind == "heading" and len(after.lead.split()[0]) <= level)
+    if line.kind == "rule":
+        return after is None or after.kind != "table"
+    if line.kind == "head":
+        return after is None or after.kind != "rule"
+    if line.kind == "fence":  # an opening fence right before its closing one
+        fences = [n for n, other in enumerate(lines) if other.kind == "fence"]
+        at = fences.index(index)
+        pair = fences[at + 1] if at % 2 == 0 and at + 1 < len(fences) else (
+            fences[at - 1] if at % 2 else None)
+        return pair is None or abs(pair - index) == 1
+    if line.kind == "text" and line.parts and re.search(
+            r":[*_]*(?:\s*\[\d+\])*$", line.parts[-1]):
+        return after is None or after.kind == "heading"
+    return False
+
+
+def marks(text: str) -> list[int]:
+    return [int(n) for n in _MARK.findall(text)]
+
+
+def statements(answer: str) -> list[str]:
+    """The sentences, list items and table rows, as `problems` names them."""
+    return [part for line in _lines(answer) if line.kind in ("text", "table")
+            for part in line.parts]
+
+
+def cites(answer: str, sources: list[Source]) -> bool:
+    known = {source.n for source in sources}
+    return any(n in known for n in marks(answer))
+
+
+def _clean(text: str) -> str:
+    """Prose with nothing that could become a link, an image or HTML."""
+    text = re.sub(r"\[([^\]\n]*)\]\([^)\n]*\)", lambda m: (
+        f"[{m[1]}]" if m[1].isdigit() else m[1]), text)
+    text = re.sub(r"\\(?![|*_])", "", text)
+    text = re.sub(r"&(?=#?\w+;)", "and", text)
+    text = re.sub(r"<(?:(?i:https?|mailto|www)[^>\n]*|/?[A-Za-z!][^>\n]*)>", "", text)
+    text = web_search.clean_text(text)
+    text = re.sub(r"[<~`]", "", text)
+    text = re.sub(r"!+(?=\s*\[)", "", text)
+    return re.sub(r"^\s*\[[^\]\n]+\]:.*$", "", text)
+
+
+def _clean_keeping_code(text: str, sources: list[Source]) -> str:
+    pieces, at = [], 0
+    for span in _CODE_SPAN.finditer(text):
+        pieces.append(_clean_piece(text[at:span.start()]))
+        if not _URL.search(span[1]) or _code_allowed(span[1], sources):
+            pieces.append(span[0])
+        at = span.end()
+    pieces.append(_clean_piece(text[at:]))
+    return "".join(pieces)
+
+
+def _clean_piece(text: str) -> str:
+    """`_clean`, keeping the spaces around a piece."""
+    if not text.strip():
+        return text
+    before = text[:len(text) - len(text.lstrip())]
+    after = text[len(text.rstrip()):]
+    return f"{before}{_clean(text)}{after}"
+
+
+def render(answer: str, sources: list[Source], trusted, dated: bool) -> str:
+    """The reply to show and save: `[n]` becomes a numbered badge, in the order
+    cited; the same page cited by sentences in a row gets one badge."""
+    known = {source.n: source for source in sources}
+    shown: dict[str, int] = {}
+
+    def cite(match: re.Match) -> str:
+        source = known.get(int(match[1]))
+        if source is None:
+            return ""
+        number = shown.setdefault(source.url, len(shown) + 1)
+        return web_search.citation(source, number, trusted, dated)
+
+    out = []
+    for line in _lines(answer):
+        if line.kind == "code":
+            if _code_allowed(line.parts[0], sources):
+                out.append(line.parts[0])
+            continue
+        if line.kind == "fence":
+            language = re.fullmatch(r"\s*(?:```|~~~)\s*(\w{0,12})\s*", line.lead)
+            out.append(f"```{language[1] if language else ''}")
+            continue
+        parts = list(line.parts)
+        for index in range(len(parts) - 1):
+            marks = _MARK.findall(parts[index])
+            if marks and marks == _MARK.findall(parts[index + 1]):
+                parts[index] = _MARK.sub("", parts[index]).rstrip()
+        text = _clean_keeping_code(line.lead + " ".join(parts), sources)
+        text = _MARK.sub(lambda m: m[0] if int(m[1]) in known else "", text)
+        text = re.sub(r"(?<=\S)[ \t]+(?=[.,;:!?)](?:\s|$))", "", text)
+        text = re.sub(r"(?<=\S)[ \t]{2,}", " ", text)
+        out.append(_MARK.sub(cite, text.rstrip()))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
