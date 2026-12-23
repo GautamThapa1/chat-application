@@ -34,7 +34,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from backend.generated import chat_pb2, records_pb2
-from backend.llm import gemini_errors, runner
+from backend.llm import api_keys, gemini_errors, runner
 from backend.llm.turn_control import TurnControl, TurnStopped
 from backend.llm.usage import TurnUsage, metered
 from backend.orchestrator import proposals
@@ -105,6 +105,8 @@ def startup_summary() -> str:
         f"model={os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')} "
         f"embeddings={embedding_model()} "
         f"max_input_tokens={os.getenv('GEMINI_MAX_INPUT_TOKENS', '24000')} "
+        f"gemini_keys={len(api_keys.from_env('GEMINI_API_KEY'))} "
+        f"tavily_keys={len(api_keys.from_env('TAVILY_API_KEY'))} "
         f"web_search={on('TAVILY_API_KEY')} push={on('VAPID_PRIVATE_KEY', 'VAPID_SUBJECT')}"
     )
 

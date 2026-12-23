@@ -77,6 +77,10 @@ Create a `.env` file in the project root:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
+# Optional spare keys, used when the one before reaches its limit:
+# GEMINI_API_KEY1=
+# GEMINI_API_KEY2=
+# TAVILY_API_KEY1=
 GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001
 GEMINI_MAX_INPUT_TOKENS=24000
@@ -207,7 +211,8 @@ The search queries, written by the model, are sent to Tavily.
 |---|---|---|
 | `TAVILY_API_KEY` | none | Secret. Without it, web questions answer "Web search is unavailable right now." |
 | `WEB_SEARCH_DAILY_LIMIT` | `20` | Web questions per user per UTC day |
-| `WEB_SEARCH_MONTHLY_LIMIT` | `900` | Tavily credits for all users per UTC month (the free plan has 1,000). A web question uses 2 to 6: one per search, one for reading the pages |
+| `TAVILY_API_KEY1`, `TAVILY_API_KEY2` | none | Secret, optional. Used when the key before is refused (rate limit, or its credits are used up) |
+| `WEB_SEARCH_MONTHLY_LIMIT` | `900` | Tavily credits for all users per UTC month and per key: two keys double it (the free plan has 1,000 each). A web question uses 2 to 6: one per search, one for reading the pages |
 | `WEB_SEARCH_USER_MONTHLY_LIMIT` | `100` | Web questions per user per UTC month |
 | `WEB_SEARCH_MAX_RESULTS` | `5` | Results read per search (1 to 10) |
 | `WEB_SEARCH_TRUSTED_DOMAINS` | built-in list | Comma-separated domains preferred in searches and labelled trusted (replaces the list in `web_search.py`) |

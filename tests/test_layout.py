@@ -84,6 +84,7 @@ ALLOWED = {
     # RAG makes its own embeddings, so it may use those two parts of the library.
     "backend.rag": ("backend.sqlcipher", "backend.internal_auth", "backend.db_backup",
                     "backend.generated", "backend.llm.embeddings", "backend.llm.chunking",
+                    "backend.llm.gemini_keys", "backend.llm.api_keys",
                     "backend.text_match"),
     "backend.orchestrator": ("backend.generated", "backend.llm"),
 }

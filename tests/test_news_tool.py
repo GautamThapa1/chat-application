@@ -143,6 +143,7 @@ def test_news_agent_prompt_requires_numbered_citations():
 
 
 def test_router_offers_news_only_when_a_feed_is_configured(user, monkeypatch):
+    monkeypatch.setenv("WEATHER_ENABLED", "0")  # an evaluation helper may have set it
     monkeypatch.delenv("NEWS_FEEDS", raising=False)
     assert supervisor.news_transfers() == []
     assert supervisor.router_lines(False, False) == supervisor.agent_prompt("router")

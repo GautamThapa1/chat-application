@@ -933,8 +933,16 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `websocket.py` and `chatStore.js`, and 4,000,000 bytes also in `chatStore.js`, so the env var alone
   does not change them.
 - **Web search:** `TAVILY_API_KEY` (secret), `WEB_SEARCH_DAILY_LIMIT` (20 per user),
-  `WEB_SEARCH_MONTHLY_LIMIT` (900 Tavily **credits**, 2 to 6 a question; the others count questions), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
+  `WEB_SEARCH_MONTHLY_LIMIT` (900 Tavily **credits** for each Tavily key set, 2 to 6 a question; the others count questions), `WEB_SEARCH_USER_MONTHLY_LIMIT` (100 per user),
   `WEB_SEARCH_MAX_RESULTS` (5), `WEB_SEARCH_TRUSTED_DOMAINS`.
+- **Spare keys** ([api_keys.py](backend/llm/api_keys.py), [gemini_keys.py](backend/llm/gemini_keys.py)):
+  `GEMINI_API_KEY1`, `GEMINI_API_KEY2` (web app and rag) and `TAVILY_API_KEY1`, `TAVILY_API_KEY2` (web app;
+  only the first is in `compose.yaml` and `render.yaml`), all optional. A key refused for a limit or as wrong
+  rests (a daily Gemini limit until midnight Pacific, per model; others a minute or an hour) and the same
+  call goes to the next key; an answer that has begun keeps its key. Rests are in memory, per process. If every
+  key is refused the caller sees the 429 as before. Only a Gemini key of another **project** adds quota.
+  Logs name the setting, never the key. `evaluate_web_search.py` switches keys too; the other scripts
+  use `GEMINI_API_KEY` alone.
 - **Weather:** `WEATHER_ENABLED` (`0` in code, `1` in `compose.yaml` and `render.yaml`; web app only).
 - **News:** `NEWS_FEEDS` (up to three `http`/`https` URLs, space or comma separated, empty = off; more is refused at startup),
   `NEWS_RUN_AT` (`06:00`), `NEWS_TIMEZONE` (else `LOG_TIMEZONE`, else `UTC`), `NEWS_RETENTION_DAYS`

@@ -9,10 +9,10 @@ import signal
 from pathlib import Path
 
 from dotenv import load_dotenv
-from google import genai
 from google.genai import types
 
 from backend import db_backup
+from backend.llm.gemini_keys import client as gemini_client
 from backend.llm.embeddings import (
     DOCUMENT_TASK_TYPE,
     QUERY_TASK_TYPE,
@@ -75,8 +75,7 @@ async def main() -> None:
     await asyncio.to_thread(store.init_db)
     backups = [backup, await asyncio.to_thread(_open_files)]
     host, _, port = os.getenv("RAG_BIND", "127.0.0.1:50054").rpartition(":")
-    gemini = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
-                          http_options=types.HttpOptions(timeout=20_000))
+    gemini = gemini_client(types.HttpOptions(timeout=20_000))
     model = embedding_model()
     index = vectors.from_env(model)
     worker = IndexWorker(index, lambda text: embed_text(

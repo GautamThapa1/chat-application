@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import grpc
-from google import genai
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,7 +25,7 @@ from shared_common.common.log import setup_logging  # noqa: E402
 # At import, before uvicorn's first startup line, so every line uses our format.
 setup_logging("orchestrator")
 
-from backend.llm import ports
+from backend.llm import gemini_keys, ports
 from backend.orchestrator import admin, turns
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator import proposals, records_client
@@ -91,10 +90,9 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     # library's ports run in worker threads, so they use a synchronous channel.
     sync_channel = grpc.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS)
     sync_stub = chat_pb2_grpc.ChatServiceStub(sync_channel)
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
+    if not os.getenv("GEMINI_API_KEY"):
         raise RuntimeError("Set GEMINI_API_KEY: the web app runs the chat turns.")
-    gemini_client = genai.Client(api_key=api_key, http_options=turns.build_http_options())
+    gemini_client = gemini_keys.client(turns.build_http_options())
     # Records holds notes, memories, tasks, journal entries, tracker records and
     # books (plan 2b); the library's ports and card answers run in threads.
     records_sync_channel = grpc.insecure_channel(

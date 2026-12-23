@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from backend.llm import web_weather
+from backend.llm import api_keys, web_weather
 
 SEARCH_URL = "https://api.tavily.com/search"
 EXTRACT_URL = "https://api.tavily.com/extract"
@@ -157,19 +157,40 @@ async def search(
     }
     if trusted:  # ranked first; other sites can still appear
         body.update(include_domains=list(trusted), include_domains_mode="prefer")
-    headers = {"Authorization": f"Bearer {api_key}"}
     async with httpx.AsyncClient(transport=transport, timeout=TIMEOUT_SECONDS) as client:
         if time_range:
-            found = await _post(client, {**body, "time_range": time_range}, headers)
+            found = await _post(client, {**body, "time_range": time_range}, api_key)
             if found:
                 return found[:max_results]
-        return (await _post(client, body, headers))[:max_results]
+        return (await _post(client, body, api_key))[:max_results]
 
 
-async def _post(client, body: dict, headers: dict) -> list[Result]:
+# What each refusal means for the key, and how long it is no use: too many
+# requests, the plan's credits used up (they come back monthly), a wrong key.
+_REFUSED = {429: 60, 432: 3600, 433: 3600, 401: 3600, 403: 3600}
+
+
+def keys_for(api_key: str) -> list[tuple[str, str]]:
+    """The key, and the spare ones if it is one of this app's settings."""
+    keys = api_keys.from_env("TAVILY_API_KEY")
+    return keys if api_key in dict(keys).values() else [("TAVILY_API_KEY", api_key)]
+
+
+async def _send(client, url: str, body: dict, api_key: str) -> httpx.Response:
+    """The answer of the first key that is not refused, else the last refusal."""
+    for setting, key in api_keys.in_order(keys_for(api_key)):
+        response = await client.post(url, json=body, headers={"Authorization": f"Bearer {key}"})
+        if response.status_code not in _REFUSED:
+            break
+        api_keys.rest(setting, key, _REFUSED[response.status_code],
+                      f"HTTP {response.status_code}")
+    return response
+
+
+async def _post(client, body: dict, api_key: str) -> list[Result]:
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            response = await client.post(SEARCH_URL, json=body, headers=headers)
+            response = await _send(client, SEARCH_URL, body, api_key)
         except httpx.TransportError as exc:
             if attempt < ATTEMPTS:
                 continue
@@ -239,8 +260,7 @@ async def extract(urls: list[str], query: str, api_key: str, transport=None) -> 
     try:
         async with httpx.AsyncClient(
                 transport=transport, timeout=EXTRACT_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                EXTRACT_URL, json=body, headers={"Authorization": f"Bearer {api_key}"})
+            response = await _send(client, EXTRACT_URL, body, api_key)
         items = response.json()["results"] if response.status_code == 200 else []
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return {}

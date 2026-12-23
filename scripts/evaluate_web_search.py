@@ -34,14 +34,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.llm import web_check, web_evidence, web_search
+from backend.llm import api_keys, gemini_keys, web_check, web_evidence, web_search
 from backend.chat import db as _chat_db  # noqa: E402
 from backend.orchestrator.turns import time_context as _zone_time_context  # noqa: E402
 
@@ -202,8 +202,8 @@ def _recording(record: dict, pages):
 
 def _redact(text: str) -> str:
     for name in ("GEMINI_API_KEY", "TAVILY_API_KEY"):
-        if os.getenv(name):
-            text = text.replace(os.environ[name], f"<{name}>")
+        for setting, key in api_keys.from_env(name):
+            text = text.replace(key, f"<{setting}>")
     return text
 
 
@@ -290,7 +290,8 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
             record = await _ask(question, client, model, user_id)
             budget.spend(record["calls"])
             if is_quota_error(record["error"]) or any(
-                    "code=429" in warning for warning in record["warnings"]):
+                    warning.startswith("Web call") and "code=429" in warning  # every key
+                    for warning in record["warnings"]):
                 echo("Stopped: the Gemini quota is used up. Finish later with --resume.")
                 return
             with open(run_dir / "records.jsonl", "a") as handle:
@@ -470,21 +471,18 @@ def main(argv=None) -> None:
             print(" | ".join(f"{k}={v}" for k, v in row.items() if v))
         return
 
-    from google import genai
-
     from backend.chat.main import apply_env_settings
     from backend.orchestrator.turns import build_http_options
 
     apply_env_settings()
-    key = os.getenv("GEMINI_API_KEY")
-    if not key:
+    if not api_keys.from_env("GEMINI_API_KEY"):
         raise SystemExit("Set GEMINI_API_KEY before running the evaluation.")
     questions = load_questions()
     if args.resume and not (args.only or args.limit or args.core):
         questions = _saved_questions(args.resume)
     questions = choose(questions, core=args.core, only=args.only, limit=args.limit)
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-    with genai.Client(api_key=key, http_options=build_http_options()) as client:
+    with closing(gemini_keys.client(build_http_options())) as client:
         run_dir = run(questions, client, model, label=args.label, delay=args.delay,
                       resume=args.resume, max_calls=args.max_calls,
                       echo=lambda line: print(line, flush=True))

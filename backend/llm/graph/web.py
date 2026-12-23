@@ -27,7 +27,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 
-from backend.llm import flow, gemini_errors, ports, web_check, web_evidence, web_search
+from backend.llm import api_keys, flow, gemini_errors, ports, web_check, web_evidence, web_search
 from backend.llm.graph import memory_check
 from backend.llm.graph.nodes import (
     _content_from_stream,
@@ -271,7 +271,8 @@ async def _reserve(app_context, credits: int, work: _Work, extra: bool = False) 
         ports.data().reserve_web_search,
         app_context["user_id"],
         _setting("WEB_SEARCH_DAILY_LIMIT", 20),
-        _setting("WEB_SEARCH_MONTHLY_LIMIT", 900),
+        _setting("WEB_SEARCH_MONTHLY_LIMIT", 900)  # a key
+        * max(1, len(api_keys.from_env("TAVILY_API_KEY"))),
         user_monthly_limit=_setting("WEB_SEARCH_USER_MONTHLY_LIMIT", 100),
         credits=credits, extra=extra,
     )
@@ -290,7 +291,7 @@ async def _reserve_more(app_context, work: _Work) -> bool:
 
 async def _answer(question: str, asked_queries: Any, app_context: dict[str, Any],
                   work: _Work) -> str:
-    api_key = os.getenv("TAVILY_API_KEY", "").strip()
+    api_key = next((key for _, key in api_keys.from_env("TAVILY_API_KEY")), "")
     if not api_key:
         logger.warning("Web search unavailable: TAVILY_API_KEY is not set.")
         return UNAVAILABLE

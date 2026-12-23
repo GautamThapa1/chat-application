@@ -43,7 +43,7 @@ async def test_lifespan_initializes_and_cleans_up(monkeypatch):
     # Turns run in the web app (plan 3): a Gemini client and a sync chat channel.
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     fake_gemini = SimpleNamespace(aio=object(), close=Mock())
-    monkeypatch.setattr(main.genai, "Client", Mock(return_value=fake_gemini))
+    monkeypatch.setattr(main.gemini_keys, "client", Mock(return_value=fake_gemini))
     fake_sync_channel = SimpleNamespace(close=Mock())
     monkeypatch.setattr(main.grpc, "insecure_channel", Mock(return_value=fake_sync_channel))
     monkeypatch.setattr(main.ports, "set_default_records", Mock())

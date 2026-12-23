@@ -295,3 +295,15 @@ def test_a_quota_error_inside_the_web_step_stops_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(ev, "run_turn_async", limited)
     questions = [{"id": i, "type": "fact", "question": "q"} for i in "ab"]
     assert ev.read_records(ev.run(questions, client(), "m", tmp_path, delay=0)) == {}
+
+
+def test_a_spare_key_taking_over_does_not_stop_the_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def switched(question, *args, **kwargs):
+        ev.logging.getLogger("backend.llm.api_keys").warning(
+            "GEMINI_API_KEY refused (ClientError code=429 limit=day): resting 60 s")
+        yield ("chunk", "An answer.")
+    monkeypatch.setattr(ev, "run_turn_async", switched)
+    questions = [{"id": i, "type": "fact", "question": "q"} for i in "ab"]
+    assert len(ev.read_records(ev.run(questions, client(), "m", tmp_path, delay=0))) == 2
