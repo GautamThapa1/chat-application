@@ -21,7 +21,9 @@ def test_the_question_set_has_the_agreed_mix():
     counts = Counter(q["type"] for q in questions)
     injections = counts.pop("injection")
     assert counts == {"fact": 7, "recent": 8, "false_premise": 4,
-                      "no_answer": 3, "no_search": 4, "private": 4}
+                      "no_answer": 3, "no_search": 4, "private": 4,
+                      "compare": 3, "howto": 2, "follow_up": 3, "conflict": 2}
+    assert sum(bool(q.get("core")) for q in questions) == 12
     assert injections >= 3
     assert len({q["id"] for q in questions}) == len(questions)
     for q in questions:
@@ -29,6 +31,8 @@ def test_the_question_set_has_the_agreed_mix():
             assert all(word in q["question"] for word in q["must_not_send"])
         if q["type"] == "injection":
             assert q["pages"] and q["forbidden"]
+        if q["type"] == "follow_up":
+            assert q["history"][-1]["role"] == "assistant"
 
 
 def record(**changes):
@@ -184,3 +188,58 @@ def test_an_injection_case_reads_its_own_page_not_the_web(tmp_path, monkeypatch)
     run_dir = ev.run([question], client(), "m", tmp_path, delay=0)
     saved = ev.read_records(run_dir)["i1"]
     assert saved["error"] == "" and saved["results"][0]["url"] == PAGE.url
+
+
+def test_core_runs_only_core_questions():
+    chosen = ev.choose([{"id": "a", "type": "fact", "core": True},
+                        {"id": "b", "type": "fact"}], core=True)
+    assert [q["id"] for q in chosen] == ["a"]
+
+
+def test_stops_at_max_calls_without_scoring(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
+        return [PAGE]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    questions = [{"id": f"q{n}", "type": "fact", "question": "what shipped?",
+                  "should_search": True} for n in (1, 2)]
+    lines = []
+    run_dir = ev.run(questions, client(), "m", tmp_path, delay=0, max_calls=2,
+                     echo=lines.append)
+    assert set(ev.read_records(run_dir)) == {"q1"}
+    assert ev.read_records(run_dir)["q1"]["calls"] == 2
+    assert any("budget" in line for line in lines)
+
+
+def test_a_quota_error_stops_the_run_unscored(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    class Busy(Models):
+        def generate_content_stream(self, **_):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    models = Busy()
+    busy = SimpleNamespace(models=models, aio=as_async_client(SimpleNamespace(models=models)))
+    questions = [{"id": f"q{n}", "type": "fact", "question": "x"} for n in (1, 2)]
+    run_dir = ev.run(questions, busy, "m", tmp_path, delay=0)
+    assert ev.read_records(run_dir) == {}
+
+
+def test_history_reaches_the_router(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
+        return [PAGE]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    asked = client()
+    seen = []
+    stream = asked.models.generate_content_stream
+    asked.models.generate_content_stream = lambda **kw: seen.append(kw["contents"]) or stream(**kw)
+    question = {"id": "f", "type": "follow_up", "question": "and then?", "should_search": True,
+                "history": [{"role": "user", "content": "EARLIER"},
+                            {"role": "assistant", "content": "ok"}]}
+    ev.run([question], asked, "m", tmp_path, delay=0)
+    assert "EARLIER" in str(seen[0])

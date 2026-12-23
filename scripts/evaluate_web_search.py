@@ -53,6 +53,7 @@ def _time_context(user_id: int) -> str:
 from backend.llm.graph import web  # noqa: E402
 from backend.llm.runner import run_turn_async  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
+from scripts.eval_budget import Budget, is_quota_error  # noqa: E402
 
 QUESTIONS_PATH = Path(__file__).with_name("web_search_questions.json")
 RESULTS_DIR = ROOT / "eval_results"
@@ -82,6 +83,31 @@ def load_questions(path: Path = QUESTIONS_PATH) -> list[dict]:
     if len(set(ids)) != len(ids):
         raise ValueError("Question ids must be unique.")
     return questions
+
+
+def choose(questions: list[dict], *, core: bool = False, only: str | None = None,
+           limit: int | None = None) -> list[dict]:
+    if core:
+        questions = [q for q in questions if q.get("core")]
+    if only:
+        wanted = set(only.split(","))
+        questions = [q for q in questions if {q["id"], q["type"]} & wanted]
+    return questions[:limit] if limit else questions
+
+
+class _Counting:
+    """The async client, counting the model calls made through it."""
+
+    def __init__(self, aio):
+        self.calls, self._aio, self.models = 0, aio, self
+        self._models = aio.models
+
+    async def generate_content_stream(self, **kwargs):
+        self.calls += 1
+        return await self._models.generate_content_stream(**kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._models, name)
 
 
 # --- running -----------------------------------------------------------------
@@ -167,18 +193,19 @@ async def _ask(question: dict, client, model: str, user_id: int) -> dict:
         "search_question": "", "results": [], "sentences": [], "warnings": [],
         "reply": "", "error": "", "seconds": 0.0,
     }
-    started = time.monotonic()
+    started, aio = time.monotonic(), _Counting(client.aio)
     with _recording(record, question.get("pages")):
         try:
             control = TurnControl(time_context=_time_context(user_id))
             async for event in run_turn_async(
-                question["question"], client, client.aio, model, [], user_id,
+                question["question"], client, aio, model, question.get("history", []), user_id,
                 secrets.token_hex(8), control=control,
             ):
                 if event[0] == "chunk":
                     record["reply"] += event[1]
         except Exception as exc:  # one failed question must not lose the run
             record["error"] = _redact(f"{type(exc).__name__}: {exc}")[:300]
+    record["calls"] = aio.calls
     record["seconds"] = round(time.monotonic() - started, 1)
     return record
 
@@ -208,7 +235,7 @@ def _fingerprint() -> str:
 
 
 def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
-        resume=None, echo=lambda line: None) -> Path:
+        resume=None, echo=lambda line: None, max_calls=None) -> Path:
     """Ask each question, saving as it goes; return the run's folder."""
     if not os.getenv("TAVILY_API_KEY", "").strip():
         raise SystemExit("Set TAVILY_API_KEY before running the evaluation.")
@@ -230,11 +257,20 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
     asked = {q["id"]: q for q in _saved_questions(run_dir)} | {q["id"]: q for q in questions}
     (run_dir / "questions.json").write_text(json.dumps(list(asked.values()), indent=1))
 
+    budget = Budget(max_calls)
+
     async def ask_all(user_id):
         for index, question in enumerate(todo):
+            if not budget.allows():
+                echo(f"Stopped: the budget of {max_calls} model calls is spent.")
+                return
             if index and delay:
                 await asyncio.sleep(delay)  # free-tier rate limits
             record = await _ask(question, client, model, user_id)
+            budget.spend(record["calls"])
+            if is_quota_error(record["error"]):
+                echo("Stopped: the Gemini quota is used up. Finish later with --resume.")
+                return
             with open(run_dir / "records.jsonl", "a") as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             echo(f"[{index + 1}/{len(todo)}] {question['id']}: "
@@ -243,6 +279,7 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
 
     with _isolated_app() as user_id:
         asyncio.run(ask_all(user_id))
+    echo(f"Model calls: {budget.used}")
     _write_sheet(run_dir)
     report(run_dir)
     return run_dir
@@ -391,6 +428,8 @@ def main(argv=None) -> None:
     running.add_argument("--label", default="", help="what changed in this iteration")
     running.add_argument("--limit", type=int, help="only the first N of --only")
     running.add_argument("--only", help="comma-separated ids or types")
+    running.add_argument("--core", action="store_true", help="only the core questions")
+    running.add_argument("--max-calls", type=int, help="stop after this many Gemini calls")
     running.add_argument("--delay", type=float, default=8.0, help="seconds between questions")
     running.add_argument("--resume", type=Path, help="finish or retry an earlier run")
     commands.add_parser("report", help="total a graded run").add_argument("run_dir", type=Path)
@@ -415,17 +454,14 @@ def main(argv=None) -> None:
     if not key:
         raise SystemExit("Set GEMINI_API_KEY before running the evaluation.")
     questions = load_questions()
-    if args.resume and not (args.only or args.limit):
+    if args.resume and not (args.only or args.limit or args.core):
         questions = _saved_questions(args.resume)
-    if args.only:
-        wanted = set(args.only.split(","))
-        questions = [q for q in questions if {q["id"], q["type"]} & wanted]
-    if args.limit:
-        questions = questions[: args.limit]
+    questions = choose(questions, core=args.core, only=args.only, limit=args.limit)
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
     with genai.Client(api_key=key, http_options=build_http_options()) as client:
         run_dir = run(questions, client, model, label=args.label, delay=args.delay,
-                      resume=args.resume, echo=lambda line: print(line, flush=True))
+                      resume=args.resume, max_calls=args.max_calls,
+                      echo=lambda line: print(line, flush=True))
     _print_totals(report(run_dir))
     print(f"\nSaved in {run_dir}")
 
