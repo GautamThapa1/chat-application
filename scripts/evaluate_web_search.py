@@ -41,8 +41,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.chat.grpc_test_support import make_user
-from backend.chat import db  # noqa: E402
 from backend.llm import web_check, web_evidence, web_search
 from backend.chat import db as _chat_db  # noqa: E402
 from backend.orchestrator.turns import time_context as _zone_time_context  # noqa: E402
@@ -119,21 +117,20 @@ class _Counting:
 @contextmanager
 def _isolated_app():
     """A temporary database and test settings; everything is put back."""
+    from scripts.offline_evals import isolated  # it imports this module
+
     settings = {
         "DATABASE_KEY": secrets.token_hex(16),
         "WEB_SEARCH_DAILY_LIMIT": "10000", "WEB_SEARCH_MONTHLY_LIMIT": "10000",
         "WEB_SEARCH_USER_MONTHLY_LIMIT": "10000",
     }
     before = {name: os.environ.get(name) for name in settings}
-    path = db.DB_PATH
     with tempfile.TemporaryDirectory() as folder:
         os.environ.update(settings)
-        db.DB_PATH = str(Path(folder) / "eval.db")
         try:
-            db.init_db()
-            yield make_user("eval_user", secrets.token_hex(12))
+            with isolated(Path(folder)) as user_id:  # the data ports a turn needs
+                yield user_id
         finally:
-            db.DB_PATH = path
             for name, value in before.items():
                 if value is None:
                     os.environ.pop(name, None)
@@ -283,6 +280,7 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
     budget = Budget(max_calls)
 
     async def ask_all(user_id):
+        crashed = 0
         for index, question in enumerate(todo):
             if not budget.allows():
                 echo(f"Stopped: the budget of {max_calls} model calls is spent.")
@@ -299,6 +297,10 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
             echo(f"[{index + 1}/{len(todo)}] {question['id']}: "
                  f"{record['error'] or ('searched' if record['searched'] else 'answered directly')}"
                  f" ({record['seconds']}s)")
+            crashed = crashed + 1 if record["error"] else 0
+            if crashed == 2:  # broken, not unlucky: do not spend the rest
+                echo("Stopped: two questions in a row failed. Finish later with --resume.")
+                return
 
     with _isolated_app() as user_id:
         asyncio.run(ask_all(user_id))

@@ -253,3 +253,34 @@ def test_history_reaches_the_router(tmp_path, monkeypatch):
                             {"role": "assistant", "content": "ok"}]}
     ev.run([question], asked, "m", tmp_path, delay=0)
     assert "EARLIER" in str(seen[0])
+
+
+def test_a_run_sets_up_its_own_data(tmp_path, monkeypatch):
+    """Seen live 2026-12-23: outside the tests nothing had registered the data
+    ports, so every web question failed after its router call."""
+    from backend.llm import ports
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    monkeypatch.setattr(ports, "_default", None)
+    monkeypatch.setattr(ports, "_records", None)
+
+    async def fake(question, api_key, max_results, trusted=(), transport=None, **_):
+        return [web_search.Result("Page", "https://good.example/a", "It shipped version 9.")]
+
+    monkeypatch.setattr(web_search, "search", fake)
+    monkeypatch.setattr(web_search, "extract", no_pages)
+    question = {"id": "a", "type": "fact", "question": "q", "should_search": True}
+    saved = ev.read_records(ev.run([question], client(), "m", tmp_path, delay=0))["a"]
+    assert saved["error"] == "" and saved["searched"]
+    assert not any("memories" in warning for warning in saved["warnings"])
+    assert ports._default is None
+
+
+def test_a_broken_run_stops_after_two_failures(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("no data")
+        yield  # a generator
+    monkeypatch.setattr(ev, "run_turn_async", broken)
+    questions = [{"id": i, "type": "fact", "question": "q"} for i in "abc"]
+    assert list(ev.read_records(ev.run(questions, client(), "m", tmp_path, delay=0))) == ["a", "b"]
