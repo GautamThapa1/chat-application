@@ -10,6 +10,10 @@
 
 **Spec:** the user's request of 2026-12-23 ("is there query expansion, if not write a plan"); no separate spec.
 
+> **Stopped after Task 1 (2026-12-23): the gate was not met.** Hard questions: 100% in the top 5 with and
+> without other wordings. Easy: 100% both ways. Unanswerable questions that found something: 57% → 79%.
+> Tasks 2 to 4 are not to be built unless a new measurement on a larger library shows misses.
+
 ## Where it stands
 
 | Search | Expansion today | In this plan |

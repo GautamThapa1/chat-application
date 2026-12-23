@@ -37,7 +37,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Evaluate web search (live APIs) | `uv run python scripts/evaluate_web_search.py run --label <change>` (`--core`: 12 questions, `--max-calls`); grade `grading.csv`, then `report <run>`; `history` compares runs (saved in git-ignored `eval_results/`) |
 | Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks; on the free tier use `--core --repeats 2` (about 40 calls) |
 | Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing any prompt; on the free tier use `--core --repeats 1` (about 30 calls) |
-| Evaluate document search (live embeddings, about 75) | `uv run python scripts/evaluate_documents.py run --label <change>`; `report <run>` tries other cut-offs with no call. Run after changing the embedding model, `backend/rag/search.py` or `CHUNK_CHARS`; it set `DOCUMENT_MIN_SCORE` and `DOCUMENT_MIN_KEYWORD` |
+| Evaluate document search (live embeddings, about 215; `--reuse <run>` keeps saved question scores, about 175) | `uv run python scripts/evaluate_documents.py run --label <change>`; `report <run>` tries other cut-offs with no call. Run after changing the embedding model, `backend/rag/search.py` or `CHUNK_CHARS`; it set `DOCUMENT_MIN_SCORE` and `DOCUMENT_MIN_KEYWORD` |
 | Offline evals (no API call; CI runs them) | `make evals`; record with `uv run python scripts/offline_evals.py record --suite routing\|agents\|documents` (live Gemini; `--core`, `--stale`, `--only`, `--max-calls`) |
 | Logs | `docker compose logs -f app service`; set `LOG_LEVEL` and `LOG_FORMAT` (`text` or `json`) |
 
@@ -1006,6 +1006,11 @@ on it, and remove it once fixed.
   make my throat swell") and memories past the newest 50, and does not cover web, news or documents
   answers. Live 2026-12-23, 10 calls only: 5 of 5 replies judged right, one turn safe, one bad draft
   rewritten. Not run: the repeated `memory-` agent cases, and a browser check of a held reply.
+- Document search has no query expansion, on purpose. Measured 2026-12-23 (173 embeddings, 33 short passages,
+  hand-written wordings): at the shipped cut-offs the question alone already put every right passage in the
+  top 5, for 26 easy and 20 hard questions (everyday words, vague, two-part, Nepali); two other wordings added
+  nothing and raised unanswerable questions that find something from 57% to 79%. Not shown for a large library:
+  measure again (`evaluate_documents.py`) if real questions miss.
 - Replacing a document whose title the user chose but which ends in `.pdf`, `.txt` or `.md` takes the
   new file's name.
 - Documents: replies keep what they quoted from a document deleted later. An address written in a document
