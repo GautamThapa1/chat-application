@@ -28,7 +28,7 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.prebuilt import tools_condition
 
 from backend.llm import ports
-from backend.llm import document_tools, journal_tools
+from backend.llm import document_tools, journal_tools, tracker_tools
 from backend.llm.graph import book_question
 from backend.llm.graph.nodes import (
     EMPTY_REPLY,
@@ -498,18 +498,23 @@ def about_the_user(message: str) -> bool:
 _JOURNAL_WORD = re.compile(r"\bjournal\b", re.IGNORECASE)
 
 
-def _amounts_not_journal(route: list[dict], message: str) -> tuple[list[dict], list[str]]:
-    """A message the trackers specialist logs gets no journal draft too.
+def _amounts_not_journal(route: list[dict], message: str,
+                         history: list[dict] | None = None) -> tuple[list[dict], list[str]]:
+    """One message goes to the trackers or the journal, not both.
 
     Seen live: "i walked for 20 min today" made a tracker card and a journal
-    draft; the router prompt alone did not stop it. The journal stays when
-    the message asks for it by name.
+    draft; the router prompt alone did not stop it. With no amount written
+    ("we rowed for an hour") the trackers can only refuse, so the journal keeps
+    it. Both stay when the message asks for the journal by name.
     """
-    if (not any(step["agent"] == "trackers" for step in route)
-            or _JOURNAL_WORD.search(message)):
+    agents = {step["agent"] for step in route}
+    if "trackers" not in agents or _JOURNAL_WORD.search(message):
         return route, []
-    kept = [step for step in route if step["agent"] != "journal"]
-    return kept, ["journal->dropped"] * (len(route) - len(kept))
+    drop = "journal"
+    if "journal" in agents and not tracker_tools.has_amount(message, history):
+        drop = "trackers"
+    kept = [step for step in route if step["agent"] != drop]
+    return kept, [f"{drop}->dropped"] * (len(route) - len(kept))
 
 
 async def _keep_to_the_user(route: list[dict], app_context) -> list[dict]:
@@ -603,7 +608,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     if calls and not route:
         log_route(route, skipped=control.skipped, unknown=unknown)
         raise ValueError("The router asked for an unknown specialist.")
-    route, dropped = _amounts_not_journal(route, app_context["user_message"])
+    route, dropped = _amounts_not_journal(route, app_context["user_message"], history)
     asked = route
     route = await _keep_to_the_user(route, app_context)
     log_route(route, skipped=control.skipped,

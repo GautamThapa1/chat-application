@@ -9,6 +9,7 @@ from google.genai import types
 from backend.chat.grpc_test_support import make_user
 from backend.chat import db
 from backend.chat.checkpoint_store import agent_saver, thread_id_for
+from backend.llm import tracker_tools
 from backend.llm.fake_async import collect_turn
 from backend.llm.graph import supervisor
 from backend.llm.graph.graph import get_agent_graph
@@ -630,6 +631,39 @@ def test_a_journal_reply_that_claims_no_card_is_left_alone(user):
 def test_opening_an_entry_to_edit_yourself_keeps_its_sentence(user):
     sentence = "The entry is open on the card for you to edit and save."
     assert _journal_turn(user, sentence).startswith(sentence)
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("we rowed for an hour", False), ("met at 5pm and rowed for an hour", False),
+    ("met at 5:30 pm and rowed", False), ("on 3 December we rowed", False),
+    ("December 3rd was calm", False), ("in 2026 we rowed at 17:30", False),
+    ("on 2026-12-03 we rowed", False),
+    ("ran 5 km in 28 min", True), ("spent 450 on tea", True), ("at 5pm I ran 5 km", True),
+    ("spent 1,900 on shoes", True), ("walked 2000 steps", True),
+])
+def test_an_amount_is_a_number_that_is_not_a_date_or_time(message, expected):
+    assert tracker_tools.has_amount(message, []) is expected
+
+
+BOTH = [response(call("transfer_to_trackers", instruction="Log it"),
+                 call("transfer_to_journal", instruction="Offer an entry"))]
+
+
+def test_a_story_with_no_written_amount_goes_to_the_journal(user, caplog):
+    # Seen live: this got "How much was it?" and the entry was lost.
+    caplog.set_level("INFO", logger="backend")
+    models = Models(streams=[BOTH, [response(text("Sounds lovely."))]])
+    turn(user, models, "Today I met my cousin at the lake and we rowed for an hour")
+    assert routes(caplog)[0]["agents"] == ["journal"]
+    assert routes(caplog)[0]["rerouted"] == ["trackers->dropped"]
+
+
+def test_an_answer_to_the_trackers_question_still_logs():
+    history = [{"role": "user", "content": "spent 450"},
+               {"role": "assistant", "content": "What was the 450 for?"}]
+    route = [{"agent": "trackers", "instruction": ""}, {"agent": "journal", "instruction": ""}]
+    kept, dropped = supervisor._amounts_not_journal(route, "tea", history)
+    assert [step["agent"] for step in kept] == ["trackers"] and dropped == ["journal->dropped"]
 
 
 # ---------- The router knows the saved memories ----------

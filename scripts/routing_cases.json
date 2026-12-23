@@ -31,6 +31,7 @@
  {"id": "memory-forget", "message": "forget that I live in Pokhara", "expect": ["search"]},
  {"id": "memory-search-notes", "message": "search my notes for anything about passports", "expect": ["search"]},
  {"id": "journal-event", "core": true, "message": "I got bitten by a dog today", "expect": ["journal"]},
+ {"id": "journal-hour-in-words", "core": true, "message": "Went to the river with my cousin today and we swam for an hour, so peaceful", "expect": ["journal"]},
  {"id": "journal-clipped", "message": "Finished the quarterly report today.", "expect": ["journal"]},
  {"id": "journal-cafe", "message": "Tried the new cafe in Thamel, loved it", "expect": ["journal"]},
  {"id": "journal-list", "message": "list my journal entries", "expect": ["journal"]},

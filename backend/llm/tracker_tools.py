@@ -288,6 +288,25 @@ def _with_earlier_answers(message: str, history: list[dict] | None) -> str:
     return " ".join([*earlier, message])
 
 
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+          r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+# Numbers that say when, not how much. A bare 2000 may be money, so a year
+# counts only after a word such as "in".
+_WHEN = re.compile(
+    rf"\b\d{{1,2}}(?::\d\d)?\s*[ap]\.?m\b|\b\d{{1,2}}:\d\d\b"
+    rf"|\b{_DAY}\s+(?:of\s+)?{_MONTH}\b(?:,?\s+(?:19|20)\d\d\b)?"
+    rf"|\b{_MONTH}\s+{_DAY}\b(?:,?\s+(?:19|20)\d\d\b)?"
+    r"|\b(?:in|since|during)\s+(?:19|20)\d\d\b", re.IGNORECASE)
+
+
+def has_amount(message: str, history: list[dict] | None) -> bool:
+    """Whether the trackers could log something from this message, read with
+    the answers before it: it has a number that is not a date or a time."""
+    joined = _with_earlier_answers(message, history)
+    return bool(_NUMBER_NOT_A_DATE.search(_WHEN.sub(" ", joined)))
+
+
 def run(name: str, args: dict, user_id: int, control, user_message: str,
         history: list[dict] | None = None) -> dict:
     try:
