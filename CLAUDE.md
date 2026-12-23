@@ -317,7 +317,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   categories with none asked for are grouped by category, with "Total spent" across them. Its query travels in the `journal_query`
   state field. Logs with an amount go to trackers, not the journal: the router prompt says so, and
   code drops a journal hand-off made beside trackers unless the message says "journal"
-  (`_amounts_not_journal`, logged as `journal->dropped`).
+  (`_amounts_not_journal`, logged as `journal->dropped`). With no amount in digits
+  (`tracker_tools.has_amount`; dates and times do not count) it drops the trackers one instead
+  (`trackers->dropped`), since trackers could only ask for it ("we rowed for an hour"),
+  and keeps both if the message may change a record (`_CHANGES_A_RECORD`).
 - **Books** (only while records lists the type: `RECORDS_BOOKS_ENABLED`; the library asks
   `books_enabled` at most once a minute per user, `book_question.books_on`, and picks
   `ROUTER_CONFIG_WITH_BOOKS`, which adds `BOOK_ROUTER_LINES`): `transfer_to_books` is a tool
@@ -407,7 +410,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   passages (looked up by code) hold it: its numbers are in them or the title, or form the publication date (a year
   may be nearby) and its names are there, near the quote or in the site name (`_supported`); this
   does not check meaning (a dropped "not" can pass). Questions about recent events get a Tavily
-  `time_range` (`time_range_for`; retried without it if empty) and dated citations. Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
+  `time_range` (`time_range_for`; none for a forecast or today's weather, retried without it if empty) and dated citations. Sites outside `WEB_SEARCH_TRUSTED_DOMAINS`, and forums
   under listed ones (`is_trusted`), are labelled unconfirmed. Keep it that way: pages are
   untrusted, raw results must stay out of graph state, history and logs, and nothing from that call
   is streamed. Failures give a fixed reply and do not fail the turn. `looks_like_instructions` only logs.
@@ -505,8 +508,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - The oldest turns are dropped to fit `GEMINI_MAX_INPUT_TOKENS` (default 24000), using repeated
   `count_tokens` calls (`bounded_contents_async` on the chat path; `bounded_contents_sync` remains for the legacy
   `run_turn`; both share one search helper). There is no summarization.
-- Memory is **not** injected automatically. The system prompt tells the model to call memory
-  tools, and to save memories only when asked (enforced by the prompt, not the code).
+- The **router reads the user's memories** each turn (`supervisor.memories`, `memory_lines`: the
+  newest 50, 500 characters each and 10,000 in all, quoted, a cut one ending in "…"), because it answers
+  general questions itself and has no memory tool (a saved peanut allergy was ignored). `MEMORY_RULE`
+  stands beside the list, last in the prompt: further up the model did not follow it (seen live).
+  Specialists do not see them: the router puts one they need in its instruction, never in a web
+  search's. A read that fails or takes over 2 s means none are listed. Saving only when asked is enforced by the prompt, not the code.
 - `search_memories` combines vector and keyword search and falls back to keywords if embedding
   fails. Keyword search for memories and notes matches individual words and ranks by how
   many match.
@@ -669,7 +676,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   **Replace** (`documents.replace`): the new version is a hidden row (`documents.replaces`; every list,
   count and search must filter it, `_SHOWN`) with a new id. Unchanged passages copy their vectors; its
   points reach the index only once all are embedded; `mark_indexed` then swaps the two in one
-  transaction (`_take_over`). `replaced_documents` keeps old ids, so an old source says "replaced". A
+  transaction (`_take_over`). `replaced_documents` keeps old ids, so an old source says "replaced". The
+  title follows the new file's name only if the old title is still a file name (`_title_after_replace`). A
   document that is not `ready` is replaced at once. Qdrant's collection
   `document_chunks` holds vectors, point ids, the user id and a random document key, never text or titles.
   `IndexWorker` embeds up to 15 passages every 20 s, users taking turns, within
@@ -768,6 +776,8 @@ Preserve these when changing code:
 - The gRPC channel is plaintext and carries session tokens: keep the service port on loopback or a
   private network. Add TLS before it crosses an untrusted one.
 - `/api` routes must be registered before the static mount at `/`.
+- The default limit (`DEFAULT_LIMIT`, 240 a minute per address) counts only `/api/` calls, not the page,
+  its files or `/api/health`: one page load makes about 10.
 - Per-client rate limits get the address only from `client_address`
   ([rate_limit.py](backend/orchestrator/rate_limit.py)). Never use `request.client.host` or enable
   uvicorn's proxy headers for this.
@@ -945,6 +955,12 @@ on it, and remove it once fixed.
 - Chat's old item tables are still created (unread) and in its backups; drop them one release
   after plan 2b. A reply's lasting Undo cards are stored in records after chat saves the
   reply, so a crash between the two loses the cards (not the reply).
+- Weather is still often not answered: without the date range the search finds weather sites, but the
+  reader may find no sentence that states today's (live 2026-12-23: one of two "weather in Kathmandu
+  today" questions answered). A weather service would fix it.
+- An allergy in a saved memory does not reach a web answer (the search must not carry it).
+- Replacing a document whose title the user chose but which ends in `.pdf`, `.txt` or `.md` takes the
+  new file's name.
 - Documents: replies keep what they quoted from a document deleted later. An address written in a document
   is stripped from answers like any model-written link. Checked on a real
   Qdrant 2026-12-22 (Compose, browser, live Gemini): upload, indexing, a cited answer, keyword search
