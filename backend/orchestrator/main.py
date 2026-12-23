@@ -157,6 +157,9 @@ app.add_exception_handler(
 
 @app.middleware("http")  # HTTP only: WebSockets are not touched
 async def default_rate_limit(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/") or path == "/api/health":
+        return await call_next(request)  # the page and its files are not counted
     retry_after = default_limit_retry_after(client_address(request))
     if retry_after is not None:
         return JSONResponse(

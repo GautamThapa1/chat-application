@@ -45,7 +45,9 @@ limiter = Limiter(key_func=client_address)
 
 storage = MemoryStorage()
 strategy = FixedWindowRateLimiter(storage)
-DEFAULT_LIMIT = parse("60/minute")
+# Per address, for API calls only. Opening a page makes about 10 of them and a
+# reply 3, and people who share a connection share the address.
+DEFAULT_LIMIT = parse("240/minute")
 
 
 def default_limit_retry_after(client_id: str) -> int | None:

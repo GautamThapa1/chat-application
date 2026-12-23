@@ -9,7 +9,7 @@ from slowapi.errors import RateLimitExceeded
 from starlette.requests import Request
 
 from backend.orchestrator import auth
-from backend.orchestrator.rate_limit import client_address, limiter, reset_limits
+from backend.orchestrator.rate_limit import DEFAULT_LIMIT, client_address, limiter, reset_limits
 
 @pytest.fixture
 def client():
@@ -76,22 +76,38 @@ def app_client():
     return TestClient(main.app)
 
 
-def test_default_limit_blocks_the_sixty_first_request(app_client):
-    for _ in range(60):
+def test_default_limit_blocks_the_request_after_the_last_allowed(app_client):
+    for _ in range(DEFAULT_LIMIT.amount):
         assert app_client.get("/api/me").status_code == 401  # not logged in, fine
     assert app_client.get("/api/me").status_code == 429
+
+
+def test_the_default_limit_allows_twenty_page_loads_a_minute(app_client):
+    # Seen live: one page load makes 10 API calls, so six loads in a minute
+    # hit the old limit of 60 and the page turned into JSON.
+    assert {app_client.get("/api/me").status_code for _ in range(200)} == {401}
+
+
+def test_the_page_and_its_files_are_not_counted(app_client):
+    for path in ("/", "/service-worker.js", "/api/health"):
+        app_client.get(path)
+    for _ in range(DEFAULT_LIMIT.amount):
+        assert app_client.get("/api/me").status_code == 401
+    assert app_client.get("/api/me").status_code == 429
+    for path in ("/", "/service-worker.js", "/api/health"):
+        assert app_client.get(path).status_code != 429, path
 
 
 def test_login_keeps_its_own_stricter_limit(app_client):
     body = {"username": "alice", "password": "pw"}
     for _ in range(10):
         assert app_client.post("/api/login", json=body).status_code == 200
-    # Far below 60 requests in total, yet login is already blocked.
+    # Far below the default limit in total, yet login is already blocked.
     assert app_client.post("/api/login", json=body).status_code == 429
 
 
 def test_blocked_response_tells_client_when_to_retry(app_client):
-    for _ in range(60):
+    for _ in range(DEFAULT_LIMIT.amount):
         app_client.get("/api/me")
     blocked = app_client.get("/api/me")
     assert blocked.status_code == 429
@@ -176,7 +192,7 @@ def register(http, number, headers):
 def test_changing_forwarded_for_does_not_reset_the_register_limit(app_client, hosted):
     app_client.app.state.auth_stub.Register = AsyncMock(return_value=MagicMock(user_id=1))
     codes = [
-        register(app_client, n, {"x-forwarded-for": f"10.0.{n}.1",
+        register(app_client, n, {"x-forwarded-for": f"10.0.{n % 250}.1",
                                  "cf-connecting-ip": "203.0.113.50"})
         for n in range(6)
     ]
@@ -186,11 +202,11 @@ def test_changing_forwarded_for_does_not_reset_the_register_limit(app_client, ho
 def test_changing_forwarded_for_does_not_reset_the_global_limit(app_client, hosted):
     codes = [
         app_client.get("/api/me", headers={
-            "x-forwarded-for": f"10.0.{n}.1", "cf-connecting-ip": "203.0.113.50",
+            "x-forwarded-for": f"10.0.{n % 250}.1", "cf-connecting-ip": "203.0.113.50",
         }).status_code
-        for n in range(61)
+        for n in range(DEFAULT_LIMIT.amount + 1)
     ]
-    assert codes == [401] * 60 + [429]
+    assert codes == [401] * DEFAULT_LIMIT.amount + [429]
 
 
 def test_visitors_behind_the_proxy_have_separate_limits(app_client, hosted):
