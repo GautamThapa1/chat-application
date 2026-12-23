@@ -26,6 +26,13 @@ class FakeWebSocket:
         await asyncio.sleep(0.01)
         if self.messages:
             return self.messages.pop(0)
+        # Stay until a running reply has ended, as an open tab does. Leaving
+        # after 10 ms lost the final event on a stalled CI machine.
+        for _ in range(200):
+            if hub.get(1, 3) is None:
+                break
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.01)  # the hub frees the chat just before that event
         raise WebSocketDisconnect(code=1000)
 
     async def send_json(self, data):

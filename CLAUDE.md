@@ -1102,5 +1102,3 @@ on it, and remove it once fixed.
 - Records keeps its own copies of the unit tables, field cleaning and the record tool schemas
   (layout forbids sharing). Tests keep the tables, cleaners and schemas equal
   (`tests/records/test_normalize.py`).
-- One flaky test seen once on 2026-11-30: `test_websocket_maps_stream_events_and_completed_suffix`
-  failed in a full run and passed on rerun.
