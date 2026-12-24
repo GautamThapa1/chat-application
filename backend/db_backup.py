@@ -33,14 +33,17 @@ from typing import Any, Callable
 import sqlcipher3
 
 from backend import sqlcipher
+from backend.s3_store import S3Store
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVAL_SECONDS = 60
 
 
-class S3Store:
-    """Tiny wrapper over the S3 API (B2, R2, MinIO, AWS ... all speak it)."""
+class Boto3Store:
+    """The client used before backend/s3_store.py, chosen with
+    BACKUP_S3_CLIENT=boto3: a way back for one release. Loading boto3 costs
+    about 25 MB in each service."""
 
     def __init__(self, *, bucket: str, endpoint: str | None, key_id: str,
                  secret: str, region: str | None):
@@ -258,6 +261,9 @@ def _check_opens(path: str) -> None:
         conn.close()
 
 
+_CLIENTS = {"small": S3Store, "boto3": Boto3Store}
+
+
 def from_env(make: Callable[..., DatabaseBackup]) -> DatabaseBackup | None:
     """`make(store, prefix=, interval=)` for the service, or None without a bucket."""
     bucket = os.getenv("BACKUP_S3_BUCKET")
@@ -269,7 +275,10 @@ def from_env(make: Callable[..., DatabaseBackup]) -> DatabaseBackup | None:
         raise RuntimeError(
             "BACKUP_S3_BUCKET is set; also set BACKUP_S3_KEY_ID and BACKUP_S3_SECRET."
         )
-    store = S3Store(
+    chosen = os.getenv("BACKUP_S3_CLIENT") or "small"
+    if chosen not in _CLIENTS:
+        raise RuntimeError(f"BACKUP_S3_CLIENT must be one of: {', '.join(_CLIENTS)}.")
+    store = _CLIENTS[chosen](
         bucket=bucket,
         endpoint=os.getenv("BACKUP_S3_ENDPOINT"),
         key_id=key_id,

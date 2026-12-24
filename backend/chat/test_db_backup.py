@@ -7,6 +7,7 @@ import pytest
 
 from backend.chat.grpc_test_support import make_user
 import backend.chat.db as db
+from backend import db_backup as shared
 from backend.chat import db_backup
 
 
@@ -141,11 +142,11 @@ def test_bucket_without_credentials_fails_loudly(monkeypatch):
         db_backup.from_env()
 
 
-def test_s3_store_talks_s3(tmp_path):
-    """S3Store against a stubbed S3 client: 404 -> None, bytes round-trip."""
+def test_the_boto3_store_talks_s3(tmp_path):
+    """Boto3Store against a stubbed S3 client: 404 -> None, bytes round-trip."""
     from botocore.stub import Stubber
 
-    store = db_backup.S3Store(
+    store = shared.Boto3Store(
         bucket="b", endpoint="https://s3.us-west-004.backblazeb2.com",
         key_id="id", secret="secret", region="us-west-004",
     )

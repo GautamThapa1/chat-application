@@ -118,7 +118,7 @@ chat (deployed as `service`), records and rag. **Libraries** have none of those 
 delete cards, timezone, journal-question state; `backend/chat/llm_data.py`) over chat's
 `CallData`; `ports.RecordsPort` is `RecordsAdapter`, straight to records through
 `backend/orchestrator/records_client.py`; both in `backend/orchestrator/llm_ports.py`), `backend/internal_auth.py`, `backend/sqlcipher.py`,
-`backend/text_match.py` (keyword scoring, for records and rag) and `backend/db_backup.py`. `tests/test_layout.py` enforces who may import whom.
+`backend/text_match.py` (keyword scoring, for records and rag), `backend/db_backup.py` and `backend/s3_store.py`. `tests/test_layout.py` enforces who may import whom.
 
 The orchestrator runs the agent (plan 3, `docs/superpowers/plans/2026-12-11-orchestrator-outside-calls.md`):
 `turns.TurnRunner` reads a turn's context from chat (`GetTurnContext`, then each file with
@@ -743,6 +743,11 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   [reminders_worker.py](backend/orchestrator/reminders_worker.py) work records' job tables
   (leases and retries) through token-only RPCs: `ClaimEmbeddingJobs` / `StoreEmbedding` (as the
   item's user) / `FailEmbedding`, and `ClaimDueReminders` / `AckReminder`.
+- Backups go through [s3_store.py](backend/s3_store.py), a small S3 client on the standard library: boto3
+  costs each service about 25 MB (`BACKUP_S3_CLIENT=boto3` goes back to it, for one release). On Render they
+  are the only lasting copy, so: only `NoSuchKey` means "no backup", every other failure at start stops the
+  service, and a download counts only with every promised byte (`http.client` reports no error for one cut
+  off) and, if stored, its hash. `tests/s3_stand_in.py` is a local S3 server for tests.
 - [db_backup.py](backend/db_backup.py) runs only if `BACKUP_S3_BUCKET` is set (default every 60 s),
   in each service for its own file (`app.db.enc`, `auth.db.enc`, `records.db.enc`).
 - Sessions live in the auth service. They end after 15 minutes without activity
@@ -973,7 +978,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `https://github.com/fastapi/fastapi/releases.atom` and `https://dev.to/feed`; the scripts set
   `NEWS_FEEDS` to both when a case needs news.
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
-  `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`.
+  `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`, `BACKUP_S3_CLIENT` (empty, or `boto3`).
 - **Logs:** `LOG_LEVEL` (`INFO`), `LOG_FORMAT` (`text`, or `json`: one object per line with
   `time`, `level`, `service`, `trace`, `logger`, `message` and the `turn` / `http` / `route`
   fields), `LOG_TIMEZONE` (an IANA name; UTC by default and if unknown, `Asia/Kathmandu` in

@@ -140,5 +140,7 @@ services:
         sync: false
       - key: BACKUP_S3_SECRET
         sync: false
+      - key: BACKUP_S3_CLIENT
+        value: ""            # empty: the small built-in client; boto3: the old one (a way back)
       - key: BACKUP_INTERVAL_SECONDS
         value: "60"
