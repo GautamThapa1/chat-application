@@ -34,7 +34,6 @@ from backend.rag import document_text, documents, limits, search, store  # noqa:
 from backend.rag.vector_index import VectorIndex  # noqa: E402
 from backend.rag.worker import EMBED_INTERVAL, IndexWorker  # noqa: E402
 from backend.text_match import keyword_score  # noqa: E402
-from scripts import eval_ledger  # noqa: E402
 from scripts.eval_budget import Budget, is_quota_error  # noqa: E402
 
 CASES_PATH = Path(__file__).with_name("document_cases.json")
@@ -187,28 +186,12 @@ def run(label: str, max_calls: int | None, reuse: Path | None = None) -> Path:
     saved = json.loads((reuse / "scores.json").read_text()) if reuse else None
     if saved and saved["model"] != embedding_model():
         raise SystemExit("--reuse needs a run with the same embedding model.")
-    data = {"label": label, "model": embedding_model(),
-            **eval_ledger.source()} | collect(load_cases(), embed, saved)
+    data = {"label": label, "model": embedding_model()} | collect(load_cases(), embed, saved)
     out = RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{re.sub(r'[^A-Za-z0-9_-]+', '-', label)}"
     out.mkdir(parents=True)
     (out / "scores.json").write_text(json.dumps(data, indent=1, ensure_ascii=False))
     print(f"{budget.used} embeddings. Saved to {out.relative_to(ROOT)}\n")
     return out
-
-
-def summary(data: dict) -> tuple[dict, list[str]]:
-    """The scores at the service's own cut-offs, and the questions missed, for
-    the committed record."""
-    cuts = (limits.min_score(), limits.min_keyword())
-    yes, no = data["answerable"], data["unanswerable"]
-    found = [ranked(row, "both", *cuts) for row in yes]
-    false = [ranked(row, "both", *cuts) for row in no]
-    missed = [f"answerable-{n}" for n, (row, ids) in enumerate(zip(yes, found), 1)
-              if row["expect"] not in ids[:5]]
-    missed += [f"unanswerable-{n}" for n, ids in enumerate(false, 1) if ids]
-    return {"min_score": cuts[0], "min_keyword": cuts[1],
-            "top_5": f"{len(yes) - sum(m.startswith('a') for m in missed)}/{len(yes)}",
-            "false_finds": f"{sum(map(bool, false))}/{len(no)}"}, missed
 
 
 def report_expansion(data: dict) -> None:
@@ -277,10 +260,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "run":
         os.environ.setdefault("DATABASE_KEY", "evaluation")
-        try:
-            report(run(args.label, args.max_calls, args.reuse))
-        finally:
-            eval_ledger.sync()
+        report(run(args.label, args.max_calls, args.reuse))
     else:
         report(args.run)
 

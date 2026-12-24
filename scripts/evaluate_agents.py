@@ -131,12 +131,12 @@ from backend.llm.journal_tools import today_for  # noqa: E402
 from backend.llm.tracker_tools import _source_hash  # noqa: E402
 from backend.records.units import to_x100  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
-from scripts import eval_documents_port, eval_ledger  # noqa: E402
+from scripts import eval_documents_port  # noqa: E402
 from scripts.eval_budget import (  # noqa: E402
     Budget, is_quota_error, news_on_for, pick, print_compare,
 )
 from scripts.evaluate_web_search import (  # noqa: E402
-    _isolated_app, _redact, _write_csv, read_csv,
+    _git, _isolated_app, _redact, _write_csv, read_csv,
 )
 
 CASES_PATH = Path(__file__).with_name("agent_cases.json")
@@ -367,7 +367,7 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     run_dir = Path(results_dir) / (f"{stamp}-{slug}" if slug else stamp)
     run_dir.mkdir(parents=True)
-    meta = {"label": label, "model": model, **eval_ledger.source(),
+    meta = {"label": label, "model": model, "commit": _git("rev-parse", "--short", "HEAD"),
             "code": _fingerprint(), "repeats": repeats}
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
     (run_dir / "cases.json").write_text(json.dumps(cases, indent=1, ensure_ascii=False))
@@ -482,7 +482,6 @@ def main(argv=None) -> None:
 
     if args.command == "report":
         _print_totals(report(args.run_dir), args.run_dir)
-        eval_ledger.sync()
         return
     if args.command == "compare":
         print_compare(args.before, args.after)
@@ -503,14 +502,11 @@ def main(argv=None) -> None:
     print(f"{len(cases)} cases x {args.repeats} = {len(cases) * args.repeats} turns, "
           f"about {len(cases) * args.repeats * 2} model calls", flush=True)
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-    try:
-        with genai.Client(api_key=os.environ["GEMINI_API_KEY"],
-                          http_options=build_http_options()) as client:
-            run_dir = run(cases, client, model, label=args.label, repeats=args.repeats,
-                          delay=args.delay, echo=print, max_calls=args.max_calls)
-        _print_totals(report(run_dir), run_dir)
-    finally:  # a run that crashed is recorded too, as unfinished
-        eval_ledger.sync()
+    with genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                      http_options=build_http_options()) as client:
+        run_dir = run(cases, client, model, label=args.label, repeats=args.repeats,
+                      delay=args.delay, echo=print, max_calls=args.max_calls)
+    _print_totals(report(run_dir), run_dir)
 
 
 if __name__ == "__main__":

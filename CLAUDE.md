@@ -57,13 +57,6 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 - `evaluate_agents.py` makes its own throwaway databases, records included (no service to start). Its runs from
   `d1b7561` (2026-12-23) to 2026-12-24 seeded another database than the turns read, so cases with `setup`
   ran on an empty account: do not trust `task-rename` 0/4 or the first `rename-` run.
-- **Every evaluation leaves a record** in `evals/` (`ledger.jsonl`, one line a run, and the table
-  `README.md` made from it), which is committed: date, commit and whether it had uncommitted changes,
-  model, scores, missed case ids and a hash of the raw answers. The scripts write it themselves
-  (`scripts/eval_ledger.py`; a crashed run is recorded as unfinished; CI's replays stay on the run's page).
-  Record a check made outside them with `eval_ledger.py add --suite … --label … --model … --result …`.
-  Commit it with the change it was run for. It is public: never a question, reply or page text. A new
-  evaluation script must call `eval_ledger.sync()` or `add_replay()` (tested).
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
 - The Docker stack and `make back` both use port 8000, so run one at a time.
 - Backend tests live in **both** `tests/` and `backend/chat/test_*.py`. They use fake Gemini

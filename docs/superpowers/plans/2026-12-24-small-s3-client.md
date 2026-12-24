@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12 standard library, AWS Signature Version 4, Backblaze B2's S3-compatible API; botocore in tests as the reference signer.
 
-**Spec:** this file, "Decisions" below. Evidence: the `memory` rows of 2026-12-24 in `evals/`.
+**Spec:** this file, "Decisions" below.
 
 ## Why care is needed
 
@@ -138,7 +138,7 @@ Two commands. Credentials come from the `BACKUP_S3_*` settings; output is names 
 - [ ] **Step 3: Implement** `main(argv: list[str]) -> int`
 - [ ] **Step 4: Run** them. Expected: PASS
 - [ ] **Step 5: Commit** `test(backup): add a check against the real storage`
-- [ ] **Step 6: The user runs both commands** with the real settings (they are not in this repository). Expected: every check `ok`. Record it: `scripts/eval_ledger.py add --suite backup ...`
+- [ ] **Step 6: The user runs both commands** with the real settings (they are not in this repository). Expected: every check `ok`.
 
 ### Task 5: Memory, then release
 
