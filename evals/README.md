@@ -7,6 +7,8 @@ reported it. \* the code had uncommitted changes (unknown before 2026-12-24).
 
 | Date | Suite | Label | Model | Code | Outcome | Result | Missed |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | memory | ways to use less, prototypes, same test at a 2 GB limit |  | 5109b81 | finished, by hand | idle / peak MB: now 410 / 552; MALLOC_ARENA_MAX=2 411 / 522; small S3 client instead of boto3 312 / 458; those two, no genai in chat and one PDF read at a time 292 / 388. Three big PDFs at once in 512 MB: one PDF read at a time alone still crashed; all four together peaked at 435 |  |
+| 2026-12-24 | memory | one container, 512 MB, Render settings, no live Gemini |  | 5109b81 | finished, by hand | idle 410-418 MB, browsing 430-453, small PDFs 469 (peak 473), five 3.85 MB PDFs one at a time 490-498 (peak 512), three at once: out of memory, app stopped |  |
 | 2026-12-24 | offline | recorded answers |  | e04ee21\* | finished | routing 32/32 (32 stale); agents 10/10 (10 stale); documents 0/0 |  |
 | 2026-12-24 | embeddings | 20 texts in one call, run twice | gemini-embedding-001 | e04ee21\* | finished, by hand | 20 of 20 vectors in 1.6-1.7 s; the 3 compared matched single calls; quota counting not shown |  |
 | 2026-12-24 | titles | chat names, 7 made-up messages | gemini-3.5-flash-lite | e04ee21\* | finished, by hand | 6 named sensibly, small talk left unnamed; romanised Nepali got an English name |  |
