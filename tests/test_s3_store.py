@@ -135,3 +135,147 @@ def test_importing_it_loads_no_heavy_library():
             "'requests', 'httpx') if m in sys.modules])")
     assert subprocess.run([sys.executable, "-c", code], capture_output=True,
                           text=True).stdout.strip() == "[]"
+
+
+# ---------- files ----------
+
+def partial(sent, declared):
+    """Answer 200 with fewer bytes than promised, then hang up."""
+    def step(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(declared))
+        handler.end_headers()
+        handler.wfile.write(b"x" * sent)
+        handler.wfile.flush()
+        handler.drop()
+    return step
+
+
+def no_length(handler):
+    handler.send_response(200)
+    handler.end_headers()
+    handler.wfile.write(b"some bytes")
+
+
+def test_a_cut_off_download_is_never_accepted(store, storage, tmp_path):
+    target = tmp_path / "restored"
+    storage.objects["db"] = bytes(range(250)) * 4
+    storage.script = [partial(300, 1000)]
+    assert store.download_file("db", str(target)) is True
+    assert target.read_bytes() == storage.objects["db"]
+
+    storage.script = [partial(300, 1000)] * 5
+    with pytest.raises(S3Error):
+        store.download_file("db", str(tmp_path / "other"))
+    assert not (tmp_path / "other").exists()
+    storage.script = [partial(3, 10)] * 5
+    with pytest.raises(S3Error):
+        store.get_bytes("db")
+
+
+def test_a_download_without_a_length_is_refused(store, storage, tmp_path):
+    storage.script = [no_length]
+    with pytest.raises(S3Error, match="NoContentLength"):
+        store.download_file("db", str(tmp_path / "restored"))
+    assert not (tmp_path / "restored").exists()
+
+
+def test_a_damaged_download_is_refused(store, storage, tmp_path):
+    source = tmp_path / "source"
+    source.write_bytes(b"good data")
+    store.upload_file(str(source), "db")
+    storage.objects["db"] = b"evil data"
+    with pytest.raises(S3Error, match="Damaged"):
+        store.download_file("db", str(tmp_path / "restored"))
+    assert not (tmp_path / "restored").exists()
+
+
+def test_a_backup_without_the_hash_still_restores(store, storage, tmp_path):
+    storage.objects["db"] = b"written by boto3"
+    assert store.download_file("db", str(tmp_path / "restored")) is True
+    assert (tmp_path / "restored").read_bytes() == b"written by boto3"
+
+
+def test_a_missing_object_returns_false_and_leaves_no_file(store, tmp_path):
+    assert store.download_file("db", str(tmp_path / "restored")) is False
+    assert not (tmp_path / "restored").exists()
+
+
+@pytest.mark.parametrize("size", [5_000_000, 1500])  # the second fits in the write buffer
+def test_a_full_disk_is_not_taken_for_a_network_fault(storage, tmp_path, size):
+    storage.objects["db"] = b"x" * size
+    code = """
+import os, resource, sys
+from backend.s3_store import S3Store
+store = S3Store(bucket="b", endpoint=sys.argv[1], key_id="k", secret="s", region="r")
+resource.setrlimit(resource.RLIMIT_FSIZE, (1000, 1000))
+try:
+    store.download_file("db", sys.argv[2])
+except OSError as exc:
+    print(type(exc).__name__, exc.errno, os.path.exists(sys.argv[2]))
+"""
+    run = subprocess.run([sys.executable, "-c", code, storage.endpoint, str(tmp_path / "new")],
+                         capture_output=True, text=True)
+    assert run.stdout.split() == ["OSError", "27", "False"], run.stderr
+    assert len(storage.requests) == 1
+
+
+@pytest.mark.parametrize("data", [b"", b"x" * 3_000_001])
+def test_an_upload_says_what_it_sends(store, storage, tmp_path, data):
+    import base64
+    import hashlib
+
+    source = tmp_path / "source"
+    source.write_bytes(data)
+    store.upload_file(str(source), "db")
+    [request] = storage.requests
+    headers = {name.lower(): value for name, value in request["headers"].items()}
+    sha = hashlib.sha256(data).hexdigest()
+    assert request["body"] == storage.objects["db"] == data
+    assert headers["content-length"] == str(len(data)) and "transfer-encoding" not in headers
+    assert headers["x-amz-content-sha256"] == headers["x-amz-meta-sha256"] == sha
+    assert headers["content-md5"] == base64.b64encode(hashlib.md5(data).digest()).decode()
+
+
+def test_a_retried_upload_sends_the_whole_file_again(store, storage, tmp_path):
+    def half(handler):
+        handler.rfile.read(1_000_000)
+        handler.drop()
+
+    source = tmp_path / "source"
+    source.write_bytes(bytes(range(250)) * 8000)
+    storage.script = [half, (503, "SlowDown")]
+    store.upload_file(str(source), "db")
+    assert storage.objects["db"] == source.read_bytes() and len(storage.requests) == 3
+
+
+def test_a_refusal_during_an_upload_is_told_apart_from_a_lost_line(store, storage, tmp_path):
+    def refuse(handler):
+        handler.answer(403, b"<Error><Code>AccessDenied</Code></Error>")
+
+    source = tmp_path / "source"
+    source.write_bytes(b"small")
+    storage.script = [refuse]
+    with pytest.raises(S3Error, match="403 AccessDenied"):
+        store.upload_file(str(source), "db")
+
+
+def test_a_large_file_is_streamed(storage, tmp_path):
+    big = tmp_path / "big"
+    with big.open("wb") as file:
+        file.truncate(100_000_000)
+    code = """
+import resource, sys
+from backend.s3_store import S3Store
+store = S3Store(bucket="b", endpoint=sys.argv[1], key_id="k", secret="s", region="r")
+store.put_bytes("warm", b"x"); store.get_bytes("warm")
+peak = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+before = peak()
+store.upload_file(sys.argv[2], "big"); store.download_file("big", sys.argv[2] + ".back")
+print(peak() - before)
+"""
+    run = subprocess.run([sys.executable, "-c", code, storage.endpoint, str(big)],
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert int(run.stdout) < 10_000  # KB
+    assert (tmp_path / "big.back").stat().st_size == 100_000_000

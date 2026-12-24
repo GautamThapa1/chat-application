@@ -11,9 +11,11 @@ is not a plain success raises S3Error.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import http.client
+import os
 import random
 import re
 import ssl
@@ -27,6 +29,8 @@ ATTEMPTS = 5
 MAX_WAIT_SECONDS = 20
 CONNECT_TIMEOUT_SECONDS = 10
 READ_TIMEOUT_SECONDS = 60
+_PIECE = 1024 * 1024
+_HASH_HEADER = "x-amz-meta-sha256"
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
 _RETRY_CODES = {"RequestTimeout", "SlowDown"}
 _CODE = re.compile(rb"<Code>\s*([A-Za-z0-9.]{1,80})\s*</Code>")
@@ -48,6 +52,21 @@ class _Passing(Exception):
     def __init__(self, error: S3Error, wait: float | None = None):
         super().__init__()
         self.error, self.wait = error, wait
+
+
+class _DiskError(Exception):
+    """This host's disk failed, not the storage: an OSError that is not retried."""
+
+    def __init__(self, error: OSError):
+        super().__init__()
+        self.error = error
+
+
+def _to_disk(action: Callable, *args) -> None:
+    try:
+        action(*args)
+    except OSError as exc:
+        raise _DiskError(exc) from None
 
 
 def object_path(bucket: str, key: str) -> str:
@@ -93,6 +112,55 @@ class S3Store:
     def put_bytes(self, key: str, data: bytes) -> None:
         self._request("PUT", key, _nothing, body=data, sha256=hashlib.sha256(data).hexdigest(),
                       headers={"Content-Length": str(len(data))})
+
+    def download_file(self, key: str, path: str) -> bool:
+        """False if there is no such object. A file is left at `path` only if
+        every byte arrived."""
+        def save(response) -> bool:
+            if response.length is None:
+                raise S3Error("GET", response.status, "NoContentLength")
+            expected, sha256 = response.length, hashlib.sha256()
+            while piece := response.read(_PIECE):
+                sha256.update(piece)
+                _to_disk(file.write, piece)
+                expected -= len(piece)
+            _to_disk(file.flush)
+            # http.client says nothing when a body read in pieces is cut off.
+            if expected:
+                raise _Passing(S3Error("GET", response.status, "CutOff"))
+            # Backups made by boto3 carry no hash.
+            if response.getheader(_HASH_HEADER) not in (None, sha256.hexdigest()):
+                raise _Passing(S3Error("GET", response.status, "Damaged"))
+            return True
+
+        def start_again(response) -> bool:
+            _to_disk(file.seek, 0)
+            _to_disk(file.truncate)
+            return save(response)
+
+        found = False
+        try:
+            with open(path, "wb") as file:
+                found = bool(self._request("GET", key, start_again))
+        except _DiskError as exc:
+            raise exc.error from None
+        finally:
+            if not found and os.path.exists(path):
+                os.unlink(path)
+        return found
+
+    def upload_file(self, path: str, key: str) -> None:
+        """One PUT: the storage replaces the old object only once it has it all."""
+        sha256, md5 = hashlib.sha256(), hashlib.md5(usedforsecurity=False)
+        with open(path, "rb") as file:
+            size = 0
+            while piece := file.read(_PIECE):
+                sha256.update(piece)
+                md5.update(piece)
+                size += len(piece)
+            self._request("PUT", key, _nothing, body=file, sha256=sha256.hexdigest(), headers={
+                "Content-Length": str(size), _HASH_HEADER: sha256.hexdigest(),
+                "Content-MD5": base64.b64encode(md5.digest()).decode()})
 
     # ---------- requests ----------
     def _request(self, method: str, key: str, receive: Callable[[Any], Any], *, body=None,
