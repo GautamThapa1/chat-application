@@ -570,6 +570,28 @@ test("every feature says what it is doing until the reply's text arrives", async
   }
 });
 
+test("a change's card shows together with the reply's first words, not before", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "rename my groceries note");
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED, 1));
+  assert.match(page.threadText(), /Writing the reply…/);
+  assert.equal(page.$$(".pending-card").length, 0, "no card beside the waiting line");
+  page.socket.serverSend({ type: "chunk", conversation_id: 1, request_id, content: "Renamed it", offset: 0 });
+  assert.match(page.threadText(), /Renamed it/);
+  assert.equal(page.$$(".pending-card").length, 2);
+});
+
+test("the bulk task card waits for the reply's first words too", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendInChatA(page, "add these tasks");
+  page.socket.serverSend(updateEvent(request_id, "create_tasks", {
+    status: "📌 Tasks added", added: [{ position: 1, task_id: 5, title: "Buy milk" }], failed: [], repeated: [] }));
+  assert.equal(page.$$(".task-summary").length, 0);
+  page.socket.serverSend({ type: "chunk", conversation_id: 1, request_id, content: "Added", offset: 0 });
+  assert.ok(page.$(".task-summary"));
+});
+
 test("once its card shows, a saved item is no longer said to be saving", async () => {
   const page = await boot();
   const request_id = await sendInChatA(page, "remember I like tea");
@@ -765,9 +787,7 @@ test("internal search results stay hidden while the assistant reply remains visi
 
 test("saved memories show an undo action and remove the memory", async () => {
   const page = await boot();
-  await page.open("Chat A");
-  await page.send("I prefer concise answers");
-  const { request_id } = page.socket.sentOfType("message")[0];
+  const request_id = await sendWithReply(page, "I prefer concise answers");
 
   page.socket.serverSend({
     type: "tool_result",
@@ -798,9 +818,7 @@ test("saved memories show an undo action and remove the memory", async () => {
 test("memory undo errors are shown and can be retried", async () => {
   const page = await boot();
   page.db.deleteMemoryError = "Service temporarily unavailable.";
-  await page.open("Chat A");
-  await page.send("I prefer concise answers");
-  const { request_id } = page.socket.sentOfType("message")[0];
+  const request_id = await sendWithReply(page, "I prefer concise answers");
   page.socket.serverSend({
     type: "tool_result",
     conversation_id: 1,
@@ -1280,6 +1298,13 @@ async function sendInChatA(page, text = "hello") {
   return page.socket.sentOfType("message").at(-1).request_id;
 }
 
+/** The same with the reply's first words: a change's card comes with them. */
+async function sendWithReply(page, text) {
+  const request_id = await sendInChatA(page, text);
+  page.socket.serverSend({ type: "chunk", conversation_id: 1, request_id, content: "On it.", offset: 0 });
+  return request_id;
+}
+
 /** Drop the connection and wait until the page has opened a new socket. */
 async function reconnect(page) {
   const before = page.sockets.length;
@@ -1297,7 +1322,7 @@ const memoryButton = (page, label) => page.$$(".memory-card button").find((b) =>
 
 test("a saved memory can be edited on its card", async () => {
   const page = await boot();
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(memoryEvent(request_id));
 
   page.click(memoryButton(page, "Edit"));
@@ -1315,7 +1340,7 @@ test("a saved memory can be edited on its card", async () => {
 test("a failed memory edit keeps the editor and says why", async () => {
   const page = await boot();
   page.db.editMemoryError = "Service temporarily unavailable.";
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(memoryEvent(request_id));
 
   page.click(memoryButton(page, "Edit"));
@@ -1333,7 +1358,7 @@ test("a failed memory edit keeps the editor and says why", async () => {
 
 test("a blank memory edit is not sent", async () => {
   const page = await boot();
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(memoryEvent(request_id));
 
   page.click(memoryButton(page, "Edit"));
@@ -2060,7 +2085,7 @@ test("logging in again while a socket ticket is pending still connects", async (
 
 test("undoing a memory after the session ended shows the login screen", async () => {
   const page = await boot();
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(memoryEvent(request_id));
   page.db.sessionExpired = true;
   page.click(memoryButton(page, "Undo"));
@@ -2898,7 +2923,7 @@ const bulkEvent = (request_id, index, result) => ({
 
 async function bulkPage(...results) {
   const page = await boot();
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   results.forEach((result, index) => page.socket.serverSend(bulkEvent(request_id, index, result)));
   await tick(20);
   return { page, request_id };
@@ -2924,7 +2949,7 @@ test("the task summary lists added, failed and repeated tasks", async () => {
 
 async function bulkLibraryPage(result, extra = {}) {
   const page = await boot({ db: libraryDb(extra) });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(bulkEvent(request_id, 0, result));
   await tick(20);
   return page;
@@ -3749,7 +3774,7 @@ const TASK_ADDED = {
 
 test("a note the assistant added shows a card that can undo it", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page, "note my groceries");
+  const request_id = await sendWithReply(page, "note my groceries");
   page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
 
   const card = page.$(".saved-card.note-card");
@@ -3828,7 +3853,7 @@ test("a card still waiting goes when the next message is sent", async () => {
 
 test("a repeated item the user changed shows no Undo", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "save_note", {
     ...NOTE_ADDED, title: "Shopping", content: "Milk, my own edit", changed_since: true,
   }));
@@ -3842,7 +3867,7 @@ test("a repeated item the user changed shows no Undo", async () => {
 
 test("a note the assistant added can be edited on its card", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
 
   page.click(savedButton(page, "Edit"));
@@ -3865,7 +3890,7 @@ test("a note result without its text shows no card", async () => {
 
 test("a task the assistant added shows a card that can undo it", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page, "remind me to call mum");
+  const request_id = await sendWithReply(page, "remind me to call mum");
   page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED));
 
   const card = page.$(".saved-card.task-card");
@@ -3884,7 +3909,7 @@ test("a task the assistant added shows a card that can undo it", async () => {
 
 test("a task the assistant added can be edited on its card", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "create_task", TASK_ADDED));
 
   page.click(savedButton(page, "Edit"));
@@ -3907,7 +3932,7 @@ test("a task the assistant added can be edited on its card", async () => {
 
 test("a task whose deadline had no time says the time was a default", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page, "pay rent by friday");
+  const request_id = await sendWithReply(page, "pay rent by friday");
   page.socket.serverSend(updateEvent(request_id, "create_task", {
     ...TASK_ADDED, due_at_utc: "2099-01-08T09:00:00Z",
     due_at_local_display: "Jan 8, 2099 at 9:00 AM (no time given)",
@@ -3969,7 +3994,7 @@ test("cards from a successful reply keep their place and get no caption", async 
 
 test("a task the assistant marked done shows a card that can reopen it", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page, "I paid the rent");
+  const request_id = await sendWithReply(page, "I paid the rent");
   page.socket.serverSend(updateEvent(request_id, "complete_task",
     { task_id: 4, success: true, status: "✅ Task completed", title: "Pay rent" }));
 
@@ -3988,7 +4013,7 @@ test("a task the assistant marked done shows a card that can reopen it", async (
 
 test("every card's label matches the status the reply uses", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   const send = (index, tool, result) => page.socket.serverSend(updateEvent(request_id, tool, result, index));
   send(0, "save_memory", { memory_id: 1, title: "M", content: "m", status: "🧠 Memory saved" });
   send(1, "save_note", { note_id: 2, title: "N", content: "n", status: "📝 Note added" });
@@ -4015,7 +4040,7 @@ test("a task that was already done gets no card", async () => {
 
 test("a failed note undo says so and can be retried", async () => {
   const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "save_note", NOTE_ADDED));
   page.click(savedButton(page, "Undo"));
   await tick(20);
@@ -4037,7 +4062,7 @@ const undoButton = (page) => page.$$(".undo-card button").find((b) => b.textCont
 
 test("a note the assistant updated shows a card that can undo it", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page, "add eggs to my groceries note");
+  const request_id = await sendWithReply(page, "add eggs to my groceries note");
   page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
 
   assert.match(undoCard(page).querySelector(".pending-label").textContent, /Note updated/);
@@ -4058,7 +4083,7 @@ test("a note the assistant updated shows a card that can undo it", async () => {
 
 test("a memory update can be undone", async () => {
   const page = await boot({ db: libraryDb({ memories: [{ memory_id: 3, title: "Style", content: "Short", created_at: "c" }] }) });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "update_memory", {
     memory_id: 3, title: "Style", status: "🧠 Memory updated",
     undo: { before: { title: "Style", content: "Long" }, after: { title: "Style", content: "Short" } },
@@ -4075,7 +4100,7 @@ test("a memory update can be undone", async () => {
 
 test("a deadline change can be undone to the exact old deadline", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page, "move it to tomorrow");
+  const request_id = await sendWithReply(page, "move it to tomorrow");
   const task = { title: "Call mum", legacy_due_date: "", timezone: "" };
   page.socket.serverSend(updateEvent(request_id, "update_task", {
     task_id: 5, title: "Call mum", due_at_utc: "2099-01-08T04:00:00Z", status: "📅 Task deadline updated",
@@ -4105,7 +4130,7 @@ const renamedGym = (after = {}) => {
 
 test("a renamed task shows the old name and its unchanged deadline once, and can be undone", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page, "rename gym to swimming");
+  const request_id = await sendWithReply(page, "rename gym to swimming");
   page.socket.serverSend(updateEvent(request_id, "update_task", renamedGym()));
 
   assert.match(undoCard(page).querySelector(".pending-label").textContent, /^Task updated$/);
@@ -4124,7 +4149,7 @@ test("a renamed task shows the old name and its unchanged deadline once, and can
 
 test("a renamed task with no deadline shows no deadline line", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   const result = renamedGym({ due_at_utc: "" });
   result.undo.before.due_at_utc = "";
   page.socket.serverSend(updateEvent(request_id, "update_task", result));
@@ -4134,7 +4159,7 @@ test("a renamed task with no deadline shows no deadline line", async () => {
 
 test("a task renamed and moved shows both changes on one card", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "update_task", renamedGym({ due_at_utc: "2099-01-08T04:00:00Z" })));
   assert.equal(page.$$(".undo-card").length, 1);
   assert.match(undoCard(page).querySelector(".pending-before").textContent, /Gym/);
@@ -4143,7 +4168,7 @@ test("a task renamed and moved shows both changes on one card", async () => {
 
 test("undoing a change to a deadline that did not exist clears it", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   const task = { title: "Call mum", legacy_due_date: "", timezone: "UTC" };
   page.socket.serverSend(updateEvent(request_id, "update_task", {
     task_id: 5, title: "Call mum", due_at_utc: "2099-01-08T04:00:00Z", status: "📅 Task deadline updated",
@@ -4157,7 +4182,7 @@ test("undoing a change to a deadline that did not exist clears it", async () => 
 
 test("a rerun that revised its own note shows an undo card, not an added card", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "save_note", { ...NOTE_UPDATE }));
 
   assert.equal(page.$$(".saved-card").length, 0);
@@ -4171,7 +4196,7 @@ test("a rerun that revised its own note shows an undo card, not an added card", 
 
 test("a rerun that revised its own task shows the old title and undoes both", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   const task = { legacy_due_date: "", timezone: "UTC", due_at_utc: "" };
   page.socket.serverSend(updateEvent(request_id, "create_task", {
     task_id: 5, title: "Phone Sam", due_at_utc: "", status: "📅 Task deadline updated",
@@ -4209,7 +4234,7 @@ test("tasks a bulk rerun revised are listed as updated and can be undone", async
 
 test("a failed undo says why and can be tried again", async () => {
   const page = await boot({ db: libraryDb({ writeError: [{ detail: "Service temporarily unavailable." }, 503] }) });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
 
   page.click(undoButton(page));
@@ -4225,7 +4250,7 @@ test("a failed undo says why and can be tried again", async () => {
 
 test("undoing a change to an item deleted since says so", async () => {
   const page = await boot({ db: libraryDb({ writeError: [{ detail: "Note not found." }, 404] }) });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
   page.click(undoButton(page));
   await tick(20);
@@ -4245,7 +4270,7 @@ test("an update without an undo shows no card", async () => {
 
 test("an undo reloads the open sidebar list", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   await act(() => page.store.actions.openSection("notes"));
   await tick(20);
   page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
@@ -4875,7 +4900,7 @@ test("a change shows once after the reply completes", async () => {
   const saved = db.messages[1];
   db.messages[1] = [];
   const page = await boot({ db });
-  const request_id = await sendInChatA(page, "add eggs");
+  const request_id = await sendWithReply(page, "add eggs");
   page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
   assert.equal(page.$$(".undo-card").length, 1);
   page.db.messages[1] = saved;
@@ -4977,7 +5002,7 @@ test("a failed reload after the reply keeps the live card", async () => {
 
 test("an undo sends the values it expects the item to hold", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
   page.click(undoButton(page));
   await tick(20);
@@ -4987,7 +5012,7 @@ test("an undo sends the values it expects the item to hold", async () => {
 
 test("a task undo sends the deadline fields it expects", async () => {
   const page = await boot({ db: libraryDb() });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   const task = { title: "Call mum", legacy_due_date: "", timezone: "UTC" };
   page.socket.serverSend(updateEvent(request_id, "update_task", {
     task_id: 5, title: "Call mum", due_at_utc: "2099-01-08T04:00:00Z", status: "📅 Task deadline updated",
@@ -5004,7 +5029,7 @@ const CHANGED = [{ detail: "It was changed since, so it was not undone." }, 409]
 
 test("undoing a change the user changed since says so and offers no Undo", async () => {
   const page = await boot({ db: libraryDb({ writeError: CHANGED }) });
-  const request_id = await sendInChatA(page);
+  const request_id = await sendWithReply(page);
   page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
   page.click(undoButton(page));
   await tick(20);

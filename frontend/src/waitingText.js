@@ -8,7 +8,7 @@ const several = (count, one, many) => (count === 1 ? `1 ${one}` : `${count} ${ma
 const DELETING = "Preparing to delete…"; // nothing goes until the card's button
 
 const WORDS = {
-  replying: "Writing the reply…", // the browser's own: a card just showed the change
+  replying: "Writing the reply…", // the browser's own: the change is made, and its card comes with the text
   // Web answers
   searching: "Searching the web…",
   reading: (count) => (count ? `Reading ${several(count, "page", "pages")}…` : "Reading the pages…"),

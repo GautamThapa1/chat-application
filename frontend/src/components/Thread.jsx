@@ -408,7 +408,10 @@ function ThreadContent() {
   }
 
   const gen = chat.generation;
-  const bulkTasks = summarizeBulkTasks(chat.toolResults);
+  // A change is made seconds before the reply about it is written: its card comes
+  // with the reply's first words, not under "Writing the reply…".
+  const showChanges = !gen || Boolean(gen.text);
+  const bulkTasks = showChanges && summarizeBulkTasks(chat.toolResults);
   let visible = chat.messages;
   // While regenerating, the old answer (and everything after it) is hidden:
   // the new answer streams into its place. If it fails, it comes back.
@@ -462,7 +465,7 @@ function ThreadContent() {
         </p>
       )}
       {/* Always after the reply, so it does not move when the reply is saved. */}
-      {chat.toolResults.some(isCardResult) && <ToolResults chat={chat} />}
+      {showChanges && chat.toolResults.some(isCardResult) && <ToolResults chat={chat} />}
       {bulkTasks && <TaskSummary chat={chat} summary={bulkTasks} />}
       {chat.journalDrafts.length > 0 && (
         <div className="tool-results" aria-label="Journal drafts">

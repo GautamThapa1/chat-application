@@ -7,6 +7,15 @@ reported it. \* the code had uncommitted changes (unknown before 2026-12-24).
 
 | Date | Suite | Label | Model | Code | Outcome | Result | Missed |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | browser | cards come with the reply's first words | none | 7fbd996\* | finished, by hand | local browser with a fake Gemini: waiting 0 cards, first text and card together, card shown at once after Stop, no page errors; wide and narrow screenshots |  |
+| 2026-12-24 | agents | correction: two earlier runs are invalid | none | 7fbd996\* | finished, by hand | agents task-rename (2026-12-23, 0/4) and 'rename without a name, before' (2026-12-24, 4/6) ran on empty accounts because of a script bug; use the later runs |  |
+| 2026-12-24 | offline | recorded answers |  | 7fbd996\* | finished | routing 32/32 (32 stale); agents 10/10 (10 stale); documents 0/0 |  |
+| 2026-12-24 | agents | ask for the new value, the rest | gemini-3.5-flash-lite | 7fbd996\* | finished | exact 7/7 |  |
+| 2026-12-24 | agents | ask for the new value, existing edits | gemini-3.5-flash-lite | 7fbd996\* | stopped: quota | exact 0/0 |  |
+| 2026-12-24 | agents | ask for the new value | gemini-3.5-flash-lite | 7fbd996\* | stopped: quota | exact 4/4 |  |
+| 2026-12-24 | agents | rename without a name, old rules, fixed script | gemini-3.5-flash-lite | 7fbd996\* | finished | exact 1/4 | 2 |
+| 2026-12-24 | agents | rename without a name, before | gemini-3.5-flash-lite | 7fbd996\* | finished | exact 4/6 | 1 |
+| 2026-12-24 | agents | rename without a name, before | gemini-3.5-flash-lite | 7fbd996\* | unfinished |  |  |
 | 2026-12-24 | backup | storage check on the real Backblaze storage (roundtrip, read-live) | none | 83b4acc | finished, by hand | both passed, run and reported by the owner; output not seen by the assistant |  |
 | 2026-12-24 | backup | restart test after review fixes, stand-in storage | none | 91cac98\* | finished, by hand | 3 starts with an empty disk (boto3, small, boto3): account, chat and document kept, 5 of 5 databases restored each time, no problems |  |
 | 2026-12-24 | offline | recorded answers |  | 91cac98\* | finished | routing 32/32 (32 stale); agents 10/10 (10 stale); documents 0/0 |  |

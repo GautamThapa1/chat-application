@@ -54,6 +54,9 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
   Recorded so far: the core routing cases, seven documents ones and ten agent cases; the rest show as not recorded. After changing a prompt, a tool declaration or the model, run the
   live evaluation, then `record --stale`. Never record again only to make a failing case pass.
   Recordings are public: only made-up cases (web search is left out, it would hold page text).
+- `evaluate_agents.py` makes its own throwaway databases, records included (no service to start). Its runs from
+  `d1b7561` (2026-12-23) to 2026-12-24 seeded another database than the turns read, so cases with `setup`
+  ran on an empty account: do not trust `task-rename` 0/4 or the first `rename-` run.
 - **Every evaluation leaves a record** in `evals/` (`ledger.jsonl`, one line a run, and the table
   `README.md` made from it), which is committed: date, commit and whether it had uncommitted changes,
   model, scores, missed case ids and a hash of the raw answers. The scripts write it themselves
@@ -487,7 +490,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
 - [gemini_chat.py](backend/llm/gemini_chat.py) is still canonical for tool declarations,
   argument validation and `dispatch_tool_call`. Its sync `run_turn` is not used by the
   app (the app uses `run_turn_async`).
-- **Cards under a reply:** an added memory, note or single task gets a card with Edit and Undo
+- **Cards under a reply** wait for the reply's first text (`showChanges` in `Thread.jsx`; Stop or an error
+  shows them at once): an added memory, note or single task gets a card with Edit and Undo
   (a delete; `SavedCard.jsx`). `update_note`, `update_memory` and `update_task` return what they replaced
   (`before` from the same transaction, so a retried key answers the original). `dispatch_tool_call`
   puts browser-only fields (`{"undo": ...}`, a saved note's `content`) in `ToolExecutionResult.browser`;
