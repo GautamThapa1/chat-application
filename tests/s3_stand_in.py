@@ -15,6 +15,7 @@ class Storage:
         self.objects: dict[str, bytes] = {}
         self.meta: dict[str, dict[str, str]] = {}
         self.requests: list[dict] = []
+        self.versions: dict[str, list[str]] = {}  # B2 keeps old ones on a delete by name
         self._parts: dict[str, dict[int, bytes]] = {}  # boto3 splits files over 8 MB
         self.script: list = []  # callables (handler) or (status, code[, headers])
         storage = self
@@ -51,7 +52,14 @@ class Storage:
                     xml = f"<Error><Code>{code}</Code></Error>".encode() if code else b""
                     return self.answer(status, xml, rest[0] if rest else None)
                 path, _, query = self.path.partition("?")
-                key, query = unquote(path).split("/", 2)[2], parse_qs(query, keep_blank_values=True)
+                key = (unquote(path).split("/", 2) + [""])[2]
+                query = parse_qs(query, keep_blank_values=True)
+                if "versions" in query:
+                    prefix = query.get("prefix", [""])[0]
+                    return self.answer(200, b"<ListVersionsResult><IsTruncated>false</IsTruncated>" + "".join(
+                        f"<Version><Key>{name}</Key><VersionId>{version}</VersionId></Version>"
+                        for name, found in storage.versions.items() if name.startswith(prefix)
+                        for version in found).encode() + b"</ListVersionsResult>")
                 if self.command == "POST" and "uploads" in query:
                     storage._parts[key] = {}
                     return self.answer(200, b"<InitiateMultipartUploadResult><UploadId>1</UploadId>"
@@ -60,6 +68,7 @@ class Storage:
                     parts = storage._parts.pop(key)
                     storage.objects[key] = b"".join(parts[n] for n in sorted(parts))
                     storage.meta.pop(key, None)
+                    storage.add_version(key)
                     return self.answer(200, b"<CompleteMultipartUploadResult><ETag>x</ETag>"
                                             b"</CompleteMultipartUploadResult>")
                 if "partNumber" in query:
@@ -72,12 +81,17 @@ class Storage:
                         "ETag": f'"{hashlib.md5(storage.objects[key]).hexdigest()}"',
                         **storage.meta.get(key, {})})
                 if self.command == "DELETE":
-                    storage.objects.pop(key, None)
+                    version = query.get("versionId", [""])[0]
+                    if version in storage.versions.get(key, []):
+                        storage.versions[key].remove(version)
+                    if not version or not storage.versions.get(key):
+                        storage.objects.pop(key, None)
                     return self.answer(204)
                 md5 = self.headers.get("Content-MD5")
                 if md5 and md5 != base64.b64encode(hashlib.md5(body).digest()).decode():
                     return self.answer(400, b"<Error><Code>BadDigest</Code></Error>")
                 storage.objects[key] = body
+                storage.add_version(key)
                 storage.meta[key] = {n: v for n, v in self.headers.items()
                                      if n.lower().startswith("x-amz-meta-")}
                 self.answer(200, headers={"ETag": f'"{hashlib.md5(body).hexdigest()}"'})
@@ -93,6 +107,10 @@ class Storage:
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.endpoint = f"http://127.0.0.1:{self._server.server_port}"
+
+    def add_version(self, key):
+        found = self.versions.setdefault(key, [])
+        found.append(f"v{len(found)}")
 
     def close(self):
         self._server.shutdown()

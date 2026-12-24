@@ -3,6 +3,7 @@ error taken for "no backup", or half a file taken for a whole one, loses data.""
 
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -249,15 +250,72 @@ def test_a_retried_upload_sends_the_whole_file_again(store, storage, tmp_path):
     assert storage.objects["db"] == source.read_bytes() and len(storage.requests) == 3
 
 
-def test_a_refusal_during_an_upload_is_told_apart_from_a_lost_line(store, storage, tmp_path):
-    def refuse(handler):
-        handler.answer(403, b"<Error><Code>AccessDenied</Code></Error>")
+def hang_up_early(status, code):
+    """Answer without reading the body, so sending it breaks."""
+    def step(handler):
+        handler.rfile.read(20_000)
+        handler.answer(status, f"<Error><Code>{code}</Code></Error>".encode())
+        handler.wfile.flush()
+        time.sleep(0.2)
+        handler.drop()
+    return step
 
-    source = tmp_path / "source"
-    source.write_bytes(b"small")
-    storage.script = [refuse]
+
+@pytest.fixture
+def big(tmp_path):
+    path = tmp_path / "big"
+    with path.open("wb") as file:
+        file.truncate(50_000_000)
+    return str(path)
+
+
+def test_a_refusal_during_an_upload_is_told_apart_from_a_lost_line(store, storage, big):
+    storage.script = [hang_up_early(403, "AccessDenied")]
     with pytest.raises(S3Error, match="403 AccessDenied"):
-        store.upload_file(str(source), "db")
+        store.upload_file(big, "db")
+    assert len(storage.requests) == 1
+
+
+def test_a_yes_before_the_whole_file_is_sent_is_not_believed(store, storage, big):
+    storage.script = [hang_up_early(200, "")]
+    store.upload_file(big, "db")
+    assert len(storage.requests) == 2 and len(storage.objects["db"]) == 50_000_000
+
+
+@pytest.mark.parametrize("endpoint, host", [
+    ("https://s3.example.com:443", "s3.example.com"), ("http://s3.example.com:80", "s3.example.com"),
+    ("https://s3.example.com:80", "s3.example.com:80"), ("HTTPS://S3.Example.com", "s3.example.com")])
+def test_the_host_signed_is_the_host_sent(endpoint, host, monkeypatch):
+    """http.client leaves a default port out of the Host header."""
+    import http.client
+
+    sent = {}
+    for kind in (http.client.HTTPConnection, http.client.HTTPSConnection):
+        monkeypatch.setattr(kind, "connect", lambda self: setattr(self, "sock", Line(sent)))
+    with pytest.raises(S3Error):
+        S3Store(endpoint=endpoint, region="r", sleep=lambda s: None, **SECRETS).get_bytes("k")
+    assert sent["host"] == host
+    assert S3Store(endpoint=endpoint, region="r", **SECRETS).host == host
+
+
+class Line:
+    """A socket that notes the Host header and then breaks."""
+
+    def __init__(self, sent):
+        self.sent = sent
+
+    def settimeout(self, seconds):
+        pass
+
+    def sendall(self, data):
+        self.sent["host"] = data.split(b"Host: ")[1].split(b"\r\n")[0].decode()
+        raise OSError
+
+    def makefile(self, *args):
+        raise OSError
+
+    def close(self):
+        pass
 
 
 def test_a_large_file_is_streamed(storage, tmp_path):

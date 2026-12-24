@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -32,9 +33,12 @@ class Service:
     def __init__(self, folder, store):
         folder.mkdir()
         self.path = str(folder / "notes.db")
+        pause = getattr(store, "sleep", None)
         self.backup = db_backup.DatabaseBackup(
             store, name="notes.db", owner_name="notes-owner.json",
             path=lambda: self.path, connect=self.connect)
+        if pause not in (None, time.sleep):  # client() below asked for none
+            store.sleep = pause
 
     def connect(self):
         import sqlcipher3
@@ -163,3 +167,87 @@ print(backup.backup_now(), "boto3" in sys.modules, "botocore" in sys.modules)
     run = subprocess.run([sys.executable, "-c", code, str(tmp_path / "x.db")], env=env,
                          capture_output=True, text=True)
     assert run.stdout.split() == ["True", "False", "False"], run.stderr
+
+
+# ---------- found in review ----------
+
+def test_a_failed_restore_of_the_kept_pdfs_never_replaces_their_backup(
+        storage, tmp_path, monkeypatch):
+    """RAG goes on without the PDFs, and deploy/start.sh starts it again in the
+    same container: that start must restore, not back up an empty file."""
+    from backend.rag import documents, files, store
+    from backend.rag import main as rag_main
+
+    settings(monkeypatch.setenv, storage)
+    monkeypatch.delenv("BACKUP_S3_CLIENT", raising=False)
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "rag.db"))
+    monkeypatch.setattr(documents, "keys", lambda: ["key"])
+    real = str(tmp_path / "rag-files.db")
+
+    def start(script=()):
+        monkeypatch.setattr(files, "DB_PATH", real)  # as main() sets it
+        storage.script = list(script)
+        return rag_main._open_files()
+
+    first = start()
+    assert files.keep(1, "key", b"%PDF-kept") and first.backup_now()
+    good = storage.objects["rag-files.db.enc"]
+    os.unlink(real)
+
+    assert start([(403, "AccessDenied")]) is None
+    assert not os.path.exists(real)
+    assert files.keep(1, "other", b"%PDF-new"), "a PDF can still be kept for this run"
+    again = start()
+    assert files.read(1, "key") == b"%PDF-kept"
+    again.backup_now()
+    assert len(storage.objects["rag-files.db.enc"]) >= len(good)
+
+    # Restored, but not claimed: the restored file stays in use.
+    os.unlink(real)
+    ok = lambda h: h.answer(200, storage.objects["rag-files.db.enc"])
+    assert start([ok, (403, "AccessDenied")]) is None
+    assert files.read(1, "key") == b"%PDF-kept"
+
+
+@pytest.mark.parametrize("damage", ["empty", "one byte", "cut"])
+def test_a_damaged_backup_without_a_hash_is_refused(storage, tmp_path, damage):
+    service = Service(tmp_path / "one", client(db_backup.Boto3Store, storage))
+    service.backup.restore_and_claim()
+    for n in range(40):
+        service.write(f"{n}" * 1000)
+    service.backup.backup_now()
+    data = bytearray(storage.objects["notes.db.enc"])
+    data[len(data) // 2] ^= 1
+    storage.objects["notes.db.enc"] = {"empty": b"", "one byte": bytes(data),
+                                       "cut": bytes(data[:len(data) // 3])}[damage]
+    storage.meta.clear()
+    fresh = Service(tmp_path / "new", client(S3Store, storage))
+    with pytest.raises(RuntimeError, match="damaged|cannot be opened"):
+        fresh.backup.restore_and_claim()
+    assert os.listdir(tmp_path / "new") == []
+
+
+def test_stopping_does_not_wait_out_the_retry_pauses(storage, tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr("backend.s3_store.random.random", lambda: 1.0)
+    service = Service(tmp_path / "one", S3Store(endpoint=storage.endpoint, **SECRETS))
+    service.backup._interval = 0.01
+    service.backup.restore_and_claim()
+    service.write("first")
+    failing = threading.Event()
+
+    def down(handler):
+        failing.set()
+        handler.answer(503, b"<Error><Code>SlowDown</Code></Error>", {"Retry-After": "20"})
+
+    storage.script = [down]
+    service.backup.start()
+    assert failing.wait(5)
+    service.write("last")
+    started = time.monotonic()
+    service.backup.stop()
+    assert time.monotonic() - started < 5
+    fresh = Service(tmp_path / "new", client(S3Store, storage))
+    fresh.backup.restore_and_claim()
+    assert fresh.notes() == ["first", "last"]

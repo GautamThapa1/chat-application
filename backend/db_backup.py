@@ -126,6 +126,14 @@ class DatabaseBackup:
         self._thread: threading.Thread | None = None
         self._last_signature = None
         self._superseded = False
+        if hasattr(store, "sleep"):
+            store.sleep = self._wait
+
+    def _wait(self, seconds: float) -> None:
+        """The storage's pause between attempts. Once stopping, the host kills
+        this process in about 30 s: at most a second each, also one under way."""
+        if self._stop_event.wait(seconds):
+            time.sleep(min(seconds, 1))
 
     # ---------- startup ----------
     def restore_and_claim(self) -> None:
@@ -250,6 +258,11 @@ def _snapshot(connect, target: str) -> None:
 
 
 def _check_opens(path: str) -> None:
+    """Raises unless the whole file can be read: every page carries its own
+    checksum, and an empty file would open as a new database."""
+    damaged = "The database backup is damaged: restore an older version of it in the storage."
+    if not os.path.getsize(path):
+        raise RuntimeError(damaged)
     conn = sqlcipher3.connect(path)
     try:
         sqlcipher.apply_key(conn, sqlcipher.database_key())
@@ -257,6 +270,9 @@ def _check_opens(path: str) -> None:
         raise RuntimeError(
             "The database backup cannot be opened with DATABASE_KEY."
         ) from exc
+    else:
+        if conn.execute("PRAGMA cipher_integrity_check").fetchone() is not None:
+            raise RuntimeError(damaged)
     finally:
         conn.close()
 

@@ -54,6 +54,12 @@ def _open_files():
             logger.error("Could not restore the kept PDFs (%s); they are not backed up "
                          "until the next start.", type(exc).__name__)
             backup = None
+            if not os.path.exists(files.DB_PATH):
+                # An empty file left there would pass for the real one at the next
+                # start in this container, and replace the good backup.
+                files.DB_PATH += ".unsaved"
+                if os.path.exists(files.DB_PATH):
+                    os.unlink(files.DB_PATH)
     files.init_db()
     files.purge(documents.keys())
     return backup

@@ -7,6 +7,8 @@ reported it. \* the code had uncommitted changes (unknown before 2026-12-24).
 
 | Date | Suite | Label | Model | Code | Outcome | Result | Missed |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | backup | restart test after review fixes, stand-in storage | none | 91cac98\* | finished, by hand | 3 starts with an empty disk (boto3, small, boto3): account, chat and document kept, 5 of 5 databases restored each time, no problems |  |
+| 2026-12-24 | offline | recorded answers |  | 91cac98\* | finished | routing 32/32 (32 stale); agents 10/10 (10 stale); documents 0/0 |  |
 | 2026-12-24 | memory | uploads handled one at a time, 512 MB |  | c258acc\* | finished, by hand | 3 big PDFs at once: peak 440-445 MB, 415 with MALLOC_ARENA_MAX=2; 10 at once: 464, 437 with it; no kills (3 at once ran out of memory before) |  |
 | 2026-12-24 | backup | restart test in containers, local stand-in storage |  | c258acc | finished, by hand | account, chat and document kept over 4 starts on an empty disk: boto3, small, small, boto3; 5 of 5 databases restored each time, stopped in 3 s |  |
 | 2026-12-24 | memory | backups without boto3, same test |  | c258acc | finished, by hand | idle 316 MB (410 before), five 3.85 MB PDFs one at a time peak 437 (552 before); three at once in 512 MB still runs out of memory |  |

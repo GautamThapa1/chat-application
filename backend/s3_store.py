@@ -99,12 +99,13 @@ class S3Store:
         url = urlsplit(endpoint or f"https://s3.{region or 'us-east-1'}.amazonaws.com")
         if url.scheme not in ("http", "https") or not url.netloc or url.path.strip("/"):
             raise ValueError("BACKUP_S3_ENDPOINT must be like https://s3.region.example.com.")
-        self.host = url.netloc
+        # http.client leaves the default port out of the Host header, which is signed.
+        self.host = url.netloc.lower().removesuffix(":443" if url.scheme == "https" else ":80")
         b2 = _B2_HOST.fullmatch(self.host)
         self.region = region or (b2[1] if b2 else "us-east-1")
         self._bucket, self._key_id, self._secret = bucket, key_id, secret
         self._tls = ssl.create_default_context() if url.scheme == "https" else None
-        self._sleep = sleep
+        self.sleep = sleep  # DatabaseBackup replaces it, so that stopping cuts a wait short
 
     def get_bytes(self, key: str) -> bytes | None:
         return self._request("GET", key, _whole_body)
@@ -176,8 +177,8 @@ class S3Store:
                     raise fault.error from None
                 wait = fault.wait
                 if wait is None:
-                    wait = random.random() * 2 ** attempt
-                self._sleep(min(MAX_WAIT_SECONDS, wait))
+                    wait = random.random() * 2 ** (attempt - 1)
+                self.sleep(min(MAX_WAIT_SECONDS, wait))
 
     def _attempt(self, method, path, receive, body, sha256, headers) -> Any:
         # Signed again each time: a signature is good for a few minutes only.
@@ -217,10 +218,12 @@ def _exchange(connection, method, path, body, headers):
         # The storage may refuse and hang up before the whole body is sent: its
         # answer says more than the broken line.
         try:
-            return connection.getresponse()
+            response = connection.getresponse()
         except (OSError, http.client.HTTPException):
-            pass
-        raise
+            response = None
+        if response is None or response.status == 200:  # 200 without the whole body: no
+            raise
+        return response
     return connection.getresponse()
 
 

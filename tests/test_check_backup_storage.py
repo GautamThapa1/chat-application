@@ -30,6 +30,7 @@ def test_roundtrip_deletes_only_its_own_objects(storage, capsys, monkeypatch):
     monkeypatch.setattr(check, "refuses_a_wrong_secret", lambda: True)
     assert check.main(["roundtrip"]) == 0, capsys.readouterr().out
     assert storage.objects == before
+    assert not any(storage.versions.values()), "old versions cost storage too"
     touched = {r["path"] for r in storage.requests if r["method"] != "GET"}
     assert touched and all(p.startswith("/the-bucket/s3-client-check/") for p in touched)
 
@@ -38,6 +39,24 @@ def test_roundtrip_cleans_up_after_a_failure(storage, monkeypatch, capsys):
     monkeypatch.setattr(check, "refuses_a_wrong_secret", lambda: False)
     assert check.main(["roundtrip"]) == 1
     assert storage.objects == {}
+
+
+def test_what_cannot_be_deleted_is_said(storage, capsys, monkeypatch):
+    monkeypatch.setattr(check, "refuses_a_wrong_secret", lambda: True)
+
+    def no_delete(self, **kwargs):
+        raise RuntimeError("the-bucket")
+
+    real = check.Boto3Store.__init__
+
+    def init(self, **kwargs):
+        real(self, **kwargs)
+        monkeypatch.setattr(self._client, "delete_object", lambda **kw: no_delete(self))
+
+    monkeypatch.setattr(check.Boto3Store, "__init__", init)
+    assert check.main(["roundtrip"]) == 1
+    out = capsys.readouterr().out
+    assert "could not delete" in out and "s3-client-check/" in out and "the-bucket" not in out
 
 
 def test_a_crash_is_a_failure_that_still_cleans_up(storage, capsys, monkeypatch):

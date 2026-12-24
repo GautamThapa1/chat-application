@@ -62,6 +62,29 @@ def refuses_a_wrong_secret() -> bool:
     return False
 
 
+def _delete(boto: Boto3Store, prefix: str, written: list[str]) -> bool:
+    """Every version of this run's own objects: B2 keeps old ones, and bills
+    them, when an object is deleted by name."""
+    client, left = boto._client, 0
+    try:
+        pages = client.get_paginator("list_object_versions").paginate(
+            Bucket=boto._bucket, Prefix=prefix)
+        found = [(item["Key"], {"VersionId": item["VersionId"]}) for page in pages
+                 for item in page.get("Versions", []) + page.get("DeleteMarkers", [])]
+    except Exception:  # the key may not list: by name, then
+        found = []
+    for key, version in found or [(key, {}) for key in dict.fromkeys(written)]:
+        assert key.startswith(prefix)
+        try:
+            client.delete_object(Bucket=boto._bucket, Key=key, **version)
+        except Exception:
+            left += 1
+    if left:
+        return _say(False, f"could not delete {left} test objects: delete {prefix} by hand")
+    note = "" if found or not written else " by name: older versions may remain in " + prefix
+    return _say(True, f"the test objects are deleted{note}")
+
+
 def roundtrip(folder: Path) -> bool:
     small, boto = S3Store(**_settings()), Boto3Store(**_settings())
     base = f"{FOLDER}/{uuid.uuid4().hex}"
@@ -88,9 +111,7 @@ def roundtrip(folder: Path) -> bool:
     except Exception as exc:  # its message may name the bucket or the endpoint
         results.append(_say(False, f"stopped: {exc if isinstance(exc, S3Error) else type(exc).__name__}"))
     finally:
-        for key in written:  # only names made above
-            boto._client.delete_object(Bucket=boto._bucket, Key=key)
-        print(f"Deleted the {len(written)} test objects.")
+        results.append(_delete(boto, f"{base}/", written))
     return all(results)
 
 
