@@ -51,6 +51,11 @@ def books_on(user_id: int) -> bool:
     return enabled
 
 
+def _stars(rating: int) -> str:
+    """A space and ★★★★☆ for a rating of 1 to 5, as the cards show it; nothing for 0."""
+    return f" {'★' * rating}{'☆' * (5 - rating)}" if rating else ""
+
+
 def reply_for(found: list[dict], start: date | None, end: date | None) -> str:
     when = describe_range(start, end)
     if not found:
@@ -59,7 +64,8 @@ def reply_for(found: list[dict], start: date | None, end: date | None) -> str:
     for book in found:
         by = f" by {book['author']}" if book["author"] else ""
         lines.append(f"- *{book['title']}*{by} "
-                     f"({format_day(date.fromisoformat(book['finished_on']))})")
+                     f"({format_day(date.fromisoformat(book['finished_on']))})"
+                     f"{_stars(int(book.get('rating') or 0))}")
     return "\n".join(lines)
 
 

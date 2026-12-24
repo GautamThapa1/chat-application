@@ -340,8 +340,8 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   title in this chat among the newest 100) answers "Already saved" with no card, while a new
   message may draft it again (a reread). `transfer_to_book_question`
   ([book_question.py](backend/llm/graph/book_question.py)) has no model call and replies in fixed
-  text (`📚 N book(s) finished in <range>:` and one `- *Title* by Author (day)` line each, or
-  `No books finished in <range>.`). A book transfer while books are off counts as unknown. The books specialist's text is held like trackers' (`HELD_AGENTS`): a change that changes
+  text (`📚 N book(s) finished in <range>:` and one `- *Title* by Author (day) ★★★★☆` line each,
+  no stars if unrated, or `No books finished in <range>.`). A book transfer while books are off counts as unknown. The books specialist's text is held like trackers' (`HELD_AGENTS`): a change that changes
   nothing ("Dune already has rating 4") is refused with a reason (`TurnControl.book_errors`), and if
   the held text still claims a card, code shows "Nothing was changed. <reason>" instead
   (`nodes._release_card_text`, shared with trackers). A Stop during that call saves no partial text. A Save

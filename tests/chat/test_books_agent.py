@@ -82,6 +82,13 @@ def test_book_question_reply_is_exact():
         "- *Dune* by Frank Herbert (10 December 2026)")
 
 
+def test_book_question_shows_each_rating_as_stars():
+    found = [{**DUNE, "rating": 4}, {**DUNE, "title": "Emma", "rating": 0}]
+    lines = book_question.reply_for(found, None, None).splitlines()
+    assert lines[1] == "- *Dune* by Frank Herbert (10 December 2026) ★★★★☆"
+    assert lines[2] == "- *Emma* by Frank Herbert (10 December 2026)"  # not rated
+
+
 def test_book_question_with_none_says_so(user, on):
     models = Models(streams=[[response(call(
         "transfer_to_book_question", instruction="q", period="custom",
