@@ -1,7 +1,8 @@
 """The text of an uploaded file. What it is comes from its bytes: a PDF by its
 header, else UTF-8 text whose name ends in .txt or .md. The file is untrusted,
 so every parser failure becomes one readable refusal, and a PDF is parsed in
-another process that has no secrets, limited memory and limited time."""
+another process with limited memory and time. That one is given no secrets in its
+environment, but it runs as the same user, so it is not a full sandbox."""
 
 from __future__ import annotations
 
@@ -9,12 +10,13 @@ import json
 import logging
 import os
 import selectors
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from backend.rag import limits, passages, store
+from backend.rag import limits, passages, read_pdf, store
 from backend.rag.blocks import Block, Pages, Table, Text, from_value
 
 logger = logging.getLogger(__name__)
@@ -23,14 +25,16 @@ WRONG_TYPE = "Only PDF, text and Markdown files are allowed."
 UNREADABLE = "This PDF could not be read."
 TOO_LONG = "This document is too long."
 READ_COMMAND = [sys.executable, "-m", "backend.rag.read_pdf"]
-READ_SECONDS = 100  # the web app gives an upload 120
+READ_SECONDS = limits.READ_SECONDS
 _REFUSALS = {"encrypted": "This PDF is password protected.",
              "pages": "This PDF has more than {max_pages} pages.",
-             "long": TOO_LONG, "unreadable": UNREADABLE}
+             "long": TOO_LONG}
 _ROOT = Path(__file__).resolve().parents[2]
 _READER_ENV = ("PATH", "LANG", "LD_LIBRARY_PATH")
 _PIPE_BYTES = 64 * 1024
 _SPARE_BYTES = 1_000_000  # of its answer, for what is not text
+_BLOCKS_PER_PAGE = 200  # on average: a table and the text around it take a few lines
+_CELL_CHARS = 3  # the least a cell takes in a passage: "|  "
 
 
 class ReaderFailed(Exception):
@@ -54,12 +58,13 @@ def _cleaned(block: Block) -> Block:
 
 def _run_reader(command: list[str], data: bytes, most: int) -> bytes:
     """What the command writes when given `data`. It is killed after READ_SECONDS
-    or past `most` bytes, and has always ended when this returns or raises."""
+    or past `most` bytes. It and what it started have ended when this returns or raises."""
     deadline = time.monotonic() + READ_SECONDS
     env = {name: os.environ[name] for name in _READER_ENV if name in os.environ}
     left, output = memoryview(data), bytearray()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, bufsize=0, cwd=_ROOT, env=env) as child:
+                          stderr=subprocess.DEVNULL, bufsize=0, cwd=_ROOT, env=env,
+                          start_new_session=True) as child:
         try:
             with selectors.DefaultSelector() as pipes:
                 os.set_blocking(child.stdin.fileno(), False)
@@ -84,14 +89,16 @@ def _run_reader(command: list[str], data: bytes, most: int) -> bytes:
                         if not left:
                             pipes.unregister(child.stdin)
                             child.stdin.close()
-            try:
-                code = child.wait(max(0, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                raise ReaderFailed("time") from None
-            if code:
-                raise ReaderFailed("exit", code)
+            # Not child.wait: until it is collected, its number names only its own group.
+            while not os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
+                if time.monotonic() >= deadline:
+                    raise ReaderFailed("time")
+                time.sleep(0.005)
         finally:
-            child.kill()  # does nothing to one that has ended
+            os.killpg(child.pid, signal.SIGKILL)
+        code = child.wait()
+    if code:
+        raise ReaderFailed("exit", code)
     return bytes(output)
 
 
@@ -101,15 +108,26 @@ def _pdf_pages(data: bytes) -> Pages:
     max_pages, max_chars = limits.max_pages(), limits.max_chunks() * limits.CHUNK_CHARS
     command = [*READ_COMMAND, str(max_pages), str(max_chars), str(int(limits.layout_enabled()))]
     try:
-        # 6: the most bytes JSON takes for a character.
-        found = json.loads(_run_reader(command, data, 6 * max_chars + _SPARE_BYTES))
+        # 4: the most bytes a character takes, but for control characters.
+        output = _run_reader(command, data, 4 * max_chars + _SPARE_BYTES)
+        max_cells = max_chars // _CELL_CHARS
+        # Small parts take far more memory once parsed. This counts them, and the
+        # same characters in the text: at most one for each character, and three a cell.
+        if sum(map(output.count, (b",", b"[", b"{"))) > max_chars + 3 * max_cells:
+            raise ValueError("too many parts")
+        found = json.loads(output)
+        del output
         if type(found) is not dict:
             raise ValueError("not an answer")
-        refused = found.get("refused")
+        refused, cause = found.get("refused"), found.get("cause")
         if refused is None:
-            pages, plain = from_value(found.get("pages")), found.get("plain")
+            pages = from_value(found.get("pages"), _BLOCKS_PER_PAGE * max_pages, max_cells)
+            plain = found.get("plain")
             if type(plain) is not int or not 1 <= len(pages) <= max_pages:
                 raise ValueError("not an answer")
+        elif refused == "unreadable":
+            if cause not in read_pdf.CAUSES:
+                raise ValueError("not a cause")
         elif refused not in _REFUSALS:
             raise ValueError("not a reason")
     except Exception as exc:
@@ -117,6 +135,10 @@ def _pdf_pages(data: bytes) -> Pages:
         logger.warning("Reading a PDF failed reason=%s exit=%s ms=%d", reason, code,
                        (time.monotonic() - started) * 1000)
         raise store.InvalidInput(UNREADABLE) from None
+    if refused == "unreadable":
+        logger.warning("A PDF was unreadable cause=%s ms=%d", cause,
+                       (time.monotonic() - started) * 1000)
+        raise store.InvalidInput(UNREADABLE)
     if refused is not None:
         raise store.InvalidInput(_REFUSALS[refused].format(max_pages=max_pages))
     logger.info("Read a PDF pages=%d tables=%d plain=%d ms=%d", len(pages),

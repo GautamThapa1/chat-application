@@ -3,9 +3,12 @@ does when it fails or answers something else."""
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
+import tracemalloc
+from pathlib import Path
 
 import pytest
 
@@ -20,8 +23,10 @@ def _command(monkeypatch, code: str) -> None:
     monkeypatch.setattr(document_text, "READ_COMMAND", [sys.executable, "-c", code])
 
 
-def _answers(monkeypatch, answer: str) -> None:
-    _command(monkeypatch, f"import sys; sys.stdin.read(); sys.stdout.write({answer!r})")
+def _answers(monkeypatch, tmp_path, answer: str) -> None:
+    (tmp_path / "answer").write_text(answer)
+    _command(monkeypatch, "import sys; sys.stdin.buffer.read(); sys.stdout.buffer.write("
+                          f"open({str(tmp_path / 'answer')!r}, 'rb').read())")
 
 
 @pytest.fixture
@@ -58,6 +63,39 @@ def test_a_reader_that_hangs_is_killed(monkeypatch, children, caplog, code):
     assert "reason=time" in caplog.text
 
 
+@pytest.mark.parametrize("ending,refused", [("time.sleep(60)", True), ("print(answer)", False)])
+def test_what_the_reader_started_ends_with_it(monkeypatch, tmp_path, ending, refused):
+    monkeypatch.setattr(document_text, "READ_SECONDS", 2)
+    _command(monkeypatch, f"""
+import subprocess, sys, time
+answer = '{{"pages": [[1, []]], "plain": 1}}'
+other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                         stdout=subprocess.DEVNULL)
+open({str(tmp_path / 'pid')!r}, "w").write(str(other.pid))
+{ending}""")
+    if refused:
+        assert _refused() == UNREADABLE
+    else:
+        assert document_text.extract("a.pdf", b"%PDF-1.7")[1] == 1
+    status = Path("/proc", (tmp_path / "pid").read_text(), "stat")
+    for _ in range(100):  # it is dying; "Z" is one nobody has collected yet
+        if not status.exists() or status.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+            return
+        time.sleep(0.02)
+    pytest.fail("a process the reader started is still running")
+
+
+def test_a_reader_left_alone_ends_by_itself(monkeypatch, caplog):
+    _command(monkeypatch, """
+from backend.rag import limits, read_pdf
+limits.READ_SECONDS = 1
+read_pdf._limit_process()
+while True: pass""")
+    started = time.monotonic()
+    assert _refused() == UNREADABLE and "reason=exit exit=-9" in caplog.text
+    assert time.monotonic() - started < 10
+
+
 def test_a_reader_that_crashes_is_a_refusal(monkeypatch, children, caplog):
     _command(monkeypatch, "import os; os.abort()")
     assert _refused() == UNREADABLE
@@ -79,15 +117,17 @@ def test_a_reader_that_writes_without_end_is_killed(monkeypatch, children, caplo
 
 
 @pytest.mark.parametrize("answer", [
-    "not json", "", "[]", "{}", "[" * 100_000, '{"refused": "MARKER-7Q"}', '{"refused": []}',
+    "not json", "", "[]", "{}", "[" * 100_000, '{"refused": "MARKER-7Q"}',
+    '{"refused": "unreadable", "cause": "MARKER-7Q"}', '{"refused": "unreadable", "cause": []}',
+    '{"refused": "unreadable"}', '{"refused": []}',
     '{"pages": [], "plain": 0}', '{"pages": [[1, ["a"]]]}', '{"pages": [[2, ["a"]]], "plain": 1}',
     '{"pages": [[true, ["a"]]], "plain": 1}', '{"pages": [[1, [7]]], "plain": 1}',
     '{"pages": [[1, [{"header": [], "rows": [[1]], "caption": ""}]]], "plain": 1}',
     '{"pages": [[1, [{"header": [], "rows": []}]]], "plain": 1}',
     '{"pages": [[1, []], [2, []], [3, []]], "plain": 3}'])
-def test_output_that_is_not_ours_is_a_refusal(monkeypatch, caplog, answer):
+def test_output_that_is_not_ours_is_a_refusal(monkeypatch, tmp_path, caplog, answer):
     monkeypatch.setenv("DOCUMENT_MAX_PAGES", "2")
-    _answers(monkeypatch, answer)
+    _answers(monkeypatch, tmp_path, answer)
     assert _refused() == UNREADABLE
     assert "MARKER" not in caplog.text
 
@@ -108,10 +148,11 @@ import json, resource
 from backend.rag import read_pdf
 read_pdf._limit_process()
 found = [resource.getrlimit(resource.RLIMIT_AS)[1], resource.getrlimit(resource.RLIMIT_CORE)[1],
+         resource.getrlimit(resource.RLIMIT_CPU)[1],
          int(open("/proc/self/oom_score_adj").read())]
 print(json.dumps({"pages": [[1, [str(found)]]], "plain": 1}))""")
     _, _, [(_, [found])] = document_text.extract("a.pdf", b"%PDF-1.7")
-    assert found.text == str([256 * 1024 ** 2, 0, 1000])
+    assert found.text == str([256 * 1024 ** 2, 0, 100, 1000])
 
 
 def test_a_system_without_the_kill_order_still_reads(monkeypatch):
@@ -163,6 +204,55 @@ def test_what_the_reader_refuses(monkeypatch, data, message):
     monkeypatch.setenv("DOCUMENT_MAX_PAGES", "2")
     monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "1")
     assert _refused(data) == message
+
+
+@pytest.mark.parametrize("cause,setup,data", [
+    ("import", "import sys; sys.modules['pypdf'] = None", make_pdf("MARKER-7Q")),
+    ("memory", "", make_bomb()),
+    ("time", "read_pdf.MAX_READ_SECONDS = -1", make_pdf("MARKER-7Q")),
+    ("parser", "", b"%PDF-broken MARKER-7Q"), ("parser", "", make_pdf())])
+def test_the_log_says_why_a_pdf_was_unreadable(monkeypatch, caplog, cause, setup, data):
+    _command(monkeypatch, f"from backend.rag import read_pdf\n{setup}\nread_pdf.main()")
+    with caplog.at_level(logging.DEBUG):
+        assert _refused(data) == UNREADABLE
+    [record] = [r for r in caplog.records if r.name == document_text.__name__]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage().startswith(f"A PDF was unreadable cause={cause} ms=")
+    assert "MARKER" not in caplog.text
+
+
+ROWS = '{"header":[],"caption":"","rows":[%s]}'
+
+
+@pytest.mark.parametrize("block", [
+    ROWS % ",".join(["[]"] * 900_000), ROWS % ",".join(["[]"] * 160_000),
+    ROWS % ",".join(['["ab"]'] * 160_000), ROWS % ",".join(["{}"] * 900_000),
+    ROWS % f'[{",".join([chr(34) + "ab" + chr(34)] * 500_000)}]',
+    ROWS % f'[{",".join([chr(34) * 2] * 1000)}],{",".join(["[]"] * 1000)}',  # each row is padded
+    ",".join(['""'] * 11_000), "[" * 2_000_000])
+def test_an_answer_of_many_small_parts_is_refused_cheaply(monkeypatch, tmp_path, block):
+    _answers(monkeypatch, tmp_path, f'{{"pages":[[1,[{block}]]],"plain":1}}')
+    tracemalloc.start()
+    try:
+        assert _refused() == UNREADABLE
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 60_000_000
+
+
+@pytest.mark.parametrize("pages", [
+    # 450,000 characters, three bytes each, then as much punctuation as can be.
+    [(n, [Text("\u0915" * 9000)]) for n in range(1, 51)],
+    [(n, [Text(',[{"\n\\' * 1500)]) for n in range(1, 51)],
+    # 50 pages of 100 rows and 30 columns, half of it empty, captions and text between.
+    [(n, [Text("Prices"), Table(["name"] * 30, [["123", ""] * 15] * 99, "Prices"), Text("End")])
+     for n in range(1, 51)],
+    [(n, [Text("Prices"), Table(["a", "b"], [["1", "2"]] * 2)] * 100) for n in range(1, 51)],
+])
+def test_the_largest_honest_documents_are_let_through(monkeypatch, tmp_path, pages):
+    _answers(monkeypatch, tmp_path, f'{{"pages": {blocks.to_json(pages)}, "plain": 0}}')
+    assert document_text._pdf_pages(b"%PDF-1.7") == pages
 
 
 def test_pages_survive_their_json_form():

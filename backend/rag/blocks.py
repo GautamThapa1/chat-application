@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 
 
@@ -27,7 +28,8 @@ def to_json(pages: Pages) -> str:
     return json.dumps([[number, [
         block.text if isinstance(block, Text)
         else {"header": block.header, "rows": block.rows, "caption": block.caption}
-        for block in blocks]] for number, blocks in pages], ensure_ascii=False)
+        for block in blocks]] for number, blocks in pages],
+        ensure_ascii=False, separators=(",", ":"))
 
 
 def _strings(value) -> list[str]:
@@ -46,9 +48,16 @@ def _block(value) -> Block:
                  value["caption"])
 
 
-def from_value(value) -> Pages:
+def _size(table: Table) -> int:
+    """Its cells, names included, once every row is as wide as the widest."""
+    width = max([1, len(table.header), *map(len, table.rows)])
+    return width * (len(table.rows) + 1)
+
+
+def from_value(value, max_blocks: float = math.inf, max_cells: float = math.inf) -> Pages:
     """The pages in parsed JSON. It may come from a process that a hostile file
-    took over: a ValueError unless it is what `to_json` writes, pages from 1 up."""
+    took over: a ValueError unless it is what `to_json` writes, pages from 1 up,
+    with no more blocks and cells than given."""
     if type(value) is not list:
         raise ValueError("not a list of pages")
     pages: Pages = []
@@ -56,7 +65,16 @@ def from_value(value) -> Pages:
         if (type(page) is not list or len(page) != 2 or type(page[0]) is not int
                 or page[0] != number or type(page[1]) is not list):
             raise ValueError("not a page")
-        pages.append((number, [_block(block) for block in page[1]]))
+        max_blocks -= len(page[1])
+        if max_blocks < 0:
+            raise ValueError("too many blocks")
+        found = [_block(block) for block in page[1]]
+        for block in found:
+            if isinstance(block, Table):
+                max_cells -= _size(block)
+        if max_cells < 0:
+            raise ValueError("too many cells")
+        pages.append((number, found))
     return pages
 
 

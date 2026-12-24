@@ -4,6 +4,7 @@ import os
 
 CHUNK_CHARS = 1500
 CHUNK_OVERLAP = 200
+READ_SECONDS = 100  # to read one PDF: the web app gives an upload 120
 
 
 def _setting(name: str, default: int) -> int:
