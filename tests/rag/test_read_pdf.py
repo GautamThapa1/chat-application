@@ -11,7 +11,7 @@ import pytest
 
 from backend.rag import blocks, document_text, limits, store
 from backend.rag.blocks import Table, Text
-from tests.rag.pdfs import make_pdf
+from tests.rag.pdfs import make_bomb, make_pdf
 
 UNREADABLE = "This PDF could not be read."
 
@@ -107,9 +107,31 @@ def test_the_reader_is_limited(monkeypatch):
 import json, resource
 from backend.rag import read_pdf
 read_pdf._limit_process()
-found = [resource.getrlimit(resource.RLIMIT_AS)[1], resource.getrlimit(resource.RLIMIT_CORE)[1]]
+found = [resource.getrlimit(resource.RLIMIT_AS)[1], resource.getrlimit(resource.RLIMIT_CORE)[1],
+         int(open("/proc/self/oom_score_adj").read())]
 print(json.dumps({"pages": [[1, [str(found)]]], "plain": 1}))""")
-    assert document_text.extract("a.pdf", b"%PDF-1.7")[2] == [(1, [Text(str([1024 ** 3, 0]))])]
+    _, _, [(_, [found])] = document_text.extract("a.pdf", b"%PDF-1.7")
+    assert found.text == str([256 * 1024 ** 2, 0, 1000])
+
+
+def test_a_system_without_the_kill_order_still_reads(monkeypatch):
+    _command(monkeypatch, """
+from backend.rag import read_pdf
+read_pdf.KILL_ORDER = "/nonexistent/file"
+read_pdf.main()""")
+    assert document_text.extract("a.pdf", make_pdf("Words"))[2] == [(1, [Text("Words")])]
+
+
+def test_a_hostile_pdf_stays_under_the_memory_limit(monkeypatch, tmp_path):
+    peak = tmp_path / "peak"
+    _command(monkeypatch, f"""
+from backend.rag import read_pdf
+read_pdf.main()
+status = open("/proc/self/status").read()
+open({str(peak)!r}, "w").write(status.split("VmHWM:")[1].split()[0])""")
+    assert _refused(make_bomb()) == UNREADABLE
+    assert int(peak.read_text()) < 256 * 1024  # kB
+    assert document_text.extract("a.pdf", make_pdf("Words"))[2] == [(1, [Text("Words")])]
 
 
 @pytest.mark.parametrize("module,without", [

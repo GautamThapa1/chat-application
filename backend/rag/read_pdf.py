@@ -15,7 +15,10 @@ import time
 
 from backend.rag import blocks
 
-MEMORY_BYTES = 1024 ** 3
+# Address space. The host has 512 MB for every service. Ordinary PDFs, and 50
+# dense pages of nearly 4 MB, need up to 83 MB.
+MEMORY_BYTES = 256 * 1024 ** 2
+KILL_ORDER = "/proc/self/oom_score_adj"  # 1000: the first to go when memory runs out
 # A hostile PDF may take very long to read; checked between pages.
 MAX_READ_SECONDS = 60
 
@@ -27,6 +30,11 @@ class Refused(Exception):
 def _limit_process() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # a crash writes no copy of the file
+    try:
+        with open(KILL_ORDER, "w") as order:
+            order.write("1000")
+    except OSError:
+        pass  # not Linux, or not allowed: the memory limit still holds
 
 
 def read(data: bytes, max_pages: int, max_chars: int, layout: bool) -> tuple[blocks.Pages, int]:
