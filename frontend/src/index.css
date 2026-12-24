@@ -1121,6 +1121,7 @@ svg.icon {
   inset: 0;
   z-index: 30;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a wide table must not push the dialog aside */
   place-items: center;
   padding: 16px;
   background: rgb(10 10 14 / 45%);
