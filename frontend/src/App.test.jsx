@@ -13,6 +13,7 @@ import App from "./App.jsx";
 import { addedText } from "./components/library/TaskList.jsx";
 import { SECTION_FOR_TOOL, attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
 import { StoreContext } from "./StoreContext.js";
+import { passageParts } from "./passageTable.js";
 import { openPdf } from "./pdf.js";
 import { waitingText } from "./waitingText.js";
 import { pageLayout, shownPages } from "./components/PdfViewer.jsx";
@@ -6136,6 +6137,45 @@ test("a document source opens its passage as plain text", async () => {
   fireEvent.keyDown(document.activeElement, { key: "Escape" });
   assert.ok(!page.$(".dialog"));
   assert.ok(document.activeElement === badge);
+});
+
+const PLANS = "Plans in 2026\n\n| Plan | Price | Seats |\n| --- | --- | --- |\n| Basic | 10 |  |\n| Team |  | 25 |";
+
+test("passageParts reads a table back, and leaves other text alone", () => {
+  assert.deepEqual(passageParts(PLANS), [
+    { text: "Plans in 2026" },
+    { header: ["Plan", "Price", "Seats"], rows: [["Basic", "10", ""], ["Team", "", "25"]] }]);
+  assert.deepEqual(passageParts("| a |\n| --- |\n| x \\| y z \\\\ |"), [{ header: ["a"], rows: [["x | y z \\"]] }]);
+  assert.deepEqual(passageParts("|  |  |\n| --- | --- |\n| 1 | 2 |"), [{ header: ["", ""], rows: [["1", "2"]] }]);
+  for (const text of ["a | b\nc | d", "| a | b |\n| 1 | 2 |", "| a | b |\n| --- |", "| a \\|\n| --- |", "  two\n\n\nlines \n"]) {
+    assert.deepEqual(passageParts(text), [{ text }]);
+  }
+  // A row of another width is not forced into the table, and is not lost.
+  assert.deepEqual(passageParts("| a | b |\n| --- | --- |\n| 1 | 2 |\n| odd |\nEnd"), [
+    { header: ["a", "b"], rows: [["1", "2"]] }, { text: "| odd |\nEnd" }]);
+});
+
+test("a table passage opens as a grid, with its empty cells and no markup", async () => {
+  const page = await passagePage({
+    "7/0": { title: "Plans.pdf", page: 2, text: `${PLANS}\n| <b>x</b> **y** | 1 | 2 |` } });
+  page.click(page.$(".markdown button.citation"));
+  await tick(20);
+  const body = page.$(".dialog .passage-text");
+  assert.equal(body.querySelector("p").textContent, "Plans in 2026");
+  assert.deepEqual([...body.querySelectorAll("th")].map((c) => c.textContent), ["Plan", "Price", "Seats"]);
+  assert.deepEqual([...body.querySelectorAll("tbody tr")].map((r) => [...r.cells].map((c) => c.textContent)),
+    [["Basic", "10", ""], ["Team", "", "25"], ["<b>x</b> **y**", "1", "2"]]);
+  assert.equal(body.querySelectorAll("b, strong").length, 0);
+  assert.equal(body.tabIndex, 0);
+});
+
+test("a table with no column names draws no header row", async () => {
+  const page = await passagePage({
+    "7/0": { title: "Plans.pdf", page: 2, text: "|  |  |\n| --- | --- |\n| Team | 25 |" } });
+  page.click(page.$(".markdown button.citation"));
+  await tick(20);
+  assert.equal(page.$$(".dialog thead").length, 0);
+  assert.equal(page.$$(".dialog td").length, 2);
 });
 
 test("a document source in the Sources list opens it too", async () => {

@@ -1140,6 +1140,18 @@ svg.icon {
 .dialog.passage h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .dialog.passage .library-note { margin: 4px 0 0; }
 .dialog.passage .passage-text { overflow: auto; margin: 14px 0 16px; padding: 14px 0; border-block: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dialog.passage .passage-text > * { margin: 0 0 12px; }
+.dialog.passage .passage-text > :last-child { margin-bottom: 0; }
+/* A wide table scrolls sideways inside the text, not the dialog. */
+.dialog.passage table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dialog.passage th, .dialog.passage td {
+  min-width: 56px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- PDF viewer ---------- */

@@ -1,9 +1,24 @@
 import { useEffect, useRef } from "react";
+import { passageParts } from "../passageTable.js";
 import { useStore } from "../StoreContext.js";
 import Spinner from "./Spinner.jsx";
 
+function Grid({ header, rows }) {
+  return (
+    <table>
+      {header.some(Boolean) && (
+        <thead><tr>{header.map((name, i) => <th key={i} scope="col">{name}</th>)}</tr></thead>
+      )}
+      <tbody>
+        {rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}
+      </tbody>
+    </table>
+  );
+}
+
 /** One passage of the user's document, opened from a source in a reply. The
- * text comes from a file, so it is shown as it is: never Markdown or HTML. */
+ * text comes from a file, so it is shown as it is, tables as a grid: never
+ * Markdown or HTML. */
 export default function PassageDialog() {
   const { state, actions } = useStore();
   const closeRef = useRef(null);
@@ -38,7 +53,12 @@ export default function PassageDialog() {
         {page > 0 && <p className="library-note">Page {page}</p>}
         {loading && <p role="status"><Spinner /> Loading…</p>}
         {error && <p role="alert">{error}</p>}
-        {text && <p ref={textRef} className="passage-text" tabIndex={0}>{text}</p>}
+        {text && (
+          <div ref={textRef} className="passage-text" tabIndex={0}>
+            {passageParts(text).map((part, i) => (
+              part.rows ? <Grid key={i} {...part} /> : <p key={i}>{part.text}</p>))}
+          </div>
+        )}
         <div className="dialog-buttons">
           {hasFile && page > 0 && (
             <button ref={openRef} type="button" className="button secondary"
