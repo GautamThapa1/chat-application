@@ -204,6 +204,10 @@ def chunked_upload(client, data, pulled=None, piece=1000):
     )
 
 
+FILE_PART = (b'--B\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n\r\n')
+MULTIPART = [(b"content-type", b"multipart/form-data; boundary=B")]
+
+
 def test_upload_chunked_oversized_body_is_rejected_without_content_length(
     env, monkeypatch
 ):
@@ -225,9 +229,10 @@ async def test_bounded_form_stops_reading_after_the_limit():
 
     async def receive():
         pulled.append(1)
-        return {"type": "http.request", "body": b"x" * 1000, "more_body": True}
+        body = FILE_PART.ljust(1000, b"x") if len(pulled) == 1 else b"x" * 1000
+        return {"type": "http.request", "body": body, "more_body": True}
 
-    scope = {"type": "http", "method": "POST", "headers": [], "query_string": b""}
+    scope = {"type": "http", "method": "POST", "headers": MULTIPART, "query_string": b""}
     with pytest.raises(HTTPException) as caught:
         await _bounded_form(Request(scope, receive), 5000)
     assert caught.value.status_code == 413

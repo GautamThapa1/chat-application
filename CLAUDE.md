@@ -1095,6 +1095,9 @@ on it, and remove it once fixed.
 - The token budget excludes the system prompt, tool declarations and tool results added during the turn.
 - Tracker amounts must be written in digits: "four fifty" is not matched, so the agent asks.
   A correction cannot change a record's category (the card's Edit can).
+- Uploads (documents and chat files) are received to disk and then handled one at a time
+  (`upload_turn` in `orchestrator/attachments.py`): three 4 MB files at once ran a 512 MB host out of memory.
+  One that waits over 60 s for its turn gets a 503 "Other files are being uploaded".
 - Rejected uploads still count toward the 20 per 15 minutes upload limit.
 - Not checked: that a 4 MB upload passes the Vercel `/api` proxy (Vercel may cap proxied bodies).
 - The unsent-image and retention purges scan the whole `attachments` table (no `created_at` index).

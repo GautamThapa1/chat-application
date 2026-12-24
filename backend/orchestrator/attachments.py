@@ -1,7 +1,9 @@
 """HTTP endpoints for image attachments (upload, download, delete)."""
 
+import asyncio
 import os
 import re
+from contextlib import asynccontextmanager
 
 import grpc
 from fastapi import APIRouter, HTTPException, Path, Request, Response
@@ -18,6 +20,7 @@ router = APIRouter(prefix="/api", tags=["attachments"])
 DEFAULT_MAX_IMAGE_BYTES = 4_000_000
 MULTIPART_OVERHEAD = 64 * 1024
 CHUNK_SIZE = 64 * 1024
+TURN_WAIT_SECONDS = 60  # for another upload to finish
 MAX_FILENAME_CHARS = 120
 MAX_UPLOAD_ID_CHARS = 64
 FILE_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"%PDF-")
@@ -55,22 +58,41 @@ def _clean_filename(name: str | None) -> str:
 
 
 async def _bounded_form(request: Request, max_body: int):
-    """Read the body while counting it, then parse the bounded bytes."""
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > max_body:
-            raise HTTPException(status_code=413, detail="File is too large.")
-    replayed = False
+    """The parsed form of a body of at most `max_body` bytes. It is counted as it
+    arrives and never held whole: the parser keeps a file over 1 MB on disk."""
+    received = 0
 
     async def receive():
-        nonlocal replayed
-        if replayed:
-            return {"type": "http.disconnect"}
-        replayed = True
-        return {"type": "http.request", "body": bytes(body), "more_body": False}
+        nonlocal received
+        message = await request.receive()
+        received += len(message.get("body", b""))
+        if received > max_body:
+            raise HTTPException(status_code=413, detail="File is too large.")
+        return message
 
     return await Request(request.scope, receive).form()
+
+
+@asynccontextmanager
+async def upload_turn(state):
+    """One uploaded file at a time from here on: the web app and the service each
+    hold a few copies of it, and three 4 MB files at once ran a 512 MB host out
+    of memory. Taken after the body has arrived, so a slow sender blocks nobody."""
+    loop = asyncio.get_running_loop()
+    found = getattr(state, "upload_turn", None)
+    if found is None or found[0] is not loop:
+        found = state.upload_turn = (loop, asyncio.Lock())
+    try:
+        async with asyncio.timeout(TURN_WAIT_SECONDS):
+            await found[1].acquire()
+    except TimeoutError:
+        raise HTTPException(
+            status_code=503,
+            detail="Other files are being uploaded. Try again in a moment.") from None
+    try:
+        yield
+    finally:
+        found[1].release()
 
 
 async def _read_limited(upload, limit: int) -> bytes:
@@ -83,18 +105,7 @@ async def _read_limited(upload, limit: int) -> bytes:
     return bytes(data)
 
 
-@router.post("/conversations/{conversation_id}/attachments", status_code=201)
-@limiter.limit("20 per 15 minutes")
-async def upload_attachment(
-    request: Request, conversation_id: int = Path(gt=0)
-):
-    token = _session_token(request)
-    limit = _max_image_bytes()
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > limit + MULTIPART_OVERHEAD:
-        raise HTTPException(status_code=413, detail="File is too large.")
-
-    form = await _bounded_form(request, limit + MULTIPART_OVERHEAD)
+async def _save(request: Request, token: str, conversation_id: int, form, limit: int):
     upload = form.get("file")
     upload_id = form.get("upload_id")
     if not hasattr(upload, "read") or not isinstance(upload_id, str):
@@ -110,7 +121,7 @@ async def upload_attachment(
 
     stub = SessionStub(request.app.state, token)
     try:
-        info = await stub.SaveAttachment(
+        return await stub.SaveAttachment(
             chat_pb2.SaveAttachmentRequest(
                 conversation_id=conversation_id,
                 upload_id=upload_id,
@@ -120,6 +131,25 @@ async def upload_attachment(
         )
     except grpc.aio.AioRpcError as exc:
         raise _http_error(exc, "SaveAttachment") from exc
+
+
+@router.post("/conversations/{conversation_id}/attachments", status_code=201)
+@limiter.limit("20 per 15 minutes")
+async def upload_attachment(
+    request: Request, conversation_id: int = Path(gt=0)
+):
+    token = _session_token(request)
+    limit = _max_image_bytes()
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit + MULTIPART_OVERHEAD:
+        raise HTTPException(status_code=413, detail="File is too large.")
+
+    form = await _bounded_form(request, limit + MULTIPART_OVERHEAD)
+    try:
+        async with upload_turn(request.app.state):
+            info = await _save(request, token, conversation_id, form, limit)
+    finally:
+        await form.close()
     return {
         "id": info.id,
         "mime": info.mime,

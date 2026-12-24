@@ -2,6 +2,7 @@
 holds the documents; while it is down only these routes answer 503."""
 
 import os
+from contextlib import asynccontextmanager
 
 import grpc
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
@@ -9,7 +10,9 @@ from pydantic import BaseModel, Field
 
 from backend.generated import rag_pb2
 from backend.orchestrator import records
-from backend.orchestrator.attachments import MULTIPART_OVERHEAD, _bounded_form, _read_limited
+from backend.orchestrator.attachments import (
+    MULTIPART_OVERHEAD, _bounded_form, _read_limited, upload_turn,
+)
 from backend.orchestrator.grpc_session import Identity, internal_metadata
 from backend.orchestrator.rate_limit import limiter
 
@@ -79,13 +82,23 @@ async def list_documents(request: Request, query: str = Query("", max_length=200
 _upload_limit = limiter.shared_limit("20 per 15 minutes", scope="document-uploads")
 
 
-async def _uploaded_file(request: Request) -> tuple[str, bytes]:
-    """(name, bytes) of the one file in the request's bounded body."""
+@asynccontextmanager
+async def _uploaded_file(request: Request):
+    """(name, bytes) of the one file in the request's bounded body, and the turn
+    to handle it (one upload at a time)."""
     limit = _max_bytes()
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit + MULTIPART_OVERHEAD:
         raise HTTPException(status_code=413, detail="File is too large.")
     form = await _bounded_form(request, limit + MULTIPART_OVERHEAD)
+    try:
+        async with upload_turn(request.app.state):
+            yield await _named_file(form, limit)
+    finally:
+        await form.close()
+
+
+async def _named_file(form, limit: int) -> tuple[str, bytes]:
     upload = form.get("file")
     if not hasattr(upload, "read"):
         raise HTTPException(status_code=400, detail="A file is required.")
@@ -104,18 +117,18 @@ async def _uploaded_file(request: Request) -> tuple[str, bytes]:
 @_upload_limit
 async def upload_document(request: Request):
     who = await _identity(request)
-    name, data = await _uploaded_file(request)
-    return _document(await _call(request, "AddDocument", rag_pb2.AddDocumentRequest(
-        filename=name, data=data), who, UPLOAD_TIMEOUT_SECONDS))
+    async with _uploaded_file(request) as (name, data):
+        return _document(await _call(request, "AddDocument", rag_pb2.AddDocumentRequest(
+            filename=name, data=data), who, UPLOAD_TIMEOUT_SECONDS))
 
 
 @router.put("/{document_id}/file")
 @_upload_limit
 async def replace_document(request: Request, document_id: int = Path(gt=0)):
     who = await _identity(request)
-    name, data = await _uploaded_file(request)
-    shown = _document(await _call(request, "ReplaceDocument", rag_pb2.ReplaceDocumentRequest(
-        document_id=document_id, filename=name, data=data), who, UPLOAD_TIMEOUT_SECONDS))
+    async with _uploaded_file(request) as (name, data):
+        shown = _document(await _call(request, "ReplaceDocument", rag_pb2.ReplaceDocumentRequest(
+            document_id=document_id, filename=name, data=data), who, UPLOAD_TIMEOUT_SECONDS))
     await records.forget_unparked(request, who)  # saved graph states may quote the old one
     return shown
 

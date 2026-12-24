@@ -17,6 +17,10 @@ if [ -z "${INTERNAL_SERVICE_TOKEN:-}" ]; then
 fi
 export INTERNAL_SERVICE_TOKEN
 
+# glibc keeps up to 8 memory pools per CPU core in each process, and they stay
+# large after a busy moment: too much for five processes on a 512 MB host.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
 GRPC_BIND=127.0.0.1 python -m backend.chat.main &
 SERVICE_PID=$!
 
