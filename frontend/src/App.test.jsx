@@ -3035,6 +3035,20 @@ test("editing a journal draft sends the changed fields", async () => {
   });
 });
 
+test("a saved journal card shows the edited entry, not the first draft", async () => {
+  const page = await journalPage(journalDraft());
+  page.click(cardButton(page, "Edit"));
+  fireEvent.change(page.$(".journal-card textarea[name=content]"), { target: { value: "Felt great." } });
+  fireEvent.change(page.$(".journal-card input[name=tags]"), { target: { value: "a, b" } });
+  page.click(cardButton(page, "Save"));
+  await tick(20);
+  const text = page.$(".journal-card").textContent;
+  assert.match(text, /Saved to journal/);
+  assert.match(text, /Felt great\./);
+  assert.doesNotMatch(text, /Felt good\./);
+  assert.deepEqual(page.$$(".journal-card .pending-tag").map((tag) => tag.textContent), ["a", "b"]);
+});
+
 test("a refused journal draft shows why and keeps the card", async () => {
   const page = await journalPage(journalDraft());
   page.db.journalError = "This entry changed after the card was made. Ask again.";
@@ -3160,6 +3174,18 @@ test("editing a tracker draft sends the changed amounts", async () => {
     category: "health", event_date: "2026-12-07", note: "run",
     amounts: [{ unit: "km", amount: 6.5 }, { unit: "min", amount: 28 }],
   });
+});
+
+test("a saved tracker card shows the edited record, not the first draft", async () => {
+  const page = await trackerPage(trackerDraft());
+  page.click(trackerButton(page, "Edit"));
+  fireEvent.change(page.$(".tracker-card input[name=amount-km]"), { target: { value: "6.5" } });
+  fireEvent.change(page.$(".tracker-card input[name=note]"), { target: { value: "long run" } });
+  page.click(trackerButton(page, "Save"));
+  await tick(20);
+  assert.match(page.$(".tracker-card").textContent, /Saved/);
+  assert.deepEqual(page.$$(".tracker-card .pending-figure").map((f) => f.textContent), ["6.5 km", "28 min"]);
+  assert.equal(page.$(".tracker-card .pending-note").textContent, "long run");
 });
 
 test("a refused tracker draft shows why and keeps the card", async () => {

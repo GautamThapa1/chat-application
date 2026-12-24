@@ -2920,8 +2920,9 @@ export function createChatStore() {
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
       chat.journalSeq += 1; // a list requested earlier is out of date
-      if (confirm) markLibraryStale(["journal"]);
       if (confirm) {
+        markLibraryStale(["journal"]);
+        if (edits) Object.assign(draft, edits); // show the entry as saved, not as drafted
         draft.done = { create: "Saved to journal", edit: "Entry updated", delete: "Entry deleted" }[draft.action];
       } else {
         chat.journalDrafts = chat.journalDrafts.filter((item) => item.proposal_id !== draft.proposal_id);
@@ -2999,8 +3000,9 @@ export function createChatStore() {
       }
       if (!response.ok) throw new Error(errorMessage(response.data));
       chat.journalSeq += 1; // a list requested earlier is out of date
-      if (confirm) markLibraryStale(["trackers"]);
       if (confirm) {
+        markLibraryStale(["trackers"]);
+        if (edits) Object.assign(draft, edits); // show the record as saved, not as drafted
         draft.done = { create: "Saved", edit: "Record updated", delete: "Record deleted" }[draft.action];
       } else {
         chat.trackerDrafts = chat.trackerDrafts.filter((item) => item.proposal_id !== draft.proposal_id);
