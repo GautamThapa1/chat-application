@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from backend.rag import document_text, limits, passages, store
+from backend.rag.blocks import flat
 
 MAX_TITLE_CHARS = 120
 PAGE = 20
@@ -161,10 +162,14 @@ def _read_file(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, st
     """(kind, pages, [(page, passage)])"""
     kind, pages, blocks = document_text.extract(filename, data)
     chunks = passages.split(blocks)
-    if len(chunks) > limits.max_chunks() and kind == "md":
+    if len(chunks) > limits.max_chunks():
         # Column names repeated in each passage may be what is too much.
-        del blocks
-        chunks = passages.split(document_text.extract(filename, data, tables=False)[2])
+        if kind == "md":
+            del blocks
+            blocks = document_text.extract(filename, data, tables=False)[2]
+        elif kind == "pdf":
+            blocks = [(page, flat(found)) for page, found in blocks]
+        chunks = passages.split(blocks)
     if len(chunks) > limits.max_chunks():
         raise store.InvalidInput(document_text.TOO_LONG)
     return kind, pages, chunks

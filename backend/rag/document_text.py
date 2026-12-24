@@ -32,9 +32,6 @@ _REFUSALS = {"encrypted": "This PDF is password protected.",
 _ROOT = Path(__file__).resolve().parents[2]
 _READER_ENV = ("PATH", "LANG", "LD_LIBRARY_PATH")
 _PIPE_BYTES = 64 * 1024
-_SPARE_BYTES = 1_000_000  # of its answer, for what is not text
-_BLOCKS_PER_PAGE = 200  # on average: a table and the text around it take a few lines
-_CELL_CHARS = 3  # the least a cell takes in a passage: "|  "
 
 
 class ReaderFailed(Exception):
@@ -56,10 +53,9 @@ def _cleaned(block: Block) -> Block:
                  [[_clean(cell) for cell in row] for row in block.rows], _clean(block.caption))
 
 
-def _run_reader(command: list[str], data: bytes, most: int) -> bytes:
-    """What the command writes when given `data`. It is killed after READ_SECONDS
-    or past `most` bytes. It and what it started have ended when this returns or raises."""
-    deadline = time.monotonic() + READ_SECONDS
+def _run_reader(command: list[str], data: bytes, most: int, deadline: float) -> bytes:
+    """What the command writes when given `data`. It is killed at the deadline or
+    past `most` bytes. It and what it started have ended when this returns or raises."""
     env = {name: os.environ[name] for name in _READER_ENV if name in os.environ}
     left, output = memoryview(data), bytearray()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -102,15 +98,31 @@ def _run_reader(command: list[str], data: bytes, most: int) -> bytes:
     return bytes(output)
 
 
+def _answer(data: bytes, max_pages: int, max_chars: int, started: float) -> bytes:
+    """What the reader writes. pdfium ends its process on some files, when memory
+    runs out for one, so after a crash the file is read once more without it."""
+    # 4: the most bytes a character takes, but for control characters.
+    most, deadline = 4 * max_chars + limits.SPARE_BYTES, started + READ_SECONDS
+    command = [*READ_COMMAND, str(max_pages), str(max_chars)]
+    if limits.layout_enabled():
+        try:
+            return _run_reader([*command, "1"], data, most, deadline)
+        except ReaderFailed as exc:
+            why, code = exc.args
+            if why != "exit" or code > 0:
+                raise
+            logger.warning("Reading the layout of a PDF crashed exit=%d ms=%d", code,
+                           (time.monotonic() - started) * 1000)
+    return _run_reader([*command, "0"], data, most, deadline)
+
+
 def _pdf_pages(data: bytes) -> Pages:
     """Read by a process of its own (read_pdf.py), whose answer is not trusted."""
     started = time.monotonic()
     max_pages, max_chars = limits.max_pages(), limits.max_chunks() * limits.CHUNK_CHARS
-    command = [*READ_COMMAND, str(max_pages), str(max_chars), str(int(limits.layout_enabled()))]
     try:
-        # 4: the most bytes a character takes, but for control characters.
-        output = _run_reader(command, data, 4 * max_chars + _SPARE_BYTES)
-        max_cells = max_chars // _CELL_CHARS
+        output = _answer(data, max_pages, max_chars, started)
+        max_cells = max_chars // limits.CELL_CHARS
         # Small parts take far more memory once parsed. This counts them, and the
         # same characters in the text: at most one for each character, and three a cell.
         if sum(map(output.count, (b",", b"[", b"{"))) > max_chars + 3 * max_cells:
@@ -121,7 +133,7 @@ def _pdf_pages(data: bytes) -> Pages:
             raise ValueError("not an answer")
         refused, cause = found.get("refused"), found.get("cause")
         if refused is None:
-            pages = from_value(found.get("pages"), _BLOCKS_PER_PAGE * max_pages, max_cells)
+            pages = from_value(found.get("pages"), limits.BLOCKS_PER_PAGE * max_pages, max_cells)
             plain = found.get("plain")
             if type(plain) is not int or not 1 <= len(pages) <= max_pages:
                 raise ValueError("not an answer")

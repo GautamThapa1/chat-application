@@ -5,6 +5,11 @@ import os
 CHUNK_CHARS = 1500
 CHUNK_OVERLAP = 200
 READ_SECONDS = 100  # to read one PDF: the web app gives an upload 120
+# What the process that reads a PDF may answer: read_pdf.py keeps to it,
+# document_text.py refuses more.
+SPARE_BYTES = 1_000_000  # for what is not text
+BLOCKS_PER_PAGE = 200  # on average: a table and the text around it take a few lines
+CELL_CHARS = 3  # the least a cell takes in a passage: "|  "
 
 
 def _setting(name: str, default: int) -> int:

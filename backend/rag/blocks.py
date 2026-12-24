@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -17,10 +17,19 @@ class Table:
     header: list[str]  # the column names; [] when the table has none
     rows: list[list[str]]
     caption: str = ""
+    # (left, right) of each column on its page, for layout.join_pages only: not kept in JSON.
+    edges: tuple = field(default=(), compare=False, repr=False)
 
 
 Block = Text | Table
 Pages = list[tuple[int, list[Block]]]
+
+
+def flat(blocks: list[Block]) -> list[Block]:
+    """The same text with no tables: a line for each row, its cells one space apart."""
+    return [Text("\n".join(" ".join(filter(None, row)) for row in [block.header, *block.rows]
+                            if any(row)))
+            if isinstance(block, Table) else block for block in blocks]
 
 
 def to_json(pages: Pages) -> str:
@@ -48,7 +57,7 @@ def _block(value) -> Block:
                  value["caption"])
 
 
-def _size(table: Table) -> int:
+def size(table: Table) -> int:
     """Its cells, names included, once every row is as wide as the widest."""
     width = max([1, len(table.header), *map(len, table.rows)])
     return width * (len(table.rows) + 1)
@@ -71,7 +80,7 @@ def from_value(value, max_blocks: float = math.inf, max_cells: float = math.inf)
         found = [_block(block) for block in page[1]]
         for block in found:
             if isinstance(block, Table):
-                max_cells -= _size(block)
+                max_cells -= size(block)
         if max_cells < 0:
             raise ValueError("too many cells")
         pages.append((number, found))

@@ -33,6 +33,33 @@ def make_pdf(*pages: str, password: str | None = None) -> bytes:
     return out.getvalue()
 
 
+# Where a page of 300 x 400 as it is read puts a point (x to the right, y down from
+# the top left) when it is stored turned: the matrix that turns the text with it.
+_TURNS = {0: (1, 0, 0, 1, 0, 0), 90: (0, 1, -1, 0, 400, 0),
+          180: (-1, 0, 0, -1, 300, 400), 270: (0, -1, 1, 0, 0, 300)}
+
+
+def make_page(cells, rules=(), rotate: int = 0, more: str = "") -> bytes:
+    """One page that reads 300 x 400 upright: (x, y, text) with y from the top to the
+    foot of the text, and rules (x0, y0, x1, y1), drawn as lines; `more` is drawn as
+    it is. With `rotate` it is stored turned, and /Rotate turns it back."""
+    writer = pypdf.PdfWriter()
+    size = (300, 400) if rotate % 180 == 0 else (400, 300)
+    page = writer.add_blank_page(*size)
+    drawn = ["q {} {} {} {} {} {} cm".format(*_TURNS[rotate])]
+    drawn += [f"{x0} {400 - y0} m {x1} {400 - y1} l S" for x0, y0, x1, y1 in rules]
+    drawn += [f"BT /F1 10 Tf {x} {400 - y} Td ({text}) Tj ET" for x, y, text in cells]
+    stream = DecodedStreamObject()
+    stream.set_data("\n".join([*drawn, more, "Q"]).encode("latin-1"))
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    page[NameObject("/Resources")] = _resources(writer)
+    if rotate:
+        page.rotate(rotate)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
 def make_bomb() -> bytes:
     """A small file whose one page is three million text commands: reading it
     whole takes about 400 MB."""

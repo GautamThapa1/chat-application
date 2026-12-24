@@ -99,9 +99,33 @@ while True: pass""")
 def test_a_reader_that_crashes_is_a_refusal(monkeypatch, children, caplog):
     _command(monkeypatch, "import os; os.abort()")
     assert _refused() == UNREADABLE
-    [record] = [r for r in caplog.records if r.name == document_text.__name__]
-    assert record.levelno == logging.WARNING and "exit=-6" in record.getMessage()
-    assert children[0].returncode == -6
+    records = [r for r in caplog.records if r.name == document_text.__name__]
+    assert [r.levelno for r in records] == [logging.WARNING] * 2
+    assert all("exit=-6" in r.getMessage() for r in records)
+    assert [child.returncode for child in children] == [-6, -6]
+
+
+def test_a_file_that_crashes_the_layout_reader_is_read_without_it(monkeypatch, children, caplog):
+    _command(monkeypatch, """
+import os, sys
+from backend.rag import read_pdf
+if sys.argv[-1] == "1": os.abort()
+read_pdf.main()""")
+    with caplog.at_level(logging.INFO):
+        assert document_text.extract("a.pdf", make_pdf("Words"))[2] == [(1, [Text("Words")])]
+    assert [child.returncode for child in children] == [-6, 0]
+    assert "layout of a PDF crashed exit=-6" in caplog.text and "plain=1" in caplog.text
+
+
+def test_a_crash_leaves_the_second_reader_only_the_time_that_is_left(monkeypatch):
+    monkeypatch.setattr(document_text, "READ_SECONDS", 2)
+    _command(monkeypatch, """
+import os, sys, time
+time.sleep(1.5 if sys.argv[-1] == "1" else 60)
+os.abort()""")
+    started = time.monotonic()
+    assert _refused() == UNREADABLE
+    assert time.monotonic() - started < 3
 
 
 def test_a_reader_that_cannot_start_is_a_refusal(monkeypatch):
@@ -177,7 +201,7 @@ open({str(peak)!r}, "w").write(status.split("VmHWM:")[1].split()[0])""")
 
 @pytest.mark.parametrize("module,without", [
     ("backend.rag.server", ("pypdf", "pypdfium2")),
-    ("backend.rag.read_pdf", ("sqlcipher3", "google", "grpc", "dotenv", "pypdf"))])
+    ("backend.rag.read_pdf", ("sqlcipher3", "google", "grpc", "dotenv", "pypdf", "pypdfium2"))])
 def test_the_service_loads_no_pdf_parser(module, without):
     code = f"import sys, {module}; print(*(name for name in {without!r} if name in sys.modules))"
     done = subprocess.run([sys.executable, "-c", code], cwd=document_text._ROOT,
@@ -190,7 +214,7 @@ def test_no_document_text_in_the_log(caplog):
         document_text.extract("a.pdf", make_pdf("MARKER-7Q", "", "MARKER-7Q again"))
     [record] = [r for r in caplog.records if r.name == document_text.__name__]
     assert record.levelno == logging.INFO
-    assert record.getMessage().startswith("Read a PDF pages=3 tables=0 plain=3 ms=")
+    assert record.getMessage().startswith("Read a PDF pages=3 tables=0 plain=0 ms=")
     assert "MARKER" not in caplog.text
 
 
@@ -207,7 +231,7 @@ def test_what_the_reader_refuses(monkeypatch, data, message):
 
 
 @pytest.mark.parametrize("cause,setup,data", [
-    ("import", "import sys; sys.modules['pypdf'] = None", make_pdf("MARKER-7Q")),
+    ("import", "import sys; sys.modules['pypdf'] = sys.modules['pypdfium2'] = None", make_pdf("MARKER-7Q")),
     ("memory", "", make_bomb()),
     ("time", "read_pdf.MAX_READ_SECONDS = -1", make_pdf("MARKER-7Q")),
     ("parser", "", b"%PDF-broken MARKER-7Q"), ("parser", "", make_pdf())])
@@ -215,7 +239,8 @@ def test_the_log_says_why_a_pdf_was_unreadable(monkeypatch, caplog, cause, setup
     _command(monkeypatch, f"from backend.rag import read_pdf\n{setup}\nread_pdf.main()")
     with caplog.at_level(logging.DEBUG):
         assert _refused(data) == UNREADABLE
-    [record] = [r for r in caplog.records if r.name == document_text.__name__]
+    # The first may say that pdfium crashed: it does when memory runs out.
+    record = [r for r in caplog.records if r.name == document_text.__name__][-1]
     assert record.levelno == logging.WARNING
     assert record.getMessage().startswith(f"A PDF was unreadable cause={cause} ms=")
     assert "MARKER" not in caplog.text
