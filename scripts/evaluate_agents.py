@@ -374,7 +374,6 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
 
     budget = Budget(max_calls)
     news_on_for(cases)
-    _wire_records()
 
     async def run_all():
         total, done = len(cases) * repeats, 0
@@ -405,6 +404,7 @@ def run(cases, client, model, results_dir=RESULTS_DIR, label="", repeats=2, dela
 
     try:
         with _isolated_app():
+            _wire_records()  # seed the databases the turns read (this file may be loaded twice)
             stopped = asyncio.run(run_all())
     finally:
         eval_documents_port.use([])

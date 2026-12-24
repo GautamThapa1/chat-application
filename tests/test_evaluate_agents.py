@@ -181,3 +181,30 @@ def test_the_first_turn_of_a_run_can_keep_its_cards():
             "assert ports.default_checkpoints(1, 2)[0] is not None")
     done = subprocess.run([sys.executable, "-c", code], cwd=ev.ROOT, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-500:]
+
+
+def test_a_turn_reads_the_data_its_case_saved_when_run_as_a_script():
+    """As `python scripts/evaluate_agents.py` the file is loaded twice (as
+    __main__ and as scripts.evaluate_agents): the notes were saved in one records
+    database and the turn read another, so every case ran on an empty account."""
+    code = """
+import runpy, sys, tempfile
+from types import SimpleNamespace
+main = runpy.run_path("scripts/evaluate_agents.py", run_name="as_a_script")
+from backend.llm import ports
+from tests.test_evaluate_agents import Script, call, response, text
+seen = []
+class Looks(Script):
+    def generate_content_stream(self, **kwargs):
+        seen.append(kwargs["contents"][-1].parts[0])
+        return super().generate_content_stream(**kwargs)
+script = Looks([response(call("transfer_to_notes", instruction="list")),
+                response(call("list_notes")), response(text("One note."))])
+case = {"id": "x", "agent": "notes", "message": "my notes",
+        "setup": {"notes": [["Garden plan", "tomatoes"]]}, "expect": {"notes": 1}}
+main["run"]([case], SimpleNamespace(models=script), "m", results_dir=tempfile.mkdtemp(), repeats=1, delay=0)
+[note] = seen[-1].function_response.response["notes"]
+assert note["title"] == "Garden plan"
+"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=ev.ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-1500:]
