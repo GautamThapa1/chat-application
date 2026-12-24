@@ -641,6 +641,12 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `SECTION_FOR_TOOL` entry: the chat only reads news.
 - Chat titles come from the first message (`conversation_title_from_message`): a long one is cut
   where a phrase ends (a comma or a joining word) or else at a word, with "…".
+  After the reply is saved, `TurnRunner._name_chat` replaces it in the background with a name from one
+  small Gemini call ([chat_title.py](backend/llm/chat_title.py), no tools, history or memories; counted in
+  the usage page, not in the daily message limit), and the socket event `title` tells the open pages. Only a
+  title made from a message is replaced, once (`conversations.title_pending`, `NameConversation`); chats
+  from before that column keep theirs. A greeting makes no call, and a chat with no subject yet is tried
+  after each of its first 3 messages (`NAMING_TRIES`). A failure keeps the first title.
 - A task deadline given as a day only is set for 9:00 AM, and its `due_at_local_display` ends
   with "(no time given)" (`NO_TIME_GIVEN` in `gemini_chat.py`), so the reply and card say so.
 - Sidebar conversation search matches **titles only** (`search_conversation_titles`, case-insensitive

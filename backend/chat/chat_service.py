@@ -548,7 +548,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
                     else max((i for i in after if i in replies), default=0))
         return chat_pb2.SaveTurnResponse(
             outcome=outcome, message_id=reply_id if outcome == "saved" else 0,
-            removed_message_ids=sorted(set(before) - set(after)))
+            removed_message_ids=sorted(set(before) - set(after)),
+            needs_title=await asyncio.to_thread(
+                db.title_pending, user_id, request.conversation_id))
+
+    async def NameConversation(self, request, context):
+        """Name a chat whose title was only made from its first message."""
+        await _require_text(context, request.title)
+        return chat_pb2.NameConversationResponse(applied=await asyncio.to_thread(
+            db.name_conversation, current_user_id(), request.conversation_id, request.title))
 
     async def ClaimClearCard(self, request, context):
         if request.action not in clear_cards.ACTIONS:

@@ -1540,6 +1540,11 @@ export function createChatStore() {
       return;
     }
 
+    if (msg.type === "title") { // a new chat was named, after its reply ended
+      if (typeof msg.title === "string" && msg.title) nameConversation(conversationId, msg.title);
+      return;
+    }
+
     const chat = chatState(conversationId);
     const gen = chat.generation;
     // Stale-event guard: only the reply we are tracking may change this chat.
@@ -1739,7 +1744,7 @@ export function createChatStore() {
   async function loadMessages(conversationId) {
     const chat = chatState(conversationId);
     const seq = ++chat.loadSeq; // a newer request makes older answers stale
-    const { journalSeq, clearSeq } = chat;
+    const { journalSeq, clearSeq, newName } = chat;
     const generation = userStateGeneration;
     let result = null;
     try {
@@ -1782,7 +1787,9 @@ export function createChatStore() {
       chat.loaded = true;
       chat.loadError = "";
       chat.conversation = result.data.conversation;
-      updateConversationInList(result.data.conversation);
+      // Named since this was asked for: the answer still has the old title.
+      if (chat.newName !== newName) chat.conversation.title = chat.newName;
+      updateConversationInList(chat.conversation);
       const saved = (m) => m.role === "user" && m.content === finished.prompt
         && m.message_id > finished.afterId;
       if (finished?.mode === "message" && !chat.messages.some(saved)) {
@@ -1852,6 +1859,17 @@ export function createChatStore() {
       item.conversation_id === conversation.conversation_id ? conversation : item,
     );
     sortConversations();
+  }
+
+  function nameConversation(conversationId, title) {
+    const chat = state.chats.get(conversationId);
+    if (chat) {
+      chat.newName = title;
+      if (chat.conversation) chat.conversation = { ...chat.conversation, title };
+    }
+    state.conversations = state.conversations.map((item) => (
+      item.conversation_id === conversationId ? { ...item, title } : item));
+    emit();
   }
 
   function sortConversations() {

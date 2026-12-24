@@ -184,9 +184,15 @@ def init_db():
                     title           TEXT NOT NULL,
                     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    title_pending   INTEGER NOT NULL DEFAULT 0,
                     UNIQUE (conversation_id, user_id)
                 )
             """)
+            # 1 while the title is only the one made from a message (see
+            # name_conversation). Chats from before the column keep theirs.
+            if "title_pending" not in _table_columns(conn, "conversations"):
+                conn.execute("ALTER TABLE conversations ADD COLUMN "
+                             "title_pending INTEGER NOT NULL DEFAULT 0")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS messages (
                     message_id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -601,6 +607,32 @@ def get_conversation(user_id: int, conversation_id: int) -> dict | None:
             (conversation_id, user_id),
         ).fetchone()
         return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def title_pending(user_id: int, conversation_id: int) -> bool:
+    """Whether the chat's title is still the one made from a message."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT title_pending FROM conversations WHERE conversation_id = ? AND user_id = ?",
+            (conversation_id, user_id)).fetchone()
+        return bool(row and row["title_pending"])
+    finally:
+        conn.close()
+
+
+def name_conversation(user_id: int, conversation_id: int, title: str) -> bool:
+    """Replace a title made from a message, once. The chat keeps its place in
+    the list (updated_at), since nothing was said in it."""
+    conn = get_connection()
+    try:
+        with conn:
+            return conn.execute(
+                """UPDATE conversations SET title = ?, title_pending = 0
+                    WHERE conversation_id = ? AND user_id = ? AND title_pending = 1""",
+                (title.strip()[:120], conversation_id, user_id)).rowcount == 1
     finally:
         conn.close()
 
@@ -1459,17 +1491,19 @@ def save_conversation(
                            {f"AND action NOT IN ({marks})" if kept else ''}
                            {f"AND action || ':' || scope NOT IN ({marks})" if kept else ''}""",
                     (user_id, conversation_id, *kept, *kept))
-            title = conversation["title"]
+            title, made = conversation["title"], False
             if title == "New chat":
+                made = True
                 # Set the title once, from the first user message only.
                 title = conversation_title_from_message(
                     user_content, has_images=bool(attachment_ids)
                 )
             conn.execute(
                 """UPDATE conversations
-                      SET title = ?, updated_at = CURRENT_TIMESTAMP
+                      SET title = ?, updated_at = CURRENT_TIMESTAMP,
+                          title_pending = MAX(title_pending, ?)
                     WHERE conversation_id = ? AND user_id = ?""",
-                (title, conversation_id, user_id),
+                (title, int(made), conversation_id, user_id),
             )
             return "saved"
     finally:

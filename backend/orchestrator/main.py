@@ -46,7 +46,7 @@ from backend.orchestrator.rate_limit import (
     limiter,
 )
 from backend.orchestrator.request_log import TRACE_HEADER, trace_requests
-from backend.orchestrator.websocket import websocket_endpoint
+from backend.orchestrator.websocket import announce_title, websocket_endpoint
 
 # Must match the service's limit: image uploads exceed gRPC's default 4 MiB.
 GRPC_MESSAGE_OPTIONS = [
@@ -110,7 +110,7 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     app.state.turn_runner = turns.TurnRunner(
         chat_aio=app.state.grpc_stub, chat_sync=sync_stub, gemini_client=gemini_client,
         gemini_aio=gemini_client.aio, records_aio=app.state.records_stub,
-        records_sync=records_sync,
+        records_sync=records_sync, on_title=announce_title,
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     # Embeddings for search are made here too (the services call no outside API).
     embeddings = EmbeddingWorker.from_gemini(gemini_client, records_stub=records_sync)

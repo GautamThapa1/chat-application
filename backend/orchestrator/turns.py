@@ -34,7 +34,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from backend.generated import chat_pb2, records_pb2
-from backend.llm import api_keys, change_lines, gemini_errors, runner
+from backend.llm import api_keys, change_lines, chat_title, gemini_errors, runner
 from backend.llm.turn_control import TurnControl, TurnStopped
 from backend.llm.usage import TurnUsage, metered
 from backend.orchestrator import proposals
@@ -74,6 +74,10 @@ CHANGE_CARDS = {
     "update_task": ("task", "task_id"),
     "create_task": ("task", "task_id"),
 }
+
+
+# A chat with no subject yet is tried again after its next message, up to its third.
+NAMING_TRIES = 3
 
 
 class TurnRejected(Exception):
@@ -179,7 +183,11 @@ class TurnRunner:
 
     def __init__(self, *, chat_aio, chat_sync, gemini_client, gemini_aio, model: str,
                  records_aio=None, records_sync=None,
+                 on_title=None,
                  max_concurrent_turns: int = MAX_CONCURRENT_TURNS) -> None:
+        # Told (user_id, conversation_id, title) when a chat is named; without
+        # it, chats keep the title made from their first message.
+        self.on_title = on_title
         self.chat_aio = chat_aio
         self.chat_sync = chat_sync
         self.records_aio = records_aio
@@ -278,6 +286,30 @@ class TurnRunner:
             return (f"You have used your {limit} message{'' if limit == 1 else 's'} for today. "
                     "The limit resets at midnight Pacific time.")
         return ""
+
+    def _name_chat(self, who: Identity, conversation_id: int, message: str, reply: str) -> None:
+        """Name a new chat in the background: the reply is already saved, and
+        any failure only leaves the title it has."""
+
+        async def name():
+            usage = TurnUsage()
+            try:
+                title = await chat_title.suggest(
+                    metered(self.gemini_aio, usage), self.model, message, reply)
+                if title and (await self._rpc(who, "NameConversation",
+                                              chat_pb2.NameConversationRequest(
+                                                  conversation_id=conversation_id,
+                                                  title=title))).applied:
+                    await self.on_title(who.user_id, conversation_id, title)
+            except Exception as exc:
+                logger.warning("Could not name the chat: %s", type(exc).__name__)
+            finally:
+                if usage.model_calls:
+                    await self._record_usage(who, usage)
+
+        task = asyncio.ensure_future(name())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     async def _record_usage(self, who: Identity, usage: TurnUsage) -> None:
         """Count the turn for the admin page. Losing the count never loses the
@@ -487,6 +519,9 @@ class TurnRunner:
             turn_log["outcome"] = "completed"  # saved: the reply is kept
             ended = True
             await self._store_cards(who, request, mode, save.result(), changes)
+            if (self.on_title and mode == "message" and save.result().needs_title
+                    and len(history) < 2 * NAMING_TRIES and not chat_title.small_talk(message)):
+                self._name_chat(who, request.conversation_id, message, full_text)
             yield chat_pb2.ChatEvent(request_id=request.request_id,
                                      completed=chat_pb2.Completed(full_text=full_text))
         except grpc.aio.AioRpcError as exc:

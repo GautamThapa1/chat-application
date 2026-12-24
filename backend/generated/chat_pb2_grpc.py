@@ -139,6 +139,11 @@ class ChatServiceStub:
                 request_serializer=chat__pb2.SaveTurnRequest.SerializeToString,
                 response_deserializer=chat__pb2.SaveTurnResponse.FromString,
                 _registered_method=True)
+        self.NameConversation = channel.unary_unary(
+                '/chat.ChatService/NameConversation',
+                request_serializer=chat__pb2.NameConversationRequest.SerializeToString,
+                response_deserializer=chat__pb2.NameConversationResponse.FromString,
+                _registered_method=True)
         self.ClaimClearCard = channel.unary_unary(
                 '/chat.ChatService/ClaimClearCard',
                 request_serializer=chat__pb2.ClearCardRequest.SerializeToString,
@@ -355,6 +360,12 @@ class ChatServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def SaveTurn(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def NameConversation(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -578,6 +589,11 @@ def add_ChatServiceServicer_to_server(servicer, server):
                     servicer.SaveTurn,
                     request_deserializer=chat__pb2.SaveTurnRequest.FromString,
                     response_serializer=chat__pb2.SaveTurnResponse.SerializeToString,
+            ),
+            'NameConversation': grpc.unary_unary_rpc_method_handler(
+                    servicer.NameConversation,
+                    request_deserializer=chat__pb2.NameConversationRequest.FromString,
+                    response_serializer=chat__pb2.NameConversationResponse.SerializeToString,
             ),
             'ClaimClearCard': grpc.unary_unary_rpc_method_handler(
                     servicer.ClaimClearCard,
@@ -1237,6 +1253,33 @@ class ChatService:
             '/chat.ChatService/SaveTurn',
             chat__pb2.SaveTurnRequest.SerializeToString,
             chat__pb2.SaveTurnResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def NameConversation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chat.ChatService/NameConversation',
+            chat__pb2.NameConversationRequest.SerializeToString,
+            chat__pb2.NameConversationResponse.FromString,
             options,
             channel_credentials,
             insecure,

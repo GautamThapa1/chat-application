@@ -305,6 +305,12 @@ class GenerationHub:
 hub = GenerationHub()
 
 
+async def announce_title(user_id: int, conversation_id: int, title: str) -> None:
+    """A new chat was named after its reply ended: tell every open page."""
+    await hub.broadcast(user_id, {
+        "type": "title", "conversation_id": conversation_id, "title": title})
+
+
 async def _stopped_reply_outcome(gen: Generation, stub) -> str | None:
     """The early save's result if it finished, else save now (the backup)."""
     early = gen.early_save

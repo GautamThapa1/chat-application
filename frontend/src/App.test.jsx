@@ -583,6 +583,33 @@ test("once its card shows, a saved item is no longer said to be saving", async (
   assert.match(page.threadText(), /Searching your notes…/);
 });
 
+test("a chat's new name shows in the left bar and above the chat", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await tick(20);
+  const names = () => page.$$(".conversation-title").map((n) => n.textContent);
+  page.socket.serverSend({ type: "title", conversation_id: 1, title: "Budget plan" });
+  assert.deepEqual(names(), ["Budget plan", "Chat B"]);
+  assert.match(page.$("#chat-title").textContent, /Budget plan/);
+  page.socket.serverSend({ type: "title", conversation_id: 2, title: "Trip" });
+  assert.deepEqual(names(), ["Budget plan", "Trip"]);
+  page.socket.serverSend({ type: "title", conversation_id: 99, title: "Unknown" });
+  assert.deepEqual(names(), ["Budget plan", "Trip"]);
+});
+
+test("a chat loaded while it is being named keeps the new name", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  await tick(20);
+  let release;
+  page.db.holdLoad = new Promise((resolve) => { release = resolve; });
+  await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+  page.socket.serverSend({ type: "title", conversation_id: 1, title: "Budget plan" });
+  await act(async () => { release(); });
+  await tick(20);
+  assert.equal(page.$(".conversation-title").textContent, "Budget plan");
+});
+
 test("a message with a file says it is looking at the file", () => {
   assert.equal(waitingText({ attachments: [{ id: 1 }] }), "Looking at your file…");
   assert.equal(waitingText({ attachments: [{ id: 1 }, { id: 2 }] }), "Looking at your files…");
