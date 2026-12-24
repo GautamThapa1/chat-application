@@ -47,7 +47,8 @@ from backend.orchestrator import records_client  # noqa: E402
 from backend.orchestrator.llm_ports import RecordsAdapter  # noqa: E402
 from backend.records import store as records_store  # noqa: E402
 from scripts import (  # noqa: E402
-    eval_documents_port, evaluate_agents, evaluate_documents, evaluate_routing, replay,
+    eval_documents_port, eval_ledger, evaluate_agents, evaluate_documents, evaluate_routing,
+    replay,
 )
 from scripts.eval_budget import NEWS_EVAL_FEED, Budget, is_quota_error, pick  # noqa: E402
 from tests.records_inprocess import InProcessStub  # noqa: E402
@@ -429,7 +430,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         results = {name: _run(name) for name in ([args.suite] if args.suite else NAMES)}
         print(scorecard(results))
-        return int(any(regressions(found) for found in results.values()))
+        worse = [f"{name}/{r.id}" for name, found in results.items() for r in regressions(found)]
+        eval_ledger.add_replay({name: {
+            "passed": f"{sum(r.now for r in found if r.was is not None)}"
+                      f"/{sum(r.was is not None for r in found)}",
+            "stale": sum(r.stale for r in found if r.was is not None)}
+            for name, found in results.items()}, worse)
+        return int(bool(worse))
     from dotenv import load_dotenv
     from google import genai
 

@@ -54,6 +54,13 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
   Recorded so far: the core routing cases, seven documents ones and ten agent cases; the rest show as not recorded. After changing a prompt, a tool declaration or the model, run the
   live evaluation, then `record --stale`. Never record again only to make a failing case pass.
   Recordings are public: only made-up cases (web search is left out, it would hold page text).
+- **Every evaluation leaves a record** in `evals/` (`ledger.jsonl`, one line a run, and the table
+  `README.md` made from it), which is committed: date, commit and whether it had uncommitted changes,
+  model, scores, missed case ids and a hash of the raw answers. The scripts write it themselves
+  (`scripts/eval_ledger.py`; a crashed run is recorded as unfinished; CI's replays stay on the run's page).
+  Record a check made outside them with `eval_ledger.py add --suite … --label … --model … --result …`.
+  Commit it with the change it was run for. It is public: never a question, reply or page text. A new
+  evaluation script must call `eval_ledger.sync()` or `add_replay()` (tested).
 - Local runs need `DATABASE_KEY` and `GEMINI_API_KEY` in `.env`. There is no `.env.example`.
 - The Docker stack and `make back` both use port 8000, so run one at a time.
 - Backend tests live in **both** `tests/` and `backend/chat/test_*.py`. They use fake Gemini

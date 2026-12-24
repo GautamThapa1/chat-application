@@ -81,6 +81,7 @@ def test_broken_routing_code_is_a_regression(tmp_path, monkeypatch, capsys):
     assert [r.id for r in ev.regressions(results)] == ["notes-a"]
     monkeypatch.setattr(ev, "RECORDINGS", tmp_path)
     monkeypatch.setattr(ev.SUITES["routing"], "load", lambda: [NOTES])
+    monkeypatch.setenv("CI", "1")  # writes no record
     assert ev.main(["run", "--suite", "routing"]) == 1
     assert "notes-a" in capsys.readouterr().out
 

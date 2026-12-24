@@ -30,7 +30,6 @@ import logging
 import os
 import re
 import secrets
-import subprocess
 import sys
 import tempfile
 import time
@@ -52,6 +51,7 @@ def _time_context(user_id: int) -> str:
 from backend.llm.graph import web  # noqa: E402
 from backend.llm.runner import run_turn_async  # noqa: E402
 from backend.llm.turn_control import TurnControl  # noqa: E402
+from scripts import eval_ledger  # noqa: E402
 from scripts.eval_budget import Budget, is_quota_error  # noqa: E402
 
 QUESTIONS_PATH = Path(__file__).with_name("web_search_questions.json")
@@ -238,15 +238,6 @@ def read_records(run_dir: Path) -> dict[str, dict]:
     return {record["id"]: record for record in lines}  # a rerun replaces
 
 
-def _git(*args: str) -> str:
-    try:
-        return subprocess.run(
-            ["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=10
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 def _fingerprint() -> str:
     digest = hashlib.sha256()
     for name in FINGERPRINT_FILES:
@@ -269,7 +260,7 @@ def run(questions, client, model, results_dir=RESULTS_DIR, label="", delay=8.0,
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         run_dir = Path(results_dir) / (f"{stamp}-{slug}" if slug else stamp)
         run_dir.mkdir(parents=True)
-        meta = {"label": label, "model": model, "commit": _git("rev-parse", "--short", "HEAD"),
+        meta = {"label": label, "model": model, **eval_ledger.source(),
                 "code": _fingerprint()}
         (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
     done = {i for i, r in read_records(run_dir).items() if not _failed(r)}
@@ -465,6 +456,7 @@ def main(argv=None) -> None:
 
     if args.command == "report":
         _print_totals(report(args.run_dir))
+        eval_ledger.sync()
         return
     if args.command == "history":
         for row in read_csv(RESULTS_DIR / "history.csv"):
@@ -482,11 +474,14 @@ def main(argv=None) -> None:
         questions = _saved_questions(args.resume)
     questions = choose(questions, core=args.core, only=args.only, limit=args.limit)
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-    with closing(gemini_keys.client(build_http_options())) as client:
-        run_dir = run(questions, client, model, label=args.label, delay=args.delay,
-                      resume=args.resume, max_calls=args.max_calls,
-                      echo=lambda line: print(line, flush=True))
-    _print_totals(report(run_dir))
+    try:
+        with closing(gemini_keys.client(build_http_options())) as client:
+            run_dir = run(questions, client, model, label=args.label, delay=args.delay,
+                          resume=args.resume, max_calls=args.max_calls,
+                          echo=lambda line: print(line, flush=True))
+        _print_totals(report(run_dir))
+    finally:  # a run that crashed is recorded too, as unfinished
+        eval_ledger.sync()
     print(f"\nSaved in {run_dir}")
 
 
