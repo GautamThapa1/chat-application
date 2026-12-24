@@ -33,6 +33,8 @@ services:
       - key: QDRANT_URL
         value: ":memory:"
       # Gemini embeddings a day for documents (the free tier gives 1,000 in all)
+      - key: DOCUMENT_LAYOUT   # "0" reads PDFs as plain text, without tables and columns
+        value: "1"
       - key: DOCUMENT_MAX_EMBEDS_PER_DAY
         value: "700"
       - key: DOCUMENT_USER_EMBEDS_PER_DAY
