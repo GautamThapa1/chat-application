@@ -7,7 +7,7 @@ import base64
 import hashlib
 import http.server
 import threading
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 
 class Storage:
@@ -15,6 +15,7 @@ class Storage:
         self.objects: dict[str, bytes] = {}
         self.meta: dict[str, dict[str, str]] = {}
         self.requests: list[dict] = []
+        self._parts: dict[str, dict[int, bytes]] = {}  # boto3 splits files over 8 MB
         self.script: list = []  # callables (handler) or (status, code[, headers])
         storage = self
 
@@ -49,7 +50,21 @@ class Storage:
                     status, code, *rest = step
                     xml = f"<Error><Code>{code}</Code></Error>".encode() if code else b""
                     return self.answer(status, xml, rest[0] if rest else None)
-                key = unquote(self.path).split("?")[0].split("/", 2)[2]
+                path, _, query = self.path.partition("?")
+                key, query = unquote(path).split("/", 2)[2], parse_qs(query, keep_blank_values=True)
+                if self.command == "POST" and "uploads" in query:
+                    storage._parts[key] = {}
+                    return self.answer(200, b"<InitiateMultipartUploadResult><UploadId>1</UploadId>"
+                                            b"</InitiateMultipartUploadResult>")
+                if self.command == "POST":
+                    parts = storage._parts.pop(key)
+                    storage.objects[key] = b"".join(parts[n] for n in sorted(parts))
+                    storage.meta.pop(key, None)
+                    return self.answer(200, b"<CompleteMultipartUploadResult><ETag>x</ETag>"
+                                            b"</CompleteMultipartUploadResult>")
+                if "partNumber" in query:
+                    storage._parts[key][int(query["partNumber"][0])] = body
+                    return self.answer(200, headers={"ETag": '"x"'})
                 if self.command == "GET":
                     if key not in storage.objects:
                         return self.answer(404, b"<Error><Code>NoSuchKey</Code></Error>")
@@ -72,7 +87,7 @@ class Storage:
                     pass  # http.server has already answered it
                 return self.rfile.read(int(self.headers.get("Content-Length") or 0))
 
-            do_GET = do_PUT = do_DELETE = _serve
+            do_GET = do_PUT = do_POST = do_DELETE = _serve
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
