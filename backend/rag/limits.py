@@ -22,6 +22,11 @@ def max_chunks() -> int:
     return _setting("DOCUMENT_MAX_CHUNKS", 300)
 
 
+def layout_enabled() -> bool:
+    """Whether tables and page columns are looked for in a PDF."""
+    return (os.getenv("DOCUMENT_LAYOUT") or "1").strip().lower() in {"1", "true", "yes"}
+
+
 def max_per_user() -> int:
     return _setting("DOCUMENT_MAX_PER_USER", 50)
 

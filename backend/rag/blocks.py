@@ -1,7 +1,8 @@
-"""What a page is made of: runs of text and tables."""
+"""What a page is made of: runs of text and tables, and their JSON form."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 
@@ -18,3 +19,46 @@ class Table:
 
 
 Block = Text | Table
+Pages = list[tuple[int, list[Block]]]
+
+
+def to_json(pages: Pages) -> str:
+    """[[page, [block]]]: a text is its string, a table an object."""
+    return json.dumps([[number, [
+        block.text if isinstance(block, Text)
+        else {"header": block.header, "rows": block.rows, "caption": block.caption}
+        for block in blocks]] for number, blocks in pages], ensure_ascii=False)
+
+
+def _strings(value) -> list[str]:
+    if type(value) is not list or not all(type(item) is str for item in value):
+        raise ValueError("not a list of strings")
+    return value
+
+
+def _block(value) -> Block:
+    if type(value) is str:
+        return Text(value)
+    if (type(value) is not dict or value.keys() != {"header", "rows", "caption"}
+            or type(value["rows"]) is not list or type(value["caption"]) is not str):
+        raise ValueError("not a block")
+    return Table(_strings(value["header"]), [_strings(row) for row in value["rows"]],
+                 value["caption"])
+
+
+def from_value(value) -> Pages:
+    """The pages in parsed JSON. It may come from a process that a hostile file
+    took over: a ValueError unless it is what `to_json` writes, pages from 1 up."""
+    if type(value) is not list:
+        raise ValueError("not a list of pages")
+    pages: Pages = []
+    for number, page in enumerate(value, 1):
+        if (type(page) is not list or len(page) != 2 or type(page[0]) is not int
+                or page[0] != number or type(page[1]) is not list):
+            raise ValueError("not a page")
+        pages.append((number, [_block(block) for block in page[1]]))
+    return pages
+
+
+def from_json(text: str) -> Pages:
+    return from_value(json.loads(text))

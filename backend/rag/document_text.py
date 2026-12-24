@@ -1,22 +1,43 @@
 """The text of an uploaded file. What it is comes from its bytes: a PDF by its
 header, else UTF-8 text whose name ends in .txt or .md. The file is untrusted,
-so every parser failure becomes one readable refusal."""
+so every parser failure becomes one readable refusal, and a PDF is parsed in
+another process that has no secrets, limited memory and limited time."""
 
 from __future__ import annotations
 
-import io
+import json
+import logging
+import os
+import selectors
+import subprocess
+import sys
 import time
-
-import pypdf
+from pathlib import Path
 
 from backend.rag import limits, passages, store
-from backend.rag.blocks import Block, Table, Text
+from backend.rag.blocks import Block, Pages, Table, Text, from_value
+
+logger = logging.getLogger(__name__)
 
 WRONG_TYPE = "Only PDF, text and Markdown files are allowed."
 UNREADABLE = "This PDF could not be read."
 TOO_LONG = "This document is too long."
-# A hostile PDF may take very long to read; checked between pages.
-MAX_READ_SECONDS = 60
+READ_COMMAND = [sys.executable, "-m", "backend.rag.read_pdf"]
+READ_SECONDS = 100  # the web app gives an upload 120
+_REFUSALS = {"encrypted": "This PDF is password protected.",
+             "pages": "This PDF has more than {max_pages} pages.",
+             "long": TOO_LONG, "unreadable": UNREADABLE}
+_ROOT = Path(__file__).resolve().parents[2]
+_READER_ENV = ("PATH", "LANG", "LD_LIBRARY_PATH")
+_PIPE_BYTES = 64 * 1024
+_SPARE_BYTES = 1_000_000  # of its answer, for what is not text
+
+
+class ReaderFailed(Exception):
+    """(why, exit code): the process that reads a PDF gave no answer."""
+
+    def __init__(self, why: str, code: int | None = None):
+        super().__init__(why, code)
 
 
 def _clean(text: str) -> str:
@@ -31,38 +52,81 @@ def _cleaned(block: Block) -> Block:
                  [[_clean(cell) for cell in row] for row in block.rows], _clean(block.caption))
 
 
-def _pdf_pages(data: bytes) -> list[tuple[int, list[Block]]]:
-    try:
-        reader = pypdf.PdfReader(io.BytesIO(data), strict=False)
-        encrypted = bool(reader.is_encrypted)
-        count = 0 if encrypted else len(reader.pages)
-    except Exception:
-        raise store.InvalidInput(UNREADABLE) from None
-    if encrypted:
-        raise store.InvalidInput("This PDF is password protected.")
-    if count < 1:
-        raise store.InvalidInput(UNREADABLE)
-    if count > limits.max_pages():
-        raise store.InvalidInput(f"This PDF has more than {limits.max_pages()} pages.")
-    deadline = time.monotonic() + MAX_READ_SECONDS
-    room = limits.max_chunks() * limits.CHUNK_CHARS
-    pages = []
-    for number in range(1, count + 1):
-        if time.monotonic() > deadline:
-            raise store.InvalidInput(UNREADABLE)
+def _run_reader(command: list[str], data: bytes, most: int) -> bytes:
+    """What the command writes when given `data`. It is killed after READ_SECONDS
+    or past `most` bytes, and has always ended when this returns or raises."""
+    deadline = time.monotonic() + READ_SECONDS
+    env = {name: os.environ[name] for name in _READER_ENV if name in os.environ}
+    left, output = memoryview(data), bytearray()
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=0, cwd=_ROOT, env=env) as child:
         try:
-            text = reader.pages[number - 1].extract_text() or ""
-        except Exception:
-            raise store.InvalidInput(UNREADABLE) from None
-        room -= len(text)
-        if room < 0:
-            raise store.InvalidInput(TOO_LONG)
-        pages.append((number, [Text(text)]))
+            with selectors.DefaultSelector() as pipes:
+                os.set_blocking(child.stdin.fileno(), False)
+                pipes.register(child.stdin, selectors.EVENT_WRITE)
+                pipes.register(child.stdout, selectors.EVENT_READ)
+                while child.stdout in pipes.get_map():
+                    if time.monotonic() >= deadline:
+                        raise ReaderFailed("time")
+                    for key, _ in pipes.select(deadline - time.monotonic()):
+                        if key.fileobj is child.stdout:
+                            part = child.stdout.read(_PIPE_BYTES)
+                            output += part
+                            if len(output) > most:
+                                raise ReaderFailed("size")
+                            if not part:
+                                pipes.unregister(child.stdout)
+                            continue
+                        try:
+                            left = left[child.stdin.write(left[:_PIPE_BYTES]) or 0:]
+                        except BrokenPipeError:  # it stopped reading; its exit code says why
+                            left = left[:0]
+                        if not left:
+                            pipes.unregister(child.stdin)
+                            child.stdin.close()
+            try:
+                code = child.wait(max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                raise ReaderFailed("time") from None
+            if code:
+                raise ReaderFailed("exit", code)
+        finally:
+            child.kill()  # does nothing to one that has ended
+    return bytes(output)
+
+
+def _pdf_pages(data: bytes) -> Pages:
+    """Read by a process of its own (read_pdf.py), whose answer is not trusted."""
+    started = time.monotonic()
+    max_pages, max_chars = limits.max_pages(), limits.max_chunks() * limits.CHUNK_CHARS
+    command = [*READ_COMMAND, str(max_pages), str(max_chars), str(int(limits.layout_enabled()))]
+    try:
+        # 6: the most bytes JSON takes for a character.
+        found = json.loads(_run_reader(command, data, 6 * max_chars + _SPARE_BYTES))
+        if type(found) is not dict:
+            raise ValueError("not an answer")
+        refused = found.get("refused")
+        if refused is None:
+            pages, plain = from_value(found.get("pages")), found.get("plain")
+            if type(plain) is not int or not 1 <= len(pages) <= max_pages:
+                raise ValueError("not an answer")
+        elif refused not in _REFUSALS:
+            raise ValueError("not a reason")
+    except Exception as exc:
+        reason, code = exc.args if isinstance(exc, ReaderFailed) else (type(exc).__name__, 0)
+        logger.warning("Reading a PDF failed reason=%s exit=%s ms=%d", reason, code,
+                       (time.monotonic() - started) * 1000)
+        raise store.InvalidInput(UNREADABLE) from None
+    if refused is not None:
+        raise store.InvalidInput(_REFUSALS[refused].format(max_pages=max_pages))
+    logger.info("Read a PDF pages=%d tables=%d plain=%d ms=%d", len(pages),
+                sum(isinstance(block, Table) for _, blocks in pages for block in blocks),
+                plain, (time.monotonic() - started) * 1000)
     return pages
 
 
 def extract(filename: str, data: bytes, *,
-            tables: bool = True) -> tuple[str, int, list[tuple[int, list[Block]]]]:
+            tables: bool = True) -> tuple[str, int, Pages]:
     """(kind, page count, [(page, blocks)]); a text file is one page numbered 0.
     Without `tables`, those of a Markdown file stay in its text."""
     if data.startswith(b"%PDF-"):

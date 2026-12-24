@@ -1,0 +1,72 @@
+"""Reads one PDF in a process of its own: a hostile file can crash or stall only
+this. It loads no database, network or settings code.
+
+python -m backend.rag.read_pdf <max_pages> <max_chars> <layout 0|1> takes the PDF
+on stdin and writes {"pages": <blocks.to_json>, "plain": <pages read as plain
+text>} or {"refused": "encrypted"|"pages"|"long"|"unreadable"}."""
+
+from __future__ import annotations
+
+import io
+import json
+import resource
+import sys
+import time
+
+from backend.rag import blocks
+
+MEMORY_BYTES = 1024 ** 3
+# A hostile PDF may take very long to read; checked between pages.
+MAX_READ_SECONDS = 60
+
+
+class Refused(Exception):
+    """The file cannot be used; the message is the reason's name."""
+
+
+def _limit_process() -> None:
+    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # a crash writes no copy of the file
+
+
+def read(data: bytes, max_pages: int, max_chars: int, layout: bool) -> tuple[blocks.Pages, int]:
+    """(pages, how many of them are plain text). `layout` changes nothing yet."""
+    import pypdf
+
+    reader = pypdf.PdfReader(io.BytesIO(data), strict=False)
+    if reader.is_encrypted:
+        raise Refused("encrypted")
+    count = len(reader.pages)
+    if count < 1:
+        raise Refused("unreadable")
+    if count > max_pages:
+        raise Refused("pages")
+    deadline = time.monotonic() + MAX_READ_SECONDS
+    pages: blocks.Pages = []
+    for number in range(1, count + 1):
+        if time.monotonic() > deadline:
+            raise Refused("unreadable")
+        text = reader.pages[number - 1].extract_text() or ""
+        max_chars -= len(text)
+        if max_chars < 0:
+            raise Refused("long")
+        pages.append((number, [blocks.Text(text)]))
+    return pages, count
+
+
+def main() -> None:
+    _limit_process()
+    max_pages, max_chars, layout = map(int, sys.argv[1:])
+    try:
+        pages, plain = read(sys.stdin.buffer.read(), max_pages, max_chars, bool(layout))
+        answer = f'{{"pages": {blocks.to_json(pages)}, "plain": {plain}}}'
+    except Refused as exc:
+        answer = json.dumps({"refused": str(exc)})
+    except Exception:  # whatever the parser fails with, memory included
+        answer = json.dumps({"refused": "unreadable"})
+    # A PDF may hold halves of characters, which plain UTF-8 cannot.
+    sys.stdout.buffer.write(answer.encode("utf-8", "surrogatepass"))
+
+
+if __name__ == "__main__":
+    main()

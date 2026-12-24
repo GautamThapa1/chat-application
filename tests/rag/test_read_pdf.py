@@ -1,0 +1,161 @@
+"""PDFs are read by a process of their own: what it may do, and what the service
+does when it fails or answers something else."""
+
+import json
+import logging
+import subprocess
+import sys
+import time
+
+import pytest
+
+from backend.rag import blocks, document_text, limits, store
+from backend.rag.blocks import Table, Text
+from tests.rag.pdfs import make_pdf
+
+UNREADABLE = "This PDF could not be read."
+
+
+def _command(monkeypatch, code: str) -> None:
+    monkeypatch.setattr(document_text, "READ_COMMAND", [sys.executable, "-c", code])
+
+
+def _answers(monkeypatch, answer: str) -> None:
+    _command(monkeypatch, f"import sys; sys.stdin.read(); sys.stdout.write({answer!r})")
+
+
+@pytest.fixture
+def children(monkeypatch):
+    """The processes started; each must have ended and been collected."""
+    started, popen = [], subprocess.Popen
+
+    def start(*args, **kwargs):
+        started.append(popen(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(document_text.subprocess, "Popen", start)
+    return started
+
+
+def _refused(data: bytes = b"%PDF-1.7") -> str:
+    with pytest.raises(store.InvalidInput) as refused:
+        document_text.extract("a.pdf", data)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize("code", [
+    "import time; time.sleep(60)",
+    "import os, time; os.close(1); time.sleep(60)",
+    "import sys, time; sys.stdout.write('{'); sys.stdout.flush(); time.sleep(60)"])
+def test_a_reader_that_hangs_is_killed(monkeypatch, children, caplog, code):
+    monkeypatch.setattr(document_text, "READ_SECONDS", 1)
+    _command(monkeypatch, code)
+    started = time.monotonic()
+    # More than a pipe holds, so writing it must not wait for ever either.
+    assert _refused(b"%PDF-1.7" + b"x" * 1_000_000) == UNREADABLE
+    assert time.monotonic() - started < 5
+    assert [child.returncode for child in children] == [-9]
+    assert "reason=time" in caplog.text
+
+
+def test_a_reader_that_crashes_is_a_refusal(monkeypatch, children, caplog):
+    _command(monkeypatch, "import os; os.abort()")
+    assert _refused() == UNREADABLE
+    [record] = [r for r in caplog.records if r.name == document_text.__name__]
+    assert record.levelno == logging.WARNING and "exit=-6" in record.getMessage()
+    assert children[0].returncode == -6
+
+
+def test_a_reader_that_cannot_start_is_a_refusal(monkeypatch):
+    monkeypatch.setattr(document_text, "READ_COMMAND", ["/nonexistent"])
+    assert _refused() == UNREADABLE
+
+
+def test_a_reader_that_writes_without_end_is_killed(monkeypatch, children, caplog):
+    monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "1")
+    _command(monkeypatch, "import sys\nwhile True: sys.stdout.write('x' * 65536)")
+    assert _refused() == UNREADABLE
+    assert children[0].returncode is not None and "reason=size" in caplog.text
+
+
+@pytest.mark.parametrize("answer", [
+    "not json", "", "[]", "{}", "[" * 100_000, '{"refused": "MARKER-7Q"}', '{"refused": []}',
+    '{"pages": [], "plain": 0}', '{"pages": [[1, ["a"]]]}', '{"pages": [[2, ["a"]]], "plain": 1}',
+    '{"pages": [[true, ["a"]]], "plain": 1}', '{"pages": [[1, [7]]], "plain": 1}',
+    '{"pages": [[1, [{"header": [], "rows": [[1]], "caption": ""}]]], "plain": 1}',
+    '{"pages": [[1, [{"header": [], "rows": []}]]], "plain": 1}',
+    '{"pages": [[1, []], [2, []], [3, []]], "plain": 3}'])
+def test_output_that_is_not_ours_is_a_refusal(monkeypatch, caplog, answer):
+    monkeypatch.setenv("DOCUMENT_MAX_PAGES", "2")
+    _answers(monkeypatch, answer)
+    assert _refused() == UNREADABLE
+    assert "MARKER" not in caplog.text
+
+
+def test_the_reader_gets_no_secrets(monkeypatch):
+    for name in ("DATABASE_KEY", "GEMINI_API_KEY", "INTERNAL_SERVICE_TOKEN"):
+        monkeypatch.setenv(name, "secret")
+    _command(monkeypatch, "import json, os; print(json.dumps("
+                          "{'pages': [[1, [' '.join(os.environ)]]], 'plain': 1}))")
+    _, _, [(_, [names])] = document_text.extract("a.pdf", b"%PDF-1.7")
+    # Python itself may add LC_CTYPE.
+    assert set(names.text.split()) <= {"PATH", "LANG", "LD_LIBRARY_PATH", "LC_CTYPE"}
+
+
+def test_the_reader_is_limited(monkeypatch):
+    _command(monkeypatch, """
+import json, resource
+from backend.rag import read_pdf
+read_pdf._limit_process()
+found = [resource.getrlimit(resource.RLIMIT_AS)[1], resource.getrlimit(resource.RLIMIT_CORE)[1]]
+print(json.dumps({"pages": [[1, [str(found)]]], "plain": 1}))""")
+    assert document_text.extract("a.pdf", b"%PDF-1.7")[2] == [(1, [Text(str([1024 ** 3, 0]))])]
+
+
+@pytest.mark.parametrize("module,without", [
+    ("backend.rag.server", ("pypdf", "pypdfium2")),
+    ("backend.rag.read_pdf", ("sqlcipher3", "google", "grpc", "dotenv", "pypdf"))])
+def test_the_service_loads_no_pdf_parser(module, without):
+    code = f"import sys, {module}; print(*(name for name in {without!r} if name in sys.modules))"
+    done = subprocess.run([sys.executable, "-c", code], cwd=document_text._ROOT,
+                          capture_output=True, text=True, check=True)
+    assert done.stdout.split() == []
+
+
+def test_no_document_text_in_the_log(caplog):
+    with caplog.at_level(logging.DEBUG):
+        document_text.extract("a.pdf", make_pdf("MARKER-7Q", "", "MARKER-7Q again"))
+    [record] = [r for r in caplog.records if r.name == document_text.__name__]
+    assert record.levelno == logging.INFO
+    assert record.getMessage().startswith("Read a PDF pages=3 tables=0 plain=3 ms=")
+    assert "MARKER" not in caplog.text
+
+
+@pytest.mark.parametrize("data,message", [
+    (make_pdf("hidden", password="pw"), "This PDF is password protected."),
+    (make_pdf("opens at once", password=""), "This PDF is password protected."),
+    (make_pdf("a", "b", "c"), "This PDF has more than 2 pages."),
+    (make_pdf("word " * 400), "This document is too long."),
+    (make_pdf(), UNREADABLE), (b"%PDF-broken", UNREADABLE)])
+def test_what_the_reader_refuses(monkeypatch, data, message):
+    monkeypatch.setenv("DOCUMENT_MAX_PAGES", "2")
+    monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "1")
+    assert _refused(data) == message
+
+
+def test_pages_survive_their_json_form():
+    pages = [(1, [Text('a "quoted" é \ud800\n\x00'), Table(["n"], [["1"], [""]], "cap")]), (2, []),
+             (3, [Table([], [])])]
+    assert blocks.from_json(blocks.to_json(pages)) == pages
+
+
+@pytest.mark.parametrize("value,on", [(None, True), ("", True), ("1", True), ("0", False)])
+def test_layout_can_be_switched_off(monkeypatch, value, on):
+    if value is None:
+        monkeypatch.delenv("DOCUMENT_LAYOUT", raising=False)
+    else:
+        monkeypatch.setenv("DOCUMENT_LAYOUT", value)
+    assert limits.layout_enabled() is on
+    _command(monkeypatch, "import json, sys; print(json.dumps("
+                          "{'pages': [[1, [sys.argv[-1]]]], 'plain': 1}))")
+    assert document_text.extract("a.pdf", b"%PDF-1.7")[2] == [(1, [Text(str(int(on)))])]

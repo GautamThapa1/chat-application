@@ -20,7 +20,7 @@ def make_pdf(*pages: str, password: str | None = None) -> bytes:
         page[NameObject("/Contents")] = writer._add_object(stream)
         page[NameObject("/Resources")] = DictionaryObject({
             NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
-    if password:
+    if password is not None:
         writer.encrypt(password)
     out = io.BytesIO()
     writer.write(out)
