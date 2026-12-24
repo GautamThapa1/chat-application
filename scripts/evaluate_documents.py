@@ -31,6 +31,7 @@ from backend.llm.embeddings import (  # noqa: E402
     DOCUMENT_TASK_TYPE, QUERY_TASK_TYPE, embedding_model,
 )
 from backend.rag import document_text, documents, limits, search, store  # noqa: E402
+from backend.rag.blocks import Text  # noqa: E402
 from backend.rag.vector_index import VectorIndex  # noqa: E402
 from backend.rag.worker import EMBED_INTERVAL, IndexWorker  # noqa: E402
 from backend.text_match import keyword_score  # noqa: E402
@@ -112,7 +113,8 @@ def _indexed(cases: dict, embed):
     try:
         # One passage per page, without building PDF files.
         document_text.extract = lambda name, data: (
-            "pdf", len(json.loads(data)), list(enumerate(json.loads(data), 1)))
+            "pdf", len(json.loads(data)),
+            [(number, [Text(page)]) for number, page in enumerate(json.loads(data), 1)])
         with tempfile.TemporaryDirectory() as folder:
             store.DB_PATH = str(Path(folder) / "rag.db")
             store.init_db()

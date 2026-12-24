@@ -9,7 +9,8 @@ import time
 
 import pypdf
 
-from backend.rag import limits, store
+from backend.rag import limits, passages, store
+from backend.rag.blocks import Block, Table, Text
 
 WRONG_TYPE = "Only PDF, text and Markdown files are allowed."
 UNREADABLE = "This PDF could not be read."
@@ -23,7 +24,14 @@ def _clean(text: str) -> str:
     return text.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
 
 
-def _pdf_pages(data: bytes) -> list[tuple[int, str]]:
+def _cleaned(block: Block) -> Block:
+    if isinstance(block, Text):
+        return Text(_clean(block.text))
+    return Table([_clean(name) for name in block.header],
+                 [[_clean(cell) for cell in row] for row in block.rows], _clean(block.caption))
+
+
+def _pdf_pages(data: bytes) -> list[tuple[int, list[Block]]]:
     try:
         reader = pypdf.PdfReader(io.BytesIO(data), strict=False)
         encrypted = bool(reader.is_encrypted)
@@ -49,15 +57,16 @@ def _pdf_pages(data: bytes) -> list[tuple[int, str]]:
         room -= len(text)
         if room < 0:
             raise store.InvalidInput(TOO_LONG)
-        pages.append((number, text))
+        pages.append((number, [Text(text)]))
     return pages
 
 
-def extract(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, str]]]:
-    """(kind, page count, [(page, text)]); a text file is one page numbered 0."""
+def extract(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, list[Block]]]]:
+    """(kind, page count, [(page, blocks)]); a text file is one page numbered 0."""
     if data.startswith(b"%PDF-"):
         pages = _pdf_pages(data)
-        return "pdf", len(pages), [(number, _clean(text)) for number, text in pages]
+        return "pdf", len(pages), [(number, [_cleaned(block) for block in blocks])
+                                   for number, blocks in pages]
     name = filename.lower()
     kind = "txt" if name.endswith(".txt") else "md" if name.endswith(".md") else ""
     if not kind or b"\x00" in data:
@@ -66,4 +75,10 @@ def extract(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, str]]
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise store.InvalidInput(WRONG_TYPE) from None
-    return kind, 0, [(0, _clean(text))]
+    if kind == "txt":
+        blocks = [Text(text)]
+    elif len(text) > limits.max_chunks() * limits.CHUNK_CHARS:
+        raise store.InvalidInput(TOO_LONG)  # before its tables take memory
+    else:
+        blocks = passages.markdown_blocks(text)
+    return kind, 0, [(0, [_cleaned(block) for block in blocks])]

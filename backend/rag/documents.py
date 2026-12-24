@@ -11,8 +11,7 @@ from array import array
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from backend.llm.chunking import split_text
-from backend.rag import document_text, limits, store
+from backend.rag import document_text, limits, passages, store
 
 MAX_TITLE_CHARS = 120
 PAGE = 20
@@ -160,9 +159,8 @@ def _hash(data: bytes) -> str:
 
 def _read_file(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, str]]]:
     """(kind, pages, [(page, passage)])"""
-    kind, pages, texts = document_text.extract(filename, data)
-    chunks = [(page, chunk) for page, text in texts
-              for chunk in split_text(text, limits.CHUNK_CHARS, limits.CHUNK_OVERLAP)]
+    kind, pages, blocks = document_text.extract(filename, data)
+    chunks = passages.split(blocks)
     if len(chunks) > limits.max_chunks():
         raise store.InvalidInput(document_text.TOO_LONG)
     return kind, pages, chunks

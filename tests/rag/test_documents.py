@@ -6,7 +6,8 @@ import grpc
 import pytest
 
 from backend.generated import rag_pb2
-from backend.rag import document_text, documents, store
+from backend.rag import document_text, documents, passages, store
+from backend.rag.blocks import Text
 from tests.rag.conftest import code_of
 from tests.rag.pdfs import make_pdf
 
@@ -82,9 +83,23 @@ def test_a_scanned_pdf_has_no_text_and_no_chunks(rag_db):
 
 
 def test_text_the_database_cannot_hold_is_cleaned(rag_db, monkeypatch):
-    monkeypatch.setattr(document_text, "_pdf_pages", lambda data: [(1, "bad \ud800 text\x00 here")])
+    monkeypatch.setattr(document_text, "_pdf_pages", lambda data: [(1, [Text("bad \ud800 text\x00 here")])])
     doc = documents.add(1, "a.pdf", b"%PDF-1.7")
     assert documents.passage(1, doc["id"], 0)["text"] == "bad  text here"
+
+
+def test_every_passage_of_a_markdown_table_keeps_the_column_names(rag_db):
+    rows = "".join(f"| Item {i} | {i * 3} | {i % 7} |\n" for i in range(120))
+    doc = documents.add(1, "stock.md", f"| Item | Price | Stock |\n|---|---|---|\n{rows}".encode())
+    found = [documents.passage(1, doc["id"], n)["text"] for n in range(doc["chunks"])]
+    assert len(found) > 1 and all("| Item | Price | Stock |" in text for text in found)
+
+
+def test_a_huge_markdown_file_is_refused_before_it_is_parsed(rag_db, monkeypatch):
+    monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "1")
+    monkeypatch.setattr(passages, "markdown_blocks", lambda text: pytest.fail("parsed"))
+    with pytest.raises(store.InvalidInput, match="This document is too long."):
+        documents.add(1, "a.md", b"word " * 400)
 
 
 @pytest.mark.parametrize("name,title", [
