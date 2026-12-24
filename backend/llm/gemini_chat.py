@@ -671,6 +671,13 @@ def _allowed_while_regenerating(name: str, control: TurnControl) -> bool:
     return name in REGENERATE_ADDS and keyed
 
 
+def allowed_now(name: str, control: TurnControl | None) -> bool:
+    """Whether this turn may run the tool: a regenerated reply changes nothing
+    but its own adds."""
+    return (control is None or control.allow_writes or name not in WRITE_TOOLS
+            or _allowed_while_regenerating(name, control))
+
+
 # Regenerate re-answers a message the original reply already handled, so the
 # change it asked for was made then, but the user may have undone it since (an
 # undo card, the sidebar). The model checks instead of claiming either way.
@@ -1357,8 +1364,7 @@ def _dispatch_tool_call(
     except ValueError as exc:
         return ToolExecutionResult({"error": str(exc)})
 
-    if (control is not None and not control.allow_writes and name in WRITE_TOOLS
-            and not _allowed_while_regenerating(name, control)):
+    if not allowed_now(name, control):
         return ToolExecutionResult({"error": _WRITES_BLOCKED_MESSAGE})
 
     unseen = _unseen_id(name, args, control)

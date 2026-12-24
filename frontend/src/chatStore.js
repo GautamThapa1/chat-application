@@ -1577,6 +1577,10 @@ export function createChatStore() {
         }
         chat.toolResults = [...chat.toolResults];
         chat.toolResults[msg.index] = { tool: msg.tool, result: msg.result };
+        // Its card now says it is done: "Saving…" beside it would contradict that.
+        if (isCardResult(chat.toolResults[msg.index]) || msg.tool === "create_tasks") {
+          gen.status = { step: "replying" };
+        }
         emit();
         break;
 
@@ -1632,6 +1636,8 @@ export function createChatStore() {
         assistantMessageId: item.assistant_message_id,
         text: item.content || "",
         finishing: false,
+        // The server does not repeat a step: without one, only that it runs is known.
+        status: known?.status || { step: "" },
       };
       if (!chat.loaded) void loadMessages(item.conversation_id);
     }

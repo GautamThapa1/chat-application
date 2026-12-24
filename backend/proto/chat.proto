@@ -71,8 +71,8 @@ message ChatEvent {
 
 // What a slow step is doing, shown while no text has arrived. Never saved.
 message Status {
-  string step  = 1; // searching, reading, writing or checking (a web answer)
-  int32  count = 2; // pages being read
+  string step  = 1; // a web answer's step, a specialist, a tool (waitingText.js)
+  int32  count = 2; // pages or entries being read
 }
 
 message SaveConversationRequest {

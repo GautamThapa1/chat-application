@@ -14,6 +14,7 @@ import { addedText } from "./components/library/TaskList.jsx";
 import { SECTION_FOR_TOOL, attachmentUrl, createChatStore, describeChanges } from "./chatStore.js";
 import { StoreContext } from "./StoreContext.js";
 import { openPdf } from "./pdf.js";
+import { waitingText } from "./waitingText.js";
 import { pageLayout, shownPages } from "./components/PdfViewer.jsx";
 
 vi.mock("./pdf.js", () => ({ openPdf: vi.fn() })); // jsdom cannot draw
@@ -539,7 +540,7 @@ test("a web answer says what it is waiting for until its text arrives", async ()
   const { request_id } = page.socket.sentOfType("message")[0];
   const status = (step, count = 0) => page.socket.serverSend(
     { type: "status", conversation_id: 1, request_id, step, count });
-  assert.match(page.threadText(), /Thinking…/);
+  assert.match(page.threadText(), /Reading your message…/);
   for (const [step, count, words] of [
     ["searching", 0, /Searching the web…/], ["reading", 4, /Reading 4 pages…/],
     ["reading", 1, /Reading 1 page…/], ["writing", 0, /Writing the answer…/],
@@ -553,6 +554,48 @@ test("a web answer says what it is waiting for until its text arrives", async ()
   page.socket.serverSend({ type: "chunk", conversation_id: 1, request_id, content: "Here it is", offset: 0 });
   assert.match(page.threadText(), /Here it is/);
   assert.doesNotMatch(page.threadText(), /Thinking…/);
+});
+
+test("every feature says what it is doing until the reply's text arrives", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page, "note this down");
+  for (const [step, count, words] of [
+    ["notes", 0, /Opening your notes…/], ["save_note", 0, /Saving your note…/],
+    ["save_memory", 0, /Remembering that…/], ["create_task", 0, /Adding your task…/],
+    ["reading_entries", 1, /Reading 1 journal entry…/], ["reading_entries", 12, /Reading 12 journal entries…/],
+    ["delete_note", 0, /Preparing to delete…/], ["weather", 0, /Checking the weather…/],
+    ["checking_memories", 0, /Checking your memories…/], ["constructor", 0, /Thinking…/]]) {
+    page.socket.serverSend({ type: "status", conversation_id: 1, request_id, step, count });
+    assert.match(page.threadText(), words);
+  }
+});
+
+test("once its card shows, a saved item is no longer said to be saving", async () => {
+  const page = await boot();
+  const request_id = await sendInChatA(page, "remember I like tea");
+  const status = (step) => page.socket.serverSend(
+    { type: "status", conversation_id: 1, request_id, step, count: 0 });
+  status("save_memory");
+  page.socket.serverSend(memoryEvent(request_id));
+  assert.match(page.threadText(), /Writing the reply…/);
+  assert.doesNotMatch(page.threadText(), /Remembering that…/);
+  status("search_notes"); // another tool of the same reply
+  assert.match(page.threadText(), /Searching your notes…/);
+});
+
+test("a message with a file says it is looking at the file", () => {
+  assert.equal(waitingText({ attachments: [{ id: 1 }] }), "Looking at your file…");
+  assert.equal(waitingText({ attachments: [{ id: 1 }, { id: 2 }] }), "Looking at your files…");
+  assert.equal(waitingText({ attachments: [] }), "Reading your message…");
+});
+
+test("a reply found running after a reload does not claim to be reading the message", async () => {
+  const page = await boot();
+  await page.open("Chat A");
+  page.socket.serverSend({ type: "active", failed: [], generations: [
+    { conversation_id: 1, request_id: "r1", mode: "message", prompt: "hi", content: "" }] });
+  await tick(20);
+  assert.match(page.threadText(), /Thinking…/);
 });
 
 test("a reply keeps streaming into its own conversation while another is open", async () => {

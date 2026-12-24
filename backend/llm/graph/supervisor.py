@@ -688,6 +688,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     if hold and calls:
         streamed_text = ""  # words beside a hand-off: not asked for, not checked
     elif hold and not empty:
+        writer({"kind": "status", "step": "checking_memories"})
         streamed_text, kept = await memory_check.checked(
             app_context, contents, limits, streamed_text, MEMORY_REWRITE_CONFIG)
         finish_reason = finish_reason if kept else None  # a cut-off note is the draft's
@@ -761,6 +762,8 @@ def handoff_node(state: AgentState) -> dict[str, Any]:
     """Start the next specialist on a clean copy of the conversation."""
     route = list(state.get("route", []))
     step = route.pop(0)
+    if step["agent"] != WEB:  # it reports its own steps
+        get_stream_writer()({"kind": "status", "step": step["agent"]})
     return {
         "route": route,
         "active_agent": step["agent"],

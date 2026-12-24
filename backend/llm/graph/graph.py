@@ -16,6 +16,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
@@ -27,7 +28,7 @@ from backend.llm.graph.nodes import (
 from backend.llm.graph.state import AgentState
 from backend.llm import flow
 from backend.llm.config import MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS
-from backend.llm.gemini_chat import WRITE_TOOLS
+from backend.llm.gemini_chat import WRITE_TOOLS, allowed_now
 from backend.llm.tools import build_tools
 
 _OVER_ROUND_LIMIT = (
@@ -77,6 +78,9 @@ async def _run_tools_sequentially(
             content=tool_request.content,
             tool_calls=[call],
         )
+        if allowed_now(call["name"], control):
+            # The tool's name only, never its arguments; the browser owns the words.
+            get_stream_writer()({"kind": "status", "step": call["name"]})
         result = await tool_node.ainvoke({"messages": [single_call]}, config)
         results.extend(result["messages"])
     return {"messages": results}

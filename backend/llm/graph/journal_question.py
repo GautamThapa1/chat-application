@@ -152,6 +152,8 @@ async def _answer(query: dict, app_context) -> str:
     answer, cited = "", []
     if entries:
         control.checkpoint()
+        get_stream_writer()(
+            {"kind": "status", "step": "reading_entries", "count": len(entries)})
         try:
             answer, cited = await _read(state, entries, app_context)
         except Exception:

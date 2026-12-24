@@ -13,6 +13,7 @@ import ClearCard from "./ClearCard.jsx";
 import Markdown from "./Markdown.jsx";
 import TasksCard from "./TasksCard.jsx";
 import { splitTaskMarker } from "../tasksCard.js";
+import { waitingText } from "../waitingText.js";
 import Notice from "./Notice.jsx";
 import Spinner from "./Spinner.jsx";
 
@@ -187,18 +188,6 @@ function Message({ chat, message, busy, isLast, live = false }) {
   );
 }
 
-/** What the reply is waiting for, until its first text arrives. */
-function waitingText(status) {
-  switch (status?.step) {
-    case "searching": return "Searching the web…";
-    case "reading": return status.count === 1 ? "Reading 1 page…"
-      : status.count > 1 ? `Reading ${status.count} pages…` : "Reading the pages…";
-    case "writing": return "Writing the answer…";
-    case "checking": return "Checking the facts…";
-    default: return "Thinking…";
-  }
-}
-
 function StreamingMessage({ gen }) {
   return (
     <div className="message assistant live">
@@ -208,7 +197,7 @@ function StreamingMessage({ gen }) {
           {gen.text ? <Markdown text={splitTaskMarker(gen.text).text} /> : (
             <div className="thinking" role="status">
               <span className="dots"><span /><span /><span /></span>
-              <span>{waitingText(gen.status)}</span>
+              <span>{waitingText(gen)}</span>
             </div>
           )}
         </div>

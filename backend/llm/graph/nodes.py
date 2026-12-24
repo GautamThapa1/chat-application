@@ -413,6 +413,8 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
 
         # Once the tool rounds ran out, the next call has no tools.
         no_tools = round_index > MAX_TOOL_ROUNDS
+        if spec.name in ("news", "documents"):  # a cited answer, shown only when whole
+            writer({"kind": "status", "step": "writing"})
         generation_config = spec.final_config if no_tools else spec.tool_config
         separator = "\n\n" if emitted_text else ""
         model_writer, held = _held(writer) if spec.name in HELD_AGENTS else (writer, None)

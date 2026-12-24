@@ -164,8 +164,10 @@ read the turn marker with chat's `GetTurnMarker`.
    messages only). The files (images or PDFs) are loaded and validated at the start of the turn and
    sent to Gemini only on that turn. Edit and regenerate re-send the target message's files.
    History replays a blank user message as `[File attached]` (`ATTACHMENT_PLACEHOLDER`).
-5. **Events:** `start`, `status` (a web answer's step: `searching`, `reading` with a page count,
-   `writing`, `checking`; replaces "Thinking…", never saved, the browser owns the words), `chunk` (with an offset), `tool_result`, then exactly one of `complete`,
+5. **Events:** `start`, `status` (what the turn is doing until its text arrives: a specialist's
+   name when it is chosen, a tool's name just before it runs, `reading_entries` and `reading` with a
+   count, `checking_memories`, and the web answer's `searching`, `writing`, `checking`; names and
+   counts only, never saved; the words are in [waitingText.js](frontend/src/waitingText.js)), `chunk` (with an offset), `tool_result`, then exactly one of `complete`,
    `cancelled` or `error`.
 6. **Saving:** the service writes to the database after generation and *before* sending
    `completed`, so `complete` means the reply is saved. Attachments are linked to the user message
@@ -886,7 +888,8 @@ the running app (screenshots), not only in tests.
 
 Update `FUNCTION_DECLARATIONS`, `_TOOL_FIELDS`, `_validate_arguments` and `dispatch_tool_call` in
 `gemini_chat.py`, plus the name list in `gemini/tools/` and one specialist's tool set in `AGENTS`
-([supervisor.py](backend/llm/graph/supervisor.py)). The registry checks names only. A tool that
+([supervisor.py](backend/llm/graph/supervisor.py)), and its waiting words in `waitingText.js`
+(tested; a new specialist too). The registry checks names only. A tool that
 changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.js`, and in
 `SECTION_FOR_TOOL` (`chatStore.js`) so the sidebar list it changes reloads.
 

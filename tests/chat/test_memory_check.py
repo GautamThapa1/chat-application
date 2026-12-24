@@ -260,7 +260,8 @@ def test_stop_shows_nothing_and_starts_no_further_call(user, saved, stop_at):
             seen.append(event)
     with pytest.raises(TurnStopped):
         asyncio.run(collect())
-    assert seen == [] and len(models.calls) == stop_at
+    # The step it was at may be named, never any text.
+    assert [e for e in seen if e[0] != "status"] == [] and len(models.calls) == stop_at
 
 
 # ---------- A web answer ----------

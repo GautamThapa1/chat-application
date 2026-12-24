@@ -717,7 +717,8 @@ async def test_run_turn_async_yields_turn_events(chat_setup):
         )
     ]
 
-    assert [kind for kind, *_ in actual] == ["tool_result", "chunk", "chunk"]
+    assert [kind for kind, *_ in actual] == [
+        "status", "status", "tool_result", "chunk", "chunk"]
 
 
 def test_thought_parts_are_not_streamed(chat_setup):
