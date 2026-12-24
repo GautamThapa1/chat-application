@@ -161,6 +161,10 @@ def _read_file(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, st
     """(kind, pages, [(page, passage)])"""
     kind, pages, blocks = document_text.extract(filename, data)
     chunks = passages.split(blocks)
+    if len(chunks) > limits.max_chunks() and kind == "md":
+        # Column names repeated in each passage may be what is too much.
+        del blocks
+        chunks = passages.split(document_text.extract(filename, data, tables=False)[2])
     if len(chunks) > limits.max_chunks():
         raise store.InvalidInput(document_text.TOO_LONG)
     return kind, pages, chunks

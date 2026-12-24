@@ -61,8 +61,10 @@ def _pdf_pages(data: bytes) -> list[tuple[int, list[Block]]]:
     return pages
 
 
-def extract(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, list[Block]]]]:
-    """(kind, page count, [(page, blocks)]); a text file is one page numbered 0."""
+def extract(filename: str, data: bytes, *,
+            tables: bool = True) -> tuple[str, int, list[tuple[int, list[Block]]]]:
+    """(kind, page count, [(page, blocks)]); a text file is one page numbered 0.
+    Without `tables`, those of a Markdown file stay in its text."""
     if data.startswith(b"%PDF-"):
         pages = _pdf_pages(data)
         return "pdf", len(pages), [(number, [_cleaned(block) for block in blocks])
@@ -75,5 +77,5 @@ def extract(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, list[
         text = _clean(data.decode("utf-8-sig"))
     except UnicodeDecodeError:
         raise store.InvalidInput(WRONG_TYPE) from None
-    blocks = [Text(text)] if kind == "txt" else passages.markdown_blocks(text)
+    blocks = passages.markdown_blocks(text) if kind == "md" and tables else [Text(text)]
     return kind, 0, [(0, blocks)]

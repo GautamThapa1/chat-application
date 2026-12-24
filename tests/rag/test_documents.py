@@ -6,7 +6,8 @@ import grpc
 import pytest
 
 from backend.generated import rag_pb2
-from backend.rag import document_text, documents, store
+from backend.llm.chunking import split_text
+from backend.rag import document_text, documents, passages, store
 from backend.rag.blocks import Text
 from tests.rag.conftest import code_of
 from tests.rag.pdfs import make_pdf
@@ -101,6 +102,29 @@ def test_a_table_padded_with_spaces_is_not_too_long(rag_db):
     assert len(data) > 300 * 1500  # longer than all passages together may be
     doc = documents.add(1, "stock.md", data)
     assert 0 < doc["chunks"] <= 300
+
+
+def _dense_table(rows: int) -> str:
+    """A table whose names, repeated in each passage, take most of it."""
+    names = " | ".join(f"{'long name ' * 12}{i}" for i in range(9))
+    return f"| {names} |\n{'|---' * 9}|\n" + f"| {'| '.join(['1234 '] * 9)}|\n" * rows
+
+
+def test_a_table_too_dense_for_its_names_is_kept_as_plain_text(rag_db, monkeypatch):
+    monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "5")
+    text = _dense_table(80)
+    plain = split_text(text, 1500, 200)
+    assert len(plain) <= 5 < len(passages.split([(0, passages.markdown_blocks(text))]))
+    doc = documents.add(1, "dense.md", text.encode())
+    assert doc["status"] == "uploaded"
+    assert [documents.passage(1, doc["id"], n)["text"] for n in range(doc["chunks"])] == plain
+
+
+def test_a_table_too_long_even_as_plain_text_is_refused(rag_db, monkeypatch):
+    monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "5")
+    with pytest.raises(store.InvalidInput, match="This document is too long."):
+        documents.add(1, "dense.md", _dense_table(400).encode())
+    assert _count("documents") == 0
 
 
 @pytest.mark.parametrize("name,title", [
