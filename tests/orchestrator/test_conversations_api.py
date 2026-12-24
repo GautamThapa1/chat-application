@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -6,6 +7,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests.orchestrator.fake_auth import USER_METADATA, FakeAuth
+from backend.generated import chat_pb2, records_pb2
+from backend.orchestrator import conversations, proposals
 from backend.orchestrator.conversations import router
 
 
@@ -354,3 +357,71 @@ def _not_found():
             return "Conversation not found."
 
     return NotFound()
+
+
+# ---------- Waiting cards sent with the conversation ----------
+_DRAFT = {
+    "proposal_id": "p1", "type": "tracker", "action": "create", "record_id": None,
+    "fields": {"category": "food", "event_date": "2026-12-01", "note": "lunch",
+               "amounts": [{"unit": "npr", "amount_x100": 45050}]},
+    "before": None, "unchanged": False,
+}
+
+
+def _with_waiting_cards(monkeypatch, pending):
+    client, stub = conversation_stub()
+    client.cookies.set("session", "user-session")
+    stub.ListClearCards = AsyncMock(return_value=chat_pb2.ListClearCardsResponse(
+        cards=[chat_pb2.ClearCard(action="clear_trackers", scope="food")]))
+    stub.records.ListTrackerRecords = AsyncMock(
+        return_value=records_pb2.TrackerRecords(total=3))
+    monkeypatch.setattr(proposals, "list_pending", pending)
+    return client, stub
+
+
+def test_the_conversation_brings_its_waiting_cards(monkeypatch):
+    pending = AsyncMock(return_value=[_DRAFT])
+    client, _ = _with_waiting_cards(monkeypatch, pending)
+
+    found = client.get("/api/conversations/11").json()
+
+    assert found["clear_cards"] == [{"action": "clear_trackers", "scope": "food", "count": 3}]
+    assert found["record_proposals"]["journal"] == found["record_proposals"]["books"] == []
+    [card] = found["record_proposals"]["trackers"]
+    assert card["proposal_id"] == "p1"
+    assert card["amounts"] == [{"unit": "npr", "amount": 450.5}]
+    who, conversation_id = pending.await_args.args
+    assert (who.user_id, conversation_id) == (FakeAuth().user_id, 11)
+
+
+def test_cards_that_cannot_be_read_are_null_and_the_conversation_loads(monkeypatch, caplog):
+    client, stub = _with_waiting_cards(
+        monkeypatch, AsyncMock(side_effect=RuntimeError("SECRET-MARKER")))
+    found = client.get("/api/conversations/11")
+    assert found.status_code == 200 and found.json()["messages"][0]["content"] == "Hello"
+    # null, not empty: the browser then asks for them on their own.
+    assert found.json()["record_proposals"] is None
+    assert len(found.json()["clear_cards"]) == 1  # one failing keeps the other
+    assert "SECRET-MARKER" not in caplog.text
+
+    stub.ListClearCards.side_effect = _unavailable()
+    assert client.get("/api/conversations/11").json()["clear_cards"] is None
+
+
+def test_slow_cards_do_not_hold_up_the_conversation(monkeypatch):
+    async def slow(who, conversation_id):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(conversations, "_CARDS_TIMEOUT_SECONDS", 0.05)
+    client, _ = _with_waiting_cards(monkeypatch, slow)
+    found = client.get("/api/conversations/11")
+    assert found.status_code == 200 and found.json()["record_proposals"] is None
+
+
+def test_a_missing_conversation_reads_no_cards(monkeypatch):
+    pending = AsyncMock(return_value=[])
+    client, stub = _with_waiting_cards(monkeypatch, pending)
+    stub.GetConversation.side_effect = _not_found()
+    assert client.get("/api/conversations/11").status_code == 404
+    pending.assert_not_awaited()
+    stub.ListClearCards.assert_not_awaited()

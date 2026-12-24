@@ -262,7 +262,10 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   sent to web search instead, unless it follows an earlier journal question. A follow-up reads
   no cited entry outside its new selection. Proposing the same title and date updates the
   pending proposal. The browser hides the cards on send and reloads what the server kept when
-  the reply ends.
+  the reply ends: `GET /api/conversations/{id}` carries the waiting cards (`record_proposals`,
+  `clear_cards`), so they show together with the saved reply. Each is `null` if its read failed or took
+  over 2 s (`_CARDS_TIMEOUT_SECONDS`), and the browser then asks that card route on its own, as it does
+  when a card was answered during the load (`journalSeq`, `clearSeq`).
   `update_journal_entry` with only an `entry_id` ("I'll edit it myself") opens the entry on a card
   that starts in its editor (`unchanged`, no "reply yes" line); saving it unedited is refused.
   Asked to edit or delete without naming an entry, the agent writes the entries as a numbered list

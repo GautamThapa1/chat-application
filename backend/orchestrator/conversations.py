@@ -1,5 +1,6 @@
 """HTTP endpoints for the signed-in user's conversations."""
 
+import asyncio
 import json
 import logging
 
@@ -8,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.generated import chat_pb2, records_pb2
-from backend.orchestrator import records
+from backend.orchestrator import clear_cards, record_proposals, records
 from backend.orchestrator.auth import SESSION_COOKIE
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_log import log_rpc_failure
@@ -95,6 +96,20 @@ async def _reply_changes(request: Request, conversation_id: int) -> dict[int, li
     return {}
 
 
+# A slow read leaves its cards out; the browser then asks for them on their own.
+_CARDS_TIMEOUT_SECONDS = 2
+
+
+async def _waiting_cards(read) -> dict | None:
+    """The cards one of the card routes lists; None if it fails or is slow, so
+    the conversation still loads."""
+    try:
+        return await asyncio.wait_for(read, _CARDS_TIMEOUT_SECONDS)
+    except Exception as exc:
+        log.warning("Could not read the waiting cards: %s", type(exc).__name__)
+        return None
+
+
 @router.get("")
 async def list_conversations(
     request: Request,
@@ -172,7 +187,12 @@ async def get_conversation(conversation_id: int, request: Request):
         "GetConversation",
         chat_pb2.GetConversationRequest(conversation_id=conversation_id),
     )
-    cards = await _reply_changes(request, conversation_id)
+    # Read after the messages: a card never comes without the reply that made it.
+    cards, proposals, deletes = await asyncio.gather(
+        _reply_changes(request, conversation_id),
+        _waiting_cards(record_proposals.list_proposals(request, conversation_id)),
+        _waiting_cards(clear_cards.list_cards(request, conversation_id)),
+    )
     return {
         "conversation": _conversation_json(result.conversation),
         "messages": [
@@ -208,6 +228,8 @@ async def get_conversation(conversation_id: int, request: Request):
             }
             for draft in result.drafts
         ],
+        "record_proposals": proposals,
+        "clear_cards": deletes["cards"] if deletes else None,
     }
 
 

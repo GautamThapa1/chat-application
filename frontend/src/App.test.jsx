@@ -150,12 +150,22 @@ async function boot({ username = "Gautam", db, modules, signedOut = false, holds
       const id = Number(match[1]);
       if (db.missing?.includes(id)) return json({ detail: "Conversation not found." }, 404);
       if (db.failLoad) return json({ detail: "Service temporarily unavailable." }, 503);
-      return json({
+      const loaded = json({
         drafts: structuredClone(db.drafts?.[id] || []),
         conversation: db.conversations.find((c) => c.conversation_id === id),
         // A real response is a fresh copy, never the "database" array itself.
         messages: structuredClone(db.messages[id] || []),
+        ...(db.cardsIncluded ? {
+          record_proposals: {
+            journal: structuredClone(db.journalDrafts?.[id] || []),
+            trackers: structuredClone(db.trackerDrafts?.[id] || []),
+            books: structuredClone(db.bookDrafts?.[id] || []),
+          },
+          clear_cards: structuredClone(db.clearCards?.[id] || []),
+        } : {}),
+        ...(db.cardsUnread ? { record_proposals: null, clear_cards: null } : {}),
       });
+      return db.holdLoad ? db.holdLoad.then(() => loaded) : loaded; // read now, answered later
     }
     if (path === "/api/conversations" && method === "POST") {
       const id = db.conversations.length + 1;
@@ -3228,6 +3238,67 @@ test("a pending proposal shows its card after reload", async () => {
   assert.ok(page.db.calls.includes("GET /api/conversations/1/record-proposals"));
   assert.match(page.$(".journal-card").textContent, /Proposal done/);
   assert.match(page.$(".tracker-card").textContent, /workout/);
+});
+
+const cardLists = (page) => page.db.calls.filter((call) => /^GET .*\/(record-proposals|clear-cards)$/.test(call));
+
+test("waiting cards that come with the conversation need no second request", async () => {
+  const page = await boot();
+  page.db.cardsIncluded = true;
+  page.db.trackerDrafts = { 1: [trackerDraft()] };
+  page.db.clearCards = { 1: [{ action: "clear_tasks", scope: "", count: 12 }] };
+  await page.open("Chat A");
+  await tick(20);
+  assert.match(page.$(".tracker-card").textContent, /workout/);
+  assert.match(page.$(".clear-card").textContent, /Delete all 12 tasks\?/);
+  assert.deepEqual(cardLists(page), []);
+});
+
+test("cards the server could not read are asked for on their own", async () => {
+  const page = await boot();
+  page.db.cardsUnread = true;
+  page.db.trackerDrafts = { 1: [trackerDraft()] };
+  page.db.clearCards = { 1: [{ action: "clear_tasks", scope: "", count: 12 }] };
+  await page.open("Chat A");
+  await tick(20);
+  assert.ok(page.$(".tracker-card") && page.$(".clear-card"));
+  assert.equal(cardLists(page).length, 2);
+});
+
+test("a card dismissed while the chat reloads does not come back", async () => {
+  const page = await boot();
+  page.db.cardsIncluded = true;
+  page.db.trackerDrafts = { 1: [trackerDraft()] };
+  await page.open("Chat A");
+  await tick(20);
+  let release;
+  page.db.holdLoad = new Promise((resolve) => { release = resolve; });
+  const loads = () => page.db.calls.filter((call) => call === "GET /api/conversations/1").length;
+  const before = loads();
+  await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+  assert.equal(loads(), before + 1);
+  page.click(trackerButton(page, "Dismiss"));
+  await tick(20);
+  assert.equal(Boolean(page.$(".tracker-card")), false);
+  await act(async () => { release(); });
+  await tick(20);
+  assert.equal(Boolean(page.$(".tracker-card")), false);
+});
+
+test("a finished reply and its waiting card come from one request", async () => {
+  const page = await boot();
+  page.db.cardsIncluded = true;
+  const request_id = await sendInChatA(page, "log 5 km");
+  const now = new Date().toISOString();
+  page.db.messages[1] = [
+    { message_id: 51, role: "user", content: "log 5 km", created_at: now },
+    { message_id: 52, role: "assistant", content: "Press Save on the card.", created_at: now },
+  ];
+  page.db.trackerDrafts = { 1: [trackerDraft()] };
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  assert.match(page.$(".tracker-card").textContent, /workout/);
+  assert.deepEqual(cardLists(page), []);
 });
 
 test("Save resolves the proposal and the card shows done", async () => {

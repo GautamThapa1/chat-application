@@ -1733,6 +1733,7 @@ export function createChatStore() {
   async function loadMessages(conversationId) {
     const chat = chatState(conversationId);
     const seq = ++chat.loadSeq; // a newer request makes older answers stale
+    const { journalSeq, clearSeq } = chat;
     const generation = userStateGeneration;
     let result = null;
     try {
@@ -1761,8 +1762,17 @@ export function createChatStore() {
       chat.drafts = result.data.drafts || [];
       // The saved reply carries the changes the server stored: do not show them twice.
       if (finished) chat.toolResults = withoutStoredChanges(chat.toolResults, chat.messages);
-      void loadRecordProposals(conversationId);
-      void loadClearCards(conversationId);
+      // The waiting cards come along, unless the server could not read them or
+      // one was answered since the request: then they are asked for again.
+      const { record_proposals: proposals, clear_cards: clearCards } = result.data;
+      if (proposals && journalSeq === chat.journalSeq) {
+        chat.journalSeq += 1; // a list requested earlier is out of date
+        showRecordProposals(chat, proposals);
+      } else void loadRecordProposals(conversationId);
+      if (clearCards && clearSeq === chat.clearSeq) {
+        chat.clearSeq += 1;
+        showClearCards(chat, clearCards);
+      } else void loadClearCards(conversationId);
       chat.loaded = true;
       chat.loadError = "";
       chat.conversation = result.data.conversation;
@@ -2239,6 +2249,8 @@ export function createChatStore() {
     chat.trackerDrafts = [];
     chat.bookDrafts = [];
     chat.clearCards = [];
+    chat.journalSeq += 1; // lists requested earlier would bring them back
+    chat.clearSeq += 1;
     startGeneration(chat, { requestId, mode: "message", prompt: text, attachments: images });
     chat.generation.journalPending = journalPending;
     return conversationId;
@@ -2845,6 +2857,29 @@ export function createChatStore() {
   }
 
   // ---------- Stopped drafts ----------
+  /** Show the listed proposals. The server lists only cards still waiting:
+   * finished ones stay shown. */
+  function showRecordProposals(chat, listed) {
+    const withFinished = (shown, waiting) => [
+      ...shown.filter((item) => item.done
+        && !waiting.some((other) => other.proposal_id === item.proposal_id)),
+      ...waiting,
+    ];
+    chat.journalDrafts = withFinished(chat.journalDrafts, listed.journal);
+    chat.trackerDrafts = withFinished(chat.trackerDrafts, listed.trackers);
+    chat.bookDrafts = withFinished(chat.bookDrafts || [], listed.books || []);
+  }
+
+  /** Show the listed delete cards, next to the finished ones. */
+  function showClearCards(chat, listed) {
+    const key = (card) => `${card.action}:${card.scope}`;
+    chat.clearCards = [
+      ...chat.clearCards.filter((card) => card.done
+        && !listed.some((other) => key(other) === key(card))),
+      ...listed,
+    ];
+  }
+
   /** The journal and tracker cards waiting in this chat (record proposals). */
   async function loadRecordProposals(conversationId) {
     const chat = chatState(conversationId);
@@ -2853,15 +2888,7 @@ export function createChatStore() {
     try {
       const response = await api(`/api/conversations/${conversationId}/record-proposals`);
       if (generation !== userStateGeneration || seq !== chat.journalSeq || !response.ok) return;
-      // The server lists only cards still waiting: finished ones stay shown.
-      const withFinished = (shown, listed) => [
-        ...shown.filter((item) => item.done
-          && !listed.some((other) => other.proposal_id === item.proposal_id)),
-        ...listed,
-      ];
-      chat.journalDrafts = withFinished(chat.journalDrafts, response.data.journal);
-      chat.trackerDrafts = withFinished(chat.trackerDrafts, response.data.trackers);
-      chat.bookDrafts = withFinished(chat.bookDrafts || [], response.data.books || []);
+      showRecordProposals(chat, response.data);
       emit();
     } catch {
       // The cards come back with the next load.
@@ -2914,12 +2941,7 @@ export function createChatStore() {
     try {
       const response = await api(`/api/conversations/${conversationId}/clear-cards`);
       if (generation !== userStateGeneration || seq !== chat.clearSeq || !response.ok) return;
-      const key = (card) => `${card.action}:${card.scope}`;
-      chat.clearCards = [
-        ...chat.clearCards.filter((card) => card.done
-          && !response.data.cards.some((other) => key(other) === key(card))),
-        ...response.data.cards,
-      ];
+      showClearCards(chat, response.data.cards);
       emit();
     } catch {
       // The cards come back with the next load.
