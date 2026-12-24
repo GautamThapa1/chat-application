@@ -26,8 +26,32 @@ MIN_LINES = 3  # neighbouring lines that must share a gutter
 SHORT_CELL = 3  # words
 EDGES = 5  # how far the columns of a continued table may move
 MAX_PAGE_COLUMNS = 3
+MAX_CUTS = 8  # places tried to end a table that is none as a whole
 CAPTION = 200  # characters
 CLOSER = 0.8  # of the usual row distance: a line this close belongs to the row above
+LEAP = 4  # line heights: lines further apart are not one table, nor its caption
+WIDER = 5  # line heights: how far a name may be beside the outer columns
+NEAR = 1.5  # row distances: names this close above the rows are theirs
+MOSTLY = 0.6  # the part of a column's cells that must be numbers, or line up
+APART = 0.35  # word heights: two numbers further apart are not one
+WIDE = 1.35  # usual spaces: words further apart may be in two columns
+OVER = 2  # how far a word may stick out over a border
+SAME_SPACE = 1.2  # usual spaces: text goes on over a border with no more than this
+LEVEL = 0.25  # word heights: lines this close stand beside each other
+FILLED = 0.5  # the part of a table's rows with more than one cell
+EVEN = 1.1  # usual row distances: a last row of one cell is no further
+# What stands apart from the rows, in usual gaps, or the gap and this many heights:
+_NAMES_APART = (3, 1.5)
+_TABLES_APART = (2, 0.8)
+# Page columns:
+_NARROWEST = 0.15  # of the page
+_LINES_FILLED = 0.7  # of the width, by the median line of a column
+_STARTS_ALIKE = 0.5  # the part of the lines that must line up
+_ABOVE_COLUMNS = 1.5  # heights: a line on the right this far above is not in them
+# Sentences that go on from line to line: lines that start with a small letter, or
+# in a script without them the part of the width that is filled.
+_SMALL_STARTS = 0.3
+_FULL_LINES = 0.8
 # Boxes around paragraphs are not a table, in words:
 _BIG_CELL = 60  # one cell this long that holds most of the text
 _LONG_CELLS = 25  # the median cell
@@ -37,6 +61,9 @@ _NAME = 15  # the longest name of a column
 _NUMBER = re.compile(r"[^\w]*(?:(?:[A-Z]{3}|Rs|रु|रू)\.?\s?)?[^\w]*\d[\d.,'’\s/:–—-]*"
                      r"(?:[^\W\d]{1,3}\.?)?[^\w]*")
 _MARKER = re.compile(r"\(?\w{1,4}[.)]|\W")  # 1.  a)  (iv)  •
+# "3", "- 3 -", "3 / 9" as a whole line, "Page 3 of 9" also beside other words.
+_PAGE_NUMBER = re.compile(r"^\W*(\d{1,3})(?: ?(?:/|of) ?\d+)?\W*$"
+                          r"|\b(?:page|pg\.?|p\.) ?(\d{1,3})\b(?: ?(?:/|of) ?\d+)?", re.IGNORECASE)
 # Scripts written without spaces: Thai, Lao, Burmese, Khmer, Chinese and Japanese.
 _UNSPACED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\u9fff\uf900-\ufaff"
                        "\U00020000-\U0003ffff]")
@@ -61,7 +88,7 @@ class Rule(NamedTuple):
 Span = tuple[float, float]
 
 
-@dataclass
+@dataclass(eq=False)
 class _Line:
     words: list[Word]  # from left to right
     middle: float
@@ -144,10 +171,19 @@ def _lines(words: list[Word]) -> list[_Line]:
     return lines
 
 
+def _spaces(lines: list[_Line]) -> list[float]:
+    """Those between the words, in word heights."""
+    return [(after.x0 - word.x1) / line.height for line in lines if line.height > 0
+            for word, after in zip(line.words, line.words[1:])]
+
+
 class _Page:
     def __init__(self, words: list[Word], rules: list[Rule], width: float):
         self.width = width
         self.order = {id(word): at for at, word in enumerate(words)}
+        spaces = sorted(space for space in _spaces(_lines(words)) if 0.1 < space < 1)
+        # In one font they are all as wide; between columns they are wider.
+        self.space = spaces[len(spaces) // 10] if spaces else 1
         self.across, self.down = _segments(rules) if len(rules) <= MAX_RULES else ([], [])
 
     # ---------- Text ----------
@@ -205,11 +241,9 @@ class _Page:
         sizes = [_words_in(self._cell(cell)) for cell in cells.values()]
         if median(sizes) > _LONG_CELLS or max(sizes) > max(_BIG_CELL, sum(sizes) / 2):
             return None
-        rows: list[list[list[Word]]] = []
-        for r in range(len(grid.ys) - 1):
-            row = [cells.get((r, c), []) for c in range(len(grid.xs) - 1)]
-            if any(row):
-                rows += self._stacked(row, grid) or [row]
+        rows = [[cells.get((r, c), []) for c in range(len(grid.xs) - 1)]
+                for r in range(len(grid.ys) - 1)]
+        rows = [row for row in rows if any(row)]
         used = [c for c in range(len(grid.xs) - 1) if any(row[c] for row in rows)]
         rows = [[row[c] for c in used] for row in rows]
         columns = [(grid.xs[c], grid.xs[c + 1]) for c in used]
@@ -218,28 +252,91 @@ class _Page:
             above = rows.pop(0)[0]
         if len(used) < 2 or len(rows) < 2:
             return None
+        # Names above numbers may be on several lines; it is clear what they are.
+        named = self._names(rows[0]) and self._over_numbers(rows)
+        if (self._runs_over(grid, words) or self._holds_columns(rows)
+                or any(map(self._holds_rows, rows[named:]))
+                # With lines around the columns only, one drawn row holds them all.
+                or len(rows) - named < MIN_LINES and any(
+                    self._may_be_rows(row, columns) for row in rows[named:])):
+            return None
         return (columns, rows), above
 
-    def _stacked(self, row: list[list[Word]], grid: _Grid) -> list[list[list[Word]]]:
-        """The rows inside a row whose lines are not drawn: two columns or more
-        have as many lines, and one of them is all numbers. Else []."""
+    def _runs_over(self, grid: _Grid, words: list[Word]) -> bool:
+        """Whether text runs over a border into the next cell: what stands there may
+        belong to either."""
+        inside, across = [], []
+        for line in _lines(words):
+            for word in line.words:
+                if (grid.cell(word.x0 + OVER, line.middle)
+                        != grid.cell(max(word.x1 - OVER, word.x0 + OVER), line.middle)):
+                    return True
+            for word, after in zip(line.words, line.words[1:]):
+                same = (grid.cell(_center(word), line.middle)
+                        == grid.cell(_center(after), line.middle))
+                (inside if same else across).append(after.x0 - word.x1)
+        return bool(inside) and any(gap < SAME_SPACE * median(inside) for gap in across)
+
+    def _holds_columns(self, rows: list[list[list[Word]]]) -> bool:
+        """Whether a drawn column is more than one: a line in it has a gap that no
+        other line closes."""
+        for cells in zip(*rows):
+            lines = [line for cell in cells for line in _lines(cell)]
+            wide = [line for line in lines if len(line.spans) > 1]
+            if not wide:
+                continue
+            spans: list[Span] = []
+            for line in lines:
+                spans = _merged(spans + line.spans, _gutter(line.height))
+            for left, _ in _gaps(spans):
+                signs = {self._cell([word for word in line.words if word.x0 < left])
+                         for line in wide}
+                # "Rs     500" has its currency at the left border.
+                if len(signs) > 1 or any(map(str.isdigit, "".join(signs))) or len(wide) < 2:
+                    return True
+        return False
+
+    def _holds_rows(self, row: list[list[Word]]) -> bool:
+        """Whether a drawn row is more than one, with no line between them."""
+        for cell in row:
+            lines = _lines(cell)
+            if len(lines) < 2:
+                continue
+            places = [self.order[id(word)] for word in cell]
+            if max(places) - min(places) >= len(places):  # drawn in turn with other cells
+                return True
+            if sum(is_number(self._cell(line.words)) for line in lines) > 1:
+                return True
+        return False
+
+    def _may_be_rows(self, row: list[list[Word]], columns: list[Span]) -> bool:
+        """Whether a cell of several lines may be a cell of several rows: another cell
+        is level with a later line, or with the first while the lines end before the
+        cell is full."""
         lines = [_lines(cell) for cell in row]
-        counts = Counter(len(cell) for cell in lines if len(cell) > 1)
-        numbers = {len(cell) for cell in lines if len(cell) > 1
-                   and all(is_number(self._cell(line.words)) for line in cell)}
-        if not any(counts[count] > 1 for count in numbers):
-            return []
-        whole = _lines([word for cell in row for word in cell])
-        return [found.cells for found in self._rows(whole, grid.xs[1:-1])]
+        for c, (own, (left, right)) in enumerate(zip(lines, columns)):
+            if len(own) < 2:
+                continue
+            others = [line for cell in lines[:c] + lines[c + 1:] for line in cell]
+            edge = min(10, *(line.words[0].x0 - left for line in own))
+            room = right - edge
+            single = median(_words_in(self._cell(line.words)) for line in own) < 2
+            early = single or any(
+                line.words[-1].x1 + line.height / 4 + below.words[0].x1 - below.words[0].x0 < room
+                for line, below in zip(own, own[1:]))
+            if early and not others or any(
+                    abs(other.middle - line.middle) < LEVEL * line.height
+                    for line in own[not early:] for other in others):
+                return True
+        return False
 
     def _names(self, row: list[list[Word]]) -> bool:
-        """Whether these cells can be the names of the columns."""
-        texts = [self._cell(cell) for cell in row]
-        return (all(texts) and not any(map(is_number, texts))
-                and not texts[0].endswith((":", "：")) and max(map(_words_in, texts)) <= _NAME)
+        return _may_be_names([self._cell(cell) for cell in row])
 
     def _table(self, columns: list[Span], rows: list[list[list[Word]]]) -> Table:
-        named = len(rows) > 1 and (self._names(rows[0]) or self._corner(rows))
+        # Two columns of words are a form as often as a table with names.
+        named = len(rows) > 1 and (self._corner(rows) or self._names(rows[0]) and (
+            len(columns) > 2 or self._over_numbers(rows)))
         texts = [[self._cell(cell) for cell in row] for row in rows]
         return Table(texts[0] if named else [], texts[1:] if named else texts,
                      edges=tuple(columns))
@@ -252,9 +349,7 @@ class _Page:
                 and any(self._is_numeric([row[c] for row in rest]) for c in range(1, len(first))))
 
     def _is_numeric(self, cells: list[list[Word]]) -> bool:
-        """Mostly numbers; a cell of only marks ("-") says nothing."""
-        texts = [text for text in map(self._cell, cells) if re.search(r"\w", text)]
-        return len(texts) > 1 and sum(map(is_number, texts)) >= 0.6 * len(texts)
+        return _is_numeric(map(self._cell, cells))
 
     # ---------- Aligned tables ----------
 
@@ -267,12 +362,14 @@ class _Page:
                   if row.cells[0] and any(row.cells[1:])
                   and distance > CLOSER * row.lines[0].height]
         usual = median(starts) if starts else 0
+        # Two lines of words with numbers below are names; else they may be two rows.
+        over_numbers = self._over_numbers([row.cells for row in split])
         rows: list[_Row] = []
         for row in split:
             line = row.lines[0]
             if (rows and line.middle - rows[-1].lines[-1].middle < CLOSER * max(usual, line.height)
                     and not self._ruled_off(rows[-1].lines[-1], line)
-                    and self._continues(rows[-1], row, len(rows) == 1)):
+                    and self._continues(rows[-1], row, over_numbers and len(rows) == 1)):
                 rows[-1].lines.append(line)
                 for cell, more in zip(rows[-1].cells, row.cells):
                     cell += more
@@ -284,7 +381,7 @@ class _Page:
         both = [(a, b) for a, b in zip(above.cells, row.cells) if a and b]
         if any(is_number(self._cell(a)) and is_number(self._cell(b)) for a, b in both):
             return False
-        if not row.cells[0] or not any(row.cells[1:]):
+        if not any(row.cells[1:]) or not row.cells[0] and len(both) < 2:
             return True
         if not above.cells[0] and not both:  # the line holding the first cell, set lower
             return True
@@ -303,7 +400,7 @@ class _Page:
         end = start + 1
         while end < len(lines) and len(columns) > 1:
             above, line = lines[end - 1], lines[end]
-            if line.middle - above.middle > 4 * max(above.height, line.height):
+            if line.middle - above.middle > LEAP * max(above.height, line.height):
                 break
             wider = _merged(columns + line.spans, _gutter(line.height))
             gutters = _gaps(wider)
@@ -313,51 +410,167 @@ class _Page:
             end += 1
         return end, columns
 
-    def _aligned(self, lines: list[_Line], sure: bool) -> list[tuple[int, int, _Found]]:
+    def _aligned(self, lines: list[_Line], sure: bool,
+                 after: list[Span]) -> list[tuple[int, int, _Found]]:
         """[(first line, line after the last, table)]. With `sure`, only tables
-        that cannot be page columns: every cell is short."""
+        that cannot be page columns: every cell is short. `after` has the columns of
+        a table right above the lines."""
         found = []
-        start = 0
-        after: list[Span] = []  # the columns of the table that ended at `start`
+        start = free = 0
         failed = (0, 0)
         while start < len(lines):
             end, columns = self._run(lines, start)
-            table = None
+            rows = None
             # A run that is no table does not become one by losing its first line,
             # unless that line was what ended it or hid a column.
             if end > failed[0] or len(columns) > failed[1]:
-                table = self._aligned_table(lines, start, end, columns, sure, after)
+                rows = self._aligned_rows(lines[start:end], columns, sure)
                 failed = (end, len(columns))
+                # Text under a drawn line may be between two tables.
+                texts = [at for at in range(start + MIN_LINES, end) if len(lines[at].spans) == 1
+                         and self._ruled_off(lines[at - 1], lines[at])][:MAX_CUTS]
+                while texts and not rows:
+                    part = lines[start:texts.pop()]
+                    rows = self._aligned_rows(part, self._columns(part), sure)
+            if rows:
+                # Names wider than their columns may have ended it too early.
+                further, columns = self._run(lines, start + 1)
+                if further > end:
+                    rows = self._aligned_rows(lines[start + 1:further], columns, sure) or rows
+            table = rows and self._aligned_table(lines, free, rows, after)
             if table:
-                found.append(table)
-                start, after = table[1], list(table[2].table.edges)
+                first, last = (lines.index(line) for line in (table[0], table[1]))
+                found.append((first, last + 1, table[2]))
+                start = free = last + 1
+                after = list(table[2].table.edges)
+                failed = (0, 0)
             else:
                 start += 1
         return found
 
-    def _aligned_table(self, lines, start, end, columns, sure, after):
-        if end - start < MIN_LINES or len(columns) < 2:
+    def _columns(self, lines: list[_Line]) -> list[Span]:
+        columns: list[Span] = []
+        for line in lines:
+            columns = _merged(columns + line.spans, _gutter(line.height))
+        return columns
+
+    def _aligned_rows(self, lines: list[_Line], columns: list[Span], sure: bool,
+                      again: bool = True) -> list[_Row] | None:
+        """The rows of the table on these lines, which have these columns."""
+        if len(lines) < MIN_LINES or len(columns) < 2:
             return None
-        rows = self._rows(lines[start:end], [(a + b) / 2 for a, b in _gaps(columns)])
+        rows = self._rows(lines, _borders(columns))
         first, last = self._inner_rows(rows)
         if (first, last) != (0, len(rows)):
-            start += sum(len(row.lines) for row in rows[:first])
-            end = start + sum(len(row.lines) for row in rows[first:last])
-            columns = []
-            for line in lines[start:end]:
-                columns = _merged(columns + line.spans, _gutter(line.height))
-            return self._aligned_table(lines, start, end, columns, sure, after)
+            lines = [line for row in rows[first:last] for line in row.lines]
+            return self._aligned_rows(lines, self._columns(lines), sure, again)
         if len(rows) < MIN_LINES or not self._is_table(rows, columns, sure):
             return None
+        if self._holds_more([row.cells for row in rows]):
+            # The names, left above right, say, may part or join the columns below.
+            lines = lines[len(rows[0].lines):]
+            return again and self._aligned_rows(lines, self._columns(lines), sure, False) or None
+        return rows
+
+    def _holds_more(self, rows: list[list[list[Word]]]) -> bool:
+        """Whether a column has nothing under its first row, or a cell two values."""
+        if not all(any(row[c] for row in rows[1:]) for c in range(len(rows[0]))):
+            return True
+        for line in (line for row in rows for cell in row for line in _lines(cell)):
+            for word, after, space in zip(line.words, line.words[1:], _spaces([line])):
+                if space > WIDE * self.space:
+                    return True
+                # "1 250" is one number. A page of numbers may have no usual space.
+                if (space > APART and is_number(word.text) and is_number(after.text)
+                        and not re.match(r"\d{3}(?!\d)", after.text)):
+                    return True
+        return False
+
+    def _aligned_table(self, lines: list[_Line], free: int, rows: list[_Row],
+                       after: list[Span]) -> tuple[_Line, _Line, _Found] | None:
+        """(first line, last line, table) of these rows, with their names. The table
+        above, whose columns are `after`, ends at the line `free`."""
         cells = [row.cells for row in rows]
+        numeric = [self._is_numeric([row[c] for row in cells[1:]]) for c in range(len(cells[0]))]
+        if (any(numeric) and not all(cells[0]) and not self._corner(cells)
+                and not any(is_number(self._cell(cell)) for cell in cells[0])
+                and any(cell for cell, is_numeric in zip(cells[0], numeric) if is_numeric)):
+            # Names, but not one for each column: which is whose is not sure.
+            rows, cells = rows[1:], cells[1:]
+        if len(rows) < 2:
+            return None
+        columns = [(min(word.x0 for word in words), max(word.x1 for word in words))
+                   for words in (sum(column, []) for column in zip(*cells))]
         table = self._table(columns, cells)
-        if table.header and (len(set(table.header)) < len(columns) or (
-                _same_columns(after, columns) and not self._over_numbers(cells))):
+        top, bottom = rows[0].lines[0], rows[-1].lines[-1]
+        below = [[text for text in column if text] for column in zip(*table.rows)]
+        # Words above nothing but numbers are names, whatever is above them.
+        sure = table.header and any(len(texts) >= MIN_LINES and all(map(is_number, texts))
+                                    for texts in below)
+        # A table right above with two of these columns may be the start of this one.
+        shared = sum(any(_same_columns([old], [new]) for old in after) for new in columns)
+        above = lines[0 if shared > 1 else free:lines.index(top)]
+        names = None if sure else self._names_above(above, rows, columns)
+        if table.header and (names is not None or len(set(table.header)) < len(columns)
+                             or after and not sure and (_same_columns(after, columns)
+                                                        or lines[free] is top)):
             # A page header, or any row of a table cut in two by one odd line.
             table = replace(table, header=[], rows=[table.header, *table.rows])
-        top, bottom = lines[start], lines[end - 1]
-        return start, end, _Found(table, columns[0][0], top.middle - top.height / 2,
-                                  columns[-1][1], bottom.middle + bottom.height / 2)
+        if names and lines.index(top) > free:
+            top = lines[lines.index(top) - 1]
+            table = replace(table, header=names)
+        return top, bottom, _Found(table, columns[0][0], top.middle - top.height / 2,
+                                   columns[-1][1], bottom.middle + bottom.height / 2)
+
+    def _names_above(self, above: list[_Line], rows: list[_Row],
+                     columns: list[Span]) -> list[str] | None:
+        """The names on the line above the rows, by their order; [] if something
+        above looks like a part of the table but is not surely its names; else None."""
+        near = NEAR * max(rows[0].lines[0].height, *_distances(rows))
+
+        def part(above: list[_Line], below: _Line) -> int | None:
+            """The nearest line that has cells over these columns; lines of one cell
+            between are a title, or the rest of a longer cell."""
+            for at in range(len(above) - 1, -1, -1):
+                line = above[at]
+                apart = below.middle - line.middle
+                if apart > near and not (apart < LEAP * line.height
+                                         and self._ruled_off(line, below)):
+                    return None
+                start, end = line.spans[0]
+                if (len(line.spans) > 1 and end > columns[0][0] and start < columns[-1][1]
+                        or len(self._parts(line)) == len(columns)):
+                    return at
+                below = line
+            return None
+
+        at = part(above, rows[0].lines[0])
+        if at is None:
+            return None
+        if at == len(above) - 1 and part(above[:at], above[at]) is None:
+            return self._by_order(above[at], rows, columns)
+        return []
+
+    def _parts(self, line: _Line) -> list[Span]:
+        """Where it has words, parted at spaces that are wider than usual."""
+        return _merged([(word.x0, word.x1) for word in line.words],
+                       WIDE * self.space * line.height)
+
+    def _by_order(self, line: _Line, rows: list[_Row], columns: list[Span]) -> list[str]:
+        """The words on the line as the names of these columns, or []"""
+        spans = self._parts(line)
+        cells = _split(line.words, _borders(spans))
+        texts = [self._cell(cell) for cell in cells]
+        if (len(spans) != len(columns) or not self._names(cells) or len(set(texts)) < len(texts)
+                or len(columns) == 2 and not self._over_numbers([cells, *(r.cells for r in rows)])):
+            return []
+        # Each is nearer to its own column than to those beside it.
+        (left, right), (last_left, last_right) = columns[0], columns[-1]
+        starts = [left - max(right - left, WIDER * line.height), *(x for _, x in columns)]
+        ends = [*(x for x, _ in columns[1:]),
+                last_right + max(last_right - last_left, WIDER * line.height)]
+        fits = all(start < sum(span) / 2 < end for span, start, end in zip(spans, starts, ends))
+        return texts if fits else []
 
     def _inner_rows(self, rows: list[_Row]) -> tuple[int, int]:
         """(first row, row after the last) without what is above the names and what
@@ -375,7 +588,7 @@ class _Page:
             distances = _distances(rows[first:last]) or [0]
             text = self._cell(rows[last - 1].cells[0])
             if (_words_in(text) <= SHORT_CELL and re.search(r"\w", text)
-                    and distances[-1] <= 1.1 * median(distances)):
+                    and distances[-1] <= EVEN * median(distances)):
                 break
             last -= 1
         return first, last
@@ -384,10 +597,10 @@ class _Page:
         return any(self._is_numeric([row[c] for row in rows[1:]]) for c in range(len(rows[0])))
 
     def _is_table(self, rows: list[_Row], columns: list[Span], sure: bool) -> bool:
-        if sum(sum(map(bool, row.cells)) > 1 for row in rows) < 0.5 * len(rows):
+        if sum(sum(map(bool, row.cells)) > 1 for row in rows) < FILLED * len(rows):
             return False
         numeric = short = 0
-        borders = [(a + b) / 2 for a, b in _gaps(columns)]
+        borders = _borders(columns)
         lines = [_split(line.words, borders) for row in rows for line in row.lines]
         for c, span in enumerate(columns):
             cells = [cells[c] for cells in lines if cells[c]]
@@ -451,7 +664,7 @@ class _Page:
                 cut = sum(strip) / 2
                 # A date on the right, say, above both columns is not in them.
                 while (first < at and spans[first][0][0] > cut and items[first + 1].middle
-                       - items[first].middle > 1.5 * item.height):
+                       - items[first].middle > _ABOVE_COLUMNS * item.height):
                     first += 1
                 both = sum(isinstance(item, _Line) and item.words[0].x0 < cut < item.words[-1].x1
                            for item in items[first:last])
@@ -469,8 +682,8 @@ class _Page:
             texts = [self._cell(line.words) for line in lines]
             fills = [_fill(line.words, span) for line in lines]
             # Sentences fill their lines; code and lists do not.
-            if (span[1] - span[0] < 0.15 * self.width or median(fills) < 0.7 or not _is_lined_up(
-                    [line.words for line in lines], share=0.5)
+            if (span[1] - span[0] < _NARROWEST * self.width or median(fills) < _LINES_FILLED
+                    or not _is_lined_up([line.words for line in lines], _STARTS_ALIKE)
                     or not _is_running(texts, fills, 2)):
                 return False
         return True
@@ -499,7 +712,8 @@ class _Page:
 
         def add_lines():
             at = 0
-            for start, end, found in self._aligned(lines, sure):
+            after = list(result[-1].table.edges) if result else []
+            for start, end, found in self._aligned(lines, sure, after):
                 result.extend(lines[at:start])
                 result.append(found)
                 at = end
@@ -533,7 +747,7 @@ class _Page:
 
     def _caption(self, above, found: _Found) -> str:
         """The line right above the table, unless it is the middle of a sentence."""
-        if not isinstance(above, _Line) or found.top - above.middle > 4 * above.height:
+        if not isinstance(above, _Line) or found.top - above.middle > LEAP * above.height:
             return ""
         text = self._cell(above.words)
         return "" if len(text) > CAPTION or text[0].islower() else text
@@ -552,6 +766,10 @@ def _split(words: list[Word], borders: list[float]) -> list[list[Word]]:
 
 def _gaps(spans: list[Span]) -> list[Span]:
     return [(a[1], b[0]) for a, b in zip(spans, spans[1:])]
+
+
+def _borders(columns: list[Span]) -> list[float]:
+    return [(a + b) / 2 for a, b in _gaps(columns)]
 
 
 def _through(strip: Span, spans: list[Span]) -> Span | None:
@@ -577,13 +795,14 @@ def _is_running(texts: list[str], fills: list[float], least: int = SHORT_CELL) -
     with a small letter. Scripts without them must fill the lines instead."""
     if len(texts) < MIN_LINES or median(map(_words_in, texts)) <= least:
         return False
-    cased = [text for text in texts if text[0].lower() != text[0].upper()]
+    cased = [text for text in texts
+             if text[0].lower() != text[0].upper() or text[0].isdigit()]
     if 2 * len(cased) >= len(texts):
-        return sum(text[0].islower() for text in cased) >= 0.3 * len(texts)
-    return not any(map(is_number, texts)) and median(fills) >= 0.8
+        return sum(text[0].islower() for text in cased) >= _SMALL_STARTS * len(texts)
+    return not any(map(is_number, texts)) and median(fills) >= _FULL_LINES
 
 
-def _is_lined_up(cells: list[list[Word]], share: float = 0.6) -> bool:
+def _is_lined_up(cells: list[list[Word]], share: float = MOSTLY) -> bool:
     """Whether most cells start, end or are centred at the same place."""
     boxes = [(min(word.x0 for word in cell), max(word.x1 for word in cell)) for cell in cells]
     for places in ([a for a, _ in boxes], [b for _, b in boxes], [(a + b) / 2 for a, b in boxes]):
@@ -608,10 +827,14 @@ def _between_gaps(rows: list[_Row]) -> tuple[int, int]:
         return 0, len(rows)
     usual = median(gaps) if len(gaps) > 2 else min(gaps)
     height = rows[0].lines[0].height
+
+    def is_apart(gap: float, times: float, heights: float) -> bool:
+        return gap > max(times * usual, usual + heights * height)
+
     # Names may stand a little apart from the first row.
-    first = int(gaps[0] > max(3 * usual, usual + 1.5 * height))
+    first = int(is_apart(gaps[0], *_NAMES_APART))
     for at, gap in enumerate(gaps[first + 1:], first + 2):
-        if gap > max(2 * usual, usual + 0.8 * height):
+        if is_apart(gap, *_TABLES_APART):
             return first, at
     return first, len(rows)
 
@@ -714,7 +937,8 @@ def _grid(across: list[Segment], down: list[Segment]) -> _Grid | None:
         for at, start, end in segments:
             line = min(range(len(places)), key=lambda i: abs(places[i] - at))
             for between, (a, b) in enumerate(zip(others, others[1:])):
-                if start - SNAP <= (a + b) / 2 <= end + SNAP:
+                # Under a few words of a cell it is an underline.
+                if start - SNAP <= a and b <= end + SNAP:
                     drawn.add((line, between))
         return drawn
 
@@ -753,49 +977,71 @@ def _same_columns(before, after) -> bool:
         for a, b in zip(before, after))
 
 
-def _is_named(table: Table) -> bool:
-    """Whether its names are surely names: words above a column of numbers."""
-    return any(len(texts) > 1 and sum(map(is_number, texts)) >= 0.6 * len(texts)
-               for column in zip(*table.rows)
-               for texts in [[text for text in column if text]])
+def _may_be_names(texts: list[str]) -> bool:
+    """Whether these cells can be the names of the columns."""
+    return (all(texts) and not any(map(is_number, texts))
+            and not texts[0].endswith((":", "：")) and max(map(_words_in, texts)) <= _NAME)
 
 
-def _mark(line: str) -> str:
-    return re.sub(r"\d+", "#", line)
-
-
-def _is_margin(text: str, pages: list[list[str]], at: int, end: int) -> bool:
+def _is_margin(lines: list[str], before: list[str]) -> bool:
     """Whether the text at an end of a page is only its running header or footer:
-    one or two lines that a neighbouring page has there too, but for their numbers."""
-    lines = text.splitlines()
-    near = [pages[i][-len(lines):] if end else pages[i][:len(lines)]
-            for i in (at - 1, at + 1) if 0 <= i < len(pages)]
-    return len(lines) <= 2 and any([*map(_mark, lines)] == [*map(_mark, other)] for other in near)
+    a page number, or one or two lines that the page before has there too."""
+    if len(lines) > 2 or len(lines) != len(before):
+        return False
+    for line, other in zip(lines, before):
+        at, at_before = (sum(int(a or b) for a, b in _PAGE_NUMBER.findall(text))
+                         for text in (line, other))
+        same = _PAGE_NUMBER.sub("", line) == _PAGE_NUMBER.sub("", other)
+        # "Room 102" after "Room 101" is another heading, not another page number.
+        if not same or at not in (at_before, at_before + 1):
+            return False
+    return True
 
 
 def join_pages(pages: Pages) -> Pages:
     """A table that goes on from the page before takes its names and caption."""
     texts = [[line for block in blocks if isinstance(block, Text)
               for line in block.text.splitlines()] for _, blocks in pages]
+
+    def is_footer(at: int, text: Text) -> bool:
+        """Whether the next page has it too, maybe drawn before its last lines."""
+        lines = text.text.splitlines()
+        after = texts[at + 1] if at + 1 < len(pages) else []
+        return any(_is_margin(after[i:i + len(lines)], lines) for i in range(len(after)))
+
     joined: Pages = []
     before: Table | None = None  # the table that the page before ends with
     for at, (number, blocks) in enumerate(pages):
         blocks = list(blocks)
         first = 0
-        if len(blocks) > 1 and isinstance(blocks[0], Text) and _is_margin(
-                blocks[0].text, texts, at, 0):
-            first = 1
+        if at and len(blocks) > 1 and isinstance(blocks[0], Text):
+            lines = blocks[0].text.splitlines()
+            first = int(_is_margin(lines, texts[at - 1][:len(lines)]))
         table = blocks[first] if blocks else None
-        if (before and isinstance(table, Table) and _same_columns(before.edges, table.edges)
-                and (table.header == before.header or not _is_named(table) or not table.header)):
+        if before and isinstance(table, Table) and _same_columns(before.edges, table.edges):
             rows = [table.header, *table.rows] if table.header else table.rows
-            if before.header and rows[0] == before.header:
-                rows = rows[1:]
-            blocks[first] = replace(table, header=before.header, rows=rows, caption=before.caption)
+            if rows[0] == before.header:
+                blocks[first] = replace(table, header=before.header, rows=rows[1:],
+                                        caption=before.caption)
+            elif not _may_be_names(rows[0]):
+                blocks[first] = replace(table, header=before.header, rows=rows,
+                                        caption=before.caption)
+            elif not _has_numbers(table.rows):
+                # Names of another table, or the next row: it is not clear which.
+                blocks[first] = replace(table, header=[], rows=rows)
         last = len(blocks) - 1
-        if last > 0 and isinstance(blocks[last], Text) and _is_margin(
-                blocks[last].text, texts, at, 1):
+        if last > 0 and isinstance(blocks[last], Text) and is_footer(at, blocks[last]):
             last -= 1
         before = blocks[last] if blocks and isinstance(blocks[last], Table) else None
         joined.append((number, blocks))
     return joined
+
+
+def _has_numbers(rows: list[list[str]]) -> bool:
+    return any(map(_is_numeric, zip(*rows)))
+
+
+def _is_numeric(texts) -> bool:
+    """Mostly numbers; a cell of only marks ("-") says nothing."""
+    texts = [text for text in texts if re.search(r"\w", text)]
+    return len(texts) > 1 and sum(map(is_number, texts)) >= MOSTLY * len(texts)

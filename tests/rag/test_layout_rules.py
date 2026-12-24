@@ -13,6 +13,7 @@ import pytest
 from backend.rag import blocks, documents, document_text, layout, limits, passages, read_pdf, store
 from backend.rag.blocks import Table, Text
 from backend.rag.layout import Rule, Word, page_blocks
+from tests.rag import random_tables
 from tests.rag.pdfs import make_page
 
 FILES = Path(__file__).parent / "files"
@@ -125,6 +126,36 @@ def test_a_heading_then_the_left_column_then_the_right():
         "The landlord repairs the roof and the heating system.",
         "less the cost of any damage that is not normal wear.")]
     assert places == sorted(places)
+
+
+def test_a_table_under_another_year_keeps_its_own_heading():
+    first, second = _file("years")
+    names = ["Region", "Units", "Income"]
+    assert first == [Text("Sales 2023"), Table(
+        names, [["North", "10", "900"], ["South", "20", "1500"]], "Sales 2023")]
+    assert second == [Text("Sales 2024"), Table(
+        names, [["North", "14", "1200"], ["South", "11", "800"]], "Sales 2024")]
+
+
+def test_names_at_the_left_of_numbers_at_the_right():
+    [[_, table]] = _file("names")
+    assert table == Table(
+        ["Item", "Quantity", "Unit price", "Total amount in rupees"],
+        [["Paper", "2", "10.00", "20.00"], ["Ink", "1", "40.00", "40.00"],
+         ["Gel pens", "", "12.50", "25.00"], ["Folder", "7", "35.00", "245.00"]],
+        "Stock in March")
+
+
+def test_tables_with_only_some_of_their_lines_drawn():
+    [[_, invoice, _, plans]] = _file("partly")
+    assert invoice == Table(["Description", "Qty", "Amount"], [
+        ["Web design for the new shop including three rounds of changes and a photo day",
+         "1", "900.00"],
+        ["Hosting", "", "120.00"], ["Domain name", "1", "15.00"], ["Total", "", "1035.00"]],
+        "Invoice for March")
+    assert plans == Table(["Plan", "Price", "Users", "Help"], [
+        ["Basic", "free", "one", ""], ["Team", "paid", "", "mail"], ["Pro", "", "many", "phone"]],
+        "What the plans hold")
 
 
 def test_prose_a_table_and_prose():
@@ -400,7 +431,8 @@ def test_a_large_heading_is_not_columns():
 
 
 def test_another_table_below_does_not_take_the_names():
-    other = [["City", "People", "Schools"], ["Ilam", "900", "2"], ["Jumla", "", "1"]]
+    other = [["City", "People", "Schools"], ["Ilam", "900", "2"], ["Jumla", "", "1"],
+             ["Dharan", "400", "8"]]
     words = _words(_cells([NAMES, *ROWS], step=13) + _cells(other, top=117, step=13))
     assert page_blocks(words, [], 300) == [Table(NAMES, ROWS), Table(other[0], other[1:])]
 
@@ -440,11 +472,12 @@ def test_a_continued_table_takes_names_and_caption():
     assert layout.join_pages(pages) == [(n, [Table(NAMES, ROWS, "Plans")]) for n in (1, 2, 3)]
 
 
-def test_a_first_row_taken_for_names_is_a_row_again():
+def test_words_that_may_be_names_or_a_row_are_a_row_without_names():
+    """The next page may go on, or have another table: neither names are sure."""
     rows = [["Peru", "Lima", "Spanish"], ["Japan", "Tokyo", "Japanese"]]
     names = ["Country", "Capital", "Language"]
-    joined = layout.join_pages(_pages((names, rows, ""), (rows[0], rows[1:], "")))
-    assert joined[1] == (2, [Table(names, rows)])
+    joined = layout.join_pages(_pages((names, rows, "Countries"), (rows[0], rows[1:], "")))
+    assert joined[1] == (2, [Table([], rows)])
 
 
 @pytest.mark.parametrize("second", [
@@ -463,6 +496,160 @@ def test_page_headers_and_numbers_do_not_part_a_table():
                         Text(f"Page {number} of 2")]
     joined = layout.join_pages([page(1, NAMES), page(2, [])])
     assert joined[1][1][1] == Table(NAMES, ROWS)
+
+
+@pytest.mark.parametrize("before,after,goes_on", [
+    ("Club of readers", "Club of readers", True), ("1", "2", True), ("- 1 -", "- 2 -", True),
+    ("Page 1 of 9", "Page 2 of 9", True), ("Club, page 1", "Club, page 2", True),
+    ("Page 1", "Page 7", False), ("Beds, page 1", "Desks, page 2", False),
+    ("Sales 2023", "Sales 2024", False), ("Room 101", "Room 102", False), ("2023", "2024", False),
+    ("Part 1", "Part 2", False), ("Sales 2023, page 1", "Sales 2024, page 2", False)])
+@pytest.mark.parametrize("place", ["above", "below"])
+def test_what_is_only_a_header_or_footer(before, after, goes_on, place):
+    """Another number is another heading: its table must not take the caption above."""
+    def page(number, text, header, caption):
+        [(_, [table])] = _pages((header, ROWS, caption))
+        return number, [Text(text), table] if place == "above" else [table, Text(text)]
+    _, second = layout.join_pages([page(1, before, NAMES, "Plans"), page(2, after, [], "")])
+    [table] = [block for block in second[1] if isinstance(block, Table)]
+    assert table == (Table(NAMES, ROWS, "Plans") if goes_on else Table([], ROWS))
+
+
+# ---------- Never a value under another name ----------
+
+def test_made_up_tables_have_no_value_in_a_wrong_place():
+    """Refused is fine. With other seeds about 1 in 500 of those found has a fault
+    (python -m tests.rag.random_tables 6000 1)."""
+    found = 0
+    # The last ones are a check each: without it, their tables have a fault.
+    for seed in (*range(600), 1396, 2170, 2776, 3589, 4684):
+        made = random_tables.make(f"test-{seed}")
+        tables = [block for block in page_blocks(made.words, made.rules, 700)
+                  if isinstance(block, Table)]
+        found += bool(tables)
+        faults = random_tables.wrong(made, tables) - random_tables.ALLOWED
+        assert not faults, (seed, faults)
+    assert found > 300
+
+
+def _seen(words, rules=()) -> list[tuple[list[str], list[list[str]]]]:
+    return [(block.header, block.rows) for block in page_blocks(words, list(rules), 500)
+            if isinstance(block, Table)]
+
+
+def test_lines_that_start_with_a_number_are_not_sentences_that_go_on():
+    streets = [f"{n} Garden Lane near the old market" for n in (12, 7, 40, 3)]
+    assert not layout._is_running(streets, [0.9] * 4)
+
+
+def test_a_row_of_names_for_fewer_columns_names_none():
+    rows = [["Pen", "2", "10"], ["Ink", "1", "40"], ["Pad", "7", "35"]]
+    words = _words(_cells([["Item", "", "Price"], *rows]))
+    assert _seen(words) == [([], rows)]
+
+
+def test_two_numbers_are_never_one_cell():
+    """A gap too small for two columns, too wide for one number."""
+    cells = [(x, 50 + 16 * r, text) for r, row in enumerate(
+        [["Item", "Qty Price"], ["Pen", "2"], ["Ink", "1"], ["Pad", "7"]])
+        for x, text in zip((20, 100), row)]
+    cells += [(112, 66 + 16 * r, text) for r, text in enumerate(("10", "40", "35"))]
+    assert _seen(_words(cells)) == []
+
+
+@pytest.mark.parametrize("text", [
+    "Blue folder with a clear front pocket", "Blueprintfolderwithpocket"])
+def test_text_over_a_border_is_not_cut_in_two(text):
+    """It may belong to either cell, so the page is read as lines."""
+    cells = [(20, 50, "Item"), (100, 50, "Note"), (180, 50, "Price"), (20, 70, text),
+             (230, 70, "385"), (20, 90, "Ink"), (100, 90, "black"), (180, 90, "40")]
+    assert page_blocks(_words(cells), [Rule(*r) for r in GRID], 300) == [
+        Text(f"Item Note Price\n{text} 385\nInk black 40")]
+
+
+def test_an_underlined_line_does_not_part_its_cell():
+    cells = [(17, 50, "Task"), (100, 50, "Days"), (17, 70, "Read all"), (17, 82, "of it"),
+             (100, 76, "4"), (17, 102, "Pay"), (100, 102, "1")]
+    rules = [Rule(15, y, 175, y) for y in (38, 56, 88, 108)] + [
+        Rule(x, 38, x, 108) for x in (15, 95, 175)] + [Rule(17, 72, 57, 72)]
+    assert _seen(_words(cells), rules) == [
+        (["Task", "Days"], [["Read all of it", "4"], ["Pay", "1"]])]
+
+
+def test_rows_of_a_group_set_close_are_not_joined():
+    rows = [["Monday", "Maths", "Red"], ["", "Physics", "Blue"], ["Tuesday", "Art", "Green"],
+            ["", "Music", "Red"], ["Friday", "Sport", "Gym"]]
+    cells = [(20, 50, "Day"), (100, 50, "Subject"), (180, 50, "Room")]
+    for y, row in zip((74, 86, 110, 122, 146), rows):
+        cells += [(x, y, text) for x, text in zip((20, 100, 180), row) if text]
+    assert _seen(_words(cells)) == [(["Day", "Subject", "Room"], rows)]
+
+
+@pytest.mark.parametrize("rows,names", [
+    ([["Tenant", "Ada Lovelace"], ["Address", "12 Garden Lane"], ["Rent", "900 a month"]], False),
+    ([["Item", "Price"], ["Pen", "10"], ["Ink", "40"]], True)])
+def test_two_columns_have_names_only_above_numbers(rows, names):
+    rules = [Rule(15, y, 250, y) for y in (38, 58, 78, 98)] + [
+        Rule(x, 38, x, 98) for x in (15, 95, 250)]
+    assert _seen(_words(_cells(rows, xs=(20, 100))), rules) == [
+        (rows[0], rows[1:]) if names else ([], rows)]
+
+
+def _box(xs, ys) -> list[Rule]:
+    return [Rule(xs[0], y, xs[-1], y) for y in ys] + [Rule(x, ys[0], x, ys[-1]) for x in xs]
+
+
+def test_a_drawn_column_that_holds_several_is_not_one():
+    """Lines between all rows, but only after the first column."""
+    rows = [["Small", "1", "2", "3"], ["Medium", "4", "", "6"], ["Large", "7", "8", "9"]]
+    words = _words(_cells([["Model", "A", "B", "C"], *rows], xs=(20, 100, 130, 160)))
+    assert _seen(words, _box((15, 95, 200), (38, 58, 78, 98, 118))) == [
+        (["Model", "A", "B", "C"], rows)]
+
+
+def test_a_drawn_row_that_holds_several_is_not_one():
+    rows = [["Pen", "10"], ["Ink", "40"], ["Pad", "35"], ["Cup", "5"]]
+    cells = [(x, y, text) for y, row in zip((50, 70, 82, 102, 122), [["Item", "Price"], *rows])
+             for x, text in zip((20, 100), row)]
+    assert _seen(_words(cells), _box((15, 95, 180), (38, 58, 90, 110, 130))) == [
+        (["Item", "Price"], rows)]
+
+
+def test_numbers_side_by_side_on_a_page_without_words_are_not_joined():
+    rows = [["11", "20", "31"], ["12", "21", "32"], ["13", "22", "33"], ["14", "23", "34"]]
+    assert _seen(_words(_cells(rows, xs=(20, 37, 100), step=16))) == []
+
+
+def test_names_that_do_not_stand_over_the_columns_name_none():
+    rows = [["Pen", "2", "10"], ["Ink", "1", "40"], ["Pad", "", "35"], ["Cup", "7", "5"]]
+    words = _words(_cells([["North", "South", "East"]], xs=(20, 62, 104))
+                   + _cells(rows, xs=(20, 200, 320), top=66))
+    assert _seen(words) == [([], rows)]
+
+
+def test_two_close_rows_at_the_top_are_not_names_on_two_lines():
+    rows = [["Monday", "Maths", "Red"], ["", "Physics", "Blue"], ["Tuesday", "Art", "Green"],
+            ["Friday", "Sport", "Gym"]]
+    cells = [(x, y, text) for y, row in zip((50, 62, 86, 110), rows)
+             for x, text in zip((20, 100, 180), row) if text]
+    assert _seen(_words(cells)) == [(rows[0], rows[1:])]
+
+
+def test_words_right_under_a_table_are_not_names():
+    """They may be a row of it that has other columns."""
+    rows = [["Vera", "Cook", "North"], ["Bob", "Nurse", "South"], ["Cy", "Clerk", "East"],
+            ["Ada", "Baker", "West"]]
+    words = _words(_cells([["Item", "Price"], ["Pen", "10"], ["Ink", "40"]])
+                   + _cells(rows, xs=(20, 130, 240), top=106))
+    assert _seen(words, _box((15, 95, 180), (38, 56, 76, 96)))[1] == ([], rows)
+
+
+def test_a_part_of_a_table_does_not_name_its_columns_after_a_row():
+    """Its first rows are lines of text here: a long cell runs into the next column."""
+    rows = [["Vera", "Cook", "North"], ["Bob", "Nurse", "South"], ["Cy", "Clerk", "East"]]
+    cells = _cells([["Name", "Work", "Place"], ["Ada", "Nurse and the head of the ward", "West"]],
+                   xs=(20, 100, 255)) + _cells(rows, top=90)
+    assert _seen(_words(cells)) == [([], rows)]
 
 
 # ---------- What the service accepts ----------
