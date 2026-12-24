@@ -180,7 +180,6 @@ function Message({ chat, message, busy, isLast, live = false }) {
               )}
             </div>
             {reply?.show && <TasksCard show={reply.show} />}
-            {!isUser && Boolean(message.change_cards?.length) && <ChangeCards chat={chat} message={message} />}
           </>
         )}
       </div>
@@ -434,6 +433,9 @@ function ThreadContent() {
             busy={busy}
             isLast={index === visible.length - 1}
           />
+          {/* Beside the message, not in it: where the live card was, so it does not move. */}
+          {message.role === "assistant" && Boolean(message.change_cards?.length)
+            && <ChangeCards chat={chat} message={message} />}
           {/* Hidden while that same message is being rewritten. */}
           {chat.drafts
             .filter((draft) => draft.target_message_id === message.message_id

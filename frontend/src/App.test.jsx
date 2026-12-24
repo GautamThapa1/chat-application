@@ -4878,7 +4878,7 @@ test("a reply that finished while the page was closed shows its change card", as
   const page = await boot({ db: chatWithChangeCard() });
   await page.open("Chat A");
   await tick(20);
-  assert.ok(page.$(".message.assistant .undo-card"), "the card sits under its reply");
+  assert.ok(page.$(".message.assistant + .tool-results .undo-card"), "the card sits right under its reply");
   assert.ok(undoButton(page));
 });
 
@@ -4963,6 +4963,19 @@ test("a bulk summary left with no rows goes once its revision is stored", async 
   // assert.ok, not equal(el, null): a failing equal would print the whole DOM node.
   assert.ok(!page.$(".task-summary"), "the empty summary is gone");
   assert.equal(undoButtons(page).length, 1);
+});
+
+test("a saved change's card is drawn where the live one was, so it does not move", async () => {
+  const page = await boot({ db: libraryDb() });
+  const request_id = await sendWithReply(page, "add eggs");
+  page.socket.serverSend(updateEvent(request_id, "update_note", NOTE_UPDATE));
+  const place = () => undoCard(page).closest(".tool-results").parentElement.id;
+  assert.equal(place(), "thread");
+  page.db.messages[1] = savedReply([{ tool: "update_note", result: structuredClone(NOTE_UPDATE) }]);
+  page.socket.serverSend({ type: "complete", conversation_id: 1, request_id });
+  await tick(30);
+  assert.equal(page.$$('[aria-label="Changes"] .undo-card').length, 1);
+  assert.equal(place(), "thread");
 });
 
 test("a live card the server did not store stays after the reply completes", async () => {

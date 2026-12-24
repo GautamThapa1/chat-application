@@ -7,6 +7,7 @@ reported it. \* the code had uncommitted changes (unknown before 2026-12-24).
 
 | Date | Suite | Label | Model | Code | Outcome | Result | Missed |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | browser | a saved change card does not move | none | ba7edc2\* | finished, by hand | local browser with a fake Gemini, 1100 and 390 px: same left edge, width and gap before and after the reply is saved; no page errors |  |
 | 2026-12-24 | browser | cards come with the reply's first words | none | 7fbd996\* | finished, by hand | local browser with a fake Gemini: waiting 0 cards, first text and card together, card shown at once after Stop, no page errors; wide and narrow screenshots |  |
 | 2026-12-24 | agents | correction: two earlier runs are invalid | none | 7fbd996\* | finished, by hand | agents task-rename (2026-12-23, 0/4) and 'rename without a name, before' (2026-12-24, 4/6) ran on empty accounts because of a script bug; use the later runs |  |
 | 2026-12-24 | offline | recorded answers |  | 7fbd996\* | finished | routing 32/32 (32 stale); agents 10/10 (10 stale); documents 0/0 |  |
