@@ -16,9 +16,12 @@ from backend.rag.blocks import Block, Table, Text
 _HEAD_LIMIT = 500  # a longer caption and names together lose the caption
 _CUT = 200  # a name or first cell is cut to this when it is repeated
 _CAPTION = 200
-_MAX_COLUMNS = 100  # a wider Markdown "table" stays text: it comes from an untrusted file
+# Markdown comes from an untrusted file: a table past these stays text.
+_MAX_COLUMNS = 100
+_MAX_CELLS = 150_000  # in one file; more than 300 passages could hold as tables
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
-_DELIMITER = re.compile(r" {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?\s*$")
+_MARK = re.compile(r":?-+:?")  # one cell of the line under the column names
+_TOKEN = re.compile(r"\\[\\|]|\||[^\\|]+|\\")  # an escape, a pipe, or what is between
 
 
 def _one_line(text: str) -> str:
@@ -197,23 +200,31 @@ def split(pages: list[tuple[int, list[Block]]]) -> list[tuple[int, str]]:
 def _cells(line: str) -> list[str]:
     """The cells of one pipe table line."""
     line = line.strip()
-    cells, ended_by_pipe, at = [""], False, 0
-    while at < len(line):
-        char = line[at]
-        ended_by_pipe = char == "|"
-        if char == "\\" and line[at + 1:at + 2] in ("\\", "|"):
-            at += 1
-            cells[-1] += line[at]
-        elif char == "|":
-            cells.append("")
+    cells: list[str] = []
+    cell: list[str] = []
+    token = ""
+    for match in _TOKEN.finditer(line):
+        token = match[0]
+        if token == "|":
+            cells.append("".join(cell))
+            cell = []
         else:
-            cells[-1] += char
-        at += 1
+            cell.append(token[1:] if token in ("\\\\", "\\|") else token)
+    cells.append("".join(cell))
     if line.startswith("|"):
         cells = cells[1:]
-    if ended_by_pipe:
+    if token == "|":  # it ended with a pipe that closes the last cell
         cells = cells[:-1]
     return [cell.strip() for cell in cells]
+
+
+def _opens(line: str) -> str:
+    """The marks, if this line opens a code block; else ""."""
+    mark = _FENCE.match(line)
+    # ```x``` is inline code: no backtick may follow backtick marks.
+    if not mark or (mark[1][0] == "`" and "`" in line[mark.end():]):
+        return ""
+    return mark[1]
 
 
 def _column_names(lines: list[str], at: int) -> list[str] | None:
@@ -221,10 +232,14 @@ def _column_names(lines: list[str], at: int) -> list[str] | None:
     if at + 1 >= len(lines) or lines[at].startswith(("    ", "\t")):
         return None
     under = lines[at + 1]
-    if "|" not in lines[at] or "|" not in under or not _DELIMITER.match(under):
+    if ("|" not in lines[at] or "|" not in under or "-" not in under
+            or under.startswith(("    ", "\t"))):
+        return None
+    marks = _cells(under)
+    if not 0 < len(marks) <= _MAX_COLUMNS or not all(map(_MARK.fullmatch, marks)):
         return None
     names = _cells(lines[at])
-    return names if len(names) == len(_cells(under)) <= _MAX_COLUMNS else None
+    return names if len(names) == len(marks) else None
 
 
 def markdown_blocks(text: str) -> list[Block]:
@@ -233,30 +248,39 @@ def markdown_blocks(text: str) -> list[Block]:
     blocks: list[Block] = []
     fence = ""  # the marks that opened the code block we are in
     start = at = 0  # `start` is where the text not yet taken begins
+    room = _MAX_CELLS
     while at < len(lines):
         mark = _FENCE.match(lines[at])
-        if mark and not fence:
-            fence = mark[1]
+        if not fence:
+            fence = _opens(lines[at])
         elif mark and mark[1].startswith(fence) and lines[at].strip() == mark[1]:
             fence = ""
         names = None if fence else _column_names(lines, at)
         if names is None:
             at += 1
             continue
+        width, end = len(names), at + 2
+        while end < len(lines) and "|" in lines[end] and not _opens(lines[end]):
+            end += 1
+        cell_count = width * (end - at - 1)  # the names and the rows
+        if cell_count > room:
+            at = end  # left in the text that is not yet taken
+            continue
+        room -= cell_count
         before = "".join(lines[start:at]).strip()
         caption = ""
         if before:
             blocks.append(Text(before))
             last = before.splitlines()[-1].strip()
-            caption = last if len(last) <= _CAPTION else ""
-        width, rows = len(names), []
-        at += 2
-        while at < len(lines) and "|" in lines[at] and not _FENCE.match(lines[at]):
-            cells = _cells(lines[at])
+            if len(last) <= _CAPTION and not _opens(last):
+                caption = last
+        rows = []
+        for line in lines[at + 2:end]:
+            cells = _cells(line)
             if len(cells) > width:
                 cells[width - 1:] = [" | ".join(cells[width - 1:])]
             rows.append(cells + [""] * (width - len(cells)))
-            at += 1
+        at = end
         blocks.append(Table(names if any(names) else [], rows, caption))
         start = at
     rest = "".join(lines[start:]).strip()

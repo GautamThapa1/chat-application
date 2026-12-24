@@ -1,8 +1,12 @@
 """Blocks to passages: a table keeps every value with its column and row names."""
 
 import re
+import time
+
+import pytest
 
 from backend.llm.chunking import split_text
+from backend.rag import passages
 from backend.rag.blocks import Table, Text
 from backend.rag.passages import markdown_blocks, split, table_passages
 
@@ -122,3 +126,30 @@ def test_splitting_stops_once_a_document_has_too_many_passages(monkeypatch):
     monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "2")
     table = Table(["a"], [["word " * 200]] * 1000)
     assert len(split([(1, [table]), (2, [table])])) == 3  # one over: enough to refuse it
+
+
+@pytest.mark.parametrize("md", [
+    "a|b\n|-" + " " * 40_000 + "x",  # a delimiter line that almost is one
+    "|a|\n|-|\n|" + "x" * 1_000_000 + "|",  # one very long cell
+])
+def test_a_hostile_line_is_read_quickly(md):
+    started = time.perf_counter()
+    markdown_blocks(md)
+    assert time.perf_counter() - started < 1
+
+
+def test_tables_past_the_cell_bound_stay_text(monkeypatch):
+    monkeypatch.setattr(passages, "_MAX_CELLS", 6)
+    small, big = "| a | b |\n|---|---|\n| 1 | 2 |", "| c | d |\n|---|---|\n| 3 | 4 |"
+    md = f"{small}\n\n{big}\n\nEnd."  # 4 cells each: the second does not fit
+    assert markdown_blocks(md) == [Table(["a", "b"], [["1", "2"]]), Text(f"{big}\n\nEnd.")]
+
+
+def test_inline_code_does_not_open_a_fence():
+    md = "```x```\n\n| a |\n|---|\n| 1 |"
+    assert markdown_blocks(md) == [Text("```x```"), Table(["a"], [["1"]], "```x```")]
+
+
+def test_a_fence_line_is_not_a_caption():
+    md = "```\ncode\n```\n| a |\n|---|\n| 1 |"
+    assert markdown_blocks(md) == [Text("```\ncode\n```"), Table(["a"], [["1"]])]

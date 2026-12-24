@@ -75,10 +75,5 @@ def extract(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, list[
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise store.InvalidInput(WRONG_TYPE) from None
-    if kind == "txt":
-        blocks = [Text(text)]
-    elif len(text) > limits.max_chunks() * limits.CHUNK_CHARS:
-        raise store.InvalidInput(TOO_LONG)  # before its tables take memory
-    else:
-        blocks = passages.markdown_blocks(text)
+    blocks = [Text(text)] if kind == "txt" else passages.markdown_blocks(text)
     return kind, 0, [(0, [_cleaned(block) for block in blocks])]

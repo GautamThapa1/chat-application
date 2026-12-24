@@ -6,7 +6,7 @@ import grpc
 import pytest
 
 from backend.generated import rag_pb2
-from backend.rag import document_text, documents, passages, store
+from backend.rag import document_text, documents, store
 from backend.rag.blocks import Text
 from tests.rag.conftest import code_of
 from tests.rag.pdfs import make_pdf
@@ -95,11 +95,12 @@ def test_every_passage_of_a_markdown_table_keeps_the_column_names(rag_db):
     assert len(found) > 1 and all("| Item | Price | Stock |" in text for text in found)
 
 
-def test_a_huge_markdown_file_is_refused_before_it_is_parsed(rag_db, monkeypatch):
-    monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "1")
-    monkeypatch.setattr(passages, "markdown_blocks", lambda text: pytest.fail("parsed"))
-    with pytest.raises(store.InvalidInput, match="This document is too long."):
-        documents.add(1, "a.md", b"word " * 400)
+def test_a_table_padded_with_spaces_is_not_too_long(rag_db):
+    rows = "".join(f"| {i:<50} | {'ok':<50} | {i * 3:<50} |\n" for i in range(3000))
+    data = f"| Item | State | Price |\n|---|---|---|\n{rows}".encode()
+    assert len(data) > 300 * 1500  # longer than all passages together may be
+    doc = documents.add(1, "stock.md", data)
+    assert 0 < doc["chunks"] <= 300
 
 
 @pytest.mark.parametrize("name,title", [
