@@ -190,9 +190,13 @@ def split(pages: list[tuple[int, list[Block]]]) -> list[tuple[int, str]]:
             if isinstance(block, Text):
                 texts.append(block.text)
             else:
+                table = table_passages(block, limits.CHUNK_CHARS, most - len(found))
+                caption = _one_line(block.caption)
+                if (caption and _one_line(" ".join(texts)) == caption
+                        and table and table[0].startswith(f"{caption}\n\n")):
+                    texts.clear()  # the table's passages say it already
                 add_texts()
-                found.extend((page, passage) for passage in table_passages(
-                    block, limits.CHUNK_CHARS, most - len(found)))
+                found.extend((page, passage) for passage in table)
             if len(found) > most:
                 return found[:most + 1]
         add_texts()

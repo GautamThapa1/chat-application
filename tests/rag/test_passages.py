@@ -181,3 +181,11 @@ def test_inline_code_does_not_open_a_fence():
 def test_a_fence_line_is_not_a_caption():
     md = "```\ncode\n```\n| a |\n|---|\n| 1 |"
     assert markdown_blocks(md) == [Text("```\ncode\n```"), Table(["a"], [["1"]])]
+
+
+def test_a_caption_alone_is_not_a_passage_of_its_own():
+    assert split([(2, [Text("Plans  in 2026"), T])]) == [(2, p) for p in table_passages(T, 1500)]
+    # Kept when the text says more, or when the table's names leave no room for the caption.
+    assert split([(2, [Text("Intro.\nPlans in 2026"), T])])[0] == (2, "Intro.\nPlans in 2026")
+    long = Table(["n" * 480, "b"], [["1", "2"]], "A caption " * 5)
+    assert split([(1, [Text("A caption " * 5), long])])[0] == (1, ("A caption " * 5).strip())
