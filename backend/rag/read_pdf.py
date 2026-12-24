@@ -3,8 +3,9 @@ this. It loads no database, network or settings code.
 
 python -m backend.rag.read_pdf <max_pages> <max_chars> <layout 0|1> takes the PDF
 on stdin and writes {"pages": <blocks.to_json>, "plain": <pages read as plain
-text>}, {"refused": "encrypted"|"pages"|"long"} or {"refused": "unreadable",
-"cause": <one of CAUSES>}.
+text>, "cause": <one of CAUSES: why the layout of the whole file was not read, else
+"">}, {"refused": "encrypted"|"pages"|"long"} or {"refused": "unreadable", "cause":
+<one of CAUSES>}.
 
 With layout on, pypdfium2 gives the characters and drawn lines of a page and
 layout.py makes blocks of them. A page where that fails, or gives other
@@ -34,7 +35,7 @@ MAX_READ_SECONDS = 90
 _HYPHENS = (0xFFFE, 2)  # what pdfium gives for one that ends a line
 
 
-CAUSES = ("import", "memory", "time", "parser")  # why a file is unreadable; logged
+CAUSES = ("import", "memory", "time", "parser")  # why reading failed; logged
 
 
 class Refused(Exception):
@@ -297,24 +298,26 @@ def _characters(texts) -> Counter:
     return Counter("".join("".join(texts).split()))
 
 
-def read(data: bytes, max_pages: int, max_chars: int, tables: bool) -> tuple[blocks.Pages, int]:
-    """(pages, how many of them pypdf read as plain text)"""
+def read(data: bytes, max_pages: int, max_chars: int,
+         tables: bool) -> tuple[blocks.Pages, int, str]:
+    """(pages, how many of them pypdf read as plain text, why it had to read them all
+    or "")"""
     started = time.monotonic()
-    found = None
+    found, cause = None, ""
     if tables:
         try:
             found = _Layout(data)
         except Refused:
             raise
-        except Exception:  # pypdf reads some that pdfium does not
-            pass
+        except Exception as exc:  # pypdf reads some that pdfium does not
+            cause = _cause(exc)
     if not found:
-        return _read(None, data, max_pages, max_chars, started)
+        return *_read(None, data, max_pages, max_chars, started), cause
     try:
         if not len(found):
-            return _read(None, data, max_pages, max_chars, started)
+            return *_read(None, data, max_pages, max_chars, started), "parser"
         pages, plain = _read(found, data, max_pages, max_chars, started)
-        return layout.join_pages(pages), plain
+        return layout.join_pages(pages), plain, ""
     finally:
         found.close()
 
@@ -391,9 +394,9 @@ def main() -> None:
     max_pages, max_chars, tables = map(int, sys.argv[1:])
     cause = ""
     try:
-        pages, plain = read(sys.stdin.buffer.read(), max_pages, max_chars, bool(tables))
+        pages, plain, why = read(sys.stdin.buffer.read(), max_pages, max_chars, bool(tables))
         pages = _within_limits(pages, max_pages, max_chars)
-        answer = f'{{"pages": {blocks.to_json(pages)}, "plain": {plain}}}'
+        answer = f'{{"pages": {blocks.to_json(pages)}, "plain": {plain}, "cause": "{why}"}}'
     except Refused as exc:
         answer = json.dumps({"refused": str(exc)})
     except Exception as exc:  # whatever the parser fails with

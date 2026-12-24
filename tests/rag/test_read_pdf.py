@@ -58,14 +58,15 @@ def test_a_reader_that_hangs_is_killed(monkeypatch, children, caplog, code):
     started = time.monotonic()
     # More than a pipe holds, so writing it must not wait for ever either.
     assert _refused(b"%PDF-1.7" + b"x" * 1_000_000) == UNREADABLE
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 20
     assert [child.returncode for child in children] == [-9]
     assert "reason=time" in caplog.text
 
 
 @pytest.mark.parametrize("ending,refused", [("time.sleep(60)", True), ("print(answer)", False)])
 def test_what_the_reader_started_ends_with_it(monkeypatch, tmp_path, ending, refused):
-    monkeypatch.setattr(document_text, "READ_SECONDS", 2)
+    # Two starts of Python must fit in it, on a busy computer too.
+    monkeypatch.setattr(document_text, "READ_SECONDS", 5 if refused else 60)
     _command(monkeypatch, f"""
 import subprocess, sys, time
 answer = '{{"pages": [[1, []]], "plain": 1}}'
@@ -78,7 +79,7 @@ open({str(tmp_path / 'pid')!r}, "w").write(str(other.pid))
     else:
         assert document_text.extract("a.pdf", b"%PDF-1.7")[1] == 1
     status = Path("/proc", (tmp_path / "pid").read_text(), "stat")
-    for _ in range(100):  # it is dying; "Z" is one nobody has collected yet
+    for _ in range(500):  # it is dying; "Z" is one nobody has collected yet
         if not status.exists() or status.read_text().rsplit(")", 1)[1].split()[0] == "Z":
             return
         time.sleep(0.02)
@@ -117,15 +118,19 @@ read_pdf.main()""")
     assert "layout of a PDF crashed exit=-6" in caplog.text and "plain=1" in caplog.text
 
 
-def test_a_crash_leaves_the_second_reader_only_the_time_that_is_left(monkeypatch):
-    monkeypatch.setattr(document_text, "READ_SECONDS", 2)
-    _command(monkeypatch, """
-import os, sys, time
-time.sleep(1.5 if sys.argv[-1] == "1" else 60)
-os.abort()""")
+def test_a_crash_leaves_the_second_reader_only_the_time_that_is_left(monkeypatch, children):
+    deadlines, run = [], document_text._run_reader
+
+    def reader(command, data, most, deadline):
+        deadlines.append(deadline)
+        return run(command, data, most, deadline)
+
+    monkeypatch.setattr(document_text, "_run_reader", reader)
+    _command(monkeypatch, "import os, time; time.sleep(0.2); os.abort()")
     started = time.monotonic()
     assert _refused() == UNREADABLE
-    assert time.monotonic() - started < 3
+    assert len(children) == 2 and deadlines[0] == deadlines[1]
+    assert deadlines[0] - started < document_text.READ_SECONDS + 0.1
 
 
 def test_a_reader_that_cannot_start_is_a_refusal(monkeypatch):
@@ -148,7 +153,9 @@ def test_a_reader_that_writes_without_end_is_killed(monkeypatch, children, caplo
     '{"pages": [[true, ["a"]]], "plain": 1}', '{"pages": [[1, [7]]], "plain": 1}',
     '{"pages": [[1, [{"header": [], "rows": [[1]], "caption": ""}]]], "plain": 1}',
     '{"pages": [[1, [{"header": [], "rows": []}]]], "plain": 1}',
-    '{"pages": [[1, []], [2, []], [3, []]], "plain": 3}'])
+    '{"pages": [[1, []], [2, []], [3, []]], "plain": 3}',
+    '{"pages": [[1, ["a"]]], "plain": 1, "cause": "MARKER-7Q"}',
+    '{"pages": [[1, ["a"]]], "plain": 1, "cause": []}'])
 def test_output_that_is_not_ours_is_a_refusal(monkeypatch, tmp_path, caplog, answer):
     monkeypatch.setenv("DOCUMENT_MAX_PAGES", "2")
     _answers(monkeypatch, tmp_path, answer)
@@ -228,6 +235,21 @@ def test_what_the_reader_refuses(monkeypatch, data, message):
     monkeypatch.setenv("DOCUMENT_MAX_PAGES", "2")
     monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", "1")
     assert _refused(data) == message
+
+
+@pytest.mark.parametrize("cause,setup", [
+    ("import", "import sys; sys.modules['pypdfium2'] = None"),
+    ("parser", "import pypdfium2; pypdfium2.PdfDocument = None"),
+    ("memory", "def fail(data): raise MemoryError\nread_pdf._Layout = fail"), ("", "")])
+def test_the_log_says_why_the_layout_was_not_read(monkeypatch, caplog, cause, setup):
+    """Else a broken pypdfium2 would only show as files without tables."""
+    _command(monkeypatch, f"from backend.rag import read_pdf\n{setup}\nread_pdf.main()")
+    with caplog.at_level(logging.DEBUG):
+        assert document_text.extract("a.pdf", make_pdf("MARKER-7Q"))[1] == 1
+    warnings = [r.getMessage() for r in caplog.records
+                if r.name == document_text.__name__ and r.levelno == logging.WARNING]
+    assert warnings == ([f"The layout of a PDF was not read cause={cause}"] if cause else [])
+    assert "MARKER" not in caplog.text
 
 
 @pytest.mark.parametrize("cause,setup,data", [

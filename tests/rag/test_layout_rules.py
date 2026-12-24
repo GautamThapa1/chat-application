@@ -43,7 +43,7 @@ def _words(cells, size=10) -> list[Word]:
 
 
 def _read(data: bytes, layout_on: bool = True) -> list[list[blocks.Block]]:
-    pages, plain = read_pdf.read(data, 50, 450_000, layout_on)
+    pages, plain, _ = read_pdf.read(data, 50, 450_000, layout_on)
     assert plain == (0 if layout_on else len(pages))
     return [found for _, found in pages]
 
@@ -167,7 +167,7 @@ def test_a_page_the_rules_break_on_is_plain_text(monkeypatch):
 
     for rules in (broken, lambda words, *rest: real(words[1:], *rest)):
         monkeypatch.setattr(layout, "page_blocks", rules)
-        [(_, page)], plain = read_pdf.read(data, 50, 450_000, True)
+        [(_, page)], plain, _ = read_pdf.read(data, 50, 450_000, True)
         assert plain == 1 and page[0].text.split() == "Plan Price Seats Basic 10 Team 25 " \
                                                       "Pro 40 100".split()
 
@@ -175,7 +175,7 @@ def test_a_page_the_rules_break_on_is_plain_text(monkeypatch):
 def test_after_its_time_the_rest_is_plain_text(monkeypatch):
     monkeypatch.setattr(read_pdf, "LAYOUT_SECONDS", -1)
     data = (FILES / "long.pdf").read_bytes()
-    pages, plain = read_pdf.read(data, 50, 450_000, True)
+    pages, plain, _ = read_pdf.read(data, 50, 450_000, True)
     assert plain == 3 and all(isinstance(block, Text) for _, page in pages for block in page)
 
 
@@ -186,7 +186,7 @@ def test_words_up_the_side_do_not_mix_with_the_table():
 
 
 def _drawn(more: str) -> tuple[list[blocks.Block], int]:
-    [(_, page)], plain = read_pdf.read(make_page([], more=more), 50, 450_000, True)
+    [(_, page)], plain, _ = read_pdf.read(make_page([], more=more), 50, 450_000, True)
     return page, plain
 
 

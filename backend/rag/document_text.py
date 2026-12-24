@@ -131,11 +131,12 @@ def _pdf_pages(data: bytes) -> Pages:
         del output
         if type(found) is not dict:
             raise ValueError("not an answer")
-        refused, cause = found.get("refused"), found.get("cause")
+        refused, cause = found.get("refused"), found.get("cause", "")
         if refused is None:
             pages = from_value(found.get("pages"), limits.BLOCKS_PER_PAGE * max_pages, max_cells)
             plain = found.get("plain")
-            if type(plain) is not int or not 1 <= len(pages) <= max_pages:
+            if (type(plain) is not int or not 1 <= len(pages) <= max_pages
+                    or cause not in ("", *read_pdf.CAUSES)):
                 raise ValueError("not an answer")
         elif refused == "unreadable":
             if cause not in read_pdf.CAUSES:
@@ -153,6 +154,8 @@ def _pdf_pages(data: bytes) -> Pages:
         raise store.InvalidInput(UNREADABLE)
     if refused is not None:
         raise store.InvalidInput(_REFUSALS[refused].format(max_pages=max_pages))
+    if cause:  # "import": the parser itself is missing or broken, for every file
+        logger.warning("The layout of a PDF was not read cause=%s", cause)
     logger.info("Read a PDF pages=%d tables=%d plain=%d ms=%d", len(pages),
                 sum(isinstance(block, Table) for _, blocks in pages for block in blocks),
                 plain, (time.monotonic() - started) * 1000)
