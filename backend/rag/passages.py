@@ -20,6 +20,8 @@ _CAPTION = 200
 _MAX_COLUMNS = 100
 _MAX_CELLS = 150_000  # in one file; more than 300 passages could hold as tables
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+# Where str.splitlines ends a line.
+_BREAK = re.compile("\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 _MARK = re.compile(r":?-+:?")  # one cell of the line under the column names
 _TOKEN = re.compile(r"\\[\\|]|\||[^\\|]+|\\")  # an escape, a pipe, or what is between
 
@@ -197,25 +199,27 @@ def split(pages: list[tuple[int, list[Block]]]) -> list[tuple[int, str]]:
     return found
 
 
-def _cells(line: str) -> list[str]:
-    """The cells of one pipe table line."""
+def _cells(line: str, most: int) -> list[str]:
+    """The cells of one pipe table line, at most `most`: the last one takes the
+    rest of a line that has more, pipes included."""
     line = line.strip()
+    start = 1 if line.startswith("|") else 0
     cells: list[str] = []
     cell: list[str] = []
-    token = ""
-    for match in _TOKEN.finditer(line):
+    token = line[:start]
+    for match in _TOKEN.finditer(line, start):
         token = match[0]
-        if token == "|":
-            cells.append("".join(cell))
+        if token == "|" and len(cells) < most - 1:
+            cells.append("".join(cell).strip())
             cell = []
         else:
             cell.append(token[1:] if token in ("\\\\", "\\|") else token)
-    cells.append("".join(cell))
-    if line.startswith("|"):
-        cells = cells[1:]
     if token == "|":  # it ended with a pipe that closes the last cell
-        cells = cells[:-1]
-    return [cell.strip() for cell in cells]
+        if not cell:
+            return cells
+        cell.pop()
+    cells.append("".join(cell).strip())
+    return cells
 
 
 def _opens(line: str) -> str:
@@ -227,63 +231,83 @@ def _opens(line: str) -> str:
     return mark[1]
 
 
-def _column_names(lines: list[str], at: int) -> list[str] | None:
-    """The names of the table that starts at `lines[at]`, or None if none does."""
-    if at + 1 >= len(lines) or lines[at].startswith(("    ", "\t")):
+def _column_names(line: str, under: str) -> list[str] | None:
+    """The names of the table that starts with these two lines, or None if none does."""
+    if ("|" not in line or "|" not in under or "-" not in under
+            or line.startswith(("    ", "\t")) or under.startswith(("    ", "\t"))):
         return None
-    under = lines[at + 1]
-    if ("|" not in lines[at] or "|" not in under or "-" not in under
-            or under.startswith(("    ", "\t"))):
-        return None
-    marks = _cells(under)
+    marks = _cells(under, _MAX_COLUMNS + 1)
     if not 0 < len(marks) <= _MAX_COLUMNS or not all(map(_MARK.fullmatch, marks)):
         return None
-    names = _cells(lines[at])
+    names = _cells(line, _MAX_COLUMNS + 1)
     return names if len(names) == len(marks) else None
 
 
+def _line_end(text: str, at: int) -> int:
+    """Where the line that starts at `at` ends, its line break included."""
+    found = _BREAK.search(text, at)
+    return found.end() if found else len(text)
+
+
+def _rows_end(text: str, at: int) -> tuple[int, int]:
+    """(where the table rows that start at `at` end, how many there are)"""
+    count = 0
+    while at < len(text):
+        end = _line_end(text, at)
+        line = text[at:end]
+        if "|" not in line or _opens(line):
+            break
+        at, count = end, count + 1
+    return at, count
+
+
 def markdown_blocks(text: str) -> list[Block]:
-    """The pipe tables of a Markdown file, and the text between them."""
-    lines = text.splitlines(keepends=True)
+    """The pipe tables of a Markdown file, and the text between them. It goes
+    line by line: a list of all lines takes many times the memory of the file."""
     blocks: list[Block] = []
     fence = ""  # the marks that opened the code block we are in
     start = at = 0  # `start` is where the text not yet taken begins
+    last = ""  # its last line that is not blank
     room = _MAX_CELLS
-    while at < len(lines):
-        mark = _FENCE.match(lines[at])
+    while at < len(text):
+        end = _line_end(text, at)
+        line = text[at:end]
+        mark = _FENCE.match(line)
         if not fence:
-            fence = _opens(lines[at])
-        elif mark and mark[1].startswith(fence) and lines[at].strip() == mark[1]:
+            fence = _opens(line)
+        elif mark and mark[1].startswith(fence) and line.strip() == mark[1]:
             fence = ""
-        names = None if fence else _column_names(lines, at)
+        names = None
+        if not fence and "|" in line:
+            rows_start = _line_end(text, end)
+            names = _column_names(line, text[end:rows_start])
         if names is None:
-            at += 1
+            at = end
+            if not line.isspace():
+                last = line
             continue
-        width, end = len(names), at + 2
-        while end < len(lines) and "|" in lines[end] and not _opens(lines[end]):
-            end += 1
-        cell_count = width * (end - at - 1)  # the names and the rows
-        if cell_count > room:
-            at = end  # left in the text that is not yet taken
+        width = len(names)
+        rows_end, count = _rows_end(text, rows_start)
+        if width * (count + 1) > room:  # the names and the rows
+            at, last = rows_end, ""  # left in the text that is not yet taken
             continue
-        room -= cell_count
-        before = "".join(lines[start:at]).strip()
-        caption = ""
+        room -= width * (count + 1)
+        before = text[start:at].strip()
         if before:
             blocks.append(Text(before))
-            last = before.splitlines()[-1].strip()
-            if len(last) <= _CAPTION and not _opens(last):
-                caption = last
+        caption = last.strip()
+        if len(caption) > _CAPTION or _opens(caption):
+            caption = ""
         rows = []
-        for line in lines[at + 2:end]:
-            cells = _cells(line)
-            if len(cells) > width:
-                cells[width - 1:] = [" | ".join(cells[width - 1:])]
+        at = rows_start
+        while at < rows_end:
+            end = _line_end(text, at)
+            cells = _cells(text[at:end], width)
             rows.append(cells + [""] * (width - len(cells)))
-        at = end
+            at = end
         blocks.append(Table(names if any(names) else [], rows, caption))
-        start = at
-    rest = "".join(lines[start:]).strip()
+        start, last = at, ""
+    rest = text[start:].strip()
     if rest:
         blocks.append(Text(rest))
     return blocks

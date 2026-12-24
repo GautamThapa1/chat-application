@@ -8,12 +8,23 @@ documents can later store several (``news_vectors.chunk_no``).
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 _LEVELS = (
     (re.compile(r"\n\s*\n"), "\n\n"),
     (re.compile(r"(?<=[.!?])\s+"), " "),
     (re.compile(r"\s+"), " "),
 )
+
+
+def _parts(pattern: re.Pattern, text: str) -> Iterator[str]:
+    """What `pattern.split` gives, one part at a time: a list of all the words of
+    a large file takes many times its memory."""
+    at = 0
+    for found in pattern.finditer(text):
+        yield text[at:found.start()]
+        at = found.end()
+    yield text[at:]
 
 
 def _pack(text: str, limit: int, level: int) -> list[str]:
@@ -24,7 +35,7 @@ def _pack(text: str, limit: int, level: int) -> list[str]:
     pattern, joiner = _LEVELS[level]
     chunks: list[str] = []
     current = ""
-    for part in (p.strip() for p in pattern.split(text)):
+    for part in (p.strip() for p in _parts(pattern, text)):
         if not part:
             continue
         if current and len(current) + len(joiner) + len(part) <= limit:

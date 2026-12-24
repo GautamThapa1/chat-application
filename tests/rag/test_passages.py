@@ -2,6 +2,7 @@
 
 import re
 import time
+import tracemalloc
 
 import pytest
 
@@ -136,6 +137,33 @@ def test_a_hostile_line_is_read_quickly(md):
     started = time.perf_counter()
     markdown_blocks(md)
     assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize("line", ["a\n", "|\n", "a|"])
+def test_reading_takes_little_more_memory_than_the_file(line):
+    text = "| a | b |\n|---|---|\n" + "| 1 | 2 |\n" * 100 + line * (300_000 // len(line))
+    tracemalloc.start()
+    try:
+        markdown_blocks(text)
+        split([(0, [Text(text)])])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 12 * len(text)  # a list of the lines or words alone takes 25 to 60 times
+
+
+def test_every_kind_of_line_break_ends_a_row():
+    for end in ("\n", "\r\n", "\r", "\x0b", "\x85", "\u2028"):
+        md = end.join(["Prices", "", "| a | b |", "|---|---|", "| 1 | 2 |", "", "End."])
+        assert markdown_blocks(md) == [
+            Text("Prices"), Table(["a", "b"], [["1", "2"]], "Prices"), Text("End.")]
+
+
+@pytest.mark.parametrize("line,cells", [
+    ("|", ["", ""]), ("||", ["", ""]), ("1|", ["1", ""]), ("|1|2|", ["1", "2"]),
+    ("1|2||", ["1", "2|"]), (r"|1|2\||", ["1", "2|"]), (r"|1|2|3\|4", ["1", "2|3|4"])])
+def test_the_pipes_of_a_row(line, cells):
+    assert markdown_blocks(f"a|b\n-|-\n{line}") == [Table(["a", "b"], [cells])]
 
 
 def test_tables_past_the_cell_bound_stay_text(monkeypatch):

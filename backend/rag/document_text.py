@@ -72,8 +72,8 @@ def extract(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, list[
     if not kind or b"\x00" in data:
         raise store.InvalidInput(WRONG_TYPE)
     try:
-        text = data.decode("utf-8-sig")
+        text = _clean(data.decode("utf-8-sig"))
     except UnicodeDecodeError:
         raise store.InvalidInput(WRONG_TYPE) from None
     blocks = [Text(text)] if kind == "txt" else passages.markdown_blocks(text)
-    return kind, 0, [(0, [_cleaned(block) for block in blocks])]
+    return kind, 0, [(0, blocks)]
