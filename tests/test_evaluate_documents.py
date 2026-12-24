@@ -96,3 +96,36 @@ def test_the_scores_and_what_search_returns_agree():
     assert row["expect"] == "Lease#1" and row["vector"][0] == ["Lease#1", 1.0]
     assert ev.found(cases, embed) == {"rent": ["Lease#1"], "cup": []}
     assert ev.document_text.extract is before  # put back
+
+
+PLANS = ("Plans\n\n| Plan | Price | Seats |\n| --- | --- | --- |\n"
+         "| Basic | 10 |  |\n| Team |  | 25 |\n| A \\| B \\\\ | 1 | 2 |")
+
+
+def test_a_cell_is_found_only_in_its_row_and_under_its_name():
+    assert ev.cell_found([PLANS], "Team", "Seats", "25")
+    assert ev.cell_found([PLANS], "Team", "Price", "")
+    assert ev.cell_found([PLANS], "A | B \\", "Seats", "2")
+    assert not ev.cell_found([PLANS], "Team", "Price", "25")
+    assert not ev.cell_found([PLANS], "Basic", "Seats", "25")
+    assert not ev.cell_found(["Plan Price Seats\nTeam 25"], "Team", "Seats", "25")
+    assert not ev.cell_found(["| Team |  | 25 |"], "Team", "Seats", "25")  # no names
+
+
+def test_plain_text_can_mention_an_answer_without_cells():
+    case = {"row": "Team", "column": "Seats", "value": "25"}
+    assert ev.mentions(case, "Plan Price Seats\nTeam 25") and ev.mentions(case, PLANS)
+    assert not ev.mentions(case, "Basic 10")
+    assert ev.mentions({"quote": "rent is due"}, "the rent\nis due")
+
+
+def test_the_top_passages_use_the_services_cut_offs():
+    stored = [("a", "rent is due", [1.0, 0.0]), ("b", "nothing alike", [0.0, 1.0])]
+    assert ev._top("rent due", [1.0, 0.0], stored) == ["rent is due"]
+
+
+def test_every_table_question_has_its_answer_whole_in_a_passage():
+    cases = ev.load_cases(ev.TABLE_CASES_PATH)["cases"]
+    assert len(cases) == 24
+    texts = [text for _, _, text in ev.table_passages(True)]
+    assert [case["question"] for case in cases if not ev.answered(case, texts)] == []

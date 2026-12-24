@@ -1,0 +1,29 @@
+{
+  "files": ["ruled.pdf", "borderless.pdf", "long.pdf", "columns.pdf", "mixed.pdf", "prose.pdf"],
+  "cases": [
+    {"question": "How many seats does the Team plan include?", "row": "Team", "column": "Seats", "value": "25"},
+    {"question": "What does the Team plan cost per month?", "row": "Team", "column": "Price per month", "value": ""},
+    {"question": "Is there a seat number given for the Basic plan?", "row": "Basic", "column": "Seats", "value": ""},
+    {"question": "What is the monthly price of the Pro plan?", "row": "Pro", "column": "Price per month", "value": "40"},
+    {"question": "How much is the Custom plan?", "row": "Custom", "column": "Price per month", "value": ""},
+    {"question": "How much does the desk lamp cost?", "row": "Desk lamp", "column": "Price (Rs)", "value": "2,150.00"},
+    {"question": "What size is the desk lamp?", "row": "Desk lamp", "column": "Size", "value": ""},
+    {"question": "How many blue gel pens come in a pack?", "row": "Gel pen, blue", "column": "Pack", "value": "12"},
+    {"question": "Price of the ring binder with the clear pocket?", "row": "Ring binder with a clear front pocket for a title page", "column": "Price (Rs)", "value": "385.50"},
+    {"question": "How many visitors came to the museum in February?", "row": "February", "column": "Visitors", "value": "987"},
+    {"question": "What was the museum's income in April?", "row": "April", "column": "Income (Rs)", "value": "128,880"},
+    {"question": "What did meter M-005 read?", "row": "M-005", "column": "Reading", "value": "732.8"},
+    {"question": "What is the reading of meter M-040?", "row": "M-040", "column": "Reading", "value": "5593.7"},
+    {"question": "When was meter M-067 checked?", "row": "M-067", "column": "Checked on", "value": "2026-08-12"},
+    {"question": "Which room is meter M-076 in?", "row": "M-076", "column": "Room", "value": "Room 176"},
+    {"question": "What does the last meter, M-080, show?", "row": "M-080", "column": "Reading", "value": "6983.8"},
+    {"question": "When do I have to pay the rent for the Garden Lane flat?", "quote": "The tenant must pay rent on the first day of every month."},
+    {"question": "What is the fee when the rent for the flat is late?", "quote": "If the rent is late by more than ten days, the landlord may ask for a fee of two percent."},
+    {"question": "Who repairs the heating in the flat?", "quote": "The landlord repairs the roof and the heating system."},
+    {"question": "When do I get my deposit back after moving out of the flat?", "quote": "The deposit is returned within thirty days after the tenant has moved out"},
+    {"question": "How often is the library's staff handbook read again?", "quote": "is read again every two years"},
+    {"question": "When do I give back my badge if I go on leave?", "quote": "Hand in your badge if you will be away for more than three months."},
+    {"question": "How early must I write my leave in the shared calendar?", "quote": "Write the days in the shared calendar at least two weeks before the first of them"},
+    {"question": "Which page of the staff handbook is about travel?", "quote": "3. Travel"}
+  ]
+}

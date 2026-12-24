@@ -9,6 +9,15 @@ passage, question and other wording (`also` in the cases), about 215, or 175 wit
 `--reuse` on an earlier run of the same documents. `--max-calls` caps them and a 429 stops the
 run. Every score is saved, so `report` tries other cut-offs without any call.
 
+    uv run python scripts/evaluate_documents.py tables [--live]
+
+`tables` asks about cells and sentences of the PDFs in tests/rag/files (tables,
+page columns), read with and without DOCUMENT_LAYOUT. Without `--live` it makes
+no call: does a passage hold each value in its row and under its column name?
+(Plain text has no cells, so without layout only the sentences can count.) With
+it, about 95 embeddings: are the words of the answer in the top 5, among the
+other case documents?
+
 Each page of a case document is one passage, shorter than most real ones, so
 read the numbers as a comparison, not a promise.
 """
@@ -38,6 +47,8 @@ from backend.text_match import keyword_score  # noqa: E402
 from scripts.eval_budget import Budget, is_quota_error  # noqa: E402
 
 CASES_PATH = Path(__file__).with_name("document_cases.json")
+TABLE_CASES_PATH = Path(__file__).with_name("document_table_cases.json")
+TABLE_FILES = ROOT / "tests" / "rag" / "files"
 RESULTS_DIR = ROOT / "eval_results" / "documents"
 SCORE_CUTS = (0.0, 0.5, 0.55, 0.58, 0.6, 0.62, 0.64, 0.66, 0.68, 0.7)
 KEYWORD_CUTS = (0.0, 0.34, 0.5, 0.6, 0.75, 1.0)
@@ -251,6 +262,116 @@ def report(folder: Path) -> None:
         report_expansion(data)
 
 
+def _row_cells(line: str) -> list[str]:
+    """The cells of one line of a table passage (backend/rag/passages.py)."""
+    if not (line.startswith("| ") and line.endswith(" |")):
+        return []
+    cells = re.findall(r"((?:\\[\\|]|[^\\|])*)\|", line[1:])
+    return [re.sub(r"\\([\\|])", r"\1", cell).strip() for cell in cells]
+
+
+def cell_found(passages: list[str], row: str, column: str, value: str) -> bool:
+    """Whether one passage has the value in its row and under its column's name."""
+    for passage in passages:
+        names: list[str] = []
+        before: list[str] = []
+        for cells in map(_row_cells, passage.split("\n")):
+            if cells and set(cells) == {"---"}:
+                names = before
+            elif (names and len(cells) == len(names) and cells[0] == row
+                  and column in names and cells[names.index(column)] == value):
+                return True
+            before = cells
+    return False
+
+
+def answered(case: dict, passages: list[str]) -> bool:
+    """Whether one of the passages holds a table case's answer."""
+    if "quote" in case:
+        return any(case["quote"] in " ".join(passage.split()) for passage in passages)
+    return cell_found(passages, case["row"], case["column"], case["value"])
+
+
+def mentions(case: dict, passage: str) -> bool:
+    """Whether the passage has the words of the answer, wherever they stand:
+    plain text has no cells, so this is what compares it fairly with tables."""
+    text = " ".join(passage.split())
+    return (case["quote"] in text if "quote" in case
+            else case["row"] in text and case["value"] in text)
+
+
+def table_passages(layout: bool) -> list[tuple[str, int, str]]:
+    """(file, page, passage) of the table files, as an upload stores them."""
+    before = os.environ.get("DOCUMENT_LAYOUT")
+    os.environ["DOCUMENT_LAYOUT"] = str(int(layout))
+    try:
+        return [(name, page, text) for name in load_cases(TABLE_CASES_PATH)["files"]
+                for page, text in documents._read_file(name, (TABLE_FILES / name).read_bytes())[2]]
+    finally:
+        if before is None:
+            del os.environ["DOCUMENT_LAYOUT"]
+        else:
+            os.environ["DOCUMENT_LAYOUT"] = before
+
+
+def _top(question: str, vector: list[float], stored: list[tuple[str, str, list[float]]],
+         k: int = 5) -> list[str]:
+    """The best k passages at the service's own cut-offs."""
+    import numpy as np
+
+    def cosine(other: list[float]) -> float:
+        return float(np.dot(vector, other) / (np.linalg.norm(vector) * np.linalg.norm(other)))
+
+    def best(scores: list[float], least: float) -> list[str]:
+        order = sorted(range(len(stored)), key=lambda n: -scores[n])
+        return [str(n) for n in order if scores[n] > 0 and scores[n] >= least][:search.CANDIDATES]
+
+    merged = search.merge(
+        best([cosine(v) for _, _, v in stored], limits.min_score()),
+        best([keyword_score(question, title, text) for title, text, _ in stored],
+             limits.min_keyword()))
+    return [stored[int(n)][1] for n in merged[:k]]
+
+
+def tables(max_calls: int | None, live: bool) -> None:
+    cases = load_cases(TABLE_CASES_PATH)["cases"]
+    read = {layout: table_passages(layout) for layout in (False, True)}
+    missed = {}
+    for layout, passages in read.items():
+        texts = [text for _, _, text in passages]
+        missed[layout] = [case for case in cases if not answered(case, texts)]
+        print(f"layout {'on ' if layout else 'off'}: {len(cases) - len(missed[layout])} of "
+              f"{len(cases)} answers are whole in a passage ({len(passages)} passages)")
+    for case in missed[True]:
+        print(f"  missing: {case['question']}")
+    if not live:
+        return
+    from dotenv import load_dotenv
+    from google import genai
+    from backend.llm.embeddings import note_embedding_text
+
+    load_dotenv(ROOT / ".env")
+    budget, vectors = Budget(max_calls), {}
+    embed = embedder(genai.Client(api_key=os.environ["GEMINI_API_KEY"]), budget)
+
+    def vector(text: str, task: str) -> list[float]:
+        if (text, task) not in vectors:
+            vectors[text, task] = embed(text, task)
+        return vectors[text, task]
+
+    others = [(doc["title"], page) for doc in load_cases()["documents"] for page in doc["pages"]]
+    for layout, passages in read.items():
+        stored = [(title, text, vector(note_embedding_text(title, text), DOCUMENT_TASK_TYPE))
+                  for title, text in others + [(name, text) for name, _, text in passages]]
+        lost = [case for case in cases if not any(mentions(case, text) for text in _top(
+            case["question"], vector(case["question"], QUERY_TASK_TYPE), stored))]
+        print(f"layout {'on ' if layout else 'off'}: {len(cases) - len(lost)} of {len(cases)} "
+              "questions find the words of their answer in the top 5")
+        for case in lost if layout else []:
+            print(f"  not in the top 5: {case['question']}")
+    print(f"{budget.used} embeddings.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -258,11 +379,16 @@ def main() -> None:
     runs.add_argument("--label", required=True)
     runs.add_argument("--max-calls", type=int, default=100)
     runs.add_argument("--reuse", type=Path, help="an earlier run whose question scores to keep")
+    table = commands.add_parser("tables")
+    table.add_argument("--live", action="store_true")
+    table.add_argument("--max-calls", type=int, default=120)
     commands.add_parser("report").add_argument("run", type=Path)
     args = parser.parse_args()
     if args.command == "run":
         os.environ.setdefault("DATABASE_KEY", "evaluation")
         report(run(args.label, args.max_calls, args.reuse))
+    elif args.command == "tables":
+        tables(args.max_calls, args.live)
     else:
         report(args.run)
 
