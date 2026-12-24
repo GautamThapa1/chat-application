@@ -7,6 +7,7 @@ reported it. \* the code had uncommitted changes (unknown before 2026-12-24).
 
 | Date | Suite | Label | Model | Code | Outcome | Result | Missed |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | backup | storage check on the real Backblaze storage (roundtrip, read-live) | none | 83b4acc | finished, by hand | both passed, run and reported by the owner; output not seen by the assistant |  |
 | 2026-12-24 | backup | restart test after review fixes, stand-in storage | none | 91cac98\* | finished, by hand | 3 starts with an empty disk (boto3, small, boto3): account, chat and document kept, 5 of 5 databases restored each time, no problems |  |
 | 2026-12-24 | offline | recorded answers |  | 91cac98\* | finished | routing 32/32 (32 stale); agents 10/10 (10 stale); documents 0/0 |  |
 | 2026-12-24 | memory | uploads handled one at a time, 512 MB |  | c258acc\* | finished, by hand | 3 big PDFs at once: peak 440-445 MB, 415 with MALLOC_ARENA_MAX=2; 10 at once: 464, 437 with it; no kills (3 at once ran out of memory before) |  |
