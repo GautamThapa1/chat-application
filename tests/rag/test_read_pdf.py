@@ -80,7 +80,10 @@ open({str(tmp_path / 'pid')!r}, "w").write(str(other.pid))
         assert document_text.extract("a.pdf", b"%PDF-1.7")[1] == 1
     status = Path("/proc", (tmp_path / "pid").read_text(), "stat")
     for _ in range(500):  # it is dying; "Z" is one nobody has collected yet
-        if not status.exists() or status.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+        try:
+            if status.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                return
+        except (FileNotFoundError, ProcessLookupError):  # gone, perhaps while we read
             return
         time.sleep(0.02)
     pytest.fail("a process the reader started is still running")
