@@ -266,3 +266,22 @@ def test_a_blocked_user_cannot_use_the_assistant(chat):
         run_turn(chat, _Client())
     assert "blocked" in refused.value.details()
     assert _messages(chat[0], chat[1]) == []
+
+
+def test_running_turns_are_counted(chat, monkeypatch):
+    seen = []
+
+    async def fake_turn(*args, **kwargs):
+        seen.append(runners[0].active_turns)
+        yield ("chunk", "Hi.")
+
+    runners, real = [], turns.TurnRunner.__init__
+
+    def noting(self, **kwargs):
+        runners.append(self)
+        real(self, **kwargs)
+
+    monkeypatch.setattr(turns.TurnRunner, "__init__", noting)
+    monkeypatch.setattr(turns.runner, "run_turn_async", fake_turn)
+    run_turn(chat, _Client())
+    assert seen == [1] and runners[0].active_turns == 0

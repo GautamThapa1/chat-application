@@ -61,7 +61,7 @@ class _TextFormatter(logging.Formatter):
 
 
 # Structured fields some lines carry (extra=...), copied into JSON lines.
-EXTRAS = ("turn", "http", "route")
+EXTRAS = ("turn", "http", "route", "health")
 
 
 class _JsonFormatter(logging.Formatter):

@@ -154,7 +154,7 @@ class RagServicer(rag_pb2_grpc.RagServiceServicer):
         return rag_pb2.DocumentUsageResponse(
             users=[rag_pb2.UserDocuments(**user) for user in found["users"]],
             embeds_today=found["embeds_today"], questions_today=found["questions_today"],
-            embeds_limit=limits.embeds_per_day(),
+            embeds_limit=limits.embeds_per_day(), waiting_chunks=found["waiting"],
             last_success=self._worker.last_success if self._worker else 0)
 
 

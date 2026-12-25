@@ -27,6 +27,7 @@ setup_logging("orchestrator")
 
 from backend.llm import gemini_keys, ports
 from backend.orchestrator import admin, tracing, turns
+from backend.orchestrator import health as health_line
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator import proposals, records_client
 from backend.orchestrator.llm_ports import RecordsAdapter
@@ -135,11 +136,16 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
                          "Daily news": news}  # None: switched off (the Usage page)
     if tracer is not None:
         tracer.start()
+    every = health_line.interval()  # off unless HEALTH_LOG_SECONDS is set
+    watching = asyncio.create_task(health_line.run(app.state, every)) if every else None
     logging.getLogger(__name__).info("Web app runs turns: %s tracing=%s", turns.startup_summary(),
                                      "on" if tracer is not None else "off")
     try:
         yield # pasue point to give handle to FastAPI
     finally:
+        if watching is not None:
+            watching.cancel()
+            await asyncio.wait({watching})
         await app.state.turn_runner.drain()
         if tracer is not None:
             await asyncio.to_thread(tracer.stop)

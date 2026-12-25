@@ -177,3 +177,18 @@ def test_the_service_names_a_missing_setting(monkeypatch):
         monkeypatch.delenv(name)
         with pytest.raises(RuntimeError, match=name):
             asyncio.run(main.main())
+
+
+def test_usage_says_how_many_passages_wait_for_a_vector(run_rag):
+    async def scenario(stub, meta):
+        for name in ("a.txt", "b.txt", "c.txt"):
+            await stub.AddDocument(rag_pb2.AddDocumentRequest(
+                filename=name, data=f"Text of {name}.".encode()), metadata=meta(1))
+        today = documents.quota_day(time.time())
+        first, second, _ = documents.next_to_embed("m", 3, today, int(time.time()) + 1)
+        documents.save_vector(first["id"], 1, [1.0] * 768, "m", today)
+        documents.store.write(lambda conn: conn.execute(
+            "UPDATE documents SET status = 'failed' WHERE id = ?", (second["document_id"],)))
+        answer = await stub.DocumentUsage(rag_pb2.DocumentUsageRequest(), metadata=meta(1)[:1])
+        assert answer.waiting_chunks == 1  # not the failed one's: nobody will embed it
+    run_rag(scenario)

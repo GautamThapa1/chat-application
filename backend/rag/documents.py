@@ -499,7 +499,10 @@ def usage(day: str, days: int = 1) -> dict:
         indexed, asked = conn.execute(
             """SELECT COALESCE(SUM(count), 0), COALESCE(SUM(questions), 0)
                  FROM embed_usage WHERE day = ?""", (day,)).fetchone()
-        return {"users": [users[user_id] for user_id in sorted(users)],
+        waiting = conn.execute(
+            """SELECT COUNT(*) FROM document_chunks c JOIN documents d ON d.id = c.document_id
+                WHERE c.vector IS NULL AND d.status != 'failed'""").fetchone()[0]
+        return {"users": [users[user_id] for user_id in sorted(users)], "waiting": waiting,
                 "embeds_today": indexed, "questions_today": asked}
     return store.read(work)
 

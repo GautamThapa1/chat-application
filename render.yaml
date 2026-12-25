@@ -89,6 +89,9 @@ services:
       # Weather from Open-Meteo (no key; free for non-commercial use only)
       - key: WEATHER_ENABLED
         value: "1"
+      # A log line a minute: each program's memory, turns running, what waits
+      - key: HEALTH_LOG_SECONDS
+        value: "60"
       # Turn timings, never text, to Langfuse (1 also needs the two secrets below)
       - key: TRACING_ENABLED
         value: "0"

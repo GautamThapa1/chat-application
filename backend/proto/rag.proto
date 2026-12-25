@@ -158,4 +158,5 @@ message DocumentUsageResponse {
   int32 embeds_limit = 3;
   int64 last_success = 4;  // the indexing worker's last good pass, 0: none yet
   int32 questions_today = 5;  // not part of embeds_limit
+  int32 waiting_chunks = 6;   // passages of all users still without a vector
 }

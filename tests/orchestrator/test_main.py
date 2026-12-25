@@ -228,3 +228,26 @@ async def test_with_tracing_on_every_channel_is_timed(monkeypatch, wiring):
                    for c in wiring.aio.call_args_list)
         assert [[type(i) for i in each] for each in wiring.wrapped] == [[SyncSpans]] * 3
     tracer.stop.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seconds, runs", [("0", 0), ("60", 1)])
+async def test_the_health_line_runs_only_when_asked_and_ends(monkeypatch, wiring, seconds, runs):
+    import asyncio
+
+    monkeypatch.setenv("TRACING_ENABLED", "0")
+    monkeypatch.setenv("HEALTH_LOG_SECONDS", seconds)
+    started, ended = [], []
+
+    async def run(state, every):
+        started.append(every)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.append(every)
+
+    monkeypatch.setattr(main.health_line, "run", run)
+    async with main.lifespan(FastAPI()):
+        await asyncio.sleep(0)
+        assert started == [60] * runs and ended == []
+    assert ended == [60] * runs

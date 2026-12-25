@@ -215,6 +215,7 @@ class TurnRunner:
         self.model = model
         self._background: set = set()
         self._slots = asyncio.Semaphore(max_concurrent_turns)
+        self.active_turns = 0  # for the health line
 
     def trace(self, request):
         """What to run a turn inside: its trace, or nothing while tracing is off."""
@@ -368,9 +369,13 @@ class TurnRunner:
             raise TurnRejected(grpc.StatusCode.RESOURCE_EXHAUSTED,
                                "Too many active chat streams.")
         async with self._slots:
-            async with contextlib.aclosing(self._stream(request, who, cancelled)) as events:
-                async for event in events:
-                    yield event
+            self.active_turns += 1
+            try:
+                async with contextlib.aclosing(self._stream(request, who, cancelled)) as events:
+                    async for event in events:
+                        yield event
+            finally:
+                self.active_turns -= 1
 
     async def _stream(self, request, who: Identity,
                       cancelled: threading.Event | None = None) -> AsyncIterator:

@@ -193,6 +193,7 @@ Open [http://localhost:8000](http://localhost:8000).
 | `DB_PATH` | service | Database file path (default `app.db`) |
 | `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
 | `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
+| `HEALTH_LOG_SECONDS` | app | Seconds between `Health …` log lines: each program's memory, turns running, uploads and document passages waiting (default `0`, off; `60` in Compose and Render; at least 10) |
 | `TRACING_ENABLED` | app | `1` sends each chat turn's steps, timings, token counts and checks to [Langfuse](https://langfuse.com) (default `0`). Never text, titles, names or ids: a conversation is sent as a keyed hash. Needs the three settings below |
 | `LANGFUSE_HOST` | app | `https://cloud.langfuse.com` in Compose and Render, none otherwise. Must be `https://`, except on this computer or a private address |
 | `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID` | app | From the Langfuse project's settings; the key is secret. Without all three, tracing stays off with a warning |

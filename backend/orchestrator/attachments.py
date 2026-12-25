@@ -82,6 +82,7 @@ async def upload_turn(state):
     found = getattr(state, "upload_turn", None)
     if found is None or found[0] is not loop:
         found = state.upload_turn = (loop, asyncio.Lock())
+    state.uploads_waiting = getattr(state, "uploads_waiting", 0) + 1  # for the health line
     try:
         async with asyncio.timeout(TURN_WAIT_SECONDS):
             await found[1].acquire()
@@ -89,6 +90,8 @@ async def upload_turn(state):
         raise HTTPException(
             status_code=503,
             detail="Other files are being uploaded. Try again in a moment.") from None
+    finally:
+        state.uploads_waiting -= 1
     try:
         yield
     finally:
