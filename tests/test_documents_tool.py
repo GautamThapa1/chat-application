@@ -318,3 +318,15 @@ def test_running_out_of_rounds_for_searches_says_answers_may_be_missing(user, po
     assert "Some actions" not in reply
     assert reply.endswith("I could not look everything up in one reply. "
                           "If an answer is missing, ask me that part again.")
+
+
+@pytest.mark.parametrize("asked, pictures", [(None, " 2 of your documents have"), (7, " 1 of your documents has"),
+                                             (8, "")])
+def test_no_match_tells_of_pages_that_were_not_read(user, port, asked, pictures):
+    port.found = []
+    port.listed = [{**port.listed[0], "unread_picture_pages": 3}, port.listed[1],
+                   {"document_id": 9, "title": "Scan", "pages": 4, "status": "ready", "unread_picture_pages": 1}]
+    search = call("search_documents", query="rent", **({"document_id": asked} if asked else {}))
+    reply, _ = ask(user, [call("list_documents"), search], "No.")
+    more = f"{pictures} pages that are pictures, which I can't read." if pictures else ""
+    assert reply == NOT_FOUND + more

@@ -836,7 +836,7 @@ def test_a_table_too_long_with_its_names_is_stored_as_lines(monkeypatch):
     least = len(passages.split([(1, blocks.flat(page))]))
     assert len(passages.split([(1, page)])) > least
     monkeypatch.setenv("DOCUMENT_MAX_CHUNKS", str(least))
-    kind, pages, chunks = documents._read_file("a.pdf", b"%PDF-1.7")
+    kind, pages, chunks, _ = documents._read_file("a.pdf", b"%PDF-1.7")
     assert (kind, pages, len(chunks)) == ("pdf", 1, least)
     text = "\n".join(chunk for _, chunk in chunks)
     assert "|" not in text and all(" ".join(row) in text for row in rows)

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from backend.rag import limits, passages, read_pdf, store
-from backend.rag.blocks import Block, Pages, Table, Text, from_value
+from backend.rag.blocks import Block, Pages, Picture, Table, Text, from_value
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,14 @@ def _clean(text: str) -> str:
     return text.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
 
 
+def picture_pages(pages: Pages) -> int:
+    """How many pages are mostly a picture that was not read."""
+    return sum(any(isinstance(block, Picture) for block in blocks) for _, blocks in pages)
+
+
 def _cleaned(block: Block) -> Block:
+    if isinstance(block, Picture):
+        return block
     if isinstance(block, Text):
         return Text(_clean(block.text))
     return Table([_clean(name) for name in block.header],
@@ -156,8 +163,9 @@ def _pdf_pages(data: bytes) -> Pages:
         raise store.InvalidInput(_REFUSALS[refused].format(max_pages=max_pages))
     if cause:  # "import": the parser itself is missing or broken, for every file
         logger.warning("The layout of a PDF was not read cause=%s", cause)
-    logger.info("Read a PDF pages=%d tables=%d plain=%d ms=%d", len(pages),
+    logger.info("Read a PDF pages=%d tables=%d pictures=%d plain=%d ms=%d", len(pages),
                 sum(isinstance(block, Table) for _, blocks in pages for block in blocks),
+                picture_pages(pages),
                 plain, (time.monotonic() - started) * 1000)
     return pages
 

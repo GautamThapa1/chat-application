@@ -221,7 +221,7 @@ def test_no_document_text_in_the_log(caplog):
         document_text.extract("a.pdf", make_pdf("MARKER-7Q", "", "MARKER-7Q again"))
     [record] = [r for r in caplog.records if r.name == document_text.__name__]
     assert record.levelno == logging.INFO
-    assert record.getMessage().startswith("Read a PDF pages=3 tables=0 plain=0 ms=")
+    assert record.getMessage().startswith("Read a PDF pages=3 tables=0 pictures=0 plain=0 ms=")
     assert "MARKER" not in caplog.text
 
 

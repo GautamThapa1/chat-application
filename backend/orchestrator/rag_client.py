@@ -53,7 +53,8 @@ class RagClient:
 
     def list_documents(self, user_id: int) -> list[dict]:
         found = self._call("ListDocuments", rag_pb2.ListDocumentsRequest(limit=_LISTED), user_id)
-        return [{"document_id": d.id, "title": d.title, "pages": d.pages, "status": d.status}
+        return [{"document_id": d.id, "title": d.title, "pages": d.pages, "status": d.status,
+                 **({"unread_picture_pages": d.picture_pages} if d.picture_pages else {})}
                 for d in found.documents]
 
     def document_titles(self, user_id: int) -> list[str]:

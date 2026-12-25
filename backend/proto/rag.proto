@@ -51,6 +51,7 @@ message Document {
   int32 embed_calls = 10;  // embedding calls Gemini answered for it
   bool has_file = 11;  // GetDocumentFile can answer
   Replacement replacement = 12;  // a newer version on its way
+  int32 picture_pages = 13;  // pages not read, as they are mostly a picture
 }
 
 message Replacement {

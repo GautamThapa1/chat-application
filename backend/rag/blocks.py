@@ -1,4 +1,4 @@
-"""What a page is made of: runs of text and tables, and their JSON form."""
+"""What a page is made of: runs of text, tables and pictures, and their JSON form."""
 
 from __future__ import annotations
 
@@ -21,7 +21,12 @@ class Table:
     edges: tuple = field(default=(), compare=False, repr=False)
 
 
-Block = Text | Table
+@dataclass(frozen=True)
+class Picture:
+    """The page is mostly a picture (a scan, a photo): what it shows is not read."""
+
+
+Block = Text | Table | Picture
 Pages = list[tuple[int, list[Block]]]
 
 
@@ -33,9 +38,9 @@ def flat(blocks: list[Block]) -> list[Block]:
 
 
 def to_json(pages: Pages) -> str:
-    """[[page, [block]]]: a text is its string, a table an object."""
+    """[[page, [block]]]: a text is its string, a table an object, a picture null."""
     return json.dumps([[number, [
-        block.text if isinstance(block, Text)
+        None if isinstance(block, Picture) else block.text if isinstance(block, Text)
         else {"header": block.header, "rows": block.rows, "caption": block.caption}
         for block in blocks]] for number, blocks in pages],
         ensure_ascii=False, separators=(",", ":"))
@@ -50,6 +55,8 @@ def _strings(value) -> list[str]:
 def _block(value) -> Block:
     if type(value) is str:
         return Text(value)
+    if value is None:
+        return Picture()
     if (type(value) is not dict or value.keys() != {"header", "rows", "caption"}
             or type(value["rows"]) is not list or type(value["caption"]) is not str):
         raise ValueError("not a block")

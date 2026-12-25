@@ -32,6 +32,11 @@ KILL_ORDER = "/proc/self/oom_score_adj"  # 1000: the first to go when memory run
 # first also between characters. The service waits limits.READ_SECONDS.
 LAYOUT_SECONDS = 50  # after this the remaining pages are read as plain text
 MAX_READ_SECONDS = 90
+# A page with less text than this that a picture covers this much of was not read: a
+# scan or a photo, perhaps with a page number or a stamp.
+PICTURE_TEXT = 50  # characters, spaces left out
+PICTURE_PART = 0.5
+_MAX_OBJECTS = 5_000  # looked at on such a page
 _HYPHENS = (0xFFFE, 2)  # what pdfium gives for one that ends a line
 
 
@@ -132,6 +137,35 @@ class _Layout:
         if _characters(word.text for word, _ in found) != _characters(_texts(result)):
             raise Unreadable("parser")
         return result
+
+    def is_picture(self, index: int) -> bool:
+        """Whether pictures cover most of the page. Scans often come in strips, or in
+        a form, which then counts as a whole."""
+        raw = self._raw
+        page = self._pdf[index]
+        try:
+            left, bottom, right, top = page.get_bbox()
+            box = [ctypes.c_float() for _ in range(4)]
+            covered = 0.0
+            for at in range(min(raw.FPDFPage_CountObjects(page), _MAX_OBJECTS)):
+                found = raw.FPDFPage_GetObject(page, at)
+                if self._shows_picture(found) and raw.FPDFPageObj_GetBounds(
+                        found, *map(ctypes.byref, box)):
+                    x0, y0, x1, y1 = (side.value for side in box)
+                    covered += (max(0, min(x1, right) - max(x0, left))
+                                * max(0, min(y1, top) - max(y0, bottom)))
+            return covered >= PICTURE_PART * (right - left) * (top - bottom) > 0
+        finally:
+            page.close()
+
+    def _shows_picture(self, found, depth: int = 3) -> bool:
+        raw = self._raw
+        kind = raw.FPDFPageObj_GetType(found)
+        if kind != raw.FPDF_PAGEOBJ_FORM:
+            return kind == raw.FPDF_PAGEOBJ_IMAGE
+        return depth > 0 and any(
+            self._shows_picture(raw.FPDFFormObj_GetObject(found, at), depth - 1)
+            for at in range(min(raw.FPDFFormObj_CountObjects(found), 100)))
 
     def _words(self, text, most: int, deadline: float) -> list[tuple[layout.Word, int | None]]:
         """[(word in page coordinates, its quarter turns or None if askew)]"""
@@ -348,9 +382,16 @@ def _read(found: _Layout | None, data: bytes, max_pages: int, max_chars: int,
             plain = plain or _Plain(data)
             page = plain.blocks(index)
             plain_pages += 1
-        max_chars -= sum(len(block.text) for block in blocks.flat(page))
+        text = [block.text for block in blocks.flat(page)]
+        max_chars -= sum(map(len, text))
         if max_chars < 0:
             raise Refused("long")
+        if found and len("".join("".join(text).split())) < PICTURE_TEXT:
+            try:
+                if found.is_picture(index):
+                    page = [*page, blocks.Picture()]
+            except Exception:  # only a hint: the text is what matters
+                pass
         pages.append((index + 1, page))
     return pages, plain_pages
 
@@ -365,14 +406,16 @@ def _within_limits(pages: blocks.Pages, max_pages: int, max_chars: int) -> block
         tables = [block for block in page if isinstance(block, blocks.Table)]
         if tables:
             page_cells = sum(map(blocks.size, tables))
-            text = sum(len(block.text) for block in blocks.flat(page))
+            flat = blocks.flat(page)
+            text = sum(len(block.text) for block in flat if isinstance(block, blocks.Text))
             # Beyond four bytes for each character of the page, which it always has.
             extra = max(0, len(blocks.to_json([(number, page)]).encode("utf-8", "surrogatepass"))
                         - 4 * text)
             waiting = len(pages) - at - 1  # each may be one block
             if page_cells > cells or extra > spare or len(page) + waiting > parts:
-                flat = blocks.flat(page)
-                page = [blocks.Text("\n\n".join(block.text for block in flat))]
+                page = [blocks.Text("\n\n".join(block.text for block in flat
+                                                if isinstance(block, blocks.Text))),
+                        *(block for block in flat if isinstance(block, blocks.Picture))]
             else:
                 cells -= page_cells
                 spare -= extra

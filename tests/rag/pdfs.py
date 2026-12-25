@@ -73,3 +73,15 @@ def make_bomb() -> bytes:
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
+
+
+def make_pictures(*pages: tuple[str, float]) -> bytes:
+    """A page of 300 x 400 for each (text, the part of its height a picture covers)."""
+    writer = pypdf.PdfWriter()
+    for text, part in pages:
+        picture = (f"q 300 0 0 {400 * part} 0 0 cm "
+                   "BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 80> EI Q") if part else ""
+        writer.append(io.BytesIO(make_page([(20, 30, text)] if text else [], more=picture)))
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()

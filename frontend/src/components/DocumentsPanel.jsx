@@ -9,6 +9,7 @@ import { isoDay } from "./library/parts.jsx";
 
 const NO_TEXT = "No text was found in this file, so Luma cannot search it. A scanned PDF holds only pictures.";
 const FAILED = "This document could not be indexed.";
+const NOT_READ = "Luma cannot read text or charts inside pictures, so its answers leave these pages out.";
 const UPDATE_FAILED = "The new version could not be indexed. The current one is still used.";
 
 function Rename({ doc, busy }) {
@@ -63,6 +64,7 @@ function Row({ doc }) {
   const open = expanded === doc.id;
   const busy = busyId === doc.id;
   const updateFailed = doc.replacement?.status === "failed";
+  const someUnread = doc.picture_pages > 0 && doc.status !== "no_text"; // that one says it all
   const bodyId = `document-${doc.id}`;
   return (
     <tbody className={`document-row${open ? " open" : ""}`} aria-busy={busy}>
@@ -75,6 +77,11 @@ function Row({ doc }) {
               {[doc.pages > 0 && count(doc.pages, "page"), count(doc.embed_calls, "embedding call")]
                 .filter(Boolean).join(", ")}
             </span>
+            {someUnread && (
+              <span className="document-unread">
+                {doc.picture_pages} of {count(doc.pages, "page")} not read: {doc.picture_pages === 1 ? "a picture" : "pictures"}
+              </span>
+            )}
           </button>
         </th>
         <td className="number">{doc.pages || "–"}</td>
@@ -94,6 +101,7 @@ function Row({ doc }) {
         <tr id={bodyId} className="document-body">
           <td colSpan={COLUMNS.length + 1}>
             {doc.status === "no_text" && <p className="library-note">{NO_TEXT}</p>}
+            {someUnread && <p className="library-note">{NOT_READ}</p>}
             {doc.status === "failed" && <p className="library-note">{FAILED}</p>}
             {updateFailed && <p className="library-note">{UPDATE_FAILED}</p>}
             {renaming === doc.id ? <Rename doc={doc} busy={busy} /> : (

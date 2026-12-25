@@ -723,6 +723,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   secrets in its environment, 256 MB of address space, 100 s, its answer capped and checked, and its failures logged by a fixed
   cause. The service itself must import no PDF parser (tested). A page the rules fail on, or that would lose a character, is read by
   pypdf (`plain` in the log). `evaluate_documents.py tables` checks 24 cells and sentences with no API call.
+  **Pages that are pictures** (a `Picture` block: under 50 characters of text, half the page covered; `read_pdf.is_picture`) are not
+  read, only counted (`documents.picture_pages`; 0 for documents from before the column and with `DOCUMENT_LAYOUT=0`). The Documents
+  screen says "2 of 9 pages not read: pictures", and code adds it to the "couldn't find that" reply.
   **Replace** (`documents.replace`): the new version is a hidden row (`documents.replaces`; every list,
   count and search must filter it, `_SHOWN`) with a new id. Unchanged passages copy their vectors; its
   points reach the index only once all are embedded; `mark_indexed` then swaps the two in one

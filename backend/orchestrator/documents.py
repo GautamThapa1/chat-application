@@ -59,7 +59,7 @@ def _document(doc) -> dict:
     return {"id": doc.id, "title": doc.title, "kind": doc.kind, "pages": doc.pages,
             "size_bytes": doc.size_bytes, "status": doc.status, "chunks": doc.chunks,
             "chunks_done": doc.chunks_done, "created_at": doc.created_at,
-            "embed_calls": doc.embed_calls, "has_file": doc.has_file,
+            "embed_calls": doc.embed_calls, "picture_pages": doc.picture_pages, "has_file": doc.has_file,
             "replacement": {"id": doc.replacement.id, "status": doc.replacement.status,
                             "chunks": doc.replacement.chunks,
                             "chunks_done": doc.replacement.chunks_done}

@@ -282,6 +282,8 @@ into passages, asks Gemini for an embedding of each and keeps the vectors in
   Spreadsheets, and tables inside pictures, are not read.
 - A document uploaded before tables were read keeps its old passages. Delete it and upload it again to get the new ones.
 - Scanned PDFs have no text and are marked **No text**.
+  When only some pages are scans or full-page pictures, the document says how many were not read, and so does
+  an answer that finds nothing. Pictures on a page that also has text are left out without a note.
 - Passages are sent to Gemini. On its free tier Google may use them to improve its products.
 - Qdrant holds vectors and ids, never text. If it is down, search uses keywords; if it is emptied, it is
   refilled from `rag.db` without new Gemini calls. Every result is checked in `rag.db` first.

@@ -5832,6 +5832,21 @@ test("documents screen lists each document with its pages and status", async () 
   assert.ok(page.$("#input"));
 });
 
+test("a document says which part of it is pictures that were not read", async () => {
+  const page = await openDocs(docsDb([
+    documentRow({ picture_pages: 3 }),
+    documentRow({ id: 2, title: "One.pdf", pages: 4, picture_pages: 1 }),
+    documentRow({ id: 3, title: "Scan.pdf", pages: 1, picture_pages: 1, status: "no_text" }),
+    documentRow({ id: 4, title: "Words.pdf", picture_pages: 0 }),
+  ]));
+  assert.deepEqual(docRows(page).map((row) => row.querySelector(".document-unread")?.textContent),
+    ["3 of 12 pages not read: pictures", "1 of 4 pages not read: a picture", undefined, undefined]);
+  assert.doesNotMatch(page.$(".documents-panel").textContent, /cannot read text or charts/);
+  page.click(docRows(page)[0].querySelector(".document-name"));
+  await tick(20);
+  assert.match(docRows(page)[0].textContent, /Luma cannot read text or charts inside pictures/);
+});
+
 test("documents show placeholder rows until the list has loaded, not while it is refreshed", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const holds = {};

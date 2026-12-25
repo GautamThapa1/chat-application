@@ -11,7 +11,7 @@ import re
 
 from backend.llm.chunking import split_text
 from backend.rag import limits
-from backend.rag.blocks import Block, Table, Text
+from backend.rag.blocks import Block, Picture, Table, Text
 
 _HEAD_LIMIT = 500  # a longer caption and names together lose the caption
 _CUT = 200  # a name or first cell is cut to this when it is repeated
@@ -187,6 +187,8 @@ def split(pages: list[tuple[int, list[Block]]]) -> list[tuple[int, str]]:
             texts.clear()
 
         for block in blocks:
+            if isinstance(block, Picture):
+                continue
             if isinstance(block, Text):
                 texts.append(block.text)
             else:

@@ -34,6 +34,7 @@ _SCHEMA = (
         content_hash TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         embed_calls INTEGER NOT NULL DEFAULT 0,
+        picture_pages INTEGER NOT NULL DEFAULT 0,  -- pages not read: mostly a picture
         UNIQUE (user_id, content_hash))""",
     # document_key and point_id are random: rag.db may come back from a backup,
     # so a counted id could be given out twice and match an old Qdrant point.
@@ -78,7 +79,7 @@ _SELECT = """SELECT d.*,
     (SELECT COUNT(c.vector) FROM document_chunks c WHERE c.document_id = r.id) AS new_done
     FROM documents d LEFT JOIN documents r ON r.replaces = d.id"""
 _FIELDS = ("id", "title", "kind", "pages", "size_bytes", "status", "chunks", "chunks_done",
-           "created_at", "embed_calls", "document_key")
+           "created_at", "embed_calls", "document_key", "picture_pages")
 
 
 def create_tables(conn) -> None:
@@ -90,6 +91,7 @@ def create_tables(conn) -> None:
             SELECT COUNT(c.vector) + COALESCE(SUM(c.attempts), 0)
             FROM document_chunks c WHERE c.document_id = documents.id)""")
     _add_column(conn, "embed_usage", "questions")
+    _add_column(conn, "documents", "picture_pages")  # 0 for those added before
     _add_column(conn, "documents", "replaces", "INTEGER")
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS documents_replaces
                     ON documents (replaces) WHERE replaces IS NOT NULL""")
@@ -158,9 +160,10 @@ def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _read_file(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, str]]]:
-    """(kind, pages, [(page, passage)])"""
+def _read_file(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, str]], int]:
+    """(kind, pages, [(page, passage)], how many pages are pictures that were not read)"""
     kind, pages, blocks = document_text.extract(filename, data)
+    pictures = document_text.picture_pages(blocks)
     chunks = passages.split(blocks)
     if len(chunks) > limits.max_chunks():
         # Column names repeated in each passage may be what is too much.
@@ -172,7 +175,7 @@ def _read_file(filename: str, data: bytes) -> tuple[str, int, list[tuple[int, st
         chunks = passages.split(blocks)
     if len(chunks) > limits.max_chunks():
         raise store.InvalidInput(document_text.TOO_LONG)
-    return kind, pages, chunks
+    return kind, pages, chunks, pictures
 
 
 def _check_room(conn, user_id: int, new: int, instead_of: int = 0) -> None:
@@ -192,13 +195,13 @@ def _check_room(conn, user_id: int, new: int, instead_of: int = 0) -> None:
 
 
 def _insert(conn, user_id: int, title: str, kind: str, pages: int, size: int,
-            content_hash: str, chunks: list[tuple[int, str]], replaces: int | None = None) -> int:
+            content_hash: str, chunks: list[tuple[int, str]], pictures: int, replaces: int | None = None) -> int:
     document_id = conn.execute(
         """INSERT INTO documents (document_key, user_id, title, kind, pages, size_bytes,
-                                  status, content_hash, replaces)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  status, content_hash, picture_pages, replaces)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (str(uuid.uuid4()), user_id, title, kind, pages, size,
-         "uploaded" if chunks else "no_text", content_hash, replaces)).lastrowid
+         "uploaded" if chunks else "no_text", content_hash, pictures, replaces)).lastrowid
     conn.executemany(
         """INSERT INTO document_chunks (point_id, document_id, user_id, chunk_no, page, text)
            VALUES (?, ?, ?, ?, ?, ?)""",
@@ -213,7 +216,7 @@ def add(user_id: int, filename: str, data: bytes) -> dict:
     existing = store.read(lambda conn: _same_content(conn, user_id, content_hash))
     if existing is not None:
         return existing
-    kind, pages, chunks = _read_file(filename, data)
+    kind, pages, chunks, pictures = _read_file(filename, data)
 
     def work(conn):
         found = _same_content(conn, user_id, content_hash)
@@ -226,7 +229,7 @@ def add(user_id: int, filename: str, data: bytes) -> dict:
                 f"You have reached the limit of {limits.max_per_user()} documents.")
         _check_room(conn, user_id, len(chunks))
         return _get(conn, user_id, _insert(conn, user_id, _file_title(filename), kind, pages,
-                                           len(data), content_hash, chunks))
+                                           len(data), content_hash, chunks, pictures))
 
     return store.write(work)
 
@@ -255,7 +258,7 @@ def replace(user_id: int, document_id: int, filename: str,
     old, waiting = store.read(check)
     if waiting:  # the request was sent twice
         return old, waiting, []
-    kind, pages, chunks = _read_file(filename, data)
+    kind, pages, chunks, pictures = _read_file(filename, data)
     if not chunks:
         raise store.InvalidInput(
             "No text was found in this file, so the current version was kept.")
@@ -268,7 +271,7 @@ def replace(user_id: int, document_id: int, filename: str,
         removed = _delete_version(conn, document_id)
         new_id = _insert(conn, user_id,
                          _title_after_replace(old["title"], _file_title(filename)),
-                         kind, pages, len(data), content_hash, chunks, document_id)
+                         kind, pages, len(data), content_hash, chunks, pictures, document_id)
         # A passage with the same words keeps its vector: no call to Gemini.
         conn.execute(
             """UPDATE document_chunks AS n SET (vector, vector_model) = (

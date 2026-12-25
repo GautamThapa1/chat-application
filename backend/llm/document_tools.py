@@ -136,7 +136,10 @@ def _search(documents, user_id: int, args: dict, control) -> dict:
         for n, item in zip(_numbered(passages, control), passages)], "count": len(passages)}
     if not passages:
         response["note"] = "No passage matches."
-        response["documents"] = documents.list_documents(user_id)
+        listed = response["documents"] = documents.list_documents(user_id)
+        control.document_state["pictures"] = sum(
+            bool(item.get("unread_picture_pages")) for item in listed
+            if args["document_id"] in (0, item["document_id"]))
     return _with_passages(response, passages, control)
 
 
@@ -185,11 +188,13 @@ def no_match_reply(control) -> str:
     """The whole reply when this turn's searches and reads found nothing, else ""."""
     if control.document_state.get("hits") != 0:
         return ""
-    pending = control.document_state.get("pending", 0)
-    if not pending:
-        return NO_MATCH
-    waiting = "1 of your documents is" if pending == 1 else f"{pending} of your documents are"
-    return f"{NO_MATCH} {waiting} still being indexed."
+    def some(count: int, one: str, more: str, what: str) -> str:
+        return f" {count} of your documents {one if count == 1 else more} {what}" if count else ""
+
+    state = control.document_state
+    return (NO_MATCH + some(state.get("pending", 0), "is", "are", "still being indexed.")
+            + some(state.get("pictures", 0), "has", "have",
+                   "pages that are pictures, which I can't read."))
 
 
 def coverage_note(control) -> str:
