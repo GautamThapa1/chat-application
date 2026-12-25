@@ -644,6 +644,40 @@ def test_a_dash_is_not_a_name():
     assert second == (2, [Table(NAMES, [first, *ROWS], "Plans")])
 
 
+@pytest.mark.parametrize("first", [
+    ["Region", "2023", "2024"], ["Region", "2024", "Change"], ["Pupil", "1st", "2nd"],
+    ["", "Price", "Seats"], ["Room", "", "Rent"], ["Meter:", "Low", "High"]])
+@pytest.mark.parametrize("named", [True, False])
+def test_what_may_be_names_of_another_table_takes_none(first, named):
+    page = (first, ROWS, "") if named else ([], [first, *ROWS], "")
+    [_, second] = layout.join_pages(_pages((["Item", "Qty", "Total"], ROWS, "Stock"), page))
+    assert second == (2, [Table([], [first, *ROWS])])
+
+
+@pytest.mark.parametrize("first", [["Team", "", "25"], ["North", "2023", "1,200"]])
+def test_a_row_with_a_number_goes_on(first):
+    [_, second] = layout.join_pages(_pages((NAMES, ROWS, "Plans"), ([], [first, *ROWS], "")))
+    assert second == (2, [Table(NAMES, [first, *ROWS], "Plans")])
+
+
+@pytest.mark.parametrize("between", [[], ["All prices in rupees"]])
+@pytest.mark.parametrize("gap", [16, 30, 38])
+def test_a_row_of_words_is_no_names_with_the_names_further_above(gap, between):
+    """`gap`: from the names down to the next line; the rows are 16 apart."""
+    rows = [["First visit", "free", "none"], ["Garden plan", "45.00", "2"],
+            ["Planting", "30.00", "4"], ["Watering", "20.00", "1"]]
+    top = 50 + gap + gap * len(between)
+    cells = [*_cells([["Service", "Price", "Hours"]]), *_cells(rows, top=top, step=16),
+             *((20, 50 + gap, text) for text in between)]
+    tables = [block for block in page_blocks(_words(cells), [], 300) if isinstance(block, Table)]
+    assert all(table.header in ([], ["Service", "Price", "Hours"]) for table in tables)
+
+
+def test_a_blank_row_under_the_names_does_not_make_the_next_row_names():
+    tables = [block for block in _file("blank")[0] if isinstance(block, Table)]
+    assert tables and all("First visit" not in table.header for table in tables)
+
+
 def test_names_again_on_the_next_page_stay_after_a_line_between():
     """The page before did not end with its table, so the caption is not carried."""
     edges = _pages((NAMES, ROWS, ""))[0][1][0].edges

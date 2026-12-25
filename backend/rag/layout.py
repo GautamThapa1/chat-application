@@ -32,6 +32,7 @@ CLOSER = 0.8  # of the usual row distance: a line this close belongs to the row 
 LEAP = 4  # line heights: lines further apart are not one table, nor its caption
 WIDER = 5  # line heights: how far a name may be beside the outer columns
 NEAR = 1.5  # row distances: names this close above the rows are theirs
+FAR = 2.6  # row distances: names this close leave it open whether the first row is names
 MOSTLY = 0.6  # the part of a column's cells that must be numbers, or line up
 APART = 0.35  # word heights: two numbers further apart are not one
 WIDE = 1.35  # usual spaces: words further apart may be in two columns
@@ -68,6 +69,7 @@ _PAGE_NUMBER = re.compile(r"^\W*([1-9]\d{0,2})(?: ?(?:/|of) ?(\d+))?\W*$|\b(?:pa
                           r"([1-9]\d{0,2})\b(?: ?(?:/|of) ?(\d+))?", re.IGNORECASE)
 MOST_PAGES = 999
 PAGES_OFF = 20  # a page's own number may be this far from its place in the file
+_YEAR = re.compile(r"(?:19|20)\d\d|\d{1,2}(?:st|nd|rd|th)")  # 2024 or 1st: also a name
 _DASH = re.compile("[-–—]+")
 # Scripts written without spaces: Thai, Lao, Burmese, Khmer, Chinese and Japanese.
 _UNSPACED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\u9fff\uf900-\ufaff"
@@ -521,6 +523,7 @@ class _Page:
         above = lines[0 if shared > 1 else free:lines.index(top)]
         names = self._names_above(above, rows, columns, sure)
         if table.header and (names is not None or len(set(table.header)) < len(columns)
+                             or self._names_further_up(above, rows, columns)
                              or after and not sure and (_same_columns(after, columns)
                                                         or lines[free] is top)):
             # A page header, or any row of a table cut in two by one odd line.
@@ -588,6 +591,19 @@ class _Page:
         """Where it has words, parted at spaces that are wider than usual."""
         return _merged([(word.x0, word.x1) for word in line.words],
                        WIDE * self.space * line.height)
+
+    def _names_further_up(self, above: list[_Line], rows: list[_Row],
+                          columns: list[Span]) -> bool:
+        """Whether one of the two lines above may be the names, too far up to be sure:
+        after an empty row, or a line such as "All prices in rupees"."""
+        below, step = rows[0].lines[0], max(_distances(rows))
+        for line in reversed(above[-2:]):
+            if below.middle - line.middle > max(LEAP * line.height, FAR * step):
+                return False
+            if self._by_order(line, rows, columns):
+                return True
+            below = line
+        return False
 
     def _by_order(self, line: _Line, rows: list[_Row], columns: list[Span]) -> list[str]:
         """The words on the line as the names of these columns, or []"""
@@ -1034,6 +1050,13 @@ def _may_be_names(texts: list[str]) -> bool:
             and not texts[0].endswith((":", "：")) and max(map(_words_in, texts)) <= _NAME)
 
 
+def _may_be_other_names(texts: list[str]) -> bool:
+    """Whether these cells may be the names of another table, though not surely
+    names: also with a year, an empty cell or a colon. A dash or a number is a row's."""
+    return (not any(_DASH.fullmatch(text) or is_number(text) and not _YEAR.fullmatch(text)
+                    for text in texts) and max(map(_words_in, texts)) <= _NAME)
+
+
 def _page_number(line: str, page: int) -> tuple[str, int | None]:
     """(the line with "#" for its page number, that number) on this page of the file"""
     match = _PAGE_NUMBER.search(line)
@@ -1095,7 +1118,7 @@ def join_pages(pages: Pages) -> Pages:
             if goes_on and rows[0] == before.header:
                 blocks[first] = replace(table, header=before.header, rows=rows[1:],
                                         caption=before.caption)
-            elif goes_on and not _may_be_names(rows[0]):
+            elif goes_on and not _may_be_other_names(rows[0]):
                 blocks[first] = replace(table, header=before.header, rows=rows,
                                         caption=before.caption)
             elif len(table.edges) == len(seen.edges) and rows[0] != seen.header:
