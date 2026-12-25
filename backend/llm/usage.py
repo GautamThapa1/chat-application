@@ -4,10 +4,14 @@
 every ``models.generate_content_stream`` call is counted, and the last
 ``usage_metadata`` each stream reports is added to the totals. Everything
 else (``count_tokens``) passes through untouched. Only numbers are kept.
+Each call is also a step of the trace being recorded, if one is (spans.py).
 """
 
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import Any
+
+from shared_common.common import spans
 
 
 @dataclass
@@ -15,6 +19,8 @@ class TurnUsage:
     model_calls: int = 0
     tokens_in: int = 0
     tokens_out: int = 0
+    # The step of the newest model call: flow.py adds which agent made it.
+    last_call: Any = field(default=None, repr=False, compare=False)
 
     def add(self, metadata: Any) -> None:
         self.tokens_in += getattr(metadata, "prompt_token_count", None) or 0
@@ -30,25 +36,40 @@ class _Models:
 
     async def generate_content_stream(self, **kwargs: Any):
         self._usage.model_calls += 1
-        stream = await self._models.generate_content_stream(**kwargs)
-        return _counted(stream, self._usage)
+        # `begin`: a generator must not change the context of whoever reads it.
+        call = self._usage.last_call = spans.begin(
+            "model_call", "generation", model=kwargs.get("model"))
+        started = time.monotonic()
+        try:
+            stream = await self._models.generate_content_stream(**kwargs)
+        except BaseException:
+            call.finish(ok=False)
+            raise
+        return _counted(stream, self._usage, call, started)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._models, name)
 
 
-async def _counted(stream: Any, usage: TurnUsage):
+async def _counted(stream: Any, usage: TurnUsage, call: Any, started: float):
     # A stream's usage grows as it goes: the last report holds the totals.
-    last = None
+    last, waiting, ok = None, True, False
     try:
         async for chunk in stream:
+            if waiting:
+                waiting = False
+                call.set(first_ms=round((time.monotonic() - started) * 1000))
             metadata = getattr(chunk, "usage_metadata", None)
             if metadata is not None:
                 last = metadata
             yield chunk
+        ok = True
     finally:
         if last is not None:
+            before = usage.tokens_in, usage.tokens_out
             usage.add(last)
+            call.set(tokens_in=usage.tokens_in - before[0], tokens_out=usage.tokens_out - before[1])
+        call.finish(ok)
 
 
 class _Metered:

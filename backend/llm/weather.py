@@ -15,6 +15,7 @@ from datetime import date
 import httpx
 
 from backend.llm import web_search
+from shared_common.common import spans
 
 PLACES_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -88,15 +89,16 @@ def enabled() -> bool:
 
 
 async def _get(url: str, params: dict) -> dict:
-    try:
-        async with httpx.AsyncClient(transport=_transport, timeout=TIMEOUT_SECONDS) as client:
-            response = await client.get(url, params=params)
-        data = response.json() if response.status_code == 200 else None
-    except (httpx.HTTPError, ValueError) as exc:
-        raise WeatherError(type(exc).__name__) from exc
-    if not isinstance(data, dict):
-        raise WeatherError(f"HTTP {response.status_code}")
-    return data
+    with spans.step("weather_request"):
+        try:
+            async with httpx.AsyncClient(transport=_transport, timeout=TIMEOUT_SECONDS) as client:
+                response = await client.get(url, params=params)
+            data = response.json() if response.status_code == 200 else None
+        except (httpx.HTTPError, ValueError) as exc:
+            raise WeatherError(type(exc).__name__) from exc
+        if not isinstance(data, dict):
+            raise WeatherError(f"HTTP {response.status_code}")
+        return data
 
 
 def _same_place(found: dict, parts: list[str]) -> bool:

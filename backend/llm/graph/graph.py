@@ -10,6 +10,7 @@ saves the graph state per conversation.
 
 from __future__ import annotations
 
+import functools
 import json
 import threading
 from typing import Any
@@ -30,6 +31,7 @@ from backend.llm import flow
 from backend.llm.config import MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS
 from backend.llm.gemini_chat import WRITE_TOOLS, allowed_now
 from backend.llm.tools import build_tools
+from shared_common.common import spans
 
 _OVER_ROUND_LIMIT = (
     f"Not run: only {MAX_TOOL_CALLS_PER_ROUND} tool calls run per step. Send "
@@ -95,6 +97,21 @@ def _tools_node(spec: AgentSpec):
     return tools_node
 
 
+# Nodes that only pass the turn on. The tools of an agent are steps themselves.
+UNTRACED = ("handoff", "park_records", "confirm_records")
+
+
+def _add_node(builder: StateGraph, name: str, node) -> None:
+    """Add a node whose every visit is a step of the turn's trace."""
+
+    @functools.wraps(node)
+    async def traced(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        with spans.step(name, "agent"):
+            return await node(state, config)
+
+    builder.add_node(name, traced)
+
+
 def build_graph(checkpointer=None):
     """Compile the agent graph."""
     from backend.llm.graph import (
@@ -112,7 +129,7 @@ def build_graph(checkpointer=None):
         confirm.PARK, confirm.after_park, {confirm.CONFIRM: confirm.CONFIRM, END: END})
     builder.add_conditional_edges(
         confirm.CONFIRM, confirm.after_confirm, {confirm.CONFIRM: confirm.CONFIRM, END: END})
-    builder.add_node("router", supervisor.router_node)
+    _add_node(builder, "router", supervisor.router_node)
     builder.add_node("handoff", supervisor.handoff_node)
     builder.add_edge(START, "router")
     builder.add_conditional_edges(
@@ -122,38 +139,38 @@ def build_graph(checkpointer=None):
         "handoff", supervisor.after_handoff,
         {name: name for name in supervisor.ROUTABLE},
     )
-    builder.add_node(supervisor.WEB, web.web_node)
+    _add_node(builder, supervisor.WEB, web.web_node)
     builder.add_conditional_edges(
         supervisor.WEB, after_specialist,
         {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
-    builder.add_node(supervisor.TRACKER_QUESTION, tracker_question.tracker_question_node)
+    _add_node(builder, supervisor.TRACKER_QUESTION, tracker_question.tracker_question_node)
     builder.add_conditional_edges(
         supervisor.TRACKER_QUESTION, after_specialist,
         {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
-    builder.add_node(supervisor.WEATHER, weather.weather_node)
+    _add_node(builder, supervisor.WEATHER, weather.weather_node)
     builder.add_conditional_edges(
         supervisor.WEATHER, after_specialist,
         {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
-    builder.add_node(supervisor.TASK_LIST, task_list.task_list_node)
+    _add_node(builder, supervisor.TASK_LIST, task_list.task_list_node)
     builder.add_conditional_edges(
         supervisor.TASK_LIST, after_specialist,
         {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
-    builder.add_node(supervisor.BOOK_QUESTION, book_question.book_question_node)
+    _add_node(builder, supervisor.BOOK_QUESTION, book_question.book_question_node)
     builder.add_conditional_edges(
         supervisor.BOOK_QUESTION, after_specialist,
         {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
-    builder.add_node(supervisor.QUESTION, journal_question.journal_question_node)
+    _add_node(builder, supervisor.QUESTION, journal_question.journal_question_node)
     builder.add_conditional_edges(
         supervisor.QUESTION, after_specialist,
         {"handoff": "handoff", confirm.PARK: confirm.PARK},
     )
     for name, spec in supervisor.SPECIALIST_SPECS.items():
-        builder.add_node(name, make_agent_node(spec))
+        _add_node(builder, name, make_agent_node(spec))
         builder.add_node(f"{name}_tools", _tools_node(spec))
         builder.add_conditional_edges(
             name, after_specialist,

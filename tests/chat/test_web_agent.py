@@ -631,3 +631,12 @@ def test_the_log_says_how_long_searching_and_reading_took(user, searches, caplog
         run(user, Models(to_web(), writing()))
     assert re.search(r"ms=\d+ search_ms=\d+ read_ms=\d+$", next(
         r.getMessage() for r in caplog.records if r.getMessage().startswith("Web outcome")))
+
+
+def test_the_search_and_the_reading_are_steps(user, searches):
+    from shared_common.common import spans
+
+    with spans.recording("turn") as rec:
+        run(user, Models(to_web(), writing()))
+    names = [s.name for s in rec.spans]
+    assert names.index("web_search") < names.index("read_pages")

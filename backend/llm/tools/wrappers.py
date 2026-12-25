@@ -14,6 +14,7 @@ from langgraph.prebuilt import ToolRuntime
 from backend.llm import gemini_chat as existing_tools
 from backend.llm import flow
 from backend.llm.schemas import tool_args_schema
+from shared_common.common import spans
 
 
 def make_dispatch_tool(tool_name: str) -> StructuredTool:
@@ -69,9 +70,10 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
             control=app_context["control"],
         )
 
-    def finish(result, started: float) -> str:
+    def finish(result, started: float, span) -> str:
         # The flow line: the tool's name and whether it worked, never its text.
         outcome = "error" if isinstance(result.response, dict) and "error" in result.response else "ok"
+        span.finish(ok=outcome == "ok")
         flow.tool_step(tool_name, outcome, int((time.monotonic() - started) * 1000))
         # Stream the same ToolResult event the current gRPC service expects.
         # Written on the caller's side, never from the worker thread. Only the
@@ -91,11 +93,13 @@ def make_dispatch_tool(tool_name: str) -> StructuredTool:
 
     def execute(*, runtime: ToolRuntime, **arguments: Any) -> str:
         started = time.monotonic()
-        return finish(execute_body(runtime, arguments), started)
+        with spans.step(tool_name, "tool") as span:
+            return finish(execute_body(runtime, arguments), started, span)
 
     async def aexecute(*, runtime: ToolRuntime, **arguments: Any) -> str:
         started = time.monotonic()
-        return finish(await asyncio.to_thread(execute_body, runtime, arguments), started)
+        with spans.step(tool_name, "tool") as span:
+            return finish(await asyncio.to_thread(execute_body, runtime, arguments), started, span)
 
     execute.__name__ = f"langgraph_{tool_name}"
     execute.__doc__ = declaration.description or f"Execute {tool_name}."

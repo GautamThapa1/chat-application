@@ -36,6 +36,7 @@ from backend.llm.graph.nodes import (
 )
 from backend.llm.graph.state import AgentState
 from backend.llm.graph.supervisor import PROMPTS_DIR, agent_prompt
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -260,10 +261,11 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
     _say("searching")
     started = time.monotonic()
     try:
-        async with asyncio.timeout(SEARCH_SECONDS):
-            results = await web_search.search_all(
-                queries, api_key, max(1, min(10, _setting("WEB_SEARCH_MAX_RESULTS", 5))),
-                trusted=trusted, time_range=time_range)
+        with spans.step("web_search"):
+            async with asyncio.timeout(SEARCH_SECONDS):
+                results = await web_search.search_all(
+                    queries, api_key, max(1, min(10, _setting("WEB_SEARCH_MAX_RESULTS", 5))),
+                    trusted=trusted, time_range=time_range)
     except TimeoutError as exc:
         raise web_search.SearchError("TimeoutError") from exc
     finally:
@@ -276,7 +278,9 @@ async def _gather(app_context, queries, question, api_key, work, *, known=(), li
     control.checkpoint()  # nor a page read
     _say("reading", len(chosen))
     started = time.monotonic()
-    pages = await web_search.extract([r.url for r in chosen], question, api_key)
+    with spans.step("read_pages") as reading:
+        pages = await web_search.extract([r.url for r in chosen], question, api_key)
+        reading.finish(ok=bool(pages))  # a failure answers no pages
     work.read_ms += _ms_since(started)
     work.pages += len(pages)
     room = web_evidence.MAX_SOURCES if not known else limit

@@ -39,6 +39,9 @@ def model_step(app_context: dict, agent: str, started: float, before: tuple[int,
         "finish": getattr(finish, "name", None) or (str(finish) if finish else "-"),
         "next": names or ["empty" if empty else "answer"],
     }
+    call = getattr(getattr(app_context.get("gemini_aio"), "usage", None), "last_call", None)
+    if call is not None:  # the step it is in the trace, if one is recorded
+        call.set(agent=agent, call=step["call"], finish=step["finish"])
     logger.info(
         "Agent %s call=%d ms=%d tokens=%d/%d finish=%s next=%s",
         agent, step["call"], step["ms"], step["tokens_in"], step["tokens_out"],
