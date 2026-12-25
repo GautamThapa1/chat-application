@@ -55,6 +55,12 @@ Make transfers as real function calls, never as text.
 - A statement about another person or the news with no question ("<name> got
   married") is chat: answer directly, with no transfer.
 
+## Files attached to the message
+- A question about an attached picture or PDF ("what is this?", "what does it
+  say?"), or a file sent with no words: look at it and answer directly.
+- Hand it to transfer_to_notes or transfer_to_tasks only when the user's own
+  words ask to save it, note it, add a task or be reminded.
+
 ## How to hand off
 - Give each hand-off a short instruction with everything the specialist needs
   from the conversation, such as names, dates, amounts, and exact wording.

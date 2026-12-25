@@ -590,6 +590,32 @@ _CHANGES_A_RECORD = re.compile(
     re.IGNORECASE)
 
 
+# Agents that save something at once, with no card to confirm.
+_SAVE_AT_ONCE = ("notes", "tasks")
+_ASKS = re.compile(
+    r"\?|^\W*(?:what|which|who|whose|where|when|why|how|is|are|was|were|does|do|did|can|could"
+    r"|describe|explain|identify|summari[sz]e|translate|read|tell me)\b", re.IGNORECASE)
+_WANTS_IT_SAVED = re.compile(
+    r"\b(?:notes?|noted|save|saved|write|jot|add|create|make|keep|put|store|record|log|remember"
+    r"|remind|reminders?|tasks?|to-?dos?|deadlines?|due|lists?|update|edit|change|delete|remove"
+    r"|clear|complete|done)\b", re.IGNORECASE)
+# Added to the prompt when the router is asked again, with no transfers.
+_FILE_ONLY = """
+# This message
+The user asks about the file attached to this message. Answer directly from the
+file. No transfer is available and nothing is to be saved."""
+
+
+def _only_asks_about_a_file(message: str, contents: list[types.Content]) -> bool:
+    """Whether the message has a file and is a question, or no words at all, with
+    nothing in it about saving or about notes and tasks."""
+    last = contents[-1] if contents else None
+    if last is None or not any(part.inline_data for part in last.parts or []):
+        return False
+    return not message.strip() or bool(
+        _ASKS.search(message) and not _WANTS_IT_SAVED.search(message))
+
+
 def _amounts_not_journal(route: list[dict], message: str,
                          history: list[dict] | None = None) -> tuple[list[dict], list[str]]:
     """One message goes to the trackers or the journal, not both.
@@ -685,6 +711,24 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         config=_with_time(prompt, control.time_context),
         writer=_held(writer)[0] if hold else writer, agent="router",
     )
+    not_saved: list[str] = []
+    if calls and _only_asks_about_a_file(app_context["user_message"], contents):
+        # Seen live: "what is the picture about?" saved a note and got no answer;
+        # the prompts' "only when asked" did not stop it.
+        kept_calls = [call for call in calls if known_agent(call.name or "") not in _SAVE_AT_ONCE]
+        not_saved = [f"{known_agent(call.name)}->dropped" for call in calls
+                     if known_agent(call.name or "") in _SAVE_AT_ONCE]
+        calls = kept_calls
+        if not calls and not streamed_text:
+            control.checkpoint()  # no new model call after Stop
+            _, _, streamed_text, finish_reason, empty = await stream_model_call(
+                app_context, contents=contents,
+                config=_with_time(prompt.model_copy(update={
+                    "tools": None, "tool_config": None,
+                    "system_instruction": f"{prompt.system_instruction}\n{_FILE_ONLY}"}),
+                    control.time_context),
+                writer=_held(writer)[0] if hold else writer, agent="router",
+            )
     if hold and calls:
         streamed_text = ""  # words beside a hand-off: not asked for, not checked
     elif hold and not empty:
@@ -737,7 +781,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     asked = route
     route = await _keep_to_the_user(route, app_context)
     log_route(route, skipped=control.skipped,
-              rerouted=[*renamed, *dropped, *_reroutes(asked, route)], unknown=unknown)
+              rerouted=[*not_saved, *renamed, *dropped, *_reroutes(asked, route)], unknown=unknown)
 
     asked_to_remember = re.search(
         r"remember|memory", app_context["user_message"], re.IGNORECASE)

@@ -313,7 +313,7 @@ def test_a_turn_with_an_image_checkpoints_no_image_bytes(user):
     image = {"mime": "image/png", "data": SECRET}
 
     events = collect_turn(
-        "what is this", SimpleNamespace(models=models), "m", [], user, "req-img",
+        "is this on my tasks?", SimpleNamespace(models=models), "m", [], user, "req-img",
         control=TurnControl(conversation_id=chat), images=[image],
     )
 
@@ -353,7 +353,7 @@ def test_a_turn_with_a_pdf_checkpoints_no_pdf_bytes(user):
     models = Models(streams=[[response(call("list_tasks"))]], replies=[response(text("Done."))])
 
     collect_turn(
-        "summarise", SimpleNamespace(models=models), "m", [], user, "req-pdf",
+        "is this on my tasks?", SimpleNamespace(models=models), "m", [], user, "req-pdf",
         control=TurnControl(conversation_id=chat),
         images=[{"mime": "application/pdf", "data": PDF_SECRET}],
     )

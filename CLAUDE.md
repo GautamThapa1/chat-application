@@ -228,6 +228,10 @@ examples avoid the evaluation cases' messages so the scores stay honest). Every 
 specialist (tested). Fake Gemini clients in older tests answer the router with `router_handoff`
 (`fake_async.py`).
 
+- **Attached files:** a question about a file sent with the message (or a file with no words) is the router's
+  to answer. Seen live: "what is the picture about?" saved a note and gave no answer, so besides the prompts
+  code drops a notes or tasks hand-off then (`_only_asks_about_a_file`, logged as `notes->dropped`), unless the
+  message has a word about saving, notes or tasks; with nothing left the router is asked once more with no transfers.
 - **Record proposals** (journal and tracker saves wait for the user;
   [confirm.py](backend/llm/graph/confirm.py), [proposals.py](backend/orchestrator/proposals.py), [record_logic.py](backend/orchestrator/record_logic.py)):
   the journal and trackers tools never write. They add a proposal (`llm/proposals.py`:

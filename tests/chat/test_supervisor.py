@@ -339,7 +339,7 @@ def test_router_and_specialist_both_receive_the_image(user):
         [response(text("Saved."))],
     ])
     collect_turn(
-        "what is this", SimpleNamespace(models=models), "m", [], user, "req",
+        "save this as a note", SimpleNamespace(models=models), "m", [], user, "req",
         control=TurnControl(conversation_id=None),
         images=[{"mime": "image/jpeg", "data": secret}],
     )
@@ -347,7 +347,7 @@ def test_router_and_specialist_both_receive_the_image(user):
     assert len(seen) == 2  # router, then the notes specialist
     for contents in seen:
         last_user = [c for c in contents if c.role == "user"][-1]
-        assert last_user.parts[0].text == "what is this"
+        assert last_user.parts[0].text == "save this as a note"
         assert last_user.parts[-1].inline_data.data == secret
         assert last_user.parts[-1].inline_data.mime_type == "image/jpeg"
 
@@ -367,7 +367,7 @@ def test_router_and_specialist_both_receive_the_pdf(user):
         [response(text("Saved."))],
     ])
     collect_turn(
-        "summarise", SimpleNamespace(models=models), "m", [], user, "req",
+        "save a summary as a note", SimpleNamespace(models=models), "m", [], user, "req",
         control=TurnControl(conversation_id=None),
         images=[{"mime": "application/pdf", "data": secret}],
     )
@@ -773,3 +773,62 @@ def test_slow_memories_do_not_hold_up_the_reply(monkeypatch):
         return await supervisor.memories_soon(1), time.monotonic() - started
     found, waited = asyncio.run(ask())
     assert found == ([], 0) and waited < 0.4
+
+
+# ---------- A question about an attached file ----------
+
+PICTURE = [{"mime": "image/png", "data": b"a bird"}]
+SAVES_A_NOTE = call("transfer_to_notes", instruction="Save what the picture is about")
+
+
+def ask(user, models, message, images=PICTURE):
+    events = collect_turn(message, SimpleNamespace(models=models), "m", [], user, "req-picture",
+                          control=TurnControl(conversation_id=None), images=images)
+    return "".join(event[1] for event in events if event[0] == "chunk")
+
+
+@pytest.mark.parametrize("message", [
+    "what is the picture about?", "What is this", "describe this photo", "tell me about it", ""])
+@pytest.mark.parametrize("transfer", ["transfer_to_notes", "transfer_to_tasks"])
+def test_a_question_about_a_picture_is_answered_and_saves_nothing(user, caplog, message, transfer):
+    # Seen live: "what is the picture about?" saved a note instead of an answer.
+    caplog.set_level("INFO", logger="backend")
+    models = Models(streams=[[response(call(transfer, instruction="Save it"))],
+                             [response(text("It is a Eurasian nuthatch."))]])
+    assert ask(user, models, message) == "It is a Eurasian nuthatch."
+    assert not models.stream_configs[1].tools
+    assert routes(caplog)[0]["agents"] == []
+    assert routes(caplog)[0]["rerouted"] == [f"{transfer.removeprefix('transfer_to_')}->dropped"]
+    assert records_data.list_notes(user) == []
+
+
+@pytest.mark.parametrize("message", [
+    "save this as a note", "what is this? note it down", "can you remind me to pay this?",
+    "add the date on this to my tasks", "keep this recipe"])
+def test_asking_to_save_a_picture_still_reaches_the_specialist(user, caplog, message):
+    caplog.set_level("INFO", logger="backend")
+    models = Models(streams=[[response(SAVES_A_NOTE)], [response(text("Which title?"))]])
+    ask(user, models, message)
+    assert routes(caplog)[0]["agents"] == ["notes"]
+
+
+def test_without_a_file_a_question_still_reaches_the_notes(user, caplog):
+    caplog.set_level("INFO", logger="backend")
+    models = Models(streams=[[response(SAVES_A_NOTE)], [response(text("Which one?"))]])
+    ask(user, models, "what is it about?", images=None)
+    assert routes(caplog)[0]["agents"] == ["notes"]
+
+
+def test_the_other_part_of_a_picture_question_keeps_its_specialist(user, caplog):
+    caplog.set_level("INFO", logger="backend")
+    models = Models(streams=[
+        [response(SAVES_A_NOTE, call("transfer_to_search", instruction="Find the bird"))],
+        [response(text("Found it."))]])
+    ask(user, models, "is this the bird we talked about?")
+    assert routes(caplog)[0]["agents"] == ["search"]
+    assert routes(caplog)[0]["rerouted"] == ["notes->dropped"]
+
+
+def test_the_router_and_notes_prompts_say_what_to_do_with_a_file():
+    assert "attached" in supervisor.ROUTER_CONFIG.system_instruction.split("# Routing")[1]
+    assert "Only save a note" in (supervisor.PROMPTS_DIR / "notes.txt").read_text()
