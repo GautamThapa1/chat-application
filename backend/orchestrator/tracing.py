@@ -34,6 +34,7 @@ SCORES_PATH = "/api/public/scores"
 BATCH = 10
 MAX_BODY_BYTES = 4_000_000  # Langfuse takes 5 MB
 TIMEOUT_SECONDS = 10
+QUICK_SECONDS = 0.01  # each span is a unit of the month's quota
 _SETTINGS = ("LANGFUSE_HOST", "LANGFUSE_SECRET_KEY", "LANGFUSE_PROJECT_ID")
 _OBSERVATION_TYPES = ("generation", "tool", "agent")
 _ATTRIBUTE_NAMES = {
@@ -70,7 +71,17 @@ def _spans_of(trace_id: str, session: str, rec: spans.Recording) -> Iterator[dic
     def wall(moment: float) -> int:
         return rec.wall_start_ns + int((moment - root.start) * 1e9)
 
-    for span in spans.joined(rec.spans, frozenset(("rpc",))):
+    kept = spans.joined(rec.spans, frozenset(("rpc",)))
+    above = {span.id: span.parent for span in kept}
+    # A quick step inside a service says little: the call it belongs to shows.
+    quick = {span.id for span in kept if span.kind == "service" and span.ok
+             and span.end - span.start < QUICK_SECONDS}
+    for span in kept:
+        if span.id in quick:
+            continue
+        parent = span.parent
+        while parent in quick:
+            parent = above[parent]
         found = {**shared, "langfuse.observation.type":
                  span.kind if span.kind in _OBSERVATION_TYPES else "span"}
         for name, value in span.attrs.items():
@@ -83,7 +94,7 @@ def _spans_of(trace_id: str, session: str, rec: spans.Recording) -> Iterator[dic
                 found[_ATTRIBUTE_NAMES.get(name, f"langfuse.observation.metadata.{name}")] = value
         yield {
             "traceId": trace_id, "spanId": span_id(span.id),
-            **({} if span.parent is None else {"parentSpanId": span_id(span.parent)}),
+            **({} if parent is None else {"parentSpanId": span_id(parent)}),
             "name": span.name, "kind": 1,
             "startTimeUnixNano": str(wall(span.start)), "endTimeUnixNano": str(wall(span.end)),
             "attributes": [_attribute(key, value) for key, value in found.items()],

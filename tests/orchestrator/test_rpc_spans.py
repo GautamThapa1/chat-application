@@ -76,8 +76,8 @@ def shape(rec):
     return [(s.name, s.kind, rec.spans[s.parent].name, s.ok) for s in rec.spans[1:]]
 
 
-FOUND = [("notes.Find", "rpc", "turn", True), ("Find", "span", "notes.Find", True),
-         ("open_db", "span", "Find", True)]
+FOUND = [("notes.Find", "rpc", "turn", True), ("Find", "service", "notes.Find", True),
+         ("open_db", "service", "Find", True)]
 
 
 def test_an_async_call_and_the_services_steps_are_recorded(service):

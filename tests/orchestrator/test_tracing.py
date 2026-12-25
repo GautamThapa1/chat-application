@@ -280,3 +280,24 @@ def test_https_only(monkeypatch, caplog, host, allowed):
     configure(monkeypatch, LANGFUSE_HOST=host)
     assert (tracing.from_env() is not None) is allowed
     assert ("LANGFUSE_HOST" in caplog.text) is not allowed
+
+
+def test_quick_steps_inside_a_service_are_left_out(langfuse, tracer):
+    """The call they belong to shows; a unit each is too much for a few ms."""
+    steps = '[["SaveTurn",null,0,40,true],["open_db",0,1,3,true],["save_turn",0,5,30,true],' \
+            '["check",0,36,2,false]]'
+    quick = '[["GetCheckpoint",null,0,4,true],["open_db",0,1,2,true]]'
+    with tracer.turn(1):
+        for name, answer in (("chat.SaveTurn", steps), ("chat.GetCheckpoint", quick)):
+            call = spans.begin(name, "rpc")
+            call.finish()
+            spans.attach(call, answer)
+        with spans.step("list_notes", "tool"):
+            pass  # not from a service: always sent
+    tracer.stop()
+    found = langfuse.spans()
+    above = {s["spanId"]: s["name"] for s in found}
+    assert [(s["name"], above.get(s.get("parentSpanId"))) for s in found] == [
+        ("chat_turn", None), ("chat.SaveTurn", "chat_turn"), ("SaveTurn", "chat.SaveTurn"),
+        ("save_turn", "SaveTurn"), ("check", "SaveTurn"),  # a failed one is kept
+        ("chat.GetCheckpoint", "chat_turn"), ("list_notes", "chat_turn")]

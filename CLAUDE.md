@@ -38,6 +38,7 @@ Requires Python 3.12, `uv`, and Node 22. Run from the repo root unless the comma
 | Evaluate routing (live Gemini, router only) | `uv run python scripts/evaluate_routing.py run --label <change>` (cases in `scripts/routing_cases.json`, 3 runs each); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing `router.txt`, `TRANSFERS` or the code checks; on the free tier use `--core --repeats 2` (about 40 calls) |
 | Evaluate whole agent turns (live Gemini) | `uv run python scripts/evaluate_agents.py run --label <change>` (cases in `scripts/agent_cases.json`: tools called, data after the turn, cards, reply words; 2 runs each, a fresh user per run); `report <run>`, `history`, `compare <before> <after>`. Run before and after changing any prompt; on the free tier use `--core --repeats 1` (about 30 calls) |
 | Evaluate document search (live embeddings, about 215; `--reuse <run>` keeps saved question scores, about 175) | `uv run python scripts/evaluate_documents.py run --label <change>`; `report <run>` tries other cut-offs with no call. Run after changing the embedding model, `backend/rag/search.py` or `CHUNK_CHARS`; it set `DOCUMENT_MIN_SCORE` and `DOCUMENT_MIN_KEYWORD` |
+| Measure memory in 512 MB, as on Render (no key or quota; about 40 s) | `docker build -t luma-memtest:local .`, then `uv run python scripts/measure_memory.py` with and without `--tracing`, one at a time |
 | Offline evals (no API call; CI runs them) | `make evals`; record with `uv run python scripts/offline_evals.py record --suite routing\|agents\|documents` (live Gemini; `--core`, `--stale`, `--only`, `--max-calls`) |
 | Logs | `docker compose logs -f app service`; set `LOG_LEVEL` and `LOG_FORMAT` (`text` or `json`) |
 
@@ -612,6 +613,26 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   documents are on, documents and document embeddings per user and the day's embeddings (rag's `DocumentUsage`, token only;
   the page still answers without that service).
   `POST /api/admin/users/{id}/block` (not an admin) sets chat's `blocked_users` (token only).
+- **Tracing** (off unless `TRACING_ENABLED=1`; plan `docs/superpowers/plans/2026-12-25-observability.md`): each
+  chat turn is one Langfuse trace, a chat one session. [spans.py](shared_common/common/spans.py) records
+  (`recording`, `step`, `begin` in a generator, `score`, `aside` for work that outlives the turn) and does nothing
+  outside a recording. The hooks are shared, so **a new agent, tool, model call or RPC needs no tracing code**:
+  the metered Gemini client (`usage.py`, named by `flow.py`), the tool wrapper, `_add_node` in `graph.py`, the
+  channel interceptors ([rpc_spans.py](backend/orchestrator/rpc_spans.py)) and `InternalInterceptor`. A phase inside a
+  service gets `with spans.step("name"):`; the caller asks with the metadata `x-steps: 1` and the steps come back in
+  the reply's trailing metadata, so no service sends anything. A new outside API gets a `step` too.
+  A value is kept only if its name is in `ATTRIBUTES` or `SCORES` and it is a number or a code with no spaces:
+  add a new name there, never a value a user or the model wrote. `TurnRunner.trace` opens the trace before the
+  session check; naming a chat is its own trace. [tracing.py](backend/orchestrator/tracing.py) sends (one thread, a
+  queue of 200, batches of 10 every 5 s, dropped and never sent again) and hashes the conversation id with the key;
+  each trace has the log's trace id as `log_trace`. Tests fail if a graph node or model call goes round the hooks, or
+  if marker text reaches the stand-in Langfuse (`tests/orchestrator/test_traced_turns.py`). Not traced: background
+  workers, card answers, sidebar routes. The free plan has 50,000 units a month, and every trace, span and score is
+  one: a plain answer is about 33 (measured 2026-12-25), so roughly 1,500 turns. That is why steps inside a service
+  under 10 ms are not sent (`QUICK_SECONDS`; the call they belong to is). Memory in 512 MB, three runs each way: 1 to 2 MiB more
+  after 30 turns, the same peak (402 to 410 MiB of the programs' own; 405 to 418 without).
+- **Health line** ([health.py](backend/orchestrator/health.py), `HEALTH_LOG_SECONDS`): each program's own memory, turns
+  running, uploads and document passages waiting. Under Compose it sees only the web app's memory.
 - **Daily limit and blocking:** after `GetTurnContext`, `TurnRunner` calls `ReserveTurn`, which
   in one transaction refuses a blocked user or one at `DAILY_MESSAGE_LIMIT` (default 30, `0` off,
   admins exempt, Pacific day) and else counts the message; the refusal is a
@@ -779,7 +800,7 @@ Preserve these when changing code:
 
 - Run exactly **one** web app process. Running replies, sockets, rate limits and WebSocket tickets
   are held in memory.
-- Only the web app calls outside APIs (Gemini, Tavily, Open-Meteo, Web Push), with one exception: `backend/rag`
+- Only the web app calls outside APIs (Gemini, Tavily, Open-Meteo, Web Push, Langfuse), with one exception: `backend/rag`
   calls Gemini for embeddings and Qdrant, nothing else. The other services import no outside client
   (`test_services_import_no_outside_client`) and sit on an `internal: true` network in Compose;
   every service's own S3 backup (`backend/db_backup.py`) is allowed.
@@ -870,8 +891,8 @@ Preserve these when changing code:
   from `stream_model_call` and the web and journal readers) and per tool call (`Tool <name>
   ok|error|refused ms`) (`gemini/flow.py`, per-call tokens from the turn's usage meter), unexpected gRPC
   failures an ERROR on both sides (`rpc_log.py`, the auth interceptor), and the user's decisions
-  (delete cards, saved drafts, sign-ins) an INFO line. There are no metrics or error reporting,
-  and `/api/health` does not check the service.
+  (delete cards, saved drafts, sign-ins) an INFO line. The only metrics are the health line and, when on, Langfuse;
+  there is no error reporting, and `/api/health` does not check the service.
 - **Never log user content:** no message or reply text, titles, notes, tool arguments, search
   questions, usernames, gRPC details or an exception's message (log `type(exc).__name__`); only
   names, ids, counts, codes and durations. A traceback is allowed only for unexpected failures.
@@ -993,6 +1014,9 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `NEWS_FEEDS` to both when a case needs news.
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`, `BACKUP_S3_CLIENT` (empty, or `boto3`).
+- **Tracing** (web app only): `TRACING_ENABLED` (`0`), `LANGFUSE_HOST` (`https://cloud.langfuse.com` in `compose.yaml`
+  and `render.yaml`; https, or http to a private address), `LANGFUSE_SECRET_KEY` (secret), `LANGFUSE_PROJECT_ID`. One
+  missing: a warning, and tracing stays off. `HEALTH_LOG_SECONDS` (`0` in code, `60` in both files).
 - **Logs:** `LOG_LEVEL` (`INFO`), `LOG_FORMAT` (`text`, or `json`: one object per line with
   `time`, `level`, `service`, `trace`, `logger`, `message` and the `turn` / `http` / `route`
   fields), `LOG_TIMEZONE` (an IANA name; UTC by default and if unknown, `Asia/Kathmandu` in
@@ -1040,6 +1064,10 @@ on it, and remove it once fixed.
 - The web check compares facts, not meaning: number words ("three" for "two") and a lost minus sign pass
   too. A time-ranged search that finds nothing is made again, and that second credit is not counted.
   Weather days follow the place's calendar, so "today" given as a date can be off by one far away.
+- Tracing has not yet been sent to the real Langfuse: headers, units, session view and score types come from its docs
+  and a stand-in. Also unknown: whether it charts percentiles or histograms.
+- Memory at its highest is close to Render's 512 MB: 467 to 489 MiB with file cache (about 405 to 418 the programs' own) for ten 4 MB
+  PDFs at once after 30 chat turns, tracing on or off (`scripts/measure_memory.py`, no kill in 8 runs).
 - The memory check is a model too and lowers the risk, no more. It misses unusual wording ("peanuts
   make my throat swell") and memories past the newest 50, and does not cover web, news or documents
   answers. Live 2026-12-23, 10 calls only: 5 of 5 replies judged right, one turn safe, one bad draft

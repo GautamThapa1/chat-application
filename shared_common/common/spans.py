@@ -263,7 +263,7 @@ def attach(parent: Span | _Nothing, encoded: str) -> None:
     for name, above, start, seconds, ok, count in rows:
         under = parent.id if above is None else ids[above]
         span = (_NOTHING if under is None
-                else parent._recording.add(name, "span", under, zero + start))
+                else parent._recording.add(name, "service", under, zero + start))
         ids.append(span.id)
         if span is not _NOTHING:
             span.end, span.ok = span.start + seconds, ok

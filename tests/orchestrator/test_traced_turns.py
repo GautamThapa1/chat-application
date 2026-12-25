@@ -123,7 +123,8 @@ def roots(app):
     return [s for s in app.langfuse.spans() if "parentSpanId" not in s]
 
 
-def test_a_whole_turn_makes_one_trace(app):
+def test_a_whole_turn_makes_one_trace(app, monkeypatch):
+    monkeypatch.setattr(tracing, "QUICK_SECONDS", 0)  # a fast computer still shows each step
     events = app.send(_Client([_chunk("Hello "), _chunk("there.")]))
     assert kinds(events)[-1] == "completed"
     [root] = roots(app)

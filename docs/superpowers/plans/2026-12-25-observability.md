@@ -300,3 +300,19 @@ Mapping: `langfuse.session.id`, `langfuse.trace.name` and `langfuse.trace.metada
 - [ ] **Step 4: Live, after the user agrees and has set the three `LANGFUSE_*` values** (about 10 Gemini calls): in Compose, a plain answer, a task, a document question, a web question and a Stop. In Langfuse check the timeline, parents, tokens, session and scores; count the units of a turn; see whether percentiles and a histogram can be charted. Do the smoke check of `CLAUDE.md`. Record what was seen here, and what was not checked.
 - [ ] **Step 5: Document.** `CLAUDE.md`: a "Tracing" part (hooks, allowed list, "a new feature needs no tracing code; a phase inside a service gets `with spans.step(...)`; a new attribute or score goes on the allowed list"), the settings, Langfuse added to the invariant on outside calls. README: how to turn it on.
 - [ ] **Step 6:** Commit `docs(tracing): measured memory, settings and rules`. Ask before pushing.
+
+## Results, 2026-12-25
+
+- **Memory** (`scripts/measure_memory.py`, three runs each way, one after another; the test now has 30 answered
+  chat turns, so its peak is not comparable with the 448 MiB baseline above):
+
+  | | Idle, programs' own | After 30 turns | Highest, programs' own | Highest, with file cache | Kills |
+  |---|---|---|---|---|---|
+  | Off | 284 MiB | 322 to 323 | 405 to 418 | 471 to 489 | 0 |
+  | On | 284 MiB | 324 to 325 | 402 to 410 | 467 to 472 | 0 |
+
+  Growth is under the gate's 10 MiB. The gate's 470 MiB was missed by the test itself, with tracing off too.
+- **Units:** a plain answer was 49 spans, not the 20 estimated. Steps inside a service under 10 ms are now left out:
+  30 spans, about 33 units with the trace and its scores, so roughly 1,500 turns a month on the free plan.
+- **Checks:** backend 2,756, frontend 412, build and offline evals passed.
+- **Not done:** the live check (Step 4 of Task 8) with real Langfuse and Gemini, and the browser smoke check.
