@@ -6,6 +6,7 @@ import random
 import re
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,21 @@ def test_names_at_the_left_of_numbers_at_the_right():
         [["Paper", "2", "10.00", "20.00"], ["Ink", "1", "40.00", "40.00"],
          ["Gel pens", "", "12.50", "25.00"], ["Folder", "7", "35.00", "245.00"]],
         "Stock in March")
+
+
+def test_a_first_row_of_words_does_not_take_the_place_of_the_names():
+    [[_, table]] = _file("free")
+    assert table.header == ["Service offered", "Price per hour", "Minimum time"]
+    assert table.rows[0] == ["First meeting", "free", "none"]
+    assert table.caption == "Our prices"
+
+
+def test_a_page_that_starts_with_a_row_of_words():
+    first, second, third = _file("requests")
+    assert first[1].header == ["Product", "Size", "Price"]
+    assert second[0].header == third[0].header == []
+    assert second[0].rows[0] == ["Bench W", "any size", "on request"]
+    assert third[0].rows[0] == ["Rug X", "any size", "on request"]
 
 
 def test_tables_with_only_some_of_their_lines_drawn():
@@ -480,8 +496,23 @@ def test_words_that_may_be_names_or_a_row_are_a_row_without_names():
     assert joined[1] == (2, [Table([], rows)])
 
 
+@pytest.mark.parametrize("first_row", [
+    ["City", "People", "Schools"], ["Mirror N", "any size", "on request"]])
+@pytest.mark.parametrize("found_as_names", [True, False])
+@pytest.mark.parametrize("line_below", [[], [Text("Pots 8")]])
+def test_a_row_of_words_at_the_top_of_a_page_names_nothing(first_row, found_as_names, line_below):
+    """Not its own page, nor a later one: it may be a row of the table before."""
+    more = [["Ilam", "900", "2"], ["Jumla", "80", "1"]]
+    second = Table(first_row, more) if found_as_names else Table([], [first_row, *more])
+    edges = _pages((NAMES, ROWS, ""))[0][1][0].edges
+    pages = [(1, [Table(NAMES, ROWS, "Plans", edges), *line_below]),
+             (2, [Text("2"), replace(second, caption="2", edges=edges)]),
+             (3, [Text("3"), Table([], ROWS, "3", edges)])]
+    assert layout.join_pages(pages)[1:] == [
+        (2, [Text("2"), Table([], [first_row, *more])]), (3, [Text("3"), Table([], ROWS)])]
+
+
 @pytest.mark.parametrize("second", [
-    _pages((["City", "People", "Schools"], [["Ilam", "900", "2"], ["Jumla", "80", "1"]], ""))[0][1],
     _pages(([], ROWS, ""), edges=((20, 45), (130, 150), (220, 240)))[0][1],
     _pages(([], [row[:2] for row in ROWS], ""), edges=((20, 45), (100, 120)))[0][1],
     [Text("Another list"), *_pages(([], ROWS, ""))[0][1]]])
@@ -501,7 +532,9 @@ def test_page_headers_and_numbers_do_not_part_a_table():
 @pytest.mark.parametrize("before,after,goes_on", [
     ("Club of readers", "Club of readers", True), ("1", "2", True), ("- 1 -", "- 2 -", True),
     ("Page 1 of 9", "Page 2 of 9", True), ("Club, page 1", "Club, page 2", True),
-    ("Page 1", "Page 7", False), ("Beds, page 1", "Desks, page 2", False),
+    ("1 / 9", "2 / 9", True), ("1/2024", "2/2024", False), ("01/2024", "02/2024", False),
+    ("01/24", "02/24", False), ("1 of 3", "2 of 4", False), ("101", "102", False),
+    ("Page 1 of 2023", "Page 2 of 2024", False), ("Page 1", "Page 7", False), ("Beds, page 1", "Desks, page 2", False),
     ("Sales 2023", "Sales 2024", False), ("Room 101", "Room 102", False), ("2023", "2024", False),
     ("Part 1", "Part 2", False), ("Sales 2023, page 1", "Sales 2024, page 2", False)])
 @pytest.mark.parametrize("place", ["above", "below"])
@@ -524,12 +557,31 @@ def test_made_up_tables_have_no_value_in_a_wrong_place():
     # The last ones are a check each: without it, their tables have a fault.
     for seed in (*range(600), 1396, 2170, 2776, 3589, 4684):
         made = random_tables.make(f"test-{seed}")
-        tables = [block for block in page_blocks(made.words, made.rules, 700)
-                  if isinstance(block, Table)]
+        tables = random_tables.found_in(made)
         found += bool(tables)
         faults = random_tables.wrong(made, tables) - random_tables.ALLOWED
         assert not faults, (seed, faults)
     assert found > 300
+
+
+def test_made_up_tables_whose_first_row_is_words():
+    """58 is a known fault: long cells there are read as columns of the page."""
+    made = [random_tables.make(f"test-{seed}", worded=True) for seed in range(300)]
+    tables = list(map(random_tables.found_in, made))
+    faults = {seed for seed in range(300)
+              if random_tables.wrong(made[seed], tables[seed]) - random_tables.ALLOWED}
+    assert faults <= {58} and sum(map(bool, tables)) > 160
+
+
+def test_made_up_tables_on_several_pages():
+    """Names, captions and rows. 326 is a known fault: the first page's table is not
+    found, so nothing says that the second page goes on with it."""
+    parts = [random_tables.make_pages(f"test-{seed}") for seed in range(400)]
+    pages = list(map(random_tables.found_on, parts))
+    faults = {seed for seed in range(400)
+              if random_tables.wrong_pages(parts[seed], pages[seed]) - random_tables.ALLOWED}
+    named = sum(any(table.header for page in found for table in page) for found in pages)
+    assert faults <= {326} and named > 200
 
 
 def _seen(words, rules=()) -> list[tuple[list[str], list[list[str]]]]:
@@ -546,6 +598,72 @@ def test_a_row_of_names_for_fewer_columns_names_none():
     rows = [["Pen", "2", "10"], ["Ink", "1", "40"], ["Pad", "7", "35"]]
     words = _words(_cells([["Item", "", "Price"], *rows]))
     assert _seen(words) == [([], rows)]
+
+
+FEES = [["Advice", "free", "none"], ["Visa", "80", "5"], ["Permit", "120", "30"],
+        ["Card", "15", "2"]]
+
+
+def _fees(above, step=16) -> list:
+    """Fees at the right of their columns, under these cells."""
+    right = [(x - 5 * len(text), 70 + step * r, text) for r, row in enumerate(FEES)
+             for x, text in zip((50, 317, 437), row)]
+    left = [(20, 70 + step * r, row[0]) for r, row in enumerate(FEES)]
+    return _words(above + [cell for cell in right if cell[0] > 60] + left)
+
+
+@pytest.mark.parametrize("above,header", [
+    ([(20, 54, "Service"), (203, 54, "Fee"), (323, 54, "Days")], ["Service", "Fee", "Days"]),
+    ([(20, 54, "Service"), (323, 54, "Days")], []),  # which one has no name?
+    ([(20, 42, "Service"), (203, 42, "Fee"), (323, 42, "Days"), (323, 54, "needed")], []),
+    ([(20, 42, "Service"), (203, 42, "Fee"), (323, 42, "Days"), (20, 54, "offered")], [])])
+def test_words_above_numbers_are_not_names_under_a_row_that_may_be(above, header):
+    assert _seen(_fees(above)) == [(header, FEES)]
+
+
+@pytest.mark.parametrize("above", [
+    [(20, 54, "Fees")], [(20, 54, "which is what each of them costs now")],
+    [(20, 54, "-fee"), (90, 54, "The kinds of fee that we know.")]])
+def test_a_title_or_a_sentence_above_does_not_hide_the_names(above):
+    rows = [["Service", "Fee", "Days"], *FEES[1:]]
+    assert _seen(_words(above) + _words(_cells(rows, top=70, step=16))) == [(rows[0], rows[1:])]
+
+
+@pytest.mark.parametrize("above,named", [
+    (["Item", "Size", "Price"], False), (["To: Al", "From: Bo", "Day: Monday"], True)])
+def test_names_above_the_drawn_lines_are_not_the_first_row(above, named):
+    rows = [["Repair", "any size", "on request"], ["Lamps", "1", "60"], ["Rugs", "3", "80"]]
+    words = _words(_cells([above, *rows]))
+    assert _seen(words, _box((15, 95, 175, 250), (62, 82, 102, 122))) == [
+        (rows[0], rows[1:]) if named else ([], rows)]
+
+
+def test_a_dash_is_not_a_name():
+    first = ["Repair", "-", "free"]
+    [_, second] = layout.join_pages(_pages((NAMES, ROWS, "Plans"), (first, ROWS, "")))
+    assert second == (2, [Table(NAMES, [first, *ROWS], "Plans")])
+
+
+def test_names_again_on_the_next_page_stay_after_a_line_between():
+    """The page before did not end with its table, so the caption is not carried."""
+    edges = _pages((NAMES, ROWS, ""))[0][1][0].edges
+    table = Table(NAMES, ROWS, "", edges)
+    pages = [(1, [table, Text("See the next page")]), (2, [table])]
+    assert layout.join_pages(pages)[1] == (2, [table])
+
+
+def test_a_drawn_row_with_one_filled_cell_is_not_a_title():
+    rows = [["Sun", ""], ["Moon", "bright"], ["Star", "far"]]
+    assert _seen(_words(_cells(rows, xs=(20, 100))), _box((15, 95, 175), (42, 62, 82, 102))) == [
+        ([], rows)]
+
+
+def test_a_row_above_a_table_is_not_its_caption():
+    """The middle of a table that is found only in part."""
+    rows = [["Vera", "7", "10"], ["Bob", "4", "20"], ["Cy", "9", "30"]]
+    cells = _cells([["Ada", "", ""]]) + _cells(rows, top=70)
+    assert all(block.caption == "" for block in page_blocks(_words(cells), [], 500)
+               if isinstance(block, Table))
 
 
 def test_two_numbers_are_never_one_cell():

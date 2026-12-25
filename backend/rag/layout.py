@@ -39,6 +39,7 @@ OVER = 2  # how far a word may stick out over a border
 SAME_SPACE = 1.2  # usual spaces: text goes on over a border with no more than this
 LEVEL = 0.25  # word heights: lines this close stand beside each other
 FILLED = 0.5  # the part of a table's rows with more than one cell
+WRAPPED = 1.4  # line heights: the lines of one cell are no further apart
 EVEN = 1.1  # usual row distances: a last row of one cell is no further
 # What stands apart from the rows, in usual gaps, or the gap and this many heights:
 _NAMES_APART = (3, 1.5)
@@ -61,9 +62,13 @@ _NAME = 15  # the longest name of a column
 _NUMBER = re.compile(r"[^\w]*(?:(?:[A-Z]{3}|Rs|रु|रू)\.?\s?)?[^\w]*\d[\d.,'’\s/:–—-]*"
                      r"(?:[^\W\d]{1,3}\.?)?[^\w]*")
 _MARKER = re.compile(r"\(?\w{1,4}[.)]|\W")  # 1.  a)  (iv)  •
-# "3", "- 3 -", "3 / 9" as a whole line, "Page 3 of 9" also beside other words.
-_PAGE_NUMBER = re.compile(r"^\W*(\d{1,3})(?: ?(?:/|of) ?\d+)?\W*$"
-                          r"|\b(?:page|pg\.?|p\.) ?(\d{1,3})\b(?: ?(?:/|of) ?\d+)?", re.IGNORECASE)
+# "3", "- 3 -", "3 / 9" as a whole line, "Page 3 of 9" also beside other words. Not
+# "01/2024", a month, nor "03".
+_PAGE_NUMBER = re.compile(r"^\W*([1-9]\d{0,2})(?: ?(?:/|of) ?(\d+))?\W*$|\b(?:page|pg\.?|p\.) ?"
+                          r"([1-9]\d{0,2})\b(?: ?(?:/|of) ?(\d+))?", re.IGNORECASE)
+MOST_PAGES = 999
+PAGES_OFF = 20  # a page's own number may be this far from its place in the file
+_DASH = re.compile("[-–—]+")
 # Scripts written without spaces: Thai, Lao, Burmese, Khmer, Chinese and Japanese.
 _UNSPACED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\u9fff\uf900-\ufaff"
                        "\U00020000-\U0003ffff]")
@@ -108,6 +113,7 @@ class _Found:
     top: float
     x1: float
     bottom: float
+    step: float = 0  # from one row to the next, if no lines are around them
 
     @property
     def middle(self) -> float:
@@ -249,7 +255,10 @@ class _Page:
         columns = [(grid.xs[c], grid.xs[c + 1]) for c in used]
         above: list[Word] = []
         if len(rows) > 2 and rows[0][0] and not any(rows[0][1:]) and self._names(rows[1]):
-            above = rows.pop(0)[0]
+            # A title if its cell is as wide as the table, else a row with empty cells.
+            at = _middle(rows[0][0][0])
+            if grid.cell(grid.xs[0], at) == grid.cell(grid.xs[-1], at):
+                above = rows.pop(0)[0]
         if len(used) < 2 or len(rows) < 2:
             return None
         # Names above numbers may be on several lines; it is clear what they are.
@@ -510,7 +519,7 @@ class _Page:
         # A table right above with two of these columns may be the start of this one.
         shared = sum(any(_same_columns([old], [new]) for old in after) for new in columns)
         above = lines[0 if shared > 1 else free:lines.index(top)]
-        names = None if sure else self._names_above(above, rows, columns)
+        names = self._names_above(above, rows, columns, sure)
         if table.header and (names is not None or len(set(table.header)) < len(columns)
                              or after and not sure and (_same_columns(after, columns)
                                                         or lines[free] is top)):
@@ -520,12 +529,14 @@ class _Page:
             top = lines[lines.index(top) - 1]
             table = replace(table, header=names)
         return top, bottom, _Found(table, columns[0][0], top.middle - top.height / 2,
-                                   columns[-1][1], bottom.middle + bottom.height / 2)
+                                   columns[-1][1], bottom.middle + bottom.height / 2,
+                                   median(_distances(rows)))
 
     def _names_above(self, above: list[_Line], rows: list[_Row],
-                     columns: list[Span]) -> list[str] | None:
+                     columns: list[Span], sure: bool) -> list[str] | None:
         """The names on the line above the rows, by their order; [] if something
-        above looks like a part of the table but is not surely its names; else None."""
+        above looks like a part of the table but is not surely its names; else None.
+        With `sure`, words above numbers, only the next line can say otherwise."""
         near = NEAR * max(rows[0].lines[0].height, *_distances(rows))
 
         def part(above: list[_Line], below: _Line) -> int | None:
@@ -540,7 +551,11 @@ class _Page:
                 start, end = line.spans[0]
                 if (len(line.spans) > 1 and end > columns[0][0] and start < columns[-1][1]
                         or len(self._parts(line)) == len(columns)):
+                    return None if sure and self._is_sentence(line) else at
+                if not self._is_title(line, below.words[0].text, apart, columns):
                     return at
+                if sure:
+                    return None
                 below = line
             return None
 
@@ -550,6 +565,24 @@ class _Page:
         if at == len(above) - 1 and part(above[:at], above[at]) is None:
             return self._by_order(above[at], rows, columns)
         return []
+
+    def _is_title(self, line: _Line, below: str, apart: float, columns: list[Span]) -> bool:
+        """Whether a line of one cell can be a title. Else it may be a part of names or
+        of a row on several lines: it starts to the right of the table's left side and
+        is not in the middle, or it and the word below are "Garden table", "with"."""
+        start, end = line.words[0].x0, line.words[-1].x1
+        left, right = columns[0][0], columns[-1][1]
+        if start > left + EDGES and abs(start + end - left - right) / 2 > EDGES:
+            return False
+        return end > columns[1][0] or line.words[-1].text[-1] in ".:" or not (
+            line.words[0].text[0].islower()
+            or below[:1].islower() and apart < WRAPPED * line.height)
+
+    def _is_sentence(self, line: _Line) -> bool:
+        """Whether a cell of it is one: "-m media    The kind of paper to print on." """
+        cells = _split(line.words, _borders(line.spans))
+        texts = [self._cell(cell) for cell in cells]
+        return any(_words_in(text) > SHORT_CELL and text.endswith(".") for text in texts)
 
     def _parts(self, line: _Line) -> list[Span]:
         """Where it has words, parted at spaces that are wider than usual."""
@@ -741,15 +774,33 @@ class _Page:
                     blocks.append(Text(self._text(words)))
                     words = []
                 if item:
-                    blocks.append(replace(item.table, caption=self._caption(above, item)))
+                    table = replace(item.table, caption=self._caption(above, item))
+                    if table.header and not item.step and self._has_names(above, item):
+                        table = replace(table, header=[], rows=[table.header, *table.rows])
+                    blocks.append(table)
             above = item
         return blocks
 
+    def _has_names(self, above, found: _Found) -> bool:
+        """Whether the names may stand over the lines drawn around the table."""
+        return (isinstance(above, _Line) and found.top - above.middle < LEAP * above.height
+                and ":" not in self._cell(above.words)
+                and bool(self._by_order(above, [], list(found.table.edges))))
+
     def _caption(self, above, found: _Found) -> str:
-        """The line right above the table, unless it is the middle of a sentence."""
+        """The line right above the table, unless it is the middle of a sentence or
+        may be a row, or a part of one, that is not in the table."""
         if not isinstance(above, _Line) or found.top - above.middle > LEAP * above.height:
             return ""
+        table, apart = found.table, found.top + above.height / 2 - above.middle
         text = self._cell(above.words)
+        # Without names, a line as near as the rows are may be one of them.
+        if found.step and (
+                not self._is_title(above, (table.header or table.rows[0])[0], apart, table.edges)
+                or not table.header and (
+                    len(above.spans) > 1 or len(self._parts(above)) == len(table.edges)
+                    or apart <= EVEN * found.step and not text.endswith((":", "：")))):
+            return ""
         return "" if len(text) > CAPTION or text[0].islower() else text
 
 
@@ -979,21 +1030,35 @@ def _same_columns(before, after) -> bool:
 
 def _may_be_names(texts: list[str]) -> bool:
     """Whether these cells can be the names of the columns."""
-    return (all(texts) and not any(map(is_number, texts))
+    return (all(texts) and not any(is_number(text) or _DASH.fullmatch(text) for text in texts)
             and not texts[0].endswith((":", "：")) and max(map(_words_in, texts)) <= _NAME)
 
 
-def _is_margin(lines: list[str], before: list[str]) -> bool:
-    """Whether the text at an end of a page is only its running header or footer:
+def _page_number(line: str, page: int) -> tuple[str, int | None]:
+    """(the line with "#" for its page number, that number) on this page of the file"""
+    match = _PAGE_NUMBER.search(line)
+    if not match:
+        return line, None
+    alone, of, named, named_of = match.groups()
+    number, of = int(alone or named), of or named_of
+    if of and not number <= int(of) <= MOST_PAGES or (
+            alone and not of and abs(number - page) > PAGES_OFF):
+        return line, None  # "101" is a room, say
+    total = f"/{of}" if of else ""
+    return f"{line[:match.start()]}#{total}{line[match.end():]}", number
+
+
+def _is_margin(lines: list[str], page: int, before: list[str]) -> bool:
+    """Whether the text at an end of this page is only its running header or footer:
     a page number, or one or two lines that the page before has there too."""
     if len(lines) > 2 or len(lines) != len(before):
         return False
     for line, other in zip(lines, before):
-        at, at_before = (sum(int(a or b) for a, b in _PAGE_NUMBER.findall(text))
-                         for text in (line, other))
-        same = _PAGE_NUMBER.sub("", line) == _PAGE_NUMBER.sub("", other)
+        text, number = _page_number(line, page)
+        text_before, number_before = _page_number(other, page - 1)
         # "Room 102" after "Room 101" is another heading, not another page number.
-        if not same or at not in (at_before, at_before + 1):
+        if line != other and not (number and number_before and text == text_before
+                                  and number == number_before + 1):
             return False
     return True
 
@@ -1007,38 +1072,46 @@ def join_pages(pages: Pages) -> Pages:
         """Whether the next page has it too, maybe drawn before its last lines."""
         lines = text.text.splitlines()
         after = texts[at + 1] if at + 1 < len(pages) else []
-        return any(_is_margin(after[i:i + len(lines)], lines) for i in range(len(after)))
+        return any(_is_margin(after[i:i + len(lines)], pages[at][0] + 1, lines)
+                   for i in range(len(after)))
 
     joined: Pages = []
     before: Table | None = None  # the table that the page before ends with
+    seen: Table | None = None  # the last one on any page before
     for at, (number, blocks) in enumerate(pages):
-        blocks = list(blocks)
+        blocks = [replace(block, caption="") if isinstance(block, Table)
+                  and _is_page_number(block.caption, number) else block for block in blocks]
         first = 0
         if at and len(blocks) > 1 and isinstance(blocks[0], Text):
             lines = blocks[0].text.splitlines()
-            first = int(_is_margin(lines, texts[at - 1][:len(lines)]))
+            above = texts[at - 1][:len(lines)]
+            # The first page often has no number.
+            first = int(_is_margin(lines, number, above) or _is_page_number(blocks[0].text, number)
+                        and not any(_page_number(line, number - 1)[1] for line in above))
         table = blocks[first] if blocks else None
-        if before and isinstance(table, Table) and _same_columns(before.edges, table.edges):
+        if seen and isinstance(table, Table):
             rows = [table.header, *table.rows] if table.header else table.rows
-            if rows[0] == before.header:
+            goes_on = before and _same_columns(before.edges, table.edges)
+            if goes_on and rows[0] == before.header:
                 blocks[first] = replace(table, header=before.header, rows=rows[1:],
                                         caption=before.caption)
-            elif not _may_be_names(rows[0]):
+            elif goes_on and not _may_be_names(rows[0]):
                 blocks[first] = replace(table, header=before.header, rows=rows,
                                         caption=before.caption)
-            elif not _has_numbers(table.rows):
+            elif len(table.edges) == len(seen.edges) and rows[0] != seen.header:
                 # Names of another table, or the next row: it is not clear which.
                 blocks[first] = replace(table, header=[], rows=rows)
         last = len(blocks) - 1
         if last > 0 and isinstance(blocks[last], Text) and is_footer(at, blocks[last]):
             last -= 1
         before = blocks[last] if blocks and isinstance(blocks[last], Table) else None
+        seen = next((block for block in reversed(blocks) if isinstance(block, Table)), seen)
         joined.append((number, blocks))
     return joined
 
 
-def _has_numbers(rows: list[list[str]]) -> bool:
-    return any(map(_is_numeric, zip(*rows)))
+def _is_page_number(text: str, page: int) -> bool:
+    return re.fullmatch(r"\W*#(/\d+)?\W*", _page_number(text, page)[0]) is not None
 
 
 def _is_numeric(texts) -> bool:

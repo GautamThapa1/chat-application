@@ -1,5 +1,6 @@
 """Made-up tables with known cells, set as PDF writers set them, and what a table
-found in one got wrong. python -m tests.rag.random_tables <how many> <seed>"""
+found in one got wrong; also of several pages.
+python -m tests.rag.random_tables <how many> <seed> [pages]"""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from collections import Counter
 from typing import NamedTuple
 
 from backend.rag.blocks import Table
-from backend.rag.layout import Rule, Word, page_blocks
+from backend.rag.layout import Rule, Word, join_pages, page_blocks
 
 SIZE = 10
 _NARROW, _WIDE = set("iljtfr.,:'- "), set("mwMWOQ")
@@ -33,6 +34,28 @@ class Made(NamedTuple):
 
 def _width(text: str) -> float:
     return SIZE * sum(0.28 if c in _NARROW else 0.8 if c in _WIDE else 0.52 for c in text)
+
+
+class Part(NamedTuple):
+    """What one page has of a table: its own, or more of the one before."""
+    words: list[Word]
+    rules: list[Rule]
+    names: list[str]  # of its columns, on this page or an earlier one
+    rows: list[list[str]]
+    named: bool  # the names are on this page
+    heading: str  # its own, or that of the table that goes on; "" for none
+
+
+class Style(NamedTuple):
+    lines: str
+    padding: float
+    widths: list[float]
+    xs: list[float]
+    beside: list[str]
+    name_beside: list[str]
+    leading: float
+    between: float
+    set_at: str
 
 
 class _Maker:
@@ -73,7 +96,12 @@ class _Maker:
             lines[-1] = f"{lines[-1]} {word}".strip()
         return lines
 
-    def made(self) -> Made:
+    def worded(self, row: list[str]) -> list[str]:
+        """The row with words for its numbers: "Repair | any size | on request"."""
+        return [cell and (" ".join(self.word() for _ in range(self.random.randint(1, 2)))
+                          if any(map(str.isdigit, cell)) else cell) for cell in row]
+
+    def made(self, worded: bool = False) -> Made:
         r = self.random
         count = r.randint(2, 8 if r.random() < 0.3 else 5)
         kinds = [r.choice(("word", "words", "long"))] + [
@@ -86,8 +114,27 @@ class _Maker:
         rows = [row for row in rows if any(row)] or [[self.word(True) for _ in kinds]]
         if r.random() < 0.15:
             names = []
+        if worded:
+            rows[0] = self.worded([cell or self.word() for cell in rows[0]])
         table = [names, *rows] if names else rows
 
+        style = self.style(kinds, table)
+        cells, xs, ys = self.placed(table, bool(names), style)
+        if r.random() < 0.1:  # drawn column after column
+            cells.sort(key=lambda cell: cell[1])
+
+        words = []
+        if r.random() < 0.5:
+            words += self.line(40, 60 - r.choice((14, 20, 40)), self.sentence())
+        for _, _, x, top, line in cells:
+            words += self.line(x, top, line)
+        if r.random() < 0.5:
+            words += self.line(40, ys[-1] + r.choice((4, 10, 30)), self.sentence())
+        return Made(words, self.rules(style.lines, xs, ys, bool(names)), names, rows,
+                    style.lines)
+
+    def style(self, kinds: list[str], table: list[list[str]]) -> Style:
+        r, count = self.random, len(kinds)
         lines = r.choice(LINES)
         padding = r.choice((2, 3, 4, 6, 10))
         most = r.choice((60, 90, 140))
@@ -109,7 +156,11 @@ class _Maker:
         leading = 1.2 * SIZE
         between = r.choice((0, 2, 4, 6, 10))  # between two rows, beyond the leading
         set_at = r.choice(("top", "top", "middle", "bottom"))
+        return Style(lines, padding, widths, xs, beside, name_beside, leading, between, set_at)
 
+    def placed(self, table: list[list[str]], named: bool, style: Style):
+        """([(row, column, x, top, line)], the borders of the columns, of the rows)"""
+        _, padding, widths, xs, beside, name_beside, leading, between, set_at = style
         cells: list[tuple[int, int, float, float, str]] = []  # row, column, x, top, line
         ys = [60.0]
         for i, row in enumerate(table):
@@ -120,22 +171,62 @@ class _Maker:
                 free = {"top": 0, "middle": (high - len(own)) / 2, "bottom": high - len(own)}
                 for at, line in enumerate(own):
                     left, right = xs[c] + padding, xs[c + 1] - padding - _width(line)
-                    side = (name_beside if names and not i else beside)[c]
+                    side = (name_beside if named and not i else beside)[c]
                     x = {"left": left, "right": right, "center": (left + right) / 2}[side]
                     cells.append((i, c, x, ys[-1] + between / 2 + 1 + (free[set_at] + at) * leading,
                                   line))
             ys.append(ys[-1] + high * leading + between)
-        if r.random() < 0.1:  # drawn column after column
-            cells.sort(key=lambda cell: cell[1])
+        return cells, xs, ys
 
-        words = []
-        if r.random() < 0.5:
-            words += self.line(40, 60 - r.choice((14, 20, 40)), self.sentence())
-        for _, _, x, top, line in cells:
-            words += self.line(x, top, line)
-        if r.random() < 0.5:
-            words += self.line(40, ys[-1] + r.choice((4, 10, 30)), self.sentence())
-        return Made(words, self.rules(lines, xs, ys, bool(names)), names, rows, lines)
+    def parts(self) -> list[Part]:
+        """A table on two to four pages, or one with its own heading on each."""
+        r = self.random
+        count = r.randint(2, 5)
+        kinds = [r.choice(("word", "words"))] + [
+            r.choice(("number", "number", "number", "word", "words", "mixed"))
+            for _ in range(count - 1)]
+        pages = r.randint(2, 4)
+        missing = r.choice((0, 0, 0.1, 0.3))
+        kind = r.choice(("goes on", "goes on", "names again", "another", "another"))
+        title = " ".join(self.word(not i) for i in range(r.randint(1, 3)))
+        first, year = r.choice((1, 1, 1, 3, 101, 200)), r.randint(2019, 2026)
+        # What tells the headings of the tables apart, or stands on every page.
+        headings = [r.choice(("", title))] * pages if kind != "another" else [
+            r.choice(("{t} {y}", "{y}", "{t} {n}", "{n}", "{m:02}/{y}", "{m}/{y}", "{w}", "{t} {w}"))
+        ] * pages
+        if kind == "another":
+            headings = [form.format(t=title, y=year + at, n=100 + first + at, m=1 + at,
+                                    w=self.word(True)) for at, form in enumerate(headings)]
+        top = r.choice(("", "", "{n}", "- {n} -", "{n} / {all}", "Page {n} of {all}", "club",
+                        "club, page {n}"))
+        bottom = r.choice(("", "", "{n}", "Page {n}", "club"))
+        names, tables = [], []
+        for at in range(pages):
+            if not at or kind == "another" and r.random() < 0.7:
+                names = [" ".join(self.word(not i) for i in range(r.choice((1, 1, 2))))
+                         for _ in kinds]
+            rows = [[self.cell(kind_) if not c or r.random() >= missing else ""
+                     for c, kind_ in enumerate(kinds)] for _ in range(r.randint(3, 9))]
+            if r.random() < 0.4:
+                rows[0] = self.worded([cell or r.choice(("-", self.word())) for cell in rows[0]])
+            tables.append((names, rows))
+        style = self.style(kinds, [row for names, rows in tables for row in (names, *rows)])
+        club = self.sentence()
+        found = []
+        for at, (names, rows) in enumerate(tables):
+            named = not at or kind != "goes on"
+            cells, xs, ys = self.placed([names, *rows] if named else rows, named, style)
+            values = {"n": at + 1, "all": pages}
+            words = self.line(r.choice((40, 200)), 20, top.replace("club", club).format(**values))
+            if headings[at] and (not at or kind == "another"):
+                words += self.line(40, 60 - r.choice((14, 20)), headings[at])
+            for _, _, x, y, line in cells:
+                words += self.line(x, y, line)
+            words += self.line(200, max(ys[-1] + 30, 660),
+                               bottom.replace("club", club).format(**values))
+            found.append(Part(words, self.rules(style.lines, xs, ys, named), names, rows, named,
+                              headings[at]))
+        return found
 
     def sentence(self) -> str:
         """Of words that are not in the table."""
@@ -162,7 +253,7 @@ class _Maker:
 def wrong(made: Made, tables: list[Table]) -> set[str]:
     """What the tables found say that the made one does not."""
     place = {word: (i, c) for i, row in enumerate([made.names, *made.rows])
-             for c, cell in enumerate(row) for word in cell.split()}
+             for c, cell in enumerate(row) for word in cell.split() if word != "-"}
     faults, rows_of = set(), {}
     for t, table in enumerate(tables):
         if table.header:
@@ -187,28 +278,69 @@ def wrong(made: Made, tables: list[Table]) -> set[str]:
     return faults
 
 
-def main(count: int, seed: int) -> None:
+def wrong_pages(parts: list[Part], pages: list[list[Table]]) -> set[str]:
+    """The same of the tables on each page, their captions too."""
+    faults = set()
+    headings = {part.heading for part in parts} - {""}
+    for part, tables in zip(parts, pages):
+        faults |= wrong(Made([], [], part.names, part.rows, ""), tables)
+        for table in tables:
+            if table.caption in headings - {part.heading}:
+                faults.add("another caption")
+            if table.caption != part.heading and not any(map(str.isalpha, table.caption.replace(
+                    "Page", "").replace("of", ""))) and table.caption:
+                faults.add("a page number as caption")
+            if set(table.caption.split()) & {word for row in part.rows for cell in row
+                                             for word in cell.split() if word.isalpha()}:
+                faults.add("a row as caption")
+    return faults
+
+
+def main(count: int, seed: int, several: bool) -> None:
     results: dict[str, Counter] = {}
     for at in range(count):
-        made = _Maker(f"{seed}-{at}").made()
-        tables = [block for block in page_blocks(made.words, made.rules, 700)
-                  if isinstance(block, Table)]
-        faults = wrong(made, tables)
-        counts = results.setdefault(made.lines, Counter())
+        if several:
+            parts = make_pages(f"{seed}-{at}")
+            pages = found_on(parts)
+            kind, faults = "pages", wrong_pages(parts, pages)
+            tables = sum(pages, [])
+        else:
+            # Every fourth has a first row of words only.
+            made = make(f"{seed}-{at}", worded=at % 4 == 3)
+            tables = found_in(made)
+            kind, faults = made.lines, wrong(made, tables)
+        counts = results.setdefault(kind, Counter())
         counts["found" if tables else "refused"] += 1
+        counts["with names"] += bool(tables) and all(table.header for table in tables)
         counts.update(faults)
         if faults - ALLOWED:
             counts["wrong"] += 1
             if counts["wrong"] < 4:
-                print(made.lines, seed, at, *sorted(faults))
-    for lines, counts in sorted(results.items()):
-        print(f"{lines:13}", dict(counts))
+                print(kind, seed, at, *sorted(faults))
+    for kind, counts in sorted(results.items()):
+        print(f"{kind:13}", dict(counts))
     print("all", dict(sum(results.values(), Counter())))
 
 
-def make(seed) -> Made:
-    return _Maker(seed).made()
+def make(seed, worded: bool = False) -> Made:
+    return _Maker(seed).made(worded)
+
+
+def make_pages(seed) -> list[Part]:
+    return _Maker(seed).parts()
+
+
+def found_in(made: Made) -> list[Table]:
+    return [block for block in page_blocks(made.words, made.rules, 700)
+            if isinstance(block, Table)]
+
+
+def found_on(parts: list[Part]) -> list[list[Table]]:
+    pages = [(number, page_blocks(part.words, part.rules, 700))
+             for number, part in enumerate(parts, 1)]
+    return [[block for block in blocks if isinstance(block, Table)]
+            for _, blocks in join_pages(pages)]
 
 
 if __name__ == "__main__":
-    main(*map(int, sys.argv[1:]))
+    main(int(sys.argv[1]), int(sys.argv[2]), "pages" in sys.argv)
