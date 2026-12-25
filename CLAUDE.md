@@ -629,7 +629,7 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   if marker text reaches the stand-in Langfuse (`tests/orchestrator/test_traced_turns.py`). Not traced: background
   workers, card answers, sidebar routes. The free plan has 50,000 units a month, and every trace, span and score is
   one: a plain answer is about 33 (measured 2026-12-25), so roughly 1,500 turns. That is why steps inside a service
-  under 10 ms are not sent (`QUICK_SECONDS`; the call they belong to is). Memory in 512 MB, three runs each way: 1 to 2 MiB more
+  under 10 ms are left out (`QUICK_SECONDS` in `spans.py`; the call they belong to is). Memory in 512 MB, three runs each way: 1 to 2 MiB more
   after 30 turns, the same peak (402 to 410 MiB of the programs' own; 405 to 418 without).
 - **Health line** ([health.py](backend/orchestrator/health.py), `HEALTH_LOG_SECONDS`): each program's own memory, turns
   running, uploads and document passages waiting. Under Compose it sees only the web app's memory.

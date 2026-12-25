@@ -23,6 +23,7 @@ STEPS_KEY = "x-steps"
 MAX_SPANS = 200
 MAX_STEPS = 30  # a service's answer about one call
 MAX_STEPS_BYTES = 2000  # gRPC metadata is meant to be small
+QUICK_SECONDS = 0.01  # a service's shorter steps say little; the call itself shows
 JOIN_FROM = 3  # this many steps of one name beside each other become one
 
 ATTRIBUTES = frozenset((
@@ -245,13 +246,14 @@ def _rows(encoded: str) -> list[tuple]:
                 return []
             found.append((name, parent, start / 1000, ms / 1000, ok is True, count[:1]))
         return found[:MAX_STEPS]
-    except (ValueError, TypeError, RecursionError):
+    except (ValueError, TypeError, OverflowError, RecursionError):
         return []
 
 
 def attach(parent: Span | _Nothing, encoded: str) -> None:
     """Put a service's steps under the call that asked for them. The two clocks
-    are never compared: its work is placed in the middle of the call."""
+    are never compared: its work is placed in the middle of the call. Quick steps
+    that went well are left out, so they take no room from the rest of the turn."""
     if parent is _NOTHING:
         return
     rows = _rows(encoded)
@@ -262,6 +264,9 @@ def attach(parent: Span | _Nothing, encoded: str) -> None:
     ids: list[int | None] = []
     for name, above, start, seconds, ok, count in rows:
         under = parent.id if above is None else ids[above]
+        if ok and seconds < QUICK_SECONDS:
+            ids.append(under)  # what is kept inside it goes under the step above
+            continue
         span = (_NOTHING if under is None
                 else parent._recording.add(name, "service", under, zero + start))
         ids.append(span.id)

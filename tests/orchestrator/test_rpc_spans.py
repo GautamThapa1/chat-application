@@ -80,7 +80,8 @@ FOUND = [("notes.Find", "rpc", "turn", True), ("Find", "service", "notes.Find", 
          ("open_db", "service", "Find", True)]
 
 
-def test_an_async_call_and_the_services_steps_are_recorded(service):
+def test_an_async_call_and_the_services_steps_are_recorded(service, monkeypatch):
+    monkeypatch.setattr(spans, "QUICK_SECONDS", 0)
     async def scenario(channel):
         with spans.recording("turn") as rec:
             assert await channel.unary_unary("/notes.NoteService/Find")(b"", metadata=WHO) == b"found"
@@ -88,7 +89,8 @@ def test_an_async_call_and_the_services_steps_are_recorded(service):
     asynchronous(service, scenario)
 
 
-def test_a_sync_call_and_the_services_steps_are_recorded(service):
+def test_a_sync_call_and_the_services_steps_are_recorded(service, monkeypatch):
+    monkeypatch.setattr(spans, "QUICK_SECONDS", 0)
     with synchronous(service) as channel, spans.recording("turn") as rec:
         assert channel.unary_unary("/notes.NoteService/Find")(b"", metadata=WHO) == b"found"
     assert shape(rec) == FOUND
@@ -147,3 +149,18 @@ def test_nothing_is_asked_for_outside_a_recording(service):
     with synchronous(service) as channel:
         assert channel.unary_unary("/notes.NoteService/Find")(b"", metadata=WHO) == b"found"
     assert service.asked == [None, None]
+
+
+def test_a_failure_in_tracing_does_not_fail_the_call(service, monkeypatch, caplog):
+    def fail(*args):
+        raise RuntimeError("private words")
+
+    monkeypatch.setattr(spans, "attach", fail)
+
+    async def scenario(channel):
+        with spans.recording("turn"):
+            assert await channel.unary_unary("/notes.NoteService/Find")(b"", metadata=WHO) == b"found"
+    asynchronous(service, scenario)
+    with synchronous(service) as channel, spans.recording("turn"):
+        assert channel.unary_unary("/notes.NoteService/Find")(b"", metadata=WHO) == b"found"
+    assert caplog.text.count("RuntimeError") == 2 and "private words" not in caplog.text

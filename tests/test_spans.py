@@ -143,7 +143,8 @@ def test_a_recording_closed_from_another_context_does_not_raise():
     assert asyncio.run(go()).closed
 
 
-def test_service_steps_come_back_under_the_call():
+def test_service_steps_come_back_under_the_call(monkeypatch):
+    monkeypatch.setattr(spans, "QUICK_SECONDS", 0)
     with spans.recording("SearchDocuments") as service:
         with spans.step("embed"):
             pass
@@ -158,7 +159,8 @@ def test_service_steps_come_back_under_the_call():
         ("SearchDocuments", "rag.SearchDocuments"), ("embed", "SearchDocuments")]
 
 
-def test_repeated_steps_travel_as_one_and_many_stay_small():
+def test_repeated_steps_travel_as_one_and_many_stay_small(monkeypatch):
+    monkeypatch.setattr(spans, "QUICK_SECONDS", 0)
     with spans.recording("Work") as service:
         for _ in range(5):
             spans.begin("open_db").finish()
@@ -191,3 +193,26 @@ def test_work_set_aside_is_not_part_of_the_recording():
         with spans.step("now"):
             pass
     assert [s.name for s in rec.spans] == ["turn", "now"]
+
+
+def test_quick_steps_of_a_service_take_no_room():
+    """The longest turns must not lose their end to steps nobody is shown."""
+    answer = '[["Find",null,0,4,true],["open_db",0,1,2,true],["check",1,1,1,false]]'
+    with spans.recording("turn") as rec:
+        for _ in range(150):
+            call = spans.begin("chat.Find", "rpc")
+            call.finish()
+            spans.attach(call, answer.replace(',["check",1,1,1,false]', ""))
+        call = spans.begin("chat.Last", "rpc")
+        spans.attach(call, answer)
+        call.finish()
+    assert rec.dropped == 0 and len(rec.spans) == 153
+    last = rec.spans[-1]  # a failed step is kept, under the call
+    assert (last.name, last.ok, rec.spans[last.parent].name) == ("check", False, "chat.Last")
+
+
+def test_an_absurd_number_from_a_service_is_ignored():
+    with spans.recording("turn") as rec:
+        call = spans.begin("chat.Find", "rpc")
+        spans.attach(call, '[["Find",null,0,1' + "0" * 400 + ",true]]")
+    assert len(rec.spans) == 2

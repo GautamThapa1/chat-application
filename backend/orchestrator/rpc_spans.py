@@ -3,12 +3,15 @@ service's own steps under it. With no recording open a call passes untouched."""
 
 from __future__ import annotations
 
+import logging
 from typing import NamedTuple
 
 import grpc
 
 from shared_common.common import spans
 from shared_common.common.spans import STEPS_KEY
+
+logger = logging.getLogger(__name__)
 
 
 class _Details(NamedTuple):
@@ -35,9 +38,12 @@ def _asking(details, metadata) -> _Details:
 
 def _finish(span, code, trailing) -> None:
     span.finish(ok=code == grpc.StatusCode.OK)
-    steps = next((value for key, value in trailing or () if key == STEPS_KEY), "")
-    if isinstance(steps, str):
-        spans.attach(span, steps)
+    try:
+        steps = next((value for key, value in trailing or () if key == STEPS_KEY), "")
+        if isinstance(steps, str):
+            spans.attach(span, steps)
+    except Exception as exc:  # the answer matters more than its timing
+        logger.warning("Could not read a service's steps: %s", type(exc).__name__)
 
 
 class AsyncSpans(grpc.aio.UnaryUnaryClientInterceptor):

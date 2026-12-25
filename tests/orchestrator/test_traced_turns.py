@@ -21,6 +21,7 @@ from backend.llm.fake_async import as_async_client
 from backend.orchestrator import proposals, tracing, turns
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_spans import AsyncSpans, SyncSpans
+from shared_common.common import spans
 from shared_common.common.log import trace_context
 from tests.langfuse_stand_in import Langfuse
 from tests.orchestrator.test_chat_titles import Gemini
@@ -124,7 +125,7 @@ def roots(app):
 
 
 def test_a_whole_turn_makes_one_trace(app, monkeypatch):
-    monkeypatch.setattr(tracing, "QUICK_SECONDS", 0)  # a fast computer still shows each step
+    monkeypatch.setattr(spans, "QUICK_SECONDS", 0)  # a fast computer still shows each step
     events = app.send(_Client([_chunk("Hello "), _chunk("there.")]))
     assert kinds(events)[-1] == "completed"
     [root] = roots(app)
@@ -232,3 +233,26 @@ def test_no_user_text_reaches_langfuse(app):
     sent = b"".join(r["body"] + json.dumps(r["headers"]).encode() for r in app.langfuse.requests)
     assert sent and SECRET.encode() not in sent and b"traced_user" not in sent
     assert SECRET.split("-")[0].encode() not in sent
+
+
+@pytest.mark.parametrize("step", ["_context", "_reserve"])
+def test_a_stop_while_the_turn_loads_is_a_stop(app, monkeypatch, step):
+    async def stopped(self, *args):
+        asyncio.current_task().cancel()
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(turns.TurnRunner, step, stopped)
+    assert kinds(app.send(_Client([_chunk("Hi.")]))) == ["CancelledError"]
+    [root] = roots(app)
+    assert root["attributes"]["langfuse.trace.metadata.outcome"] == "stopped"
+    assert root["status"] == {}
+
+
+def test_a_failure_before_the_turn_starts_stays_an_error(app, monkeypatch):
+    async def broken(self, *args):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(turns.TurnRunner, "_context", broken)
+    app.send(_Client([_chunk("Hi.")]), stop_after="error")  # closed at the error itself
+    [root] = roots(app)
+    assert root["attributes"]["langfuse.trace.metadata.outcome"] == "error"

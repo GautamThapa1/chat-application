@@ -314,5 +314,5 @@ Mapping: `langfuse.session.id`, `langfuse.trace.name` and `langfuse.trace.metada
   Growth is under the gate's 10 MiB. The gate's 470 MiB was missed by the test itself, with tracing off too.
 - **Units:** a plain answer was 49 spans, not the 20 estimated. Steps inside a service under 10 ms are now left out:
   30 spans, about 33 units with the trace and its scores, so roughly 1,500 turns a month on the free plan.
-- **Checks:** backend 2,756, frontend 412, build and offline evals passed.
+- **Checks:** backend 2,763, frontend 412, build and offline evals passed.
 - **Not done:** the live check (Step 4 of Task 8) with real Langfuse and Gemini, and the browser smoke check.

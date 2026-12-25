@@ -410,6 +410,10 @@ class TurnRunner:
                     if "first_ms" not in turn_log and event.WhichOneof("payload") == "chunk":
                         turn_log["first_ms"] = _since_the_trace_began()
                     yield event
+        except asyncio.CancelledError:  # a Stop, also while the turn still loads
+            if not turn_log.get("graph_ran") and turn_log["outcome"] == "error":
+                turn_log["outcome"] = "stopped"
+            raise
         finally:
             if turn_log["outcome"] not in ("completed", "rejected"):
                 # A failed or stopped turn leaves no journal or tracker card.
