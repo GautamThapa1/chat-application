@@ -193,6 +193,9 @@ Open [http://localhost:8000](http://localhost:8000).
 | `DB_PATH` | service | Database file path (default `app.db`) |
 | `TRUSTED_CLIENT_IP_HEADER` | app | Header your host's edge sets to the client address, used by rate limits (`cf-connecting-ip` on Render; unset locally) |
 | `PROXY_SHARED_SECRET` | app, Vercel | 32+ random characters; lets rate limits count visitors who arrive through the Vercel proxy |
+| `TRACING_ENABLED` | app | `1` sends each chat turn's steps, timings, token counts and checks to [Langfuse](https://langfuse.com) (default `0`). Never text, titles, names or ids: a conversation is sent as a keyed hash. Needs the three settings below |
+| `LANGFUSE_HOST` | app | `https://cloud.langfuse.com` in Compose and Render, none otherwise. Must be `https://`, except on this computer or a private address |
+| `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID` | app | From the Langfuse project's settings; the key is secret. Without all three, tracing stays off with a warning |
 | `RECORDS_TARGET` | app | Address of the records service (Compose sets `records:50052`; local default `127.0.0.1:50052`) |
 | `RECORDS_DB_PATH` | records | Records database file (default `records.db`; `/data/records.db` in Compose and Render) |
 | `RECORDS_BOOKS_ENABLED` | records | `1` turns on books read (default `0`); only records reads it |

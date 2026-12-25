@@ -92,14 +92,16 @@ class _TurnStream:
         self._cancelled = False
 
     async def __aiter__(self):
-        identity = await self._session.identity()
-        if self._cancelled:
-            return
-        # aclosing: closing this stream closes the turn too, so its cleanup
-        # (a claimed Stop's save) runs then, not at garbage collection.
-        async with contextlib.aclosing(self._runner.stream(self._request, identity)) as events:
-            async for event in events:
-                yield event
+        with self._runner.trace(self._request):  # from the session check on
+            identity = await self._session.identity()
+            if self._cancelled:
+                return
+            # aclosing: closing this stream closes the turn too, so its cleanup
+            # (a claimed Stop's save) runs then, not at garbage collection.
+            async with contextlib.aclosing(
+                    self._runner.stream(self._request, identity)) as events:
+                async for event in events:
+                    yield event
 
     def cancel(self) -> bool:
         self._cancelled = True

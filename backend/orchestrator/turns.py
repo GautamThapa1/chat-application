@@ -42,6 +42,7 @@ from backend.orchestrator import admin
 from backend.orchestrator.grpc_session import Identity, internal_metadata
 from backend.orchestrator.llm_ports import RemoteData, RpcCheckpointSaver, turn_identity
 from shared_common.common import spans
+from shared_common.common.log import get_trace_id
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +174,21 @@ def log_turn(turn_log: dict, usage: TurnUsage) -> None:
     )
 
 
+def _since_the_trace_began() -> int:
+    trace = spans.current()
+    return round((time.monotonic() - trace.spans[0].start) * 1000) if trace is not None else 0
+
+
+def _describe_trace(turn_log: dict, usage: TurnUsage) -> None:
+    """The turn's outcome and counts, on its trace."""
+    trace = spans.current()
+    if trace is not None:
+        trace.spans[0].set(
+            mode=turn_log["mode"], outcome=turn_log["outcome"], log_trace=get_trace_id(),
+            model_calls=usage.model_calls, tools_run=len(turn_log["tools"]),
+            first_ms=turn_log.get("first_ms"))
+
+
 async def _fixed_turn(reply: str):
     """A reply the application wrote itself, with no model call."""
     yield ("chunk", reply)
@@ -184,11 +200,12 @@ class TurnRunner:
 
     def __init__(self, *, chat_aio, chat_sync, gemini_client, gemini_aio, model: str,
                  records_aio=None, records_sync=None,
-                 on_title=None,
+                 on_title=None, tracer=None,
                  max_concurrent_turns: int = MAX_CONCURRENT_TURNS) -> None:
         # Told (user_id, conversation_id, title) when a chat is named; without
         # it, chats keep the title made from their first message.
         self.on_title = on_title
+        self.tracer = tracer  # tracing.Tracer; None: turns are not traced
         self.chat_aio = chat_aio
         self.chat_sync = chat_sync
         self.records_aio = records_aio
@@ -198,6 +215,12 @@ class TurnRunner:
         self.model = model
         self._background: set = set()
         self._slots = asyncio.Semaphore(max_concurrent_turns)
+
+    def trace(self, request):
+        """What to run a turn inside: its trace, or nothing while tracing is off."""
+        if self.tracer is None:
+            return contextlib.nullcontext()
+        return self.tracer.turn(request.conversation_id)
 
     async def drain(self, timeout: float = 5) -> None:
         """Let background EndTurn calls finish (at shutdown, before the channel closes)."""
@@ -265,7 +288,8 @@ class TurnRunner:
             except Exception as exc:
                 logger.warning("Could not end the turn in chat: %s", type(exc).__name__)
 
-        task = asyncio.ensure_future(end())
+        with spans.aside():  # it goes on after the turn's trace
+            task = asyncio.ensure_future(end())
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
@@ -293,6 +317,11 @@ class TurnRunner:
         any failure only leaves the title it has."""
 
         async def name():
+            with (self.tracer.turn(conversation_id, "chat_title") if self.tracer
+                  else contextlib.nullcontext()):
+                await suggest()
+
+        async def suggest():
             usage = TurnUsage()
             try:
                 title = await chat_title.suggest(
@@ -308,7 +337,8 @@ class TurnRunner:
                 if usage.model_calls:
                     await self._record_usage(who, usage)
 
-        task = asyncio.ensure_future(name())
+        with spans.aside():
+            task = asyncio.ensure_future(name())
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
@@ -372,14 +402,23 @@ class TurnRunner:
                     request, who, mode, context, images, cancelled, usage,
                     turn_log)) as events:
                 async for event in events:
+                    if "first_ms" not in turn_log and event.WhichOneof("payload") == "chunk":
+                        turn_log["first_ms"] = _since_the_trace_began()
                     yield event
         finally:
             if turn_log["outcome"] not in ("completed", "rejected"):
                 # A failed or stopped turn leaves no journal or tracker card.
                 self._end_turn(who, request, forget=bool(turn_log.get("graph_ran")))
             log_turn(turn_log, usage)
-            if usage.model_calls:  # a failed or stopped turn used quota too
-                await self._record_usage(who, usage)
+            _describe_trace(turn_log, usage)
+            try:
+                if usage.model_calls:  # a failed or stopped turn used quota too
+                    await self._record_usage(who, usage)
+            finally:
+                trace = spans.current()
+                if trace is not None:  # a Stop or a limit is not a failure
+                    trace.spans[0].finish(
+                        ok=turn_log["outcome"] in ("completed", "stopped", "limited"))
 
     async def _generate(self, request, who, mode, context, images, cancelled, usage,
                         turn_log):

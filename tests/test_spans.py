@@ -180,3 +180,14 @@ def test_bad_steps_are_ignored_or_cleaned(bad):
         spans.attach(rec.spans[0], bad)
     assert all(re.fullmatch(r"[A-Za-z0-9_.:/-]{1,64}", s.name) for s in rec.spans)
     assert all(s.end >= s.start for s in rec.spans)
+
+
+def test_work_set_aside_is_not_part_of_the_recording():
+    with spans.recording("turn") as rec:
+        with spans.aside():
+            assert spans.current() is None
+            with spans.step("later"):
+                pass
+        with spans.step("now"):
+            pass
+    assert [s.name for s in rec.spans] == ["turn", "now"]

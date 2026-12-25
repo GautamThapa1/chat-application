@@ -29,9 +29,7 @@ TOKEN_KEY = "x-internal-token"
 USER_ID_KEY = "x-user-id"
 USER_TZ_KEY = "x-user-tz"
 TRACE_KEY = "x-trace-id"
-# "1" in a call asks how long the steps of its handler took; the answer comes
-# back under the same key, in the reply's trailing metadata (spans.encode).
-STEPS_KEY = "x-steps"
+STEPS_KEY = spans.STEPS_KEY
 
 _current_user: ContextVar[int | None] = ContextVar("internal_user", default=None)
 _current_timezone: ContextVar[str] = ContextVar("internal_timezone", default="UTC")

@@ -175,3 +175,56 @@ def test_websocket_route_is_registered():
         route.path == "/ws"
         for route in main.app.routes
     )
+
+
+# ---- tracing -----------------------------------------------------------------
+@pytest.fixture
+def wiring(monkeypatch):
+    """The lifespan with every channel, client and worker replaced; `.aio` and
+    `.sync` hold the channels' calls, `.wrapped` the intercepted sync channels."""
+    found = SimpleNamespace(aio=Mock(return_value=SimpleNamespace(close=AsyncMock())),
+                            sync=Mock(return_value=SimpleNamespace(close=Mock())), wrapped=[])
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(main.grpc.aio, "insecure_channel", found.aio)
+    monkeypatch.setattr(main.grpc, "insecure_channel", found.sync)
+    monkeypatch.setattr(main.grpc, "intercept_channel", lambda channel, *interceptors: (
+        found.wrapped.append(interceptors), channel)[1])
+    for module, stub in ((main.chat_pb2_grpc, "ChatServiceStub"),
+                         (main.auth_pb2_grpc, "AuthServiceStub"),
+                         (main.records_pb2_grpc, "RecordsServiceStub"),
+                         (main.rag_pb2_grpc, "RagServiceStub")):
+        monkeypatch.setattr(module, stub, Mock(return_value=object()))
+    monkeypatch.setattr(main, "setup_logging", Mock())
+    monkeypatch.setattr(main.gemini_keys, "client",
+                        Mock(return_value=SimpleNamespace(aio=object(), close=Mock())))
+    monkeypatch.setattr(main.ports, "set_default_records", Mock())
+    monkeypatch.setattr(main.EmbeddingWorker, "from_gemini", Mock(return_value=Mock()))
+    monkeypatch.setattr(main.ReminderWorker, "from_env", Mock(return_value=None))
+    monkeypatch.setattr(main.NewsWorker, "from_env", Mock(return_value=None))
+    return found
+
+
+@pytest.mark.asyncio
+async def test_with_tracing_off_the_channels_are_as_before(monkeypatch, wiring):
+    monkeypatch.setenv("TRACING_ENABLED", "0")
+    async with main.lifespan(app := FastAPI()):
+        assert app.state.turn_runner.tracer is None
+        assert not any("interceptors" in c.kwargs for c in wiring.aio.call_args_list)
+        assert wiring.wrapped == []
+
+
+@pytest.mark.asyncio
+async def test_with_tracing_on_every_channel_is_timed(monkeypatch, wiring):
+    from backend.orchestrator.rpc_spans import AsyncSpans, SyncSpans
+
+    tracer = Mock()
+    monkeypatch.setattr(main.tracing, "from_env", Mock(return_value=tracer))
+    async with main.lifespan(app := FastAPI()):
+        assert app.state.turn_runner.tracer is tracer
+        tracer.start.assert_called_once_with()
+        tracer.stop.assert_not_called()
+        assert len(wiring.aio.call_args_list) == 4
+        assert all([type(i) for i in c.kwargs["interceptors"]] == [AsyncSpans]
+                   for c in wiring.aio.call_args_list)
+        assert [[type(i) for i in each] for each in wiring.wrapped] == [[SyncSpans]] * 3
+    tracer.stop.assert_called_once_with()

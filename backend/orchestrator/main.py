@@ -26,7 +26,7 @@ from shared_common.common.log import setup_logging  # noqa: E402
 setup_logging("orchestrator")
 
 from backend.llm import gemini_keys, ports
-from backend.orchestrator import admin, turns
+from backend.orchestrator import admin, tracing, turns
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator import proposals, records_client
 from backend.orchestrator.llm_ports import RecordsAdapter
@@ -45,6 +45,7 @@ from backend.orchestrator.rate_limit import (
     default_limit_retry_after,
     limiter,
 )
+from backend.orchestrator.rpc_spans import AsyncSpans, SyncSpans
 from backend.orchestrator.request_log import TRACE_HEADER, trace_requests
 from backend.orchestrator.websocket import announce_title, websocket_endpoint
 
@@ -72,37 +73,46 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     # service) before GRPC_TARGET ever points across an untrusted network.
     if not os.getenv("INTERNAL_SERVICE_TOKEN"):
         raise RuntimeError("Set INTERNAL_SERVICE_TOKEN: services trust only that token.")
-    channel = grpc.aio.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS)
+    # Off by default: then no thread runs and the channels are plain ones.
+    tracer = tracing.from_env()
+    timed = {"interceptors": [AsyncSpans()]} if tracer is not None else {}
+
+    def sync_channel_to(target: str):
+        plain = grpc.insecure_channel(target, options=GRPC_MESSAGE_OPTIONS)
+        return plain if tracer is None else grpc.intercept_channel(plain, SyncSpans())
+
+    channel = grpc.aio.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS, **timed)
     app.state.grpc_stub = chat_pb2_grpc.ChatServiceStub(channel) # stub object of orchestrator
     # The auth service: sign-in, and whose session a cookie holds.
-    auth_channel = grpc.aio.insecure_channel(os.getenv("AUTH_TARGET", DEFAULT_AUTH_TARGET))
+    auth_channel = grpc.aio.insecure_channel(os.getenv("AUTH_TARGET", DEFAULT_AUTH_TARGET), **timed)
     app.state.auth_stub = auth_pb2_grpc.AuthServiceStub(auth_channel)
     # The records service: journal entries and tracker records.
     records_channel = grpc.aio.insecure_channel(
-        os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
+        os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS,
+        **timed)
     app.state.records_stub = records_pb2_grpc.RecordsServiceStub(records_channel)
     # The RAG service: uploaded documents. Connects on first use, so the app
     # starts and runs without it.
     rag_channel = grpc.aio.insecure_channel(
-        os.getenv("RAG_TARGET", documents.DEFAULT_RAG_TARGET), options=GRPC_MESSAGE_OPTIONS)
+        os.getenv("RAG_TARGET", documents.DEFAULT_RAG_TARGET), options=GRPC_MESSAGE_OPTIONS,
+        **timed)
     app.state.rag_stub = rag_pb2_grpc.RagServiceStub(rag_channel)
     # Turns run here (plan 3): Gemini is called from this process only. The
     # library's ports run in worker threads, so they use a synchronous channel.
-    sync_channel = grpc.insecure_channel(grpc_target, options=GRPC_MESSAGE_OPTIONS)
+    sync_channel = sync_channel_to(grpc_target)
     sync_stub = chat_pb2_grpc.ChatServiceStub(sync_channel)
     if not os.getenv("GEMINI_API_KEY"):
         raise RuntimeError("Set GEMINI_API_KEY: the web app runs the chat turns.")
     gemini_client = gemini_keys.client(turns.build_http_options())
     # Records holds notes, memories, tasks, journal entries, tracker records and
     # books (plan 2b); the library's ports and card answers run in threads.
-    records_sync_channel = grpc.insecure_channel(
-        os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET), options=GRPC_MESSAGE_OPTIONS)
+    records_sync_channel = sync_channel_to(
+        os.getenv("RECORDS_TARGET", records.DEFAULT_RECORDS_TARGET))
     records_sync = records_pb2_grpc.RecordsServiceStub(records_sync_channel)
     records_client.use(records_client.RecordsClient(records_sync))
     ports.set_default_records(RecordsAdapter())
     # The library's port to uploaded documents, only while they are switched on.
-    rag_sync_channel = grpc.insecure_channel(
-        os.getenv("RAG_TARGET", documents.DEFAULT_RAG_TARGET), options=GRPC_MESSAGE_OPTIONS)
+    rag_sync_channel = sync_channel_to(os.getenv("RAG_TARGET", documents.DEFAULT_RAG_TARGET))
     ports.set_default_documents(
         RagClient(rag_pb2_grpc.RagServiceStub(rag_sync_channel)) if documents.enabled() else None)
     # Card answers resume graph state kept in chat (its checkpoint RPCs).
@@ -110,7 +120,7 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
     app.state.turn_runner = turns.TurnRunner(
         chat_aio=app.state.grpc_stub, chat_sync=sync_stub, gemini_client=gemini_client,
         gemini_aio=gemini_client.aio, records_aio=app.state.records_stub,
-        records_sync=records_sync, on_title=announce_title,
+        records_sync=records_sync, on_title=announce_title, tracer=tracer,
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     # Embeddings for search are made here too (the services call no outside API).
     embeddings = EmbeddingWorker.from_gemini(gemini_client, records_stub=records_sync)
@@ -123,11 +133,16 @@ async def lifespan(app: FastAPI): # lifespan: manages the gRPC object and channe
         news.start()
     app.state.workers = {"Search indexing": embeddings, "Task reminders": reminders,
                          "Daily news": news}  # None: switched off (the Usage page)
-    logging.getLogger(__name__).info("Web app runs turns: %s", turns.startup_summary())
+    if tracer is not None:
+        tracer.start()
+    logging.getLogger(__name__).info("Web app runs turns: %s tracing=%s", turns.startup_summary(),
+                                     "on" if tracer is not None else "off")
     try:
         yield # pasue point to give handle to FastAPI
     finally:
         await app.state.turn_runner.drain()
+        if tracer is not None:
+            await asyncio.to_thread(tracer.stop)
         await asyncio.to_thread(embeddings.stop)
         if reminders is not None:
             await asyncio.to_thread(reminders.stop)

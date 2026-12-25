@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import contextlib
 import grpc
 import pytest
 
@@ -101,6 +102,9 @@ async def test_a_turn_goes_to_the_turn_runner_as_the_session_user():
     seen = []
 
     class Runner:
+        def trace(self, request):
+            return contextlib.nullcontext()
+
         async def stream(self, request, who):
             seen.append((request, who.user_id))
             yield "started"

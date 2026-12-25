@@ -17,6 +17,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+# "1" in a call's metadata asks how long the steps of its handler took; the
+# answer comes back under the same key, in the reply's trailing metadata.
+STEPS_KEY = "x-steps"
 MAX_SPANS = 200
 MAX_STEPS = 30  # a service's answer about one call
 MAX_STEPS_BYTES = 2000  # gRPC metadata is meant to be small
@@ -164,6 +167,16 @@ def step(name: str, kind: str = "span", **attrs) -> Iterator[Span | _Nothing]:
         ok = True
     finally:
         span.finish(ok)
+
+
+@contextmanager
+def aside() -> Iterator[None]:
+    """Work started inside is not part of the recording: it goes on after it."""
+    token = _here.set(None)
+    try:
+        yield
+    finally:
+        _here.reset(token)
 
 
 def score(name: str, value: str | int | float | bool) -> None:
