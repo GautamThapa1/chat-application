@@ -1014,8 +1014,8 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   `NEWS_FEEDS` to both when a case needs news.
 - **Backup:** `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_KEY_ID`,
   `BACKUP_S3_SECRET`, `BACKUP_S3_PREFIX`, `BACKUP_INTERVAL_SECONDS`, `BACKUP_S3_CLIENT` (empty, or `boto3`).
-- **Tracing** (web app only): `TRACING_ENABLED` (`0`), `LANGFUSE_HOST` (`https://cloud.langfuse.com` in `compose.yaml`
-  and `render.yaml`; https, or http to a private address), `LANGFUSE_SECRET_KEY` (secret), `LANGFUSE_PROJECT_ID`. One
+- **Tracing** (web app only): `TRACING_ENABLED` (`0`; `1` in `render.yaml`), `LANGFUSE_HOST` (`https://cloud.langfuse.com` in
+  `compose.yaml`, the US address in `render.yaml`; each site has its own Langfuse project; https, or http to a private address), `LANGFUSE_SECRET_KEY` (secret), `LANGFUSE_PROJECT_ID`. One
   missing: a warning, and tracing stays off. `HEALTH_LOG_SECONDS` (`0` in code, `60` in both files).
 - **Logs:** `LOG_LEVEL` (`INFO`), `LOG_FORMAT` (`text`, or `json`: one object per line with
   `time`, `level`, `service`, `trace`, `logger`, `message` and the `turn` / `http` / `route`

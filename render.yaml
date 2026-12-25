@@ -94,9 +94,9 @@ services:
         value: "60"
       # Turn timings, never text, to Langfuse (1 also needs the two secrets below)
       - key: TRACING_ENABLED
-        value: "0"
+        value: "1"
       - key: LANGFUSE_HOST
-        value: https://cloud.langfuse.com
+        value: https://us.cloud.langfuse.com
       - key: LANGFUSE_SECRET_KEY
         sync: false
       - key: LANGFUSE_PROJECT_ID
