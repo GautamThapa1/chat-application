@@ -50,3 +50,14 @@ and the service answered a list request within 0.41 s meanwhile. The other servi
 pypdfium2 runs native code, is not thread-safe, and reads files we do not trust. So every PDF is read in a
 short-lived child process that gets no secrets, has a memory limit and is killed when it takes too long. The
 service itself then loads no PDF parser. `DOCUMENT_LAYOUT=0` returns to plain reading without a deploy.
+
+## Checked live, 2026-12-25
+
+- **Search** (`evaluate_documents.py tables --live`, 80 embeddings): 24 of 24 table and column questions find
+  their answer in the top 5, with the layout on or off. The library is small, so this shows no loss and proves no gain; the
+  gain is in the passages (24 whole answers with the layout, 8 without). `evaluate_documents.py run` was not run.
+- **Assistant** (`gemini-3.5-flash-lite`): the two table cases passed 2 of 2 each before the prompt's rule about
+  tables and 2 of 2 after. The rule is a precaution: no failure was seen that it fixes. In the one summary run after
+  it, the model read all 10 pages (one more call) instead of 8.
+- **Browser** (Compose, Firefox): upload, a cell on page 3 of a long table and its source as a grid (wide and narrow),
+  a two-column page, replacing a PDF, a broken PDF.
