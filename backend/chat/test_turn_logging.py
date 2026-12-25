@@ -14,8 +14,9 @@ from backend.chat.test_chat_stream import (  # noqa: F401  (fixture)
 SECRET = "zebra-umbrella-7731"  # must never reach a log line
 
 
-def with_usage(chunk, prompt, output):
-    chunk.usage_metadata = SimpleNamespace(prompt_token_count=prompt, candidates_token_count=output)
+def with_usage(chunk, prompt, output, thoughts=None):
+    chunk.usage_metadata = SimpleNamespace(prompt_token_count=prompt, candidates_token_count=output,
+                                           thoughts_token_count=thoughts)
     return chunk
 
 
@@ -45,6 +46,21 @@ def test_a_finished_turn_logs_its_outcome_cost_and_tools(chat_setup, caplog):
     assert turn["ms"] >= 0
     assert line.getMessage().startswith("Turn completed mode=message ms=")
     assert all(SECRET not in r.getMessage() for r in caplog.records)
+
+
+def test_thinking_tokens_count_as_output(chat_setup, caplog):
+    client = _GeminiClient([], calls=[
+        [with_usage(_tool_call_chunk("list_notes"), 120, 8, thoughts=50)],
+        # A stream repeats its running totals: only the last report counts. One
+        # that has only thought so far has no candidates yet.
+        [with_usage(_chunk("Here "), 300, None, thoughts=40),
+         with_usage(_chunk("they are."), 300, 15, thoughts=70)],
+    ])
+    _, line = run(chat_setup, client, caplog)
+
+    assert (line.turn["tokens_in"], line.turn["tokens_out"]) == (420, 143)
+    steps = [r.step for r in caplog.records if getattr(r, "step", {}).get("agent") == "notes"]
+    assert [step["tokens_out"] for step in steps] == [58, 85]
 
 
 def test_a_failed_turn_logs_error(chat_setup, caplog):

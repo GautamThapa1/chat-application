@@ -18,7 +18,9 @@ class TurnUsage:
 
     def add(self, metadata: Any) -> None:
         self.tokens_in += getattr(metadata, "prompt_token_count", None) or 0
+        # Gemini reports what the model thought apart from what it wrote; both are output.
         self.tokens_out += getattr(metadata, "candidates_token_count", None) or 0
+        self.tokens_out += getattr(metadata, "thoughts_token_count", None) or 0
 
 
 class _Models:
