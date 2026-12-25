@@ -21,6 +21,8 @@ from backend.llm.fake_async import as_async_client
 from backend.orchestrator import proposals, tracing, turns
 from backend.orchestrator.grpc_session import SessionStub
 from backend.orchestrator.rpc_spans import AsyncSpans, SyncSpans
+from backend.chat import usage_store
+from backend.chat.test_turn_logging import with_usage
 from shared_common.common import spans
 from shared_common.common.log import trace_context
 from tests.langfuse_stand_in import Langfuse
@@ -256,3 +258,9 @@ def test_a_failure_before_the_turn_starts_stays_an_error(app, monkeypatch):
     app.send(_Client([_chunk("Hi.")]), stop_after="error")  # closed at the error itself
     [root] = roots(app)
     assert root["attributes"]["langfuse.trace.metadata.outcome"] == "error"
+
+
+def test_a_turn_saves_its_cached_tokens_for_the_usage_page(app):
+    app.send(_Client([with_usage(_chunk("Hi."), 5000, 10, cached=4096)]))
+    [row] = usage_store.report(1)["users"]
+    assert row["tokens_cached"] == 4096 and row["tokens_in"] >= 5000

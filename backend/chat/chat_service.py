@@ -625,7 +625,7 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
 
     async def RecordTurnUsage(self, request, context):
         await asyncio.to_thread(usage_store.record, current_user_id(), request.model_calls,
-                                request.tokens_in, request.tokens_out)
+                                request.tokens_in, request.tokens_out, request.tokens_cached)
         return chat_pb2.TurnUsageResponse()
 
     async def ReserveTurn(self, request, context):

@@ -14,9 +14,10 @@ from backend.chat.test_chat_stream import (  # noqa: F401  (fixture)
 SECRET = "zebra-umbrella-7731"  # must never reach a log line
 
 
-def with_usage(chunk, prompt, output, thoughts=None):
+def with_usage(chunk, prompt, output, thoughts=None, cached=None):
     chunk.usage_metadata = SimpleNamespace(prompt_token_count=prompt, candidates_token_count=output,
-                                           thoughts_token_count=thoughts)
+                                           thoughts_token_count=thoughts,
+                                           cached_content_token_count=cached)
     return chunk
 
 

@@ -13,14 +13,14 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from backend.generated import auth_pb2, chat_pb2, rag_pb2
-from backend.orchestrator import documents, records
+from backend.orchestrator import documents, prices, records
 from backend.orchestrator.grpc_session import internal_metadata
 from backend.orchestrator.rpc_log import log_rpc_failure
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-_COUNTS = ("messages", "model_calls", "tokens_in", "tokens_out", "web_searches")
+_COUNTS = ("messages", "model_calls", "tokens_in", "tokens_out", "tokens_cached", "web_searches")
 
 
 def is_admin(user_id: int) -> bool:
@@ -122,7 +122,13 @@ async def usage(request: Request, days: int = Query(7, ge=1, le=31)):
               "admin": is_admin(u.user_id)}
              for u in listed.users]
     users.sort(key=lambda u: (-u["model_calls"], u["username"].lower()))
-    body = {"days": days, "calls_today": report.calls_today, "users": users,
+    # An estimate at today's model and price, whichever model answered that day.
+    model = os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite"
+    for user in users:
+        user["cost_usd"] = prices.cost_usd(
+            model, user["tokens_in"], user["tokens_cached"], user["tokens_out"])
+    total = None if any(u["cost_usd"] is None for u in users) else sum(u["cost_usd"] for u in users)
+    body = {"days": days, "model": model, "cost_usd": total, "calls_today": report.calls_today, "users": users,
             "daily_limit": daily_limit(0), "workers": _workers(request)}
     if documents.enabled():
         stored = await _document_usage(request, days)

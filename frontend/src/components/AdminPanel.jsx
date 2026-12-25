@@ -29,6 +29,14 @@ const joined = (seconds) => new Date(seconds * 1000)
 
 const short = (n) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`);
 
+/** Dollars, with enough digits for one message (a third of a cent). */
+function money(dollars) {
+  if (dollars === null || dollars === undefined) return "—"; // no price known
+  if (dollars === 0) return "$0";
+  if (dollars < 0.001) return "<$0.001";
+  return `$${dollars.toFixed(dollars < 1 ? 3 : 2)}`;
+}
+
 /** Who the users are and how much of the AI each used, with Block. Numbers only. */
 export default function AdminPanel() {
   const { state, actions } = useStore();
@@ -72,11 +80,18 @@ export default function AdminPanel() {
                 + `${data.documents.questions_today} for questions`}
             </p>
           )}
+          {data.cost_usd !== undefined && (
+            <p className="admin-summary admin-cost">
+              {data.cost_usd === null ? `No price is known for ${data.model}, so no cost is shown.`
+                : `Estimated cost: ${money(data.cost_usd)} for this period, at Google's paid price for ${data.model}. `
+                  + "The free tier costs nothing. Embeddings and web searches are not included."}
+            </p>
+          )}
           <div className="table-scroll">
             <table className="admin-table">
               <thead>
                 <tr>
-                  {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Web searches",
+                  {["User", "Joined", "Last active", "Messages", "Model calls", "Tokens", "Estimated cost", "Web searches",
                     ...(withDocuments ? ["Documents", "Document embeddings"] : []), "Access"]
                     .map((heading) => <th key={heading} scope="col">{heading}</th>)}
                 </tr>
@@ -90,6 +105,7 @@ export default function AdminPanel() {
                     <td>{user.messages}</td>
                     <td>{user.model_calls}</td>
                     <td>{short(user.tokens_in + user.tokens_out)}</td>
+                    <td>{money(user.cost_usd)}</td>
                     <td>{user.web_searches}</td>
                     {withDocuments && <td>{user.documents ?? "—"}</td>}
                     {withDocuments && <td>{user.document_embeds ?? "—"}</td>}

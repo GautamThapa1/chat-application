@@ -351,7 +351,7 @@ class TurnRunner:
                 await self.chat_aio.RecordTurnUsage(
                     chat_pb2.TurnUsageRequest(
                         model_calls=usage.model_calls, tokens_in=usage.tokens_in,
-                        tokens_out=usage.tokens_out),
+                        tokens_out=usage.tokens_out, tokens_cached=usage.tokens_cached),
                     metadata=internal_metadata(who.user_id, who.timezone),
                     timeout=_USAGE_TIMEOUT_SECONDS)
             except Exception as exc:

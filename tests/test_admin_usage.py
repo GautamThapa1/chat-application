@@ -15,7 +15,7 @@ from backend.auth import store as auth_store
 from backend.chat import chat_service, db, usage_store
 from backend.chat.grpc_test_support import make_user
 from backend.generated import auth_pb2, chat_pb2, rag_pb2
-from backend.orchestrator import admin, auth as web_auth
+from backend.orchestrator import admin, auth as web_auth, prices
 from backend.orchestrator.embeddings_worker import EmbeddingWorker
 from backend.orchestrator.news_worker import NewsWorker
 from backend.orchestrator.reminders_worker import ReminderWorker
@@ -61,9 +61,9 @@ def test_usage_adds_up_per_user_within_the_window(chat_db):
     ram, sita = make_user("ram", "x"), make_user("sita", "x")
     now = 1_800_000_000
     assert usage_store.reserve(ram, 0, now=now) == ""
-    usage_store.record(ram, 2, 100, 10, now=now)
+    usage_store.record(ram, 2, 100, 10, 60, now=now)
     assert usage_store.reserve(ram, 0, now=now) == ""
-    usage_store.record(ram, 3, 200, 20, now=now)
+    usage_store.record(ram, 3, 200, 20, 999, now=now)  # never more than went in
     assert usage_store.reserve(ram, 0, now=now - 3 * 86_400) == ""
     usage_store.record(ram, 1, 50, 5, now=now - 3 * 86_400)
     assert usage_store.reserve(sita, 0, now=now - 20 * 86_400) == ""
@@ -76,12 +76,26 @@ def test_usage_adds_up_per_user_within_the_window(chat_db):
     today = usage_store.report(1, now=now)
     assert today["calls_today"] == 5
     assert today["users"] == [{"user_id": ram, "messages": 2, "model_calls": 5,
-                               "tokens_in": 300, "tokens_out": 30, "web_searches": 1,
-                               "blocked": False}]
+                               "tokens_in": 300, "tokens_out": 30, "tokens_cached": 260,
+                               "web_searches": 1, "blocked": False}]
     week = usage_store.report(7, now=now)["users"]
     assert [(u["user_id"], u["messages"], u["model_calls"]) for u in week] == [(ram, 3, 6)]
     month = usage_store.report(30, now=now)["users"]
     assert {u["user_id"] for u in month} == {ram, sita}
+
+
+def test_an_old_usage_table_gains_cached_tokens(chat_db):
+    ram = make_user("ram", "x")
+    usage_store.record(ram, 1, 100, 10)
+    conn = db.get_connection()
+    with conn:
+        conn.execute("ALTER TABLE turn_usage DROP COLUMN tokens_cached")
+    conn.close()
+    db.init_db()
+    db.init_db()  # safe to repeat
+    usage_store.record(ram, 1, 100, 10, 40)
+    [row] = usage_store.report(1)["users"]
+    assert (row["tokens_in"], row["tokens_cached"]) == (200, 40)
 
 
 def test_the_daily_limit_counts_messages_per_quota_day(chat_db):
@@ -123,7 +137,7 @@ def client(user_id):
         auth_pb2.UserSummary(user_id=8, username="ram", created_at=150, last_seen=0)]))
     chat = SimpleNamespace(GetUsageReport=AsyncMock(return_value=chat_pb2.UsageReport(
         users=[chat_pb2.UserUsage(user_id=8, messages=2, model_calls=5, tokens_in=90,
-                                  tokens_out=9, web_searches=1, blocked=True)], calls_today=5)),
+                                  tokens_out=9, tokens_cached=40, web_searches=1, blocked=True)], calls_today=5)),
         SetUserBlocked=AsyncMock(return_value=chat_pb2.SetUserBlockedResponse()))
     app = FastAPI()
     app.state.auth_stub, app.state.grpc_stub = auth_stub, chat
@@ -134,19 +148,46 @@ def client(user_id):
     return api, auth_stub, chat
 
 
+@pytest.mark.parametrize("model, tokens, dollars", [
+    ("gemini-3.5-flash-lite", (1_000_000, 0, 0), 0.30),
+    ("gemini-3.5-flash-lite", (1_000_000, 1_000_000, 0), 0.03),  # all of it cached
+    ("gemini-3.5-flash-lite", (0, 0, 1_000_000), 2.50),
+    ("models/gemini-3.5-flash-lite", (1_000_000, 500_000, 100_000), 0.415),
+    ("gemini-3.5-flash-lite", (0, 0, 0), 0),
+    ("another-model", (1_000_000, 0, 0), None),  # no made-up price
+])
+def test_tokens_are_priced_by_model(model, tokens, dollars):
+    found = prices.cost_usd(model, *tokens)
+    assert found == (dollars if dollars is None else pytest.approx(dollars))
+
+
+def test_an_unknown_model_has_no_cost(monkeypatch):
+    monkeypatch.setenv("DOCUMENTS_ENABLED", "0")
+    monkeypatch.setenv("ADMIN_USER_IDS", "7")
+    monkeypatch.setenv("GEMINI_MODEL", "another-model")
+    body = client(7)[0].get("/api/admin/usage").json()
+    assert body["cost_usd"] is None and [u["cost_usd"] for u in body["users"]] == [None, None]
+    assert body["model"] == "another-model"
+
+
 def test_an_admin_sees_every_user_heaviest_first(monkeypatch):
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("DOCUMENTS_ENABLED", "0")  # a developer's .env may turn it on
     monkeypatch.setenv("ADMIN_USER_IDS", "3, 7")
     api, _, chat = client(7)
     assert api.get("/api/me").json()["is_admin"] is True
     body = api.get("/api/admin/usage?days=30").json()
     assert body["calls_today"] == 5 and body["days"] == 30
+    # 50 at $0.30, 40 cached at $0.03 and 9 out at $2.50 a million.
+    cost = body["users"][0].pop("cost_usd")
+    assert cost == pytest.approx(0.0000387) == body["cost_usd"]
+    assert body["users"][1].pop("cost_usd") == 0
     assert body["users"] == [
         {"user_id": 8, "username": "ram", "created_at": 150, "last_seen": 0, "messages": 2,
-         "model_calls": 5, "tokens_in": 90, "tokens_out": 9, "web_searches": 1,
+         "model_calls": 5, "tokens_in": 90, "tokens_out": 9, "tokens_cached": 40, "web_searches": 1,
          "blocked": True, "admin": False},
         {"user_id": 7, "username": "boss", "created_at": 100, "last_seen": 200, "messages": 0,
-         "model_calls": 0, "tokens_in": 0, "tokens_out": 0, "web_searches": 0,
+         "model_calls": 0, "tokens_in": 0, "tokens_out": 0, "tokens_cached": 0, "web_searches": 0,
          "blocked": False, "admin": True}]
     assert chat.GetUsageReport.await_args.args[0].days == 30
     assert api.get("/api/admin/usage?days=0").status_code == 422

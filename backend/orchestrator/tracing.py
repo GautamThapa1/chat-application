@@ -38,9 +38,8 @@ _SETTINGS = ("LANGFUSE_HOST", "LANGFUSE_SECRET_KEY", "LANGFUSE_PROJECT_ID")
 _OBSERVATION_TYPES = ("generation", "tool", "agent")
 _ATTRIBUTE_NAMES = {
     "model": "langfuse.observation.model.name",
-    "tokens_in": "gen_ai.usage.input_tokens",
-    "tokens_out": "gen_ai.usage.output_tokens",
 }
+_TOKENS = ("tokens_in", "tokens_cached", "tokens_out", "tokens_thinking")
 _TRACE_METADATA = ("mode", "outcome", "log_trace")  # on every span, to filter by
 
 Turn = tuple[str, str, spans.Recording]  # trace id, session, what was recorded
@@ -58,6 +57,15 @@ def _attribute(key: str, value) -> dict:
     return {"key": key, "value": kind}
 
 
+def _usage(attrs: dict) -> str:
+    """A call's tokens in the groups Langfuse prices, each token in one of them."""
+    sent, cached, answered, thinking = (attrs.get(name, 0) for name in _TOKENS)
+    groups = {"input": sent - cached, "input_cached_tokens": cached,
+              "output": answered - thinking, "output_reasoning_tokens": thinking}
+    return json.dumps({name: count for name, count in groups.items()
+                       if count or name in ("input", "output")})
+
+
 def _spans_of(trace_id: str, session: str, rec: spans.Recording) -> Iterator[dict]:
     root = rec.spans[0]
     shared = {"langfuse.session.id": session, "langfuse.trace.name": root.name}
@@ -73,7 +81,11 @@ def _spans_of(trace_id: str, session: str, rec: spans.Recording) -> Iterator[dic
     for span in spans.joined(rec.spans, frozenset(("rpc",))):
         found = {**shared, "langfuse.observation.type":
                  span.kind if span.kind in _OBSERVATION_TYPES else "span"}
+        if "tokens_in" in span.attrs:
+            found["langfuse.observation.usage_details"] = _usage(span.attrs)
         for name, value in span.attrs.items():
+            if name in _TOKENS:
+                continue
             if name == "first_ms" and span.kind == "generation":
                 first = datetime.fromtimestamp(
                     (wall(span.start) + value * 1_000_000) / 1e9, timezone.utc)

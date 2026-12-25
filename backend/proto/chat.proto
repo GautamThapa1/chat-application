@@ -475,6 +475,7 @@ message TurnUsageRequest {
   int64 model_calls = 1;
   int64 tokens_in = 2;
   int64 tokens_out = 3;
+  int64 tokens_cached = 4;  // part of tokens_in
 }
 message TurnUsageResponse {}
 
@@ -489,6 +490,7 @@ message UserUsage {
   int64 tokens_out = 5;
   int64 web_searches = 6;
   bool blocked = 7;
+  int64 tokens_cached = 8;  // part of tokens_in
 }
 message ReserveTurnRequest {
   int32 daily_limit = 1;  // 0: no limit

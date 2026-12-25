@@ -19,14 +19,24 @@ class TurnUsage:
     model_calls: int = 0
     tokens_in: int = 0
     tokens_out: int = 0
+    tokens_cached: int = 0  # the part of tokens_in Gemini had seen before, and bills less
+    tokens_thinking: int = 0  # the part of tokens_out nobody reads
     # The step of the newest model call: flow.py adds which agent made it.
     last_call: Any = field(default=None, repr=False, compare=False)
 
     def add(self, metadata: Any) -> None:
-        self.tokens_in += getattr(metadata, "prompt_token_count", None) or 0
+        sent = getattr(metadata, "prompt_token_count", None) or 0
+        self.tokens_in += sent
+        self.tokens_cached += min(sent, getattr(metadata, "cached_content_token_count", None) or 0)
         # Gemini reports what the model thought apart from what it wrote; both are output.
         self.tokens_out += getattr(metadata, "candidates_token_count", None) or 0
-        self.tokens_out += getattr(metadata, "thoughts_token_count", None) or 0
+        thinking = getattr(metadata, "thoughts_token_count", None) or 0
+        self.tokens_out += thinking
+        self.tokens_thinking += thinking
+
+    def tokens(self) -> dict[str, int]:
+        return {name: getattr(self, name) for name in
+                ("tokens_in", "tokens_out", "tokens_cached", "tokens_thinking")}
 
 
 class _Models:
@@ -66,9 +76,9 @@ async def _counted(stream: Any, usage: TurnUsage, call: Any, started: float):
         ok = True
     finally:
         if last is not None:
-            before = usage.tokens_in, usage.tokens_out
+            before = usage.tokens()
             usage.add(last)
-            call.set(tokens_in=usage.tokens_in - before[0], tokens_out=usage.tokens_out - before[1])
+            call.set(**{name: now - before[name] for name, now in usage.tokens().items()})
         call.finish(ok)
 
 

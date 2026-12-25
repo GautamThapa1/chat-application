@@ -27,7 +27,8 @@ QUICK_SECONDS = 0.01  # a service's shorter steps say little; the call itself sh
 JOIN_FROM = 3  # this many steps of one name beside each other become one
 
 ATTRIBUTES = frozenset((
-    "agent", "model", "tokens_in", "tokens_out", "finish", "call", "first_ms", "count",
+    "agent", "model", "tokens_in", "tokens_out", "tokens_cached", "tokens_thinking",
+    "finish", "call", "first_ms", "count",
     "total_ms", "mode", "outcome", "tools_run", "model_calls", "dropped_spans", "log_trace"))
 SCORES = frozenset(("reply_not_empty", "tool_errors", "memory_check", "web_outcome",
                     "web_problems", "documents_found"))

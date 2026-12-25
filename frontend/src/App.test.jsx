@@ -5489,13 +5489,13 @@ test("API requests never use the browser's cache", async () => {
 
 // ---------- Admin (only for accounts the server marks) ----------
 const usageReply = (days) => ({
-  days, calls_today: 12, daily_limit: 30,
+  days, calls_today: 12, daily_limit: 30, model: "gemini-3.5-flash-lite", cost_usd: 0.0301,
   users: [
     { user_id: 8, username: "ram", created_at: 1_790_000_000, last_seen: Math.floor(Date.now() / 1000),
-      messages: 2, model_calls: 5, tokens_in: 95_400, tokens_out: 600, web_searches: 1,
+      messages: 2, model_calls: 5, tokens_in: 95_400, tokens_out: 600, web_searches: 1, cost_usd: 0.0301,
       blocked: false, admin: false },
     { user_id: 7, username: "boss", created_at: 1_790_000_000, last_seen: 0,
-      messages: 0, model_calls: 0, tokens_in: 0, tokens_out: 0, web_searches: 0,
+      messages: 0, model_calls: 0, tokens_in: 0, tokens_out: 0, web_searches: 0, cost_usd: 0,
       blocked: false, admin: true },
   ],
 });
@@ -5563,14 +5563,37 @@ test("the usage page shows documents and background work", async () => {
   assert.equal(page.$(".admin-workers").textContent, "Background work: Search indexing running · Task reminders off · "
     + "Document indexing last ran 10 minutes ago · Daily news no finished run yet");
   assert.match(page.$(".admin-panel").textContent, /Document embeddings today: 42 of 700 for indexing, 5 for questions/);
-  assert.equal(page.$$(".admin-table thead th")[7].textContent, "Documents");
-  assert.equal(page.$$(".admin-table thead th")[8].textContent, "Document embeddings");
+  assert.equal(page.$$(".admin-table thead th")[8].textContent, "Documents");
+  assert.equal(page.$$(".admin-table thead th")[9].textContent, "Document embeddings");
   const cell = (n) => page.$$(".admin-table tbody tr")[0].querySelectorAll("td")[n].textContent;
-  assert.deepEqual([cell(6), cell(7)], ["3", "47"]);
+  assert.deepEqual([cell(7), cell(8)], ["3", "47"]);
   Object.assign(extra, { documents: null, perUser: [1, 2].map(() => ({ documents: null, document_embeds: null })) }); // no answer
   page.click(page.$$(".admin-panel .news-chip")[2]);
   await tick(20);
-  assert.deepEqual([cell(6), cell(7)], ["—", "—"]);
+  assert.deepEqual([cell(7), cell(8)], ["—", "—"]);
+});
+
+test("the usage page estimates what each user would cost", async () => {
+  const { page, extra } = await adminPage(true);
+  const costs = () => page.$$(".admin-table tbody tr").map((row) => row.querySelectorAll("td")[5].textContent);
+  const show = async (chip, more) => {
+    Object.assign(extra, more);
+    page.click(page.$$(".admin-panel .news-chip")[chip]);
+    await tick(20);
+  };
+  page.click(page.$("#open-admin"));
+  await tick(20);
+  assert.equal(page.$$(".admin-table thead th")[6].textContent, "Estimated cost");
+  assert.deepEqual(costs(), ["$0.030", "$0"]);
+  assert.equal(page.$(".admin-cost").textContent, "Estimated cost: $0.030 for this period, at Google's paid price for "
+    + "gemini-3.5-flash-lite. The free tier costs nothing. Embeddings and web searches are not included.");
+  await show(0, { cost_usd: 12.3456, perUser: [{ cost_usd: 12.3456 }, { cost_usd: 0.0002 }] });
+  assert.deepEqual(costs(), ["$12.35", "<$0.001"]);
+  await show(2, { model: "new-model", cost_usd: null, perUser: [{ cost_usd: null }, { cost_usd: null }] });
+  assert.deepEqual(costs(), ["—", "—"]);
+  assert.equal(page.$(".admin-cost").textContent, "No price is known for new-model, so no cost is shown.");
+  await show(1, { cost_usd: undefined, perUser: [{ cost_usd: undefined }, {}] }); // an older server
+  assert.equal(page.$(".admin-cost"), null);
 });
 
 test("the usage page lists users and can change the period", async () => {
@@ -5582,7 +5605,7 @@ test("the usage page lists users and can change the period", async () => {
   assert.match(page.$(".admin-summary").textContent, /2 users.*1 active today.*12 model calls today/);
   const cells = [...page.$$(".admin-table tbody tr")[0].querySelectorAll("th, td")].map((c) => c.textContent);
   assert.equal(cells[0], "ram");
-  assert.deepEqual(cells.slice(2), ["Today", "2", "5", "96k", "1", "BlockReset password"]);
+  assert.deepEqual(cells.slice(2), ["Today", "2", "5", "96k", "$0.030", "1", "BlockReset password"]);
   assert.match(page.$(".admin-summary").textContent, /limit 30 messages a day/);
   assert.match(page.$$(".admin-table tbody tr")[1].textContent, /boss.*—/);
   page.click(page.$$(".admin-panel .news-chip")[2]);

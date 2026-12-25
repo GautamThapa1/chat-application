@@ -1,5 +1,6 @@
 """Turns are sent to Langfuse from one background thread, and nobody waits for it."""
 
+import json
 import logging
 import re
 import time
@@ -75,7 +76,7 @@ def test_a_turn_arrives_with_its_parents_and_headers(langfuse, tracer):
         "span", "agent", "generation", "tool"]
     have = model["attributes"]
     assert have["langfuse.observation.model.name"] == "gemini-x"
-    assert (have["gen_ai.usage.input_tokens"], have["gen_ai.usage.output_tokens"]) == ("30", "5")
+    assert json.loads(have["langfuse.observation.usage_details"]) == {"input": 30, "output": 5}
     assert have["langfuse.observation.metadata.agent"] == "notes"
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z",
                         have["langfuse.observation.completion_start_time"])
@@ -301,3 +302,16 @@ def test_quick_steps_inside_a_service_are_left_out(langfuse, tracer):
         ("chat_turn", None), ("chat.SaveTurn", "chat_turn"), ("SaveTurn", "chat.SaveTurn"),
         ("save_turn", "SaveTurn"), ("check", "SaveTurn"),  # a failed one is kept
         ("chat.GetCheckpoint", "chat_turn"), ("list_notes", "chat_turn")]
+
+
+def test_each_token_is_in_one_group():
+    """Langfuse prices each group on its own, so none may hold another's tokens."""
+    with spans.recording("turn") as rec:
+        call = spans.begin("model_call", "generation")
+        call.set(tokens_in=5000, tokens_cached=4096, tokens_out=40, tokens_thinking=30)
+        call.finish()
+    [_, sent] = tracing.otlp([("a" * 32, "c_1", rec)])["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    have = {a["key"]: a["value"] for a in sent["attributes"]}
+    assert json.loads(have["langfuse.observation.usage_details"]["stringValue"]) == {
+        "input": 904, "input_cached_tokens": 4096, "output": 10, "output_reasoning_tokens": 30}
+    assert not [key for key in have if "gen_ai" in key or "tokens_" in key]

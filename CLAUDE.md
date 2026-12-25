@@ -608,7 +608,9 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   after every turn that made a model call (failed and stopped too), plus `web_searches`. Of the embedding calls
   only the documents' are counted (rag's `embed_usage`: `count` for indexing, which the daily limits use,
   and `questions`; `documents.embed_calls` for each document), not those for notes, memories, journal
-  or news. No message or title ever reaches it. It also shows each background worker's
+  or news. **Cost** is an estimate: the days' tokens at the present `GEMINI_MODEL`'s paid price
+  ([prices.py](backend/orchestrator/prices.py); a model not listed there shows none), cached tokens (`tokens_cached`, part of
+  `tokens_in`) at their lower one, without embeddings or web searches. No message or title ever reaches it. It also shows each background worker's
   last good pass (`app.state.workers`, `last_success`: null is switched off, 0 none yet) and, while
   documents are on, documents and document embeddings per user and the day's embeddings (rag's `DocumentUsage`, token only;
   the page still answers without that service).

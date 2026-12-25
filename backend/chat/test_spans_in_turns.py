@@ -2,6 +2,7 @@
 their own in the features (spans.py)."""
 
 import ast
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from backend.chat.test_chat_stream import (  # noqa: F401  (fixture)
     _chunk, _Context, _GeminiClient, _request, _tool_call_chunk, chat_setup,
 )
 from backend.chat.test_turn_logging import SECRET, with_usage
+from backend.llm import usage as usage_module
 from backend.llm.graph import graph
 from shared_common.common import spans
 
@@ -136,3 +138,31 @@ async def test_the_weather_request_is_a_step(monkeypatch):
         with pytest.raises(weather.WeatherError):
             await weather._get("https://example.test/v1", {"name": SECRET})
     assert [(s.name, s.ok) for s in rec.spans[1:]] == [("weather_request", False)]
+
+
+def test_cached_and_thinking_tokens_are_kept_apart():
+    """Part of what went in and of what came out, not on top of them."""
+    async def call(usage):
+        client = usage_module.metered(SimpleNamespace(models=_Stream(
+            with_usage(_chunk("Hi."), 5000, 10, thoughts=30, cached=4096))), usage)
+        async for _ in await client.models.generate_content_stream(model="test-model"):
+            pass
+
+    usage = usage_module.TurnUsage()
+    with spans.recording("turn") as rec:
+        asyncio.run(call(usage))
+    assert (usage.tokens_in, usage.tokens_cached, usage.tokens_out) == (5000, 4096, 40)
+    assert {k: rec.spans[1].attrs[k] for k in ("tokens_in", "tokens_cached", "tokens_out",
+                                               "tokens_thinking")} == {
+        "tokens_in": 5000, "tokens_cached": 4096, "tokens_out": 40, "tokens_thinking": 30}
+
+
+class _Stream:
+    def __init__(self, *chunks):
+        self.chunks = chunks
+
+    async def generate_content_stream(self, **_):
+        async def chunks():
+            for chunk in self.chunks:
+                yield chunk
+        return chunks()
