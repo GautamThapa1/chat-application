@@ -20,6 +20,7 @@ from typing import Callable
 
 import grpc
 
+from shared_common.common import spans
 from shared_common.common.log import trace_context
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,9 @@ TOKEN_KEY = "x-internal-token"
 USER_ID_KEY = "x-user-id"
 USER_TZ_KEY = "x-user-tz"
 TRACE_KEY = "x-trace-id"
+# "1" in a call asks how long the steps of its handler took; the answer comes
+# back under the same key, in the reply's trailing metadata (spans.encode).
+STEPS_KEY = "x-steps"
 
 _current_user: ContextVar[int | None] = ContextVar("internal_user", default=None)
 _current_timezone: ContextVar[str] = ContextVar("internal_timezone", default="UTC")
@@ -62,6 +66,20 @@ async def _logged(name: str, call):
     except Exception:
         logger.exception("RPC %s failed", name)
         raise
+
+
+async def _measured(name: str, context, call):
+    """Run a handler, answering with its steps if the caller asked for them. A
+    call that fails says nothing about its steps."""
+    if dict(context.invocation_metadata() or ()).get(STEPS_KEY) != "1":
+        return await call()
+    with spans.recording(name) as recorded:
+        response = await call()
+    try:
+        context.set_trailing_metadata(((STEPS_KEY, spans.encode(recorded)),))
+    except Exception as exc:  # the answer matters more than its timing
+        logger.warning("Could not send the steps of %s (%s).", name, type(exc).__name__)
+    return response
 
 
 class InternalInterceptor(grpc.aio.ServerInterceptor):
@@ -121,7 +139,8 @@ class InternalInterceptor(grpc.aio.ServerInterceptor):
 
             async def traced(request, context):
                 with trace_context(trace(context)):
-                    return await _logged(name, lambda: public(request, context))
+                    return await _measured(name, context, lambda: _logged(
+                        name, lambda: public(request, context)))
 
             return grpc.unary_unary_rpc_method_handler(
                 traced,
@@ -165,16 +184,19 @@ class InternalInterceptor(grpc.aio.ServerInterceptor):
 
         inner = handler.unary_unary
 
+        async def identified(request, context):
+            user_id, timezone = await self._identity(context, needs_user)
+            user = _current_user.set(user_id)
+            zone = _current_timezone.set(timezone)
+            try:
+                return await _logged(name, lambda: inner(request, context))
+            finally:
+                _current_timezone.reset(zone)
+                _current_user.reset(user)
+
         async def checked(request, context):
             with trace_context(trace(context)):
-                user_id, timezone = await self._identity(context, needs_user)
-                user = _current_user.set(user_id)
-                zone = _current_timezone.set(timezone)
-                try:
-                    return await _logged(name, lambda: inner(request, context))
-                finally:
-                    _current_timezone.reset(zone)
-                    _current_user.reset(user)
+                return await _measured(name, context, lambda: identified(request, context))
 
         return grpc.unary_unary_rpc_method_handler(
             checked,
@@ -184,6 +206,6 @@ class InternalInterceptor(grpc.aio.ServerInterceptor):
 
 
 __all__ = [
-    "InternalInterceptor", "TOKEN_KEY", "TRACE_KEY", "USER_ID_KEY", "USER_TZ_KEY",
+    "InternalInterceptor", "STEPS_KEY", "TOKEN_KEY", "TRACE_KEY", "USER_ID_KEY", "USER_TZ_KEY",
     "current_timezone", "current_user_id",
 ]

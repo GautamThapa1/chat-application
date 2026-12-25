@@ -10,6 +10,7 @@ import math
 import numpy as np
 
 from backend.text_match import keyword_score
+from shared_common.common import spans
 
 MIN_SIMILARITY: float | None = None
 _FORMAT = "<f4"
@@ -34,6 +35,7 @@ def pack(vector: list[float]) -> bytes:
     return np.asarray(vector, dtype=_FORMAT).tobytes()
 
 
+@spans.step("compare_vectors")
 def cosine_similarities(query: list[float], blobs: list[bytes]) -> list[float]:
     if not blobs:
         return []
@@ -53,6 +55,7 @@ def is_relevant(similarity: float | None, score: float) -> bool:
     return MIN_SIMILARITY is None or similarity >= MIN_SIMILARITY
 
 
+@spans.step("rank_keywords")
 def keyword_scores(rows, query: str) -> dict[int, float]:
     """Row id to score, for the rows that match at all (chat's search_text)."""
     scores = {row["id"]: keyword_score(query, row["title"], row["content"]) for row in rows}

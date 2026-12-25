@@ -14,6 +14,7 @@ from backend.chat import attachments, db
 from backend.chat import checkpoint_store, data_rpc
 from backend.chat import local_users
 from backend.internal_auth import InternalInterceptor, current_user_id
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -481,8 +482,9 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         await _check_turn_request(context, request, mode)
         user_id = current_user_id()
         try:
-            (revision, message, history, replace_assistant_id, anchor, create_anchor,
-             seed, images) = await asyncio.to_thread(_prepare_turn, request, user_id, mode)
+            with spans.step("prepare_turn"):
+                (revision, message, history, replace_assistant_id, anchor, create_anchor,
+                 seed, images) = await asyncio.to_thread(_prepare_turn, request, user_id, mode)
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         except _ConversationMessageNotFound as exc:
@@ -492,7 +494,8 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except ValueError as exc:
             await _abort_invalid(context, exc)
         # Marks the turn as running: its cards stay hidden until its reply is saved.
-        await record_proposals.begin_turn(user_id, request.conversation_id, request.request_id)
+        with spans.step("begin_turn"):
+            await record_proposals.begin_turn(user_id, request.conversation_id, request.request_id)
         return chat_pb2.TurnContext(
             revision=revision, message=message, history_json=json.dumps(history),
             replace_assistant_id=replace_assistant_id or 0, anchor=anchor,
@@ -523,14 +526,15 @@ class ChatServicer(chat_pb2_grpc.ChatServiceServicer):
         except db.ConversationNotFound:
             await context.abort(grpc.StatusCode.NOT_FOUND, "Conversation not found.")
         try:
-            if request.stopped:
-                outcome = await asyncio.to_thread(
-                    _save_claimed_stop, request, user_id, mode, request.reply,
-                    request.revision)
-            else:
-                outcome = await asyncio.to_thread(
-                    _save_turn, request, user_id, mode, request.message, request.reply,
-                    request.replace_assistant_id or None, list(request.keep_clear_cards))
+            with spans.step("save_turn"):
+                if request.stopped:
+                    outcome = await asyncio.to_thread(
+                        _save_claimed_stop, request, user_id, mode, request.reply,
+                        request.revision)
+                else:
+                    outcome = await asyncio.to_thread(
+                        _save_turn, request, user_id, mode, request.message, request.reply,
+                        request.replace_assistant_id or None, list(request.keep_clear_cards))
         except db.ReplyStopped:
             await context.abort(grpc.StatusCode.ABORTED, "The reply was stopped.")
         except db.ConversationNotFound:

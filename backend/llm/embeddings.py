@@ -7,6 +7,8 @@ from typing import Any
 
 from google.genai import types
 
+from shared_common.common import spans
+
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
 # Stored vectors are only compared with queries of the same size, so changing
 # this leaves existing items to keyword search until they are embedded again.
@@ -68,11 +70,12 @@ def embed_text(
     model: str | None = None,
     dimensions: int = EMBEDDING_DIMENSIONS,
 ) -> list[float]:
-    response = client.models.embed_content(
-        model=model or embedding_model(),
-        contents=text,
-        config=_embed_config(task_type, dimensions),
-    )
+    with spans.step("embed"):
+        response = client.models.embed_content(
+            model=model or embedding_model(),
+            contents=text,
+            config=_embed_config(task_type, dimensions),
+        )
     return _embedding_values(response)
 
 

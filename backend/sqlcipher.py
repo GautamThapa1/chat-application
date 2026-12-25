@@ -18,6 +18,8 @@ from pathlib import Path
 import sqlcipher3
 from dotenv import load_dotenv
 
+from shared_common.common import spans
+
 ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -134,6 +136,11 @@ def _open_with_key(path: str, key: str):
 
 def connect(path: str, env_path: Path | None = None):
     """An open connection to the encrypted database at `path`."""
+    with spans.step("open_db"):
+        return _connect(path, env_path)
+
+
+def _connect(path: str, env_path: Path | None):
     key = database_key(env_path)
     if _is_plaintext_database(path):
         _migrate_plaintext_database(path, key)

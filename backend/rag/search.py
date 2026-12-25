@@ -11,6 +11,7 @@ from typing import Callable
 
 from backend.rag import documents, limits, store
 from backend.text_match import keyword_score
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,8 @@ def _by_meaning(user_id: int, query: str, key: str | None, index, embed,
     except Exception as exc:  # the answer matters more than its count
         logger.warning("Could not count a question (%s).", type(exc).__name__)
     try:
-        hits = index.search(user_id, vector, CANDIDATES, limits.min_score(), key)
+        with spans.step("vector_search"):
+            hits = index.search(user_id, vector, CANDIDATES, limits.min_score(), key)
     except Exception as exc:
         logger.warning("Qdrant search failed (%s); using keywords.", type(exc).__name__)
         if on_index_error:
@@ -67,7 +69,8 @@ def search(user_id: int, query: str, document_id: int, limit: int, index,
     if not query or len(query) > MAX_QUERY_CHARS:
         raise store.InvalidInput("Ask a question of up to 2,000 characters.")
     key = documents.document_key(user_id, document_id) if document_id else None
-    passages = documents.ready_passages(user_id, document_id)
+    with spans.step("load_passages"):
+        passages = documents.ready_passages(user_id, document_id)
     if not passages:
         return []
     known = {p["point_id"]: p for p in passages}
@@ -75,5 +78,7 @@ def search(user_id: int, query: str, document_id: int, limit: int, index,
     floor = limits.min_keyword()
     if meaning is None:  # keywords alone: a weaker match is better than none
         floor = min(floor, _KEYWORDS_ALONE)
-    ranked = merge(meaning or [], _by_keywords(passages, query, floor))
+    with spans.step("keyword_search"):
+        words = _by_keywords(passages, query, floor)
+    ranked = merge(meaning or [], words)
     return [known[point_id] for point_id in ranked if point_id in known][:limit]
