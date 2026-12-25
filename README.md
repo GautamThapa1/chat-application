@@ -272,6 +272,15 @@ into passages, asks Gemini for an embedding of each and keeps the vectors in
 - **Replace** swaps in a newer version. The old one answers until the new one is ready, and stays if the
   new file fails. Passages that did not change need no new Gemini call. Sources in older replies then
   say that the document was replaced.
+- **Tables** in PDFs and `.md` files are kept as rows and columns: a long one is cut between rows, each
+  passage repeats the column names, and an empty cell stays empty. A source shows it as a grid. Pages
+  with side-by-side columns are read one column after the other. `DOCUMENT_LAYOUT=0` turns this off for new PDFs.
+- When a PDF table is not certain, it is kept as plain text instead of guessed. That is common for tables without lines whose cells
+  wrap or stand very close together. Column names over several columns, or made of years, are kept as an ordinary row.
+  A table that goes on over the page keeps its column names there, except from a page that starts with a row of only
+  words. A two-column table without numbers, such as a form, has no column names.
+  Spreadsheets, and tables inside pictures, are not read.
+- A document uploaded before tables were read keeps its old passages. Delete it and upload it again to get the new ones.
 - Scanned PDFs have no text and are marked **No text**.
 - Passages are sent to Gemini. On its free tier Google may use them to improve its products.
 - Qdrant holds vectors and ids, never text. If it is down, search uses keywords; if it is emptied, it is
@@ -290,6 +299,7 @@ into passages, asks Gemini for an embedding of each and keeps the vectors in
 | `DOCUMENT_FILES_USER_BYTES`, `DOCUMENT_FILES_TOTAL_BYTES` | `25000000`, `100000000` | PDFs kept per user and in all. Each added PDF uploads the whole file to the backup again |
 | `QDRANT_URL`, `QDRANT_API_KEY` | none | The Qdrant server (the key only for Qdrant Cloud), or `:memory:` for none |
 | `DOCUMENT_MAX_BYTES`, `DOCUMENT_MAX_PAGES`, `DOCUMENT_MAX_CHUNKS` | `4000000`, `50`, `300` | One file: size, PDF pages, passages |
+| `DOCUMENT_LAYOUT` | `1` | `0` reads new PDFs as plain text, without tables and page columns (rag) |
 | `DOCUMENT_MAX_PER_USER`, `DOCUMENT_MAX_CHUNKS_PER_USER`, `DOCUMENT_MAX_TOTAL_CHUNKS` | `50`, `2000`, `10000` | Stored per user, and passages of all users |
 | `DOCUMENT_USER_EMBEDS_PER_DAY`, `DOCUMENT_MAX_EMBEDS_PER_DAY` | `300`, `700` | Passages indexed a day (Pacific time) per user and in all; the rest wait for the next day |
 | `DOCUMENT_MIN_SCORE`, `DOCUMENT_MIN_KEYWORD` | `0.57`, `0.6` | What counts as a match, measured with `scripts/evaluate_documents.py` for `gemini-embedding-001` |

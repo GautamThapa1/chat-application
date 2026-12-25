@@ -135,7 +135,7 @@ read the turn marker with chat's `GetTurnMarker`.
 | [backend/chat/](backend/chat/) | Chat service: entry [main.py](backend/chat/main.py), [chat_service.py](backend/chat/chat_service.py) (servicer), [db.py](backend/chat/db.py) (conversations, drafts, turn seeds and markers, delete cards, web-search quota), [local_users.py](backend/chat/local_users.py), [llm_data.py](backend/chat/llm_data.py) (what `CallData` serves), [checkpoint_store.py](backend/chat/checkpoint_store.py), [clear_cards.py](backend/chat/clear_cards.py) (card storage) |
 | [backend/records/](backend/records/) | Records service: [main.py](backend/records/main.py), [server.py](backend/records/server.py), [store.py](backend/records/store.py) (idempotent writes), `items.py` (notes and memories, their vectors and embedding jobs, retry rows), `news.py` (shared news articles, their vectors and the once-a-day claim), `tasks.py` (tasks, reminders, push subscriptions), `turn_creates.py` (creates keyed on the turn, lasting Undo cards), `search.py` (keyword and vector search), `journal.py`, `trackers.py`, `books.py`, [types.py](backend/records/types.py) (each type's tool schema and prompt section, `ListRecordTypes`), [normalize.py](backend/records/normalize.py) with `dates.py` and `units.py` (extraction rules), [legacy_import.py](backend/records/legacy_import.py) (one-time copy from chat) |
 | [backend/orchestrator/news_worker.py](backend/orchestrator/news_worker.py), [news_fetcher.py](backend/orchestrator/news_fetcher.py), [news.py](backend/orchestrator/news.py) (the sidebar's `GET /api/news`), [backend/llm/news_tools.py](backend/llm/news_tools.py), [citations.py](backend/llm/citations.py), [chunking.py](backend/llm/chunking.py) | News: the daily worker (fetch, store, embed), the safe feed parser, the `search_news` tool, `[n]` to link rewriting, text splitting |
-| [backend/rag/](backend/rag/) | RAG service: [main.py](backend/rag/main.py), [server.py](backend/rag/server.py), [documents.py](backend/rag/documents.py) (documents, passages, a copy of each vector, the day's embedding counts), `document_text.py` (text out of PDF, txt, md), [worker.py](backend/rag/worker.py) (embeds and fills Qdrant), [files.py](backend/rag/files.py) (the kept PDFs), [vector_index.py](backend/rag/vector_index.py) (Qdrant), [search.py](backend/rag/search.py), `limits.py` |
+| [backend/rag/](backend/rag/) | RAG service: [main.py](backend/rag/main.py), [server.py](backend/rag/server.py), [documents.py](backend/rag/documents.py) (documents, passages, a copy of each vector, the day's embedding counts), `document_text.py` (starts the PDF reader, checks its answer; txt and md), `read_pdf.py` (the reader process: pypdfium2, pypdf as fallback), `layout.py` (tables and page columns out of words and lines; pure), `passages.py` (blocks to passages, Markdown tables), [worker.py](backend/rag/worker.py) (embeds and fills Qdrant), [files.py](backend/rag/files.py) (the kept PDFs), [vector_index.py](backend/rag/vector_index.py) (Qdrant), [search.py](backend/rag/search.py), `limits.py` |
 | [backend/llm/document_tools.py](backend/llm/document_tools.py), [backend/orchestrator/documents.py](backend/orchestrator/documents.py), [rag_client.py](backend/orchestrator/rag_client.py) | The documents specialist's tools, the Documents screen's routes, the library's documents port |
 | [backend/internal_auth.py](backend/internal_auth.py), [backend/sqlcipher.py](backend/sqlcipher.py), [backend/db_backup.py](backend/db_backup.py) | Shared by the services: the internal-identity interceptor, SQLCipher connections, S3 backups |
 | [backend/chat/attachments.py](backend/chat/attachments.py), [backend/orchestrator/attachments.py](backend/orchestrator/attachments.py) | Attachment storage (images and PDFs), quotas and purge (service); upload, download and delete routes (orchestrator) |
@@ -710,6 +710,15 @@ specialist (tested). Fake Gemini clients in older tests answer the router with `
   `files` by document key; [files.py](backend/rag/files.py)) with its own backup, since a backup sends a
   whole file and indexing changes `rag.db` on every pass. It must never stop a document from being
   searched: any failure there is logged and only removes View (`has_file`). Text files are not kept.
+  **Tables and page columns** (`docs/superpowers/specs/2026-12-24-document-tables-and-columns-design.md`): a page becomes
+  `Text` and `Table` blocks (`blocks.py`); a table is stored as a pipe table in a passage's `text` (no schema of its
+  own), cut between rows, each passage with the caption and column names, and `passageTable.js` reads it back for the
+  source dialog: change the form in both. Rule for `layout.py`: a table or a join that is not certain is refused, since plain
+  text is right and a value under the wrong name is not; test a change with the random tables in
+  `tests/rag/test_layout_rules.py`. Every PDF is read in a child process (`python -m backend.rag.read_pdf`): no
+  secrets in its environment, 256 MB of address space, 100 s, its answer capped and checked, and its failures logged by a fixed
+  cause. The service itself must import no PDF parser (tested). A page the rules fail on, or that would lose a character, is read by
+  pypdf (`plain` in the log). `evaluate_documents.py tables` checks 24 cells and sentences with no API call.
   **Replace** (`documents.replace`): the new version is a hidden row (`documents.replaces`; every list,
   count and search must filter it, `_SHOWN`) with a new id. Unchanged passages copy their vectors; its
   points reach the index only once all are embedded; `mark_indexed` then swaps the two in one
@@ -937,6 +946,7 @@ changes data also goes in `WRITE_TOOLS` in both `gemini_chat.py` and `chatStore.
   then), `RAG_TARGET` (web app), `RAG_BIND` (`127.0.0.1:50054`), `RAG_DB_PATH` (`rag.db`),
   `RAG_FILES_DB_PATH` (`rag-files.db`), `QDRANT_URL`
   (required by the service; `:memory:` for none), `QDRANT_API_KEY`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` and the
+  `DOCUMENT_LAYOUT` (`1`; `0` reads new PDFs as plain text) and the
   `DOCUMENT_*` limits ([limits.py](backend/rag/limits.py), listed in README; `DOCUMENT_MAX_BYTES` is read by both,
   and 4,000,000 is also in `documentsStore.js`). Backed up as `rag.db.enc` and `rag-files.db.enc`.
 - **Auth service:** `AUTH_DB_PATH` (`auth.db`; `/data/auth.db` in Compose and Render), `AUTH_BIND`
@@ -1034,6 +1044,9 @@ on it, and remove it once fixed.
   measure again (`evaluate_documents.py`) if real questions miss.
 - Replacing a document whose title the user chose but which ends in `.pdf`, `.txt` or `.md` takes the
   new file's name.
+- PDF tables, on random tables with known cells (2026-12-25): 0.19% of the tables found on one page and 0.94% of those over
+  several had a wrong name, row or caption, nearly all a row of words at a page top taken as names. About 39% of the one-page ones were refused (plain text), mostly
+  without lines and with wrapped cells. `test_cancel_during_save_never_half_writes` failed once in a loaded run (a 2 s wait).
 - Documents: replies keep what they quoted from a document deleted later. An address written in a document
   is stripped from answers like any model-written link. Checked on a real
   Qdrant 2026-12-22 (Compose, browser, live Gemini): upload, indexing, a cited answer, keyword search

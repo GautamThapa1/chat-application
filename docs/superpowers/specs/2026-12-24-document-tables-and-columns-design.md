@@ -41,7 +41,9 @@ Measured on two system PDFs with a tenth of a CPU, like a small host (import inc
 
 At 50 dense pages pdfplumber needs about 3 minutes and an upload stops at 2. Its borderless mode is not
 usable, so we would write those rules anyway. The price of the choice: ruled tables are our code too.
-The timings are a simulation on this computer, not Render: Task 6 checks the finished code under limits.
+The timings are a simulation on this computer, not Render. **The finished code, 2026-12-25**, in the Docker image with
+512 MB and a tenth of a CPU: 50 dense pages (tables and two-column prose, 600 KB) in 25 s, the reader's peak 28 MB,
+and the service answered a list request within 0.41 s meanwhile. The other services were not running beside it.
 
 ## Safety
 
