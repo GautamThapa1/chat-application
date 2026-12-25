@@ -1,5 +1,6 @@
 """The recorder every process shares: steps in a tree, scores, never text."""
 
+import time
 import asyncio
 import re
 
@@ -216,3 +217,17 @@ def test_an_absurd_number_from_a_service_is_ignored():
         call = spans.begin("chat.Find", "rpc")
         spans.attach(call, '[["Find",null,0,1' + "0" * 400 + ",true]]")
     assert len(rec.spans) == 2
+
+
+def test_a_joined_step_is_as_long_as_its_work():
+    """Not from the first call to the last: quick calls all through a slow turn
+    looked like the slowest step of it (seen in Langfuse)."""
+    with spans.recording("turn") as rec:
+        for _ in range(3):
+            with spans.step("open_db"):
+                pass
+            time.sleep(0.03)
+    first = rec.spans[1]
+    [_, one] = spans.joined(rec.spans)
+    assert one.start == first.start and one.end - one.start < 0.02
+    assert one.attrs["count"] == 3

@@ -190,7 +190,7 @@ def score(name: str, value: str | int | float | bool) -> None:
 def joined(spans: list[Span], kinds: frozenset[str] | None = None) -> list[Span]:
     """The steps with repeated ones as one: `JOIN_FROM` or more of the same name
     beside each other (only of these kinds, if given), when all went well. The
-    one kept covers them all, and what was inside them is left out."""
+    one kept stands for them all, and what was inside them is left out."""
     groups: dict[tuple, list[Span]] = {}
     for span in spans:
         if span.parent is not None and span.ok and (kinds is None or span.kind in kinds):
@@ -207,9 +207,11 @@ def joined(spans: list[Span], kinds: frozenset[str] | None = None) -> list[Span]
         elif span.id in first:
             group = first[span.id]
             one = Span(span._recording, span.id, span.parent, span.name, span.kind, span.start)
-            one.end = max(each.end for each in group)
-            one.attrs = {"count": len(group), "total_ms": round(
-                sum(each.end - each.start for each in group) * 1000)}
+            # As long as the work, not up to the last call: quick calls all through
+            # a slow turn would look like its slowest step.
+            took = sum(each.end - each.start for each in group)
+            one.end = min(one.start + took, max(each.end for each in group))
+            one.attrs = {"count": len(group), "total_ms": round(took * 1000)}
             kept.append(one)
         elif span.id not in gone:
             kept.append(span)

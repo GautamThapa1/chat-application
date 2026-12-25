@@ -315,4 +315,8 @@ Mapping: `langfuse.session.id`, `langfuse.trace.name` and `langfuse.trace.metada
 - **Units:** a plain answer was 49 spans, not the 20 estimated. Steps inside a service under 10 ms are now left out:
   30 spans, about 33 units with the trace and its scores, so roughly 1,500 turns a month on the free plan.
 - **Checks:** backend 2,763, frontend 412, build and offline evals passed.
-- **Not done:** the live check (Step 4 of Task 8) with real Langfuse and Gemini, and the browser smoke check.
+- **Live check**, five turns (plain, task, Stop, document, web): 9 traces and 169 spans read back from Langfuse, no span
+  without its parent, sessions, tokens and scores right, none of the test's words found. About 38 units for a new chat's first message.
+  Found and fixed: repeated calls joined into one bar ran from the first to the last (a 10 s "PutCheckpoint"); the
+  bar is now as long as their work. Percentiles and histograms: its metrics API has both.
+- **Not done:** the browser smoke check.

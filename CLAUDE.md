@@ -1064,8 +1064,10 @@ on it, and remove it once fixed.
 - The web check compares facts, not meaning: number words ("three" for "two") and a lost minus sign pass
   too. A time-ranged search that finds nothing is made again, and that second credit is not counted.
   Weather days follow the place's calendar, so "today" given as a date can be off by one far away.
-- Tracing has not yet been sent to the real Langfuse: headers, units, session view and score types come from its docs
-  and a stand-in. Also unknown: whether it charts percentiles or histograms.
+- Tracing, live 2026-12-25 (five turns, real Langfuse and Gemini, read back over its API): trees, sessions, tokens and
+  scores arrived, and none of the test's words; its metrics API gives p50, p95 and histograms. Not checked: its
+  website and ours in a browser. A new chat's first message is about 38 units with its title (28 to 40 for the turn, 6 or 7 for
+  the title). A stopped turn's cut-off model call shows as an error there, the turn itself does not.
 - Memory at its highest is close to Render's 512 MB: 467 to 489 MiB with file cache (about 405 to 418 the programs' own) for ten 4 MB
   PDFs at once after 30 chat turns, tracing on or off (`scripts/measure_memory.py`, no kill in 8 runs).
 - The memory check is a model too and lowers the risk, no more. It misses unusual wording ("peanuts
