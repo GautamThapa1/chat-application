@@ -28,6 +28,7 @@ from backend.llm.graph.nodes import (
     stream_model_call,
 )
 from backend.llm.turn_control import TurnStopped
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -177,4 +178,5 @@ async def checked(app_context, contents, items, reply: str,
         text = f"{text}\n\n{unchecked_line(items)}"
     app_context["control"].checkpoint()  # nothing is shown after Stop
     logger.info("Memory check outcome=%s calls=%d", outcome, calls)
+    spans.score("memory_check", outcome)
     return text, calls == 1

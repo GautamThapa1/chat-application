@@ -42,6 +42,7 @@ from backend.llm.graph.nodes import (
 from backend.llm.graph.state import AgentState
 from backend.llm.config import SYSTEM_INSTRUCTION
 from backend.llm.tools.registry import declarations_for
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -738,6 +739,7 @@ async def router_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         finish_reason = finish_reason if kept else None  # a cut-off note is the draft's
         writer({"kind": "chunk", "text": streamed_text})
     if empty:  # answered directly with the fixed reply
+        spans.score("reply_not_empty", False)
         streamed_text, finish_reason = EMPTY_REPLY, None
         writer({"kind": "chunk", "text": streamed_text})
 

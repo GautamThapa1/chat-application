@@ -15,6 +15,7 @@ from google.genai import types
 from backend.llm import ports
 from backend.llm.citations import Source
 from backend.llm.web_search import looks_like_instructions
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,7 @@ def _numbered(passages: list[dict], control) -> list[int]:
 
 def _with_passages(response: dict, passages: list[dict], control) -> dict:
     control.document_state["hits"] = control.document_state.get("hits", 0) + len(passages)
+    spans.score("documents_found", control.document_state["hits"] > 0)
     suspicious = sum(looks_like_instructions(item["text"]) for item in passages)
     if suspicious:
         logger.warning("Document passages that look like instructions were returned: %d.",

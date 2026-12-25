@@ -640,3 +640,11 @@ def test_the_search_and_the_reading_are_steps(user, searches):
         run(user, Models(to_web(), writing()))
     names = [s.name for s in rec.spans]
     assert names.index("web_search") < names.index("read_pages")
+
+
+def test_the_outcome_and_the_problems_are_scores(user, searches):
+    from shared_common.common import spans
+
+    with spans.recording("turn") as rec:
+        run(user, Models(to_web(), writing()))
+    assert rec.scores["web_outcome"] == "answered" and rec.scores["web_problems"] == 0

@@ -319,3 +319,23 @@ def test_the_log_has_the_outcome_and_no_text(user, saved, caplog, answers, outco
         turn(user, Models(says("zebra-7731 soup"), *answers), "zebra-7731 dinner")
     assert f"Memory check outcome={outcome} calls=" in caplog.text
     assert "zebra" not in caplog.text
+
+
+@pytest.mark.parametrize("answers, outcome", [
+    ([says(BAD), verdict(True), says("Try a rice dish."), verdict(False)], "rewritten"),
+    ([says("Try a rice dish."), verdict(False)], "ok"),
+])
+def test_the_outcome_is_a_score(user, saved, answers, outcome):
+    from shared_common.common import spans
+
+    with spans.recording("turn") as rec:
+        turn(user, Models(*answers))
+    assert rec.scores["memory_check"] == outcome
+
+
+def test_an_unchecked_answer_has_no_memory_score(user, saved):
+    from shared_common.common import spans
+
+    with spans.recording("turn") as rec:
+        turn(user, Models(says("Hello.")), message="hello")
+    assert "memory_check" not in rec.scores

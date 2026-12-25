@@ -127,6 +127,8 @@ class _Work:
             self.outcome, self.queries, self.pages, self.credits, self.rounds, self.problems,
             self.removed, "yes" if self.repaired else "no",
             _ms_since(self.started), self.search_ms, self.read_ms)
+        spans.score("web_outcome", self.outcome)
+        spans.score("web_problems", self.problems)
 
 
 def _ms_since(started: float) -> int:

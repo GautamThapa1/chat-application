@@ -330,3 +330,13 @@ def test_no_match_tells_of_pages_that_were_not_read(user, port, asked, pictures)
     reply, _ = ask(user, [call("list_documents"), search], "No.")
     more = f"{pictures} pages that are pictures, which I can't read." if pictures else ""
     assert reply == NOT_FOUND + more
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_whether_anything_was_found_is_a_score(user, port, found):
+    from shared_common.common import spans
+
+    port.found = [passage(7, 0)] if found else []
+    with spans.recording("turn") as rec:
+        ask(user, [call("search_documents", query="rent")], "Rent is due on the fifth. [1]")
+    assert rec.scores["documents_found"] is found

@@ -41,6 +41,7 @@ from backend.orchestrator import proposals
 from backend.orchestrator import admin
 from backend.orchestrator.grpc_session import Identity, internal_metadata
 from backend.orchestrator.llm_ports import RemoteData, RpcCheckpointSaver, turn_identity
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -444,6 +445,7 @@ class TurnRunner:
                 editing=mode == "edit",
             )
             turn_log["graph_ran"] = not answered
+            spans.score("tool_errors", 0)  # counted up by flow.tool_step
             with turn_identity(who):
                 turn = _fixed_turn(answered) if answered else runner.run_turn_async(
                     message, self.gemini_client, metered(self.gemini_aio, usage), self.model,
@@ -517,6 +519,9 @@ class TurnRunner:
                 raise
 
             turn_log["outcome"] = "completed"  # saved: the reply is kept
+            trace = spans.current()
+            if trace is not None and "reply_not_empty" not in trace.scores:
+                spans.score("reply_not_empty", True)  # else a fixed reply stood in
             ended = True
             await self._store_cards(who, request, mode, save.result(), changes)
             if (self.on_title and mode == "message" and save.result().needs_title

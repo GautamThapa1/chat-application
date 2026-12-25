@@ -26,6 +26,7 @@ from backend.llm.turn_control import claims_a_card
 from backend.llm.config import (
     MAX_TOOL_ROUNDS,
 )
+from shared_common.common import spans
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +386,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                                           final=not calls)
             empty = not (calls or streamed_text)
         if empty:
+            spans.score("reply_not_empty", False)
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
             writer({"kind": "chunk", "text": streamed_text})
         emitted_text = emitted_text or bool(streamed_text)
@@ -427,6 +429,7 @@ async def _agent_step(spec: AgentSpec, state: AgentState, config: RunnableConfig
                                           final=not calls)
             empty = not (calls or streamed_text)
         if empty:
+            spans.score("reply_not_empty", False)
             streamed_text, finish_reason = separator + EMPTY_REPLY, None
             writer({"kind": "chunk", "text": streamed_text})
 

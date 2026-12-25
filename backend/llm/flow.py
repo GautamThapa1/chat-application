@@ -14,6 +14,8 @@ import logging
 import time
 from typing import Any
 
+from shared_common.common import spans
+
 logger = logging.getLogger(__name__)
 
 
@@ -55,3 +57,6 @@ def tool_step(name: str, outcome: str, ms: int, reason: str = "") -> None:
     step = {"tool": name, "outcome": outcome, "ms": ms, **({"reason": reason} if reason else {})}
     logger.info("Tool %s %s ms=%d%s", name, outcome, ms, f" reason={reason}" if reason else "",
                 extra={"step": step})
+    turn = spans.current()
+    if outcome == "error" and turn is not None:
+        spans.score("tool_errors", turn.scores.get("tool_errors", 0) + 1)
